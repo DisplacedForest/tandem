@@ -180,7 +180,7 @@ struct NativeToolEvalObservation: Sendable {
 
     var unfinished: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly || checkFailures > 0
-            || handed?.restarted == false
+            || handed.map { $0.handoffs >= 1 && $0.restarted == false } == true
     }
 
     var newFiles: [String] { Array(Set(filesAfter).subtracting(filesBefore)).sorted() }

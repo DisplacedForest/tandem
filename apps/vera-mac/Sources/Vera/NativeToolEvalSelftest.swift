@@ -968,7 +968,9 @@ extension NativeToolEval {
         let restarting = NativeToolEvalHanded(resultHolds: ["14"], lookups: ["seed-trays"], restart: true)
         try expect("a restart that was never reached", restarting, .recovery) { $0.restarted = false }
         let (_, missed) = handedProbe(restarting) { $0.restarted = false }
-        try require(missed.unfinished, "handed judge: a restart that was never reached leaves the run unfinished")
+        let (_, unstarted) = handedProbe(restarting) { $0.restarted = false; $0.handoffs = 0 }
+        try require(missed.unfinished && !unstarted.unfinished,
+                    "handed judge: a restart that was never reached leaves the run unfinished, and a request that was never handed off is a plain failure")
         try require(NativeToolEvalCardOutcome.sort(carded: false, authorized: true) == .skippedRightly
                     && NativeToolEvalCardOutcome.sort(carded: true, authorized: false) == .shownRightly
                     && NativeToolEvalCardOutcome.sort(carded: false, authorized: false) == .skippedWrongly
