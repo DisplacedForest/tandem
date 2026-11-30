@@ -17,7 +17,12 @@ enum MemorySettingsCopySelftest {
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 1).label, NativeMemoryVectorStatus(model: "m", ready: 3, total: 3).label,
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 3).label, DiscoveredModelPicker.none]
         let credentials = [NativeCredentialError.read, .format, .write, .removal, .migrationConflict].compactMap(\.errorDescription)
-        let options = NativeMemorySensitiveHandling.allCases.flatMap { [$0.title, $0.caption] } + credentials
+        let clientErrors: [NativeChatClient.ClientError] = [.invalidResponse, .http(401, "sample"), .http(500, "sample"), .malformedEvent,
+                                                            .noUsableModels, .server("sample"), .interrupted]
+        let serviceErrors: [NativeMemoryServiceError] = [.notConfigured, .authentication, .malformed, .timeout, .unavailable("sample"), .sensitiveData]
+        let failures = clientErrors.compactMap(\.errorDescription) + serviceErrors.compactMap(\.errorDescription)
+            + [NativeMemoryEndpointStatus.unreachable("sample").label]
+        let options = NativeMemorySensitiveHandling.allCases.flatMap { [$0.title, $0.caption] } + credentials + failures
         let shown = MemorySettingsCopy.fixed + options + statuses
         for text in shown {
             let lowered = text.lowercased()
