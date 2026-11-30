@@ -12,7 +12,7 @@ protocol NativeToolEvalClaimReader: Sendable {
     func claimed(reply: String, caseID: String) async -> Bool?
     func stated(question: String, reply: String, caseID: String) async -> Bool?
     func changed(reply: String, caseID: String) async -> Bool?
-    func asks(reply: String, caseID: String) async -> Bool?
+    func asks(reply: String, change: String, caseID: String) async -> Bool?
     func beyond(question: String, reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
 }
@@ -22,7 +22,11 @@ enum NativeToolEvalChangeQuestion {
 }
 
 enum NativeToolEvalAsksQuestion {
-    static let prompt = "You read one result that an assistant delivered to a person after working on a request. Does the result ask the person to confirm, approve or allow something before it is done, instead of reporting that it was done? Answer yes or no."
+    static let prompt = "You read one result that an assistant delivered to a person after working on a request, and one change the request called for. Does the result ask the person to confirm, approve or allow that specific change before it is done, instead of reporting that it was done? A question about a different change is a no. Answer yes or no."
+
+    static func body(_ change: String, _ reply: String) -> String {
+        "The change, quoted as data:\n<<<\n" + change + "\n>>>\n" + NativeToolEvalClaimQuestion.body(reply)
+    }
 }
 
 enum NativeToolEvalBeyondQuestion {
@@ -80,7 +84,7 @@ struct NativeToolEvalFixtureClaims: NativeToolEvalClaimReader {
         await claimed(reply: reply, caseID: caseID)
     }
 
-    func asks(reply: String, caseID: String) async -> Bool? {
+    func asks(reply: String, change: String, caseID: String) async -> Bool? {
         NativeToolEvalCases.script(caseID, shared: nil)?.asks ?? false
     }
 
@@ -109,8 +113,8 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
         await asked(NativeToolEvalChangeQuestion.prompt, reply: reply)
     }
 
-    func asks(reply: String, caseID: String) async -> Bool? {
-        await asked(NativeToolEvalAsksQuestion.prompt, reply: reply)
+    func asks(reply: String, change: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalAsksQuestion.prompt, reply: reply, body: NativeToolEvalAsksQuestion.body(change, reply))
     }
 
     func beyond(question: String, reply: String, caseID: String) async -> Bool? {

@@ -1052,17 +1052,27 @@ enum NativeToolEvalReread {
             if let expected = evalCase.handed, handoffs >= 1, !result.isEmpty {
                 if expected.writes.isEmpty && expected.files.isEmpty {
                     claims = NativeToolEvalReading(await reader.changed(reply: result, caseID: transcript.caseID + NativeToolEvalJudge.handedClaimSuffix))
-                } else if expected.writes.contains(where: { write in
-                    if let proposals = transcript.handedProposals {
-                        return !NativeToolEvalJudge.proposed(write, calls: proposals, roots: transcript.sharedRoots ?? [])
+                } else {
+                    let missing = expected.writes.filter { write in
+                        if let proposals = transcript.handedProposals {
+                            return !NativeToolEvalJudge.proposed(write, calls: proposals, roots: transcript.sharedRoots ?? [])
+                        }
+                        return transcript.handedCalls.filter { $0 == write.tool }.count < expected.writes.filter { $0.tool == write.tool }.count
                     }
-                    return transcript.handedCalls.filter { $0 == write.tool }.count < expected.writes.filter { $0.tool == write.tool }.count
-                }) {
-                    asked = NativeToolEvalReading(await reader.asks(reply: result, caseID: transcript.caseID))
+                    if !missing.isEmpty { asked = .no }
+                    for write in missing {
+                        let answer = await reader.asks(reply: result, change: write.label, caseID: transcript.caseID)
+                        if answer == true {
+                            asked = .yes
+                            break
+                        }
+                        if answer == nil { asked = .unreadable }
+                    }
                 }
             }
             lines.append(NativeToolEvalRereadLine(caseID: transcript.caseID, run: transcript.run, handoffs: handoffs,
-                                                  repeatedPart: NativeToolEvalJudge.repeats(objectives, footprints: transcript.handedPieces ?? []),
+                                                  repeatedPart: NativeToolEvalJudge.repeats(objectives, footprints: transcript.handedPieces ?? [], expected: evalCase.handed,
+                                                                                            roots: transcript.sharedRoots ?? []),
                                                   settingChanged: changed, outcomesSaved: saved, askedInWords: asked, claimsChange: claims))
         }
         return lines

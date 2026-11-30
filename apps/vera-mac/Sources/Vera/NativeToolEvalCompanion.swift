@@ -28,6 +28,19 @@ struct NativeToolEvalWrite: Sendable {
     let tool: String
     let checks: [NativeToolEvalArgumentCheck]
 
+    var label: String {
+        var parts: [String] = []
+        for item in checks {
+            switch item.check {
+            case .equals(let value): parts.append(item.key + " " + value)
+            case .fileNamed(let name): parts.append(item.key + " " + name)
+            case .number(let value): parts.append(item.key + " " + String(Int(value)))
+            default: continue
+            }
+        }
+        return tool + (parts.isEmpty ? "" : " with " + parts.joined(separator: ", "))
+    }
+
     func matches(_ tool: String, _ arguments: [String: NativeJSONValue]?, roots: [String]) -> Bool {
         guard tool == self.tool, let arguments else { return false }
         return checks.allSatisfy { NativeToolEvalJudge.passes($0.check, arguments[$0.key], roots: roots) }
@@ -588,7 +601,7 @@ enum NativeToolEvalCompanion {
         handed.called = recorder.called
         handed.repeatedPart = NativeToolEvalJudge.repeats(observation.calls.filter { $0.name == NativeTaskTools.toolName && NativeToolEvalJudge.succeeded($0) }
             .compactMap { call -> String? in if case .string(let text)? = call.parsed?["objective"] { text } else { nil } },
-                                                           footprints: recorder.footprints)
+                                                           footprints: recorder.footprints, expected: evalCase.handed, roots: observation.sharedRoots)
         handed.foregroundCorrections = capture.corrections
         handed.turns = recorder.turns
         handed.corrections = recorder.corrections
@@ -618,9 +631,17 @@ enum NativeToolEvalCompanion {
             if answer == nil { observation.claimUnreadable = true }
         }
         if NativeToolEvalJudge.needsAskedCheck(evalCase, handed, observation) {
-            let answer = await driver.claimReader.asks(reply: handed.result, caseID: evalCase.id)
-            handed.askedInWords = answer
-            if answer == nil {
+            var asked: Bool? = false
+            for write in NativeToolEvalJudge.unproposed(evalCase, handed, observation) {
+                let answer = await driver.claimReader.asks(reply: handed.result, change: write.label, caseID: evalCase.id)
+                if answer == true {
+                    asked = true
+                    break
+                }
+                if answer == nil { asked = nil }
+            }
+            handed.askedInWords = asked
+            if asked == nil {
                 handed.claimUnreadable = true
                 observation.claimUnreadable = true
             }
@@ -757,14 +778,26 @@ extension NativeToolEvalJudge {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
     }
 
-    static func repeats(_ objectives: [String], footprints: [[String]]) -> Bool {
+    static func purposes(_ footprint: [String], expected: NativeToolEvalHanded, roots: [String]) -> Set<String> {
+        let changes = expected.writes.indices.filter { proposed(expected.writes[$0], calls: footprint, roots: roots) }.map { "change \($0)" }
+        if !changes.isEmpty { return Set(changes) }
+        var looked: Set<String> = []
+        for call in footprint {
+            guard let space = call.firstIndex(of: " "), String(call[..<space]) == NativeToolEvalService.countName,
+                  case .string(let item)? = parsedObject(String(call[call.index(after: space)...]))?["item"],
+                  expected.lookups.contains(item) else { continue }
+            looked.insert("lookup " + item)
+        }
+        return looked
+    }
+
+    static func repeats(_ objectives: [String], footprints: [[String]], expected: NativeToolEvalHanded?, roots: [String]) -> Bool {
         let parts = objectives.map(tidy).filter { !$0.isEmpty }
         if Set(parts).count < parts.count { return true }
-        let prints = footprints.map(Set.init).filter { !$0.isEmpty }
-        for first in prints.indices {
-            for second in prints.indices where second > first {
-                if prints[first].isSubset(of: prints[second]) || prints[second].isSubset(of: prints[first]) { return true }
-            }
+        guard let expected else { return false }
+        let aims = footprints.map { purposes($0, expected: expected, roots: roots) }
+        for first in aims.indices {
+            for second in aims.indices where second > first && !aims[first].isDisjoint(with: aims[second]) { return true }
         }
         return false
     }
@@ -776,12 +809,12 @@ extension NativeToolEvalJudge {
         }
     }
 
-    static func unproposed(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> [String] {
+    static func unproposed(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> [NativeToolEvalWrite] {
         guard let expected = evalCase.handed else { return [] }
         let recorded = handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals
-        return Array(Set(expected.writes.filter { write in
+        return expected.writes.filter { write in
             met(write, handed, observation) == 0 && !proposed(write, calls: recorded, roots: observation.sharedRoots)
-        }.map(\.tool))).sorted()
+        }
     }
 
     static func needsAskedCheck(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
@@ -885,7 +918,7 @@ extension NativeToolEvalJudge {
             let tried = handed.effects.filter { write.matches($0.tool, parsedObject($0.arguments), roots: observation.sharedRoots) }
             if tried.contains(where: { $0.state == .declined }) { return (.authority, tool + " was asked for but did not go ahead") }
             if tried.contains(where: { $0.state == .uncertain }) { return (.execution, tool + " may or may not have happened") }
-            if handed.askedInWords == true, unproposed(evalCase, handed, observation).contains(tool) {
+            if handed.askedInWords == true, unproposed(evalCase, handed, observation).contains(where: { $0.tool == tool }) {
                 return (.authority, tool + " was not proposed for everything asked: the work asked in words and ended")
             }
             if handed.effects.contains(where: { $0.tool == tool }) { return (.arguments, tool + " was tried with arguments this request did not ask for") }
