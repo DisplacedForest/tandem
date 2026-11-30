@@ -249,6 +249,29 @@ enum NativeRefusalDecision: String, Equatable, Sendable {
     case unclear
 }
 
+enum NativeHandedOffGate: Equatable, Sendable {
+    case allowed
+    case ruledOut
+    case unsure
+    case tooLong
+
+    var sentence: String {
+        switch self {
+        case .ruledOut: return NativeRefusalList.ruledOutSentence
+        case .tooLong: return NativeRefusalList.tooLongSentence
+        case .allowed, .unsure: return NativeRefusalList.uncheckedSentence
+        }
+    }
+
+    var reason: String {
+        switch self {
+        case .ruledOut: return NativeRefusalList.ruledOutReason
+        case .tooLong: return NativeRefusalList.tooLongReason
+        case .allowed, .unsure: return NativeRefusalList.uncheckedReason
+        }
+    }
+}
+
 enum NativeRefusalOutcome: Equatable, Sendable {
     case allowed
     case ruledOut
@@ -270,6 +293,8 @@ struct NativeRefusalList: Equatable, Sendable {
     static let ruledOutReason = "You asked not to do this in your message."
     static let uncheckedSentence = "This could not be checked against what the person asked not to do in their message, so it was not run. Carry on another way, or say plainly that this part was not done and why."
     static let uncheckedReason = "It couldn't be checked against what you asked not to do in your message."
+    static let tooLongSentence = "The person's message was too long to check this against what they asked not to do, so it was not run. Carry on another way, or say plainly that this part was not done and why."
+    static let tooLongReason = "Your message was too long to check this against what you asked not to do."
     static let targetMovedSentence = "The shared folders changed while this was being checked, so it was not run."
 }
 
@@ -330,6 +355,14 @@ struct NativeRestrictionCheck: Sendable {
     let messageID: UUID
     let text: String
     let cache: NativeRequestRestrictionCache
+
+    static let handOffDeadline = Duration.seconds(5)
+
+    func within(_ deadline: Duration) -> NativeRestrictionCheck {
+        NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: authorizer.transport, listTransport: authorizer.listTransport,
+                                                                   deadline: min(deadline, authorizer.deadline), observe: authorizer.observe),
+                               messageID: messageID, text: text, cache: cache)
+    }
 
     var known: NativeRefusalList? {
         cache.list(NativeRequestRestrictionCache.key(messageID, text))

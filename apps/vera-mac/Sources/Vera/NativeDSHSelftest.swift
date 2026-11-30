@@ -298,7 +298,10 @@ enum NativeDSHSelftest {
         try await handedOffBoundaries()
         try await handedOffSpent()
         try await handedOffUnread()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved)")
+        try await handedOffTooLong()
+        try await handedOffHeldKeepsList()
+        try await handedOffShortReport()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too long to check, list kept when set aside mid-step, a short answer keeps the whole not run line)")
     }
 
     static func handedOffBoundaries() async throws {
@@ -431,5 +434,71 @@ enum NativeDSHSelftest {
         let done = try await handedOffSettle(environment, rig.model, log)
         try require(done.state == .completed && rig.harness.service.appliedCount == 0 && rig.model.listAsked.count == 4,
                     "The saved list holds for the change without asking again")
+    }
+
+    static func handedOffTooLong() async throws {
+        let turns = NativeChatRulesCounter()
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
+                : .text("I left the garden alone. Checking the beds wasn't possible, because the message was too long to check against what the person asked not to do.")
+        }, check: NativeHandedOffFixture.rulesOut("Water a bed"))
+        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+        let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+        try require(done.state == .completed && rig.harness.service.count("garden_status") == 0 && rig.model.restrictionCalls == 0
+                    && rig.pauses.all.isEmpty && report.contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                    "Through DSH a message too long to check asks nothing, the lookup doesn't run and the report says why: \(report)")
+    }
+
+    static func handedOffHeldKeepsList() async throws {
+        let turns = NativeChatRulesCounter()
+        let held = CompanionTalkBox("")
+        let checks = NativeChatRulesCounter()
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .ask], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text("Checked the garden.")
+        }, list: { _ in .text(NativeRequestAuthorizer.refusalsReply(NativeHandedOffFixture.refused)) })
+        let store = rig.harness.store
+        rig.model.answerChecks { _ in
+            checks.hit()
+            if checks.count == 1 {
+                _ = try? store.pause(held.value)
+                return .failure
+            }
+            return .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
+        }
+        held.value = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: .unread)
+        let log = NativeHandedOffDriverLog()
+        _ = try await handedOffStep(rig.harness.environment, rig.model, log)
+        let interrupted = try await handedOffStep(rig.harness.environment, rig.model, log)
+        let kept = try NativeDSHWorker.restored(interrupted.result.checkpoint)
+        try require(rig.model.listAsked.count == 1 && checks.count == 1 && rig.harness.service.count("garden_status") == 0
+                    && kept.refusals == NativeHandedOffFixture.refused && kept.outstandingCalls.map(\.id) == ["look-1"],
+                    "Work set aside while a check is out keeps the list it already read: \(String(describing: kept.refusals))")
+        _ = try store.unpause(held.value)
+        rig.harness.environment.restrictionCache = NativeRequestRestrictionCache()
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, log)
+        try require(done.state == .completed && rig.model.listAsked.count == 1 && rig.harness.service.count("garden_status") == 1,
+                    "After picking it back up in a fresh run the list question is not asked again: \(rig.model.restrictionCalls)")
+    }
+
+    static func handedOffShortReport() async throws {
+        let turns = NativeChatRulesCounter()
+        let final = "Left the garden alone."
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text(final)
+        })
+        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+        let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+        try require(done.state == .completed && report.hasPrefix(final)
+                    && report.hasSuffix("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                    "A short DSH answer keeps its whole text and the whole not run line: \(report)")
     }
 }

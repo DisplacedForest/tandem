@@ -130,8 +130,13 @@ enum NativeHandedOffFixture {
         try await unreadSavedOnce()
         try await unreadListFails()
         try await untrustedResults()
+        try await typedMessageText()
+        try await tooLongText()
+        try pendingChanges()
+        try await changeCarriesList()
+        try await longChangeCarriesList()
         try await NativeDSHSelftest.handedOffRestrictions()
-        print("  handed-off restrictions OK (payload, hand-off carries the list, ruled out lookup, ruled out and unclear changes, unclear lookup, check retries, empty and legacy and scheduled unchanged, restart, list read once, list failure retries, untrusted results, DSH boundaries and spend)")
+        print("  handed-off restrictions OK (payload, hand-off carries the list, ruled out lookup, ruled out and unclear changes, unclear lookup, check retries, empty and legacy and scheduled unchanged, restart, list read once, list failure retries, untrusted results, saved message text, too long to check, changed work keeps its list, DSH boundaries and spend)")
     }
 
     nonisolated static func completion(_ batch: [Call]) -> NativeTaskGenerationCompletion {
@@ -172,19 +177,34 @@ enum NativeHandedOffFixture {
         let tools = NativeCompanionHarness.tools(harness.service, reconcile: false) + extraTools(harness.service)
         let thread = harness.thread
         let pauses = NativeHandedOffPauses()
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
         harness.environment.pause = { pauses.record($0) }
         return Rig(harness: harness, model: NativeHandedOffModel(harness.model, ordinals: ordinals, list: list, check: check), pauses: pauses, tools: tools)
     }
 
     static func create(_ rig: Rig, said: String?, refusals: NativeCarriedRefusals?, assignment: String = "Look after the garden",
-                       mode: String = "manual", scheduleID: String? = nil) throws -> String {
+                       mode: String = "manual", scheduleID: String? = nil, origin: NativeTaskOrigin? = nil) throws -> String {
         let dot = try NativeCompanionTaskPayload(assignment: assignment, mode: mode, scheduleID: scheduleID, said: said, refusals: refusals)
-        let payload = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(dot: dot))
+        let request = try NativeResearchTaskRequest(dot: dot)
+        let payload = NativeResearchTaskPayload(request: request)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        var key = UUID().uuidString
+        if let origin {
+            key = try rig.harness.repository.prepareTaskReference(origin: origin, engine: NativeTaskLocalEngine.identity, request: request, profile: nil).id.uuidString
+        }
         return try rig.harness.store.create(workerType: "companion", payload: try NativeTaskStore.canonical(try encoder.encode(payload)),
-                                            idempotencyKey: UUID().uuidString).id
+                                            idempotencyKey: key).id
+    }
+
+    static func typed(_ rig: inout Rig, text: String?, lookups: NativeChatRulesCounter) throws -> NativeTaskOrigin {
+        let origin = try NativeTaskFixture.origin(rig.harness.repository)
+        rig.harness.environment.instructionUses = NativeInstructionUseStore(database: rig.harness.repository.database)
+        rig.harness.environment.typedMessage = { conversation, message in
+            lookups.hit()
+            return conversation == origin.conversationID && message == origin.userMessageID ? text : nil
+        }
+        return origin
     }
 
     static func fresh(_ rig: Rig) -> NativeCompanionWorkerEnvironment {
@@ -322,35 +342,50 @@ enum NativeHandedOffFixture {
         let require = NativeTaskFixture.require
         let harness = try CompanionAskedWorkFixture.harness { _, _, _ in CompanionAskedWorkTransport.say("Hello.") }
         defer { harness.store.conversationTurnLoop?.cancel() }
-        let asked = NativeChatRulesCounter()
-        let authorizer = NativeRequestAuthorizer(transport: { _ in asked.hit(); throw NativeChatClient.ClientError.http(500, "") }, deadline: .seconds(1))
-        func check(_ text: String, known: [String]?) -> NativeRestrictionCheck {
+        func check(_ text: String, known: [String]?, script: NativeRestrictionScript) -> NativeRestrictionCheck {
             let cache = NativeRequestRestrictionCache()
             let message = UUID()
             if let known { cache.keep(NativeRefusalList(items: known, source: .model), NativeRequestRestrictionCache.key(message, text)) }
-            return NativeRestrictionCheck(authorizer: authorizer, messageID: message, text: text, cache: cache)
+            return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: script.transport, deadline: .seconds(2)),
+                                          messageID: message, text: text, cache: cache)
         }
         func handed(_ typed: String, _ restrictions: NativeRestrictionCheck?) async throws -> NativeCompanionTaskPayload? {
             try await harness.store.companionHandOff(said: typed, restrictions: restrictions)("Look after the garden").dot
         }
-        let carried = try await handed(said, check(said, known: refused))
-        try require(carried?.refusals == NativeCarriedRefusals(items: refused) && carried?.said == said,
-                    "The hand-off carries exactly the list the reply used")
-        let nothing = try await handed(said, check(said, known: []))
-        try require(nothing?.refusals == NativeCarriedRefusals(items: []), "A message that ruled out nothing carries an empty list")
+        let answers = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refused)))
+        let fails = NativeRestrictionScript(.failure)
+
+        let quiet = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(["anything else"])))
+        let carried = try await handed(said, check(said, known: refused, script: quiet))
+        try require(carried?.refusals == NativeCarriedRefusals(items: refused) && carried?.said == said && quiet.calls == 0,
+                    "A list the reply already has is carried exactly, with no question at hand-off")
+        let nothing = try await handed(said, check(said, known: [], script: quiet))
+        try require(nothing?.refusals == NativeCarriedRefusals(items: []) && quiet.calls == 0, "A message that ruled out nothing carries an empty list")
         let none = try await handed("", nil)
         try require(none?.refusals == nil, "With no check, the work carries no list")
-        let unknown = try await handed(said, check(said, known: nil))
-        try require(unknown?.refusals == .unread && asked.count == 0, "A list the reply could not get is carried as unread and nothing is asked")
+
+        let asking = check(said, known: nil, script: answers)
+        let asked = try await handed(said, asking)
+        try require(asked?.refusals == NativeCarriedRefusals(items: refused) && answers.calls == 1
+                    && pairs(answers.requests.first ?? []) == pairs(NativeRequestAuthorizer.restrictionMessages(said)),
+                    "A list the reply doesn't have yet is asked for once at hand-off and carried exactly")
+        let again = try await handed(said, asking)
+        try require(again?.refusals == NativeCarriedRefusals(items: refused) && answers.calls == 1, "The answer is kept, so a second hand-off asks nothing")
+        let unread = try await handed(said, check(said, known: nil, script: fails))
+        try require(unread != nil && unread?.refusals == .unread && fails.calls == 1,
+                    "When the question fails at hand-off the work still starts and carries unread")
 
         let long = String(repeating: "a", count: NativeCompanionTaskPayload.saidLimit + 1)
-        var refusedStart = false
-        do { _ = try await handed(long, check(long, known: nil)) } catch let error as NativeTaskTools.NotStarted {
-            refusedStart = error.message == NativeTaskTools.notStarted
-        }
-        try require(refusedStart, "Unread with the typed words dropped as too long starts nothing")
-        let longKnown = try await handed(long, check(long, known: refused))
-        try require(longKnown?.refusals == NativeCarriedRefusals(items: refused) && (longKnown?.said ?? "").isEmpty,
+        let longAnswers = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refused)))
+        let longAsked = try await handed(long, check(long, known: nil, script: longAnswers))
+        try require(longAsked?.refusals == NativeCarriedRefusals(items: refused) && (longAsked?.said ?? "").isEmpty && longAnswers.calls == 1,
+                    "Typed words too long to keep still start the work, and the list asked at hand-off travels")
+        let longFails = NativeRestrictionScript(.failure)
+        let longUnread = try await handed(long, check(long, known: nil, script: longFails))
+        try require(longUnread != nil && longUnread?.refusals == .unread && (longUnread?.said ?? "").isEmpty,
+                    "Typed words too long to keep with a failed question still start the work, carrying unread")
+        let longKnown = try await handed(long, check(long, known: refused, script: quiet))
+        try require(longKnown?.refusals == NativeCarriedRefusals(items: refused) && (longKnown?.said ?? "").isEmpty && quiet.calls == 0,
                     "A known list still travels when the typed words are too long to keep")
     }
 
@@ -555,7 +590,7 @@ enum NativeHandedOffFixture {
         let done = try await settle(rig, environment: fresh(rig))
         try require(done.state == .completed && rig.model.listAsked.count == 1 && rig.harness.service.appliedCount == 0
                     && noted(try checkpoint(done.checkpoint), "Water a bed", NativeRefusalList.ruledOutReason),
-                    "After a restart the saved list is used without asking again and still holds: \(rig.model.listAsked.count)")
+                    "After a restart the saved list is used without asking again and still holds: \(rig.model.restrictionCalls)")
     }
 
     static func unreadListFails() async throws {
@@ -622,5 +657,161 @@ enum NativeHandedOffFixture {
                 try require(rig.model.listAsked.isEmpty && (try checkpoint(done.checkpoint)).refusals == nil, "A carried list is never asked for")
             }
         }
+    }
+
+    static func typedMessageText() async throws {
+        let require = NativeTaskFixture.require
+        var carried = try rig(rules: [.networkSends: .act], script: rounds([[water]]), check: rulesOut("Water a bed"))
+        let carriedLookups = NativeChatRulesCounter()
+        let carriedOrigin = try typed(&carried, text: said, lookups: carriedLookups)
+        _ = try create(carried, said: nil, refusals: NativeCarriedRefusals(items: refused), origin: carriedOrigin)
+        let carriedDone = try await settle(carried)
+        try require(carriedDone.state == .completed && carried.harness.service.appliedCount == 0 && carriedLookups.count > 0
+                    && carried.model.checkAsked.map { pairs($0.messages) }
+                        == [pairs(NativeRequestAuthorizer.refusalCheckMessages(said, refusals: refused, action: try describe(carried, water)))],
+                    "With no typed words carried, the check uses the saved message text")
+
+        var unread = try rig(rules: [.networkSends: .act], script: rounds([[look], [water]]), check: rulesOut("Water a bed"),
+                             list: { _ in .text(NativeRequestAuthorizer.refusalsReply(refused)) })
+        let unreadOrigin = try typed(&unread, text: said, lookups: NativeChatRulesCounter())
+        _ = try create(unread, said: nil, refusals: .unread, origin: unreadOrigin)
+        let unreadDone = try await settle(unread)
+        try require(unreadDone.state == .completed && unread.harness.service.count("garden_status") == 1 && unread.harness.service.appliedCount == 0
+                    && unread.model.listAsked.count == 1
+                    && pairs(unread.model.listAsked[0].messages) == pairs(NativeRequestAuthorizer.restrictionMessages(said))
+                    && (try checkpoint(unreadDone.checkpoint)).refusals == refused,
+                    "Unread with no typed words carried asks the list from the saved message text, saves it and enforces it")
+
+        var kept = try rig(rules: [.networkSends: .act], script: rounds([[water]]), check: rulesOut("Water a bed"))
+        let keptLookups = NativeChatRulesCounter()
+        let keptOrigin = try typed(&kept, text: "Water every bed today.", lookups: keptLookups)
+        _ = try create(kept, said: said, refusals: NativeCarriedRefusals(items: refused), origin: keptOrigin)
+        let keptDone = try await settle(kept)
+        try require(keptDone.state == .completed && keptLookups.count == 0 && kept.harness.service.appliedCount == 0
+                    && kept.model.checkAsked.allSatisfy { ($0.messages.last?.content ?? "").contains(NativeActionDescription.literal(said)) },
+                    "Carried typed words are used and the saved message is never looked up")
+
+        var missing = try rig(rules: [.networkSends: .act], script: rounds([[look]]))
+        let missingLookups = NativeChatRulesCounter()
+        let missingOrigin = try typed(&missing, text: nil, lookups: missingLookups)
+        _ = try create(missing, said: nil, refusals: .unread, origin: missingOrigin)
+        let requeued = try await step(missing)
+        let message = try NativeTaskStore.object(requeued.result.data)["message"] as? String
+        try require(requeued.result.state == .queued && message == NativeTaskWorkerFailures.automaticRetryNote && missingLookups.count > 0
+                    && missing.model.listAsked.isEmpty && missing.harness.service.count("garden_status") == 0,
+                    "Unread with no carried words and no saved message text requeues without asking or running anything")
+    }
+
+    static func tooLongText() async throws {
+        let require = NativeTaskFixture.require
+        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        try require(long.count > NativeRequestAuthorizer.requestLimit, "The fixture text is over the limit")
+        for refusals in [NativeCarriedRefusals(items: refused), .unread] {
+            var made = try rig(rules: [.networkSends: .act], script: rounds([[look], [water]]), check: rulesOut("Water a bed"),
+                               list: { _ in .text(NativeRequestAuthorizer.refusalsReply(refused)) })
+            let origin = try typed(&made, text: long, lookups: NativeChatRulesCounter())
+            let id = try create(made, said: nil, refusals: refusals, origin: origin)
+            let waiting = try await settle(made)
+            let saved = try checkpoint(waiting.checkpoint)
+            try require(made.model.restrictionCalls == 0 && made.pauses.all.isEmpty, "A message too long to check asks nothing and waits for nothing")
+            try require(made.harness.service.count("garden_status") == 0 && (answer(made, look.id) ?? "").contains(NativeRefusalList.tooLongSentence)
+                        && noted(saved, "Check the garden", NativeRefusalList.tooLongReason),
+                        "A lookup does not run and the model is told the message was too long to check")
+            try require(waiting.state == .needsDecision && made.harness.service.count("water_bed") == 0
+                        && (try made.harness.effects(id)).allSatisfy { $0.state == .proposed },
+                        "A change waits on the card even though the rules say act: \(waiting.state)")
+            try made.harness.reply(waiting, "decline")
+            let done = try await settle(made)
+            try require(done.state == .completed && (try report(done)).contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                        "The report says the message was too long to check: \(try report(done))")
+        }
+        var empty = try rig(rules: [.networkSends: .act], script: rounds([[look], [water]]), check: rulesOut("Water a bed"))
+        let origin = try typed(&empty, text: long, lookups: NativeChatRulesCounter())
+        _ = try create(empty, said: nil, refusals: NativeCarriedRefusals(items: []), origin: origin)
+        let done = try await settle(empty)
+        try require(done.state == .completed && empty.model.restrictionCalls == 0 && empty.harness.service.count("garden_status") == 1
+                    && empty.harness.service.appliedCount == 1,
+                    "An empty list with a message too long to check runs as before with no question")
+    }
+
+    static func pendingChanges() throws {
+        let require = NativeTaskFixture.require
+        let origin = NativeTaskOrigin(conversationID: "conversation-1", userMessageID: UUID(), assistantMessageID: UUID(), index: CompanionHoldTools.changeIndex)
+        for refusals in [NativeCarriedRefusals(items: refused), .unread, nil] as [NativeCarriedRefusals?] {
+            let change = NativeTaskPendingChange(work: "Look after five beds", said: said, origin: origin, refusals: refusals)
+            let back = try JSONDecoder().decode(NativeTaskPendingChange.self, from: try JSONEncoder().encode(change))
+            try require(back == change && back.refusals == refusals, "A saved change keeps its list: \(String(describing: refusals))")
+        }
+        let old = try JSONEncoder().encode(NativeTaskPendingChange(work: "Look after five beds", said: said, origin: origin))
+        var object = try JSONSerialization.jsonObject(with: old) as? [String: Any] ?? [:]
+        object.removeValue(forKey: "refusals")
+        let legacy = try JSONDecoder().decode(NativeTaskPendingChange.self, from: try JSONSerialization.data(withJSONObject: object))
+        try require(legacy.refusals == nil && legacy.work == "Look after five beds", "A change saved before the list existed decodes with none")
+    }
+
+    nonisolated static func listing(_ veto: CompanionTalkVeto) -> NativeRequestAuthorizer.Transport {
+        let inner = veto.transport
+        return { messages in
+            if NativeRequestAuthorizer.asksRestrictions(messages) {
+                return (messages.last?.content ?? "").contains("water") ? NativeRequestAuthorizer.refusalsReply(refused) : NativeRequestAuthorizer.noRestrictions
+            }
+            if NativeRequestAuthorizer.asksRefusalCheck(messages) { return NativeRequestAuthorizer.refusalCheckReply(.notRuledOut) }
+            return try await inner(messages)
+        }
+    }
+
+    static func changeCarriesList() async throws {
+        let require = NativeTaskFixture.require
+        let aside = CompanionWorkAsideFixture.self
+        let ask = "Make it five libraries, but don't water any bed."
+        let released = CompanionTalkBox(false)
+        let first = try await aside.asideHarness(released: released, reply: aside.changeReply(ask, "libraries"))
+        first.store.requestAuthorization = listing(first.veto)
+        let old = try await aside.savedChange(first, ask)
+        let saved = try first.repository.taskReference(id: old.id)?.pendingChange
+        try require(saved?.refusals == NativeCarriedRefusals(items: refused) && saved?.said == ask,
+                    "A typed change saves the list its message ruled out: \(String(describing: saved?.refusals))")
+        first.store.conversationTurnLoop?.cancel()
+        first.store.stopNativeTaskRecovery()
+        await first.gate.release()
+        try await CompanionTalkControlFixture.eventually("The old run ends as stopped") { (try? CompanionTalkControlFixture.engineRecord(first, old))??.state == .canceled }
+        try require(try aside.replacements(first).isEmpty, "Nothing replaced it before the relaunch")
+        let again = try await aside.asideHarness(reusing: first, released: released) { _, _, _ in CompanionAskedWorkTransport.say("Fine.") }
+        defer { Task { await aside.finishAside(again, released) } }
+        if let saved {
+            try require(again.store.requestRestrictionCache.list(NativeRequestRestrictionCache.key(saved.origin.userMessageID, ask)) == nil,
+                        "The relaunched app remembers no list in memory")
+        }
+        try await aside.poll("The relaunched app starts the saved change", seconds: 20) { try !aside.replacements(again).isEmpty }
+        let fresh = try aside.replacements(again)
+        try require(fresh.count == 1 && fresh[0].request.dot?.refusals == NativeCarriedRefusals(items: refused) && fresh[0].request.dot?.said == ask,
+                    "The changed work carries exactly the saved list after a relaunch: \(String(describing: fresh.first?.request.dot?.refusals))")
+    }
+
+    static func longChangeCarriesList() async throws {
+        let require = NativeTaskFixture.require
+        let aside = CompanionWorkAsideFixture.self
+        let ask = "Make it five libraries, but don't water any bed. " + String(repeating: "e\u{301}\u{302}\u{303}", count: 1300)
+        try require(ask.unicodeScalars.count > NativeCompanionTaskPayload.saidLimit && ask.count <= NativeRequestAuthorizer.requestLimit,
+                    "The fixture is over the kept length in scalars but short in characters")
+        let released = CompanionTalkBox(false)
+        let harness = try await aside.asideHarness(released: released, reply: aside.changeReply(ask, "libraries"))
+        defer { Task { await aside.finishAside(harness, released) } }
+        harness.store.requestAuthorization = listing(harness.veto)
+        let old = try await CompanionTalkControlFixture.start(harness, CompanionTalkControlFixture.libraries)
+        try await CompanionTalkControlFixture.settle(harness, old, .going)
+        try await CompanionTalkControlFixture.eventually("The work is running") { (try? CompanionTalkControlFixture.engineRecord(harness, old))??.state == .running }
+        let reply = try await CompanionTalkControlFixture.send(harness, ask)
+        let result = CompanionTalkControlFixture.results(reply).first ?? ""
+        try require(result.contains("\"changed\":true"), "The long typed change goes through: \(result)")
+        try await aside.poll("The replacement starts", seconds: 20) { try !aside.replacements(harness).isEmpty }
+        let fresh = try aside.replacements(harness)
+        try require(fresh.count == 1 && (fresh[0].request.dot?.said ?? "").isEmpty && fresh[0].request.dot?.refusals == NativeCarriedRefusals(items: refused),
+                    "Typed words too long to keep are dropped and the known list is kept: \(String(describing: fresh.first?.request.dot?.refusals))")
+        let message = UUID()
+        try require(harness.store.carriedRefusals(messageID: message, said: ask) == .unread, "A long typed change with no known list carries unread")
+        harness.store.requestRestrictionCache.keep(NativeRefusalList(items: refused, source: .model), NativeRequestRestrictionCache.key(message, ask))
+        try require(harness.store.carriedRefusals(messageID: message, said: ask) == NativeCarriedRefusals(items: refused),
+                    "The list is found by the whole typed message, not the shortened one")
     }
 }

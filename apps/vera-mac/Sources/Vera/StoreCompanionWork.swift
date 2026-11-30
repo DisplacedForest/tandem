@@ -67,12 +67,20 @@ extension ChatStore {
             }
             guard let live else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted) }
             guard !live.paused else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.pausedReply) }
-            let refusals = restrictions.map { NativeCarriedRefusals.carrying($0.known) }
-            if refusals == .unread, said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted)
+            var refusals: NativeCarriedRefusals?
+            if let restrictions {
+                var list = restrictions.known
+                if list == nil { list = try await restrictions.within(NativeRestrictionCheck.handOffDeadline).refusals() }
+                try Task.checkCancellation()
+                refusals = NativeCarriedRefusals.carrying(list)
             }
             return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said, refusals: refusals)
         }
+    }
+
+    func typedMessageText(conversationID: String, messageID: UUID) -> String? {
+        guard (try? turnRepository?.typedMessageIDs(conversationID: conversationID))?.contains(messageID) == true else { return nil }
+        return (try? repository?.messages(conversationID: conversationID))?.first { $0.id == messageID && $0.role == .user }?.text
     }
 
     func carriedRefusals(messageID: UUID, said: String) -> NativeCarriedRefusals? {
