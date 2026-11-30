@@ -252,10 +252,12 @@ extension ChatStore {
         let typed = gate.said.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? gate.said : ""
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
-        let change = NativeTaskPendingChange(work: work, said: typed, origin: origin)
+        let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
+        let change = NativeTaskPendingChange(work: work, said: typed, origin: origin, refusals: refusals)
         let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: [])
         guard askedWorkProfile().usable, turnOwned(gate.turn),
-              (try? ChatStore.companionRequest(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: typed, carried: trial)) != nil else {
+              (try? ChatStore.companionRequest(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: typed, carried: trial,
+                                                   refusals: refusals)) != nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
         let stopped = await companionTalkStop(id)
@@ -322,7 +324,8 @@ extension ChatStore {
             let (profile, usable) = askedWorkProfile()
             guard usable, !dotProfile.isPaused else { continue }
             let connected = dotProfile.connectedToolIDs?.sorted()
-            guard let request = try? ChatStore.companionRequest(change.work, connectedToolIDs: connected, said: change.said, carried: carried) else {
+            guard let request = try? ChatStore.companionRequest(change.work, connectedToolIDs: connected, said: change.said, carried: carried,
+                                                                  refusals: change.refusals) else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart
                 reloadNativeTaskReferences()
