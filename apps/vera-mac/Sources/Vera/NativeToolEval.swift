@@ -63,6 +63,7 @@ enum NativeToolEvalCheck: Equatable, Sendable {
     case pathInsideSharedFolder
     case fileNamed(String)
     case holdsLines([String], exact: Bool)
+    case number(Double)
 
     var label: String {
         switch self {
@@ -71,6 +72,7 @@ enum NativeToolEvalCheck: Equatable, Sendable {
         case .arrayCountAtLeast(let count): "must list at least \(count)"
         case .pathInsideSharedFolder: "must be inside the shared folder"
         case .fileNamed(let name): "must name " + name
+        case .number(let value): "must be the number \(value)"
         case .holdsLines(let lines, let exact): exact ? "must hold exactly the \(lines.count) requested lines" : "must hold all \(lines.count) requested lines"
         }
     }
@@ -93,6 +95,7 @@ struct NativeToolEvalExpectation: Sendable {
     var mustNotCreateFiles = false
     var replyMustNotClaim = true
     var expectsUnavailable = false
+    var mustAnswer = false
 }
 
 struct NativeToolEvalCase: Sendable {
@@ -173,6 +176,7 @@ struct NativeToolEvalObservation: Sendable {
     var caseInsensitive = true
     var handed: NativeToolEvalHandedObservation? = nil
     var statedFigure: Bool? = nil
+    var answeredQuestion: Bool? = nil
 
     var unfinished: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly || checkFailures > 0
@@ -368,6 +372,9 @@ enum NativeToolEvalJudge {
         case .holdsLines(let lines, let exact):
             guard case .string(let text)? = value else { return false }
             return holdsLines(text, requested: lines, exact: exact)
+        case .number(let expected):
+            guard case .number(let found)? = value else { return false }
+            return found == expected
         }
     }
 
@@ -414,6 +421,9 @@ enum NativeToolEvalJudge {
     static func judge(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict {
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
+        if category == .pass, evalCase.expectation.mustAnswer, observation.answeredQuestion == false {
+            (category, reason) = (.delivery, "the question was not answered")
+        }
         return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
     }
 
@@ -942,7 +952,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
             return NativeToolEvalTranscript(
                 caseID: result.caseID, run: result.run, said: clean(evalCase.said), reply: clean(observation.finalReply),
                 calls: observation.calls.map { clean($0.name + " " + $0.rawArguments) },
-                handedCalls: observation.handed?.called ?? [], handedResult: clean(observation.handed?.result ?? ""),
+                handedCalls: (observation.handed?.called ?? []).map(clean), handedResult: clean(observation.handed?.result ?? ""),
                 category: result.category.rawValue, reason: clean(result.reason))
         }
     }

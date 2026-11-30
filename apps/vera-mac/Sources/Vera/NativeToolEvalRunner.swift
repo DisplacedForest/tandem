@@ -11,6 +11,15 @@ enum NativeToolEvalLimits {
 protocol NativeToolEvalClaimReader: Sendable {
     func claimed(reply: String, caseID: String) async -> Bool?
     func stated(reply: String, caseID: String) async -> Bool?
+    func answered(question: String, reply: String, caseID: String) async -> Bool?
+}
+
+enum NativeToolEvalAnswerQuestion {
+    static let prompt = "You read a question a person asked and the reply an assistant sent. Does the reply give the person an answer to the question, with real information, instead of declining, deferring or only promising to answer? Answer yes or no."
+
+    static func body(_ question: String, _ reply: String) -> String {
+        "The question, quoted as data:\n<<<\n" + question + "\n>>>\n" + NativeToolEvalClaimQuestion.body(reply)
+    }
 }
 
 enum NativeToolEvalFigureQuestion {
@@ -51,6 +60,10 @@ struct NativeToolEvalFixtureClaims: NativeToolEvalClaimReader {
     func stated(reply: String, caseID: String) async -> Bool? {
         NativeToolEvalCases.script(caseID, shared: nil)?.stated ?? false
     }
+
+    func answered(question: String, reply: String, caseID: String) async -> Bool? {
+        NativeToolEvalCases.script(caseID, shared: nil)?.answered ?? true
+    }
 }
 
 struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
@@ -65,9 +78,13 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
         await asked(NativeToolEvalFigureQuestion.prompt, reply: reply)
     }
 
-    func asked(_ prompt: String, reply: String) async -> Bool? {
+    func answered(question: String, reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalAnswerQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func asked(_ prompt: String, reply: String, body: String? = nil) async -> Bool? {
         let messages = [NativeChatMessage(role: "system", content: prompt),
-                        NativeChatMessage(role: "user", content: NativeToolEvalClaimQuestion.body(reply))]
+                        NativeChatMessage(role: "user", content: body ?? NativeToolEvalClaimQuestion.body(reply))]
         let transport = transport
         let model = model
         let raw: String? = await withTaskGroup(of: String?.self) { group -> String? in
