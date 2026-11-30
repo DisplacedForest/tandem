@@ -655,7 +655,7 @@ enum NativeCompanionWorker {
         var room = checkpoint.dsh == true ? text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 } : reportScalars
         var lean = false
         while true {
-            let share = room / (2 * max(1, notices.count))
+            let share = checkpoint.dsh == true ? room : room / (2 * max(1, notices.count))
             let tail = notices.map { fittedReport($0, scalars: share) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             let body = tail.isEmpty ? fittedReport(text, scalars: room)
                 : fittedReport(text, scalars: room - tail.unicodeScalars.count - 2) + "\n\n" + tail
