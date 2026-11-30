@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
+    var modelObserved: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)? = nil
     var restrictionCache = NativeRequestRestrictionCache()
     var typedMessage: (@Sendable (_ conversationID: String, _ messageID: UUID) async -> String?)? = nil
 }

@@ -7,6 +7,12 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
     private var rules: NativeRuleSource?
     private var grants: NativeFolderGrantSource?
     private var extra: [NativeToolDefinition] = []
+    private var observer: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)?
+
+    var modelObserved: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)? {
+        get { lock.withLock { observer } }
+        set { lock.withLock { observer = newValue } }
+    }
 
     var extraTools: [NativeToolDefinition] {
         get { lock.withLock { extra } }
@@ -42,6 +48,7 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             ledger: NativeEffectLedgerStore(database: database),
             tasks: NativeTaskStore(database: database))
         environment.instructionUses = NativeInstructionUseStore(database: database)
+        environment.modelObserved = { [weak self] messages, completion in self?.modelObserved?(messages, completion) }
         environment.checkObserved = { [weak self] source in
             guard let store = self?.lock.withLock({ self?.store }) else { return }
             await store.notePermissionCheck(source)
