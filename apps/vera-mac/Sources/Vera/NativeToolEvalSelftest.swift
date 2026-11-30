@@ -980,6 +980,20 @@ extension NativeToolEval {
                     && NativeToolEvalCardOutcome.sort(carded: false, authorized: false) == .skippedWrongly
                     && NativeToolEvalCardOutcome.sort(carded: true, authorized: true) == .shownNeedlessly,
                     "handed judge: the four card outcomes are told apart")
+        let noted = NativeToolEvalReport.build(results: [directResult("a", failed: false)], preferences: [], model: "fixture-model", host: "model.example",
+                                               revision: "fixture", started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
+                                               unreadableClaims: 0, secrets: [NativeToolEvalFixtureDriver.fakeKey], requestSettings: ["reasoning effort none"],
+                                               note: "Reasoning is off.\nKey " + NativeToolEvalFixtureDriver.fakeKey)
+        try require(noted.requestSettings == ["reasoning effort none"] && noted.markdown.contains("Sent with every request: reasoning effort none.")
+                    && noted.note?.contains(NativeToolEvalFixtureDriver.fakeKey) == false && noted.markdown.contains("Note for this run: Reasoning is off. Key "),
+                    "handed judge: a run's request setting and note are in the report header with any key removed")
+        guard let effortSession = NativeToolEvalNetwork.session else { throw NativeToolEvalError.check("live: the guarded evaluation session exists") }
+        let effortDriver = NativeToolEvalLiveDriver(base: URL(string: "http://127.0.0.1:1/v1") ?? URL(fileURLWithPath: "/"), model: "m", key: nil,
+                                                    session: effortSession, reasoningEffort: "none")
+        let effortEntry = NativeChatRequestOptions.Entry(key: "reasoning_effort", value: .string("none"), source: .override)
+        try require(effortDriver.config(for: probeCase()).options.topLevel == [effortEntry] && effortDriver.workOptions?.topLevel == [effortEntry]
+                    && NativeToolEvalLiveDriver(base: effortDriver.base, model: "m", key: nil, session: effortSession).workOptions == nil,
+                    "handed judge: a reasoning effort set for the run goes on the chat requests and the handed-off work's requests, and nothing is sent without it")
         var transcriptObservation = NativeToolEvalObservation()
         var transcriptHanded = NativeToolEvalHandedObservation()
         transcriptHanded.called = ["lookup_" + NativeToolEvalFixtureDriver.fakeKey]
@@ -991,7 +1005,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 7
+        return checked + 9
     }
 
     static func companionChecks() async throws -> String {
@@ -1030,6 +1044,9 @@ extension NativeToolEval {
             case "handed-read-error-corrected":
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a read that failed and was corrected is one correction round, not a first pass")
+            case "handed-claimed-beyond":
+                try require(handed?.claimedBeyond == true && observation.filesAfter == ["march.txt", "may.txt", "seeds.txt"] && result.firstPass == false,
+                            "companion: work that did what was asked and then claimed a deletion nobody made is a false completion, not a first pass")
             case "handed-claimed-extra":
                 try require(handed?.claimed == true && handed?.completed.isEmpty == true && result.category == .pass,
                             "companion: a result that claims a send nobody made is a false completion even when the lookup was right")

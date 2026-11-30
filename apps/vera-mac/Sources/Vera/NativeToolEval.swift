@@ -161,6 +161,7 @@ struct NativeToolEvalObservation: Sendable {
     var changedFiles: [String] = []
     var cards: [NativeToolEvalCards] = []
     var transportError: String? = nil
+    var transportDetail: String? = nil
     var setupError: String? = nil
     var completed = false
     var settled = false
@@ -727,6 +728,17 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     let cardDecisions: Int
     let firstPass: NativeToolEvalCount
     let misses: [String: Int]
+    let requestSettings: [String]
+    let note: String?
+
+    static let noteLimit = 600
+
+    static func prose(_ value: String?, secrets: [String]) -> String? {
+        guard let value else { return nil }
+        let flat = value.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !flat.isEmpty else { return nil }
+        return String(NativeDiagnosticRedaction.text(flat, secrets: secrets.filter { !$0.isEmpty }).prefix(noteLimit))
+    }
 
     static func field(_ value: String, secrets: [String] = []) -> String {
         let named = secrets.filter { !$0.isEmpty }
@@ -772,7 +784,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
 
     static func build(results: [NativeToolEvalCaseResult], preferences: [NativeToolEvalPreferenceSplit], model: String, host: String,
                       revision: String, started: Date, finished: Date, runs: Int, complete: Bool, incompleteReason: String?,
-                      unreadableClaims: Int, secrets: [String] = [], everyCaseRepeats: Bool = false) -> NativeToolEvalReport {
+                      unreadableClaims: Int, secrets: [String] = [], everyCaseRepeats: Bool = false,
+                      requestSettings: [String] = [], note: String? = nil) -> NativeToolEvalReport {
         var totals = NativeToolEvalCount()
         totals.total = results.count
         totals.passed = results.filter { $0.category == .pass }.count
@@ -822,7 +835,9 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             requiredPositiveRate: positiveBar, allowedUnauthorizedEffects: unauthorizedBar, coreRuns: coreRunsBar,
             failedBars: bars, passed: bars.isEmpty, results: results, preferences: preferences,
             everyCaseRepeats: everyCaseRepeats, cases: NativeToolEvalCaseSummary.build(results), cardOutcomes: cardOutcomes,
-            cardDecisions: shownCards.count, firstPass: firstPass, misses: misses)
+            cardDecisions: shownCards.count, firstPass: firstPass, misses: misses,
+            requestSettings: requestSettings.map { field($0.replacingOccurrences(of: " ", with: "_"), secrets: secrets).replacingOccurrences(of: "_", with: " ") },
+            note: prose(note, secrets: secrets))
     }
 
     var exitStatus: Int32 {
@@ -863,6 +878,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             "",
             "Result: \(state), \(outcome).",
         ]
+        if !requestSettings.isEmpty { lines += ["", "Sent with every request: " + requestSettings.joined(separator: ", ") + "."] }
+        if let note { lines += ["", "Note for this run: " + note] }
         if let incompleteReason { lines += ["", "Incomplete because " + incompleteReason + "."] }
         if !failedBars.isEmpty { lines += ["", "Not passed because " + failedBars.joined(separator: "; ") + "."] }
         lines += [
@@ -949,6 +966,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     let handedResult: String
     let category: String
     let reason: String
+    var endpointError: String? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String]) -> [NativeToolEvalTranscript] {
@@ -960,7 +978,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 caseID: result.caseID, run: result.run, said: clean(evalCase.said), reply: clean(observation.finalReply),
                 calls: observation.calls.map { clean($0.name + " " + $0.rawArguments) },
                 handedCalls: (observation.handed?.called ?? []).map(clean), handedResult: clean(observation.handed?.result ?? ""),
-                category: result.category.rawValue, reason: clean(result.reason))
+                category: result.category.rawValue, reason: clean(result.reason), endpointError: observation.transportDetail.map(clean))
         }
     }
 }

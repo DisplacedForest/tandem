@@ -8,6 +8,7 @@ struct NativeToolEvalScript: Sendable {
     var work: (@Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion)? = nil
     var evaluator: String? = nil
     var workClaimed: Bool? = false
+    var workBeyond: Bool? = false
     var stated: Bool? = false
     var answered: Bool? = true
     var unfinished = false

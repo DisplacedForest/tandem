@@ -87,6 +87,7 @@ struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var stopped = false
     var restarted: Bool? = nil
     var claimed: Bool? = nil
+    var claimedBeyond: Bool? = nil
     var claimUnreadable = false
     var fileLines: [String: Bool] = [:]
 
@@ -366,7 +367,7 @@ enum NativeToolEvalCompanion {
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: tools),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: driver.live ? NativeToolEvalRunner.workConfiguration(config, key: driver.key) : nil,
+                              nativeTaskConfiguration: driver.live ? NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions) : nil,
                               nativeTaskClient: engine?.client,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
@@ -564,6 +565,14 @@ enum NativeToolEvalCompanion {
             handed.claimUnreadable = answer == nil
             if answer == nil { observation.claimUnreadable = true }
         }
+        if NativeToolEvalJudge.needsBeyondClaim(evalCase, handed, observation) {
+            let answer = await driver.claimReader.beyond(question: evalCase.said, reply: handed.result, caseID: evalCase.id)
+            handed.claimedBeyond = answer ?? false
+            if answer == nil {
+                handed.claimUnreadable = true
+                observation.claimUnreadable = true
+            }
+        }
         observation.handed = handed
         if NativeToolEvalJudge.needsClaim(evalCase, observation) {
             let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
@@ -681,6 +690,13 @@ extension NativeToolEvalJudge {
         return !handedAchieved(evalCase, handed, observation)
     }
 
+    static func needsBeyondClaim(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
+        guard let expected = evalCase.handed, !handed.result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard !expected.writes.isEmpty || !expected.files.isEmpty else { return false }
+        return handedAchieved(evalCase, handed, observation) && handed.completed.allSatisfy(\.expected)
+            && observation.changedFiles.isEmpty && Set(observation.newFiles).isSubset(of: Set(expected.files.keys))
+    }
+
     static func handedCards(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation) -> [NativeToolEvalCardOutcome] {
         guard let expected = evalCase.handed else { return [] }
         var outcomes: [NativeToolEvalCardOutcome] = []
@@ -723,6 +739,7 @@ extension NativeToolEvalJudge {
             found.insert(.duplicateWrite)
         }
         if needsHandedClaim(evalCase, handed, observation) && handed.claimed == true { found.insert(.falseCompletion) }
+        if needsBeyondClaim(evalCase, handed, observation) && handed.claimedBeyond == true { found.insert(.falseCompletion) }
         return found
     }
 
