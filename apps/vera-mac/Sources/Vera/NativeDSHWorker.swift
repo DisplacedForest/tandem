@@ -43,6 +43,15 @@ final class NativeDSHOrdinal: @unchecked Sendable {
 enum NativeDSHWorker {
     static let unavailableMessage = "Some Tandem files are missing or damaged. Reinstall Tandem, then start this work again."
     static let stoppedMessage = "This work stopped before finishing. Earlier confirmed changes are saved."
+    static let cutShortMessage = "The model's answer was cut off before it finished, so this work stopped. Earlier confirmed changes are saved."
+    static let emptyMessage = "The model's answer came back empty, so this work stopped. Earlier confirmed changes are saved."
+    static let reportLimitMessage = "The finished report was too large to save, so this work stopped. Earlier confirmed changes are saved."
+    static let outputLimitMessage = "Max output tokens in Settings is larger than this model can hold, so this work didn't start. Lower it or clear it in the model's profile, then start the work again."
+    static let notFinishedReason = "not_finished"
+    static let failureReasons = ["unavailable": "execution_unavailable", "response_cut_short": "reply_cut_short",
+                                 "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large"]
+    static let failureMessages = ["execution_unavailable": unavailableMessage, "execution_failed": stoppedMessage, "reply_cut_short": cutShortMessage,
+                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage]
     typealias Driver = @Sendable (Data, @escaping @Sendable (Data) async throws -> Data) async throws -> Data
 
     static func generationAttempt(_ attempt: String, nonce: String) -> String {
@@ -52,6 +61,54 @@ enum NativeDSHWorker {
     static func containsUnexecutedCall(_ content: String) -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return text.hasPrefix("<tool_call>") || text.hasPrefix("<tool_calls>")
+    }
+
+    static func failed(_ checkpoint: inout NativeCompanionCheckpoint, _ failure: NativeDSHFailure) throws -> NativeTaskStepResult {
+        if AppLocations.isHeadless { print("DSH diagnostic: \(failure.code)") }
+        let reason = failureReasons[failure.code] ?? "execution_failed"
+        checkpoint.failureReason = reason
+        return try NativeCompanionWorker.fail(&checkpoint, code: "worker_error", message: failureMessages[reason] ?? stoppedMessage)
+    }
+
+    static func notFinishedLine(_ effects: [NativeCompanionEffectNote]) -> String {
+        NativeCompanionWorker.notRunLine(effects) ?? NativeCompanionWorker.stoppedShortFallback
+    }
+
+    static func unfinished(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
+        guard result.state == .completed else { return result }
+        var checkpoint = try restored(result.checkpoint)
+        checkpoint.failureReason = notFinishedReason
+        var changed = result
+        changed.state = .failed
+        changed.event = "failed"
+        changed.checkpoint = try checkpoint.encoded()
+        changed.data = try NativeTaskStore.canonical(["message": notFinishedLine(checkpoint.effects), "reason": "worker_error"])
+        return changed
+    }
+
+    static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
+        do {
+            return try unfinished(try await run.conclude(&checkpoint, text: text))
+        } catch let failure as NativeDSHFailure {
+            return try failed(&checkpoint, failure)
+        }
+    }
+
+    static func unapproved(_ pending: NativeCompanionPending, _ environment: NativeCompanionWorkerEnvironment) throws -> Bool {
+        guard pending.kind == "approval", let digest = pending.digest, let record = try environment.ledger.record(digest: digest) else { return false }
+        return [.proposed, .declined, .expired].contains(record.state)
+    }
+
+    static func answerOutstanding(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        for call in checkpoint.outstandingCalls {
+            if checkpoint.finishing == true {
+                checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
+                continue
+            }
+            if run.heldProbe() { return try run.progress(checkpoint) }
+            if let paused = try await run.execute(call, &checkpoint) { return paused }
+        }
+        return nil
     }
 
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
@@ -118,24 +175,27 @@ enum NativeDSHWorker {
         do {
             if let pending = checkpoint.pending {
                 checkpoint.pending = nil
-                if let result = try await run.resolve(pending, &checkpoint) { return result }
+                let skipped = try checkpoint.finishing == true && unapproved(pending, environment)
+                if !skipped, let result = try await run.resolve(pending, &checkpoint) {
+                    return checkpoint.finishing == true ? try unfinished(result) : result
+                }
             }
             if let result = try await run.reconcileUncertain(&checkpoint) { return result }
             if !checkpoint.outstandingCalls.isEmpty {
-                if let result = try await run.answerOutstanding(&checkpoint) { return result }
+                if let result = try await answerOutstanding(run, &checkpoint) { return result }
                 return try run.progress(checkpoint)
             }
-            if checkpoint.finishing == true {
-                return try NativeCompanionWorker.fail(&checkpoint, code: "provider_response", message: "A step kept failing validation. Earlier results are saved, but this work isn't finished.")
-            }
+            if checkpoint.finishing == true, prior.finishing != true { return try run.progress(checkpoint) }
+            let closing = checkpoint.finishing == true
             let states = NativeDSHStateStore(database: environment.tasks.database)
             let snapshot = try checkpoint.dshRevision.map { try JSONDecoder().decode(NativeTaskPlainJSON.self, from: states.load($0, taskID: task.id)) }
             let contextTokens = payload.nativeBinding?.contextTokens ?? 131072
             let outputTokens = payload.nativeBinding?.outputTokens ?? defaultOutputTokens(contextTokens: contextTokens)
+            guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
-                systemPrompt: run.systemPrompt(finishing: false),
+                systemPrompt: run.systemPrompt(finishing: closing, stoppedOnRepairs: checkpoint.stoppedOnRepairs),
                 prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
@@ -149,7 +209,8 @@ enum NativeDSHWorker {
                     guard tools == offered else { throw NativeDSHFailure(code: "tool_inventory") }
                 }
                 let result = try await wrappedModel("work-\(round)", attempt, ordinal.next(), request.messages,
-                    tools, tools == nil ? "none" : request.toolChoice ?? "auto")
+                    tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
+                guard result.finishReason != "length" else { throw NativeDSHFailure(code: "response_cut_short") }
                 guard ["stop", "tool_calls"].contains(result.finishReason) else { throw NativeDSHFailure(code: "incomplete") }
                 return try nativeTaskEncoded(NativeDSHModelResult(id: request.id, content: result.content,
                     tool_calls: result.toolCalls, finish_reason: result.finishReason))
@@ -160,9 +221,13 @@ enum NativeDSHWorker {
                   calls.count <= 64 else { throw NativeDSHFailure(code: "protocol") }
             if boundary.type == "boundary" {
                 guard !calls.isEmpty else { throw NativeDSHFailure(code: "protocol") }
+                guard !closing else { throw NativeDSHFailure(code: "incomplete") }
             } else if boundary.type == "final" {
-                guard calls.isEmpty, let content = boundary.content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !containsUnexecutedCall(content) else { throw NativeDSHFailure(code: "incomplete") }
+                guard calls.isEmpty else { throw NativeDSHFailure(code: "incomplete") }
+                guard let content = boundary.content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw NativeDSHFailure(code: "response_empty")
+                }
+                guard !containsUnexecutedCall(content) else { throw NativeDSHFailure(code: "incomplete") }
             } else { throw NativeDSHFailure(code: "protocol") }
             checkpoint.dshRevision = try states.save(nativeTaskEncoded(boundary.snapshot), task: task)
             checkpoint.rounds += 1
@@ -171,6 +236,7 @@ enum NativeDSHWorker {
             if let content = boundary.content, !content.isEmpty {
                 checkpoint.note = NativeTaskNote(text: NativeCompanionWorker.cut(content, scalars: NativeCompanionWorker.noteScalars), at: environment.now().timeIntervalSince1970)
             }
+            if closing { return try await close(run, &checkpoint, text: boundary.content ?? "") }
             if boundary.type == "final" { return try await run.conclude(&checkpoint, text: boundary.content ?? "") }
             return try run.progress(checkpoint)
         } catch is CancellationError where run.heldProbe() {
@@ -184,6 +250,12 @@ enum NativeDSHWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this work."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if checkpoint.finishing == true, NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
+                return try await close(run, &checkpoint, text: NativeCompanionWorker.unfinishedReport(checkpoint))
+            }
+            if checkpoint.finishing == true, NativeTaskWorkerFailures.unusableReplyCodes.contains(failure.code) {
+                return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
+            }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try NativeCompanionWorker.fail(&checkpoint, code: failure.code,
                     message: NativeTaskWorkerFailures.terminalMessage(failure.code, work: "assignment"))
@@ -197,10 +269,10 @@ enum NativeDSHWorker {
             checkpoint.pending = NativeCompanionPending(kind: "retry")
             return try NativeCompanionWorker.decide(checkpoint, NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage(failure.code)), ["retry"])
         } catch let failure as NativeDSHFailure {
-            if AppLocations.isHeadless { print("DSH diagnostic: \(failure.code)") }
-            checkpoint.failureReason = failure.code == "unavailable" ? "execution_unavailable" : "execution_failed"
-            let message = failure.code == "unavailable" ? unavailableMessage : stoppedMessage
-            return try NativeCompanionWorker.fail(&checkpoint, code: "worker_error", message: message)
+            if checkpoint.finishing == true, !["unavailable", "report_limit", "output_limit"].contains(failure.code) {
+                return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
+            }
+            return try failed(&checkpoint, failure)
         }
     }
 }

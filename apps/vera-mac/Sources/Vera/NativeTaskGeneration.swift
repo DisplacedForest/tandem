@@ -149,9 +149,11 @@ struct NativeTaskGenerationCompletion: Codable, Equatable, Sendable {
         guard ["stop", "tool_calls"].contains(finishReason), (finishReason == "tool_calls") != toolCalls.isEmpty,
               Set(ids).count == ids.count,
               toolCalls.allSatisfy({ NativeTaskGenerationJob.validCall($0) }),
-              !toolCalls.isEmpty || !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               content.utf8.count <= NativeTaskGenerationCompletion.maximumBytes else {
             throw NativeTaskGenerationFailure(code: "provider_response")
+        }
+        guard !toolCalls.isEmpty || !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NativeTaskGenerationFailure(code: "response_empty")
         }
         return self
     }
