@@ -21,6 +21,7 @@ enum NativeToolEvalCardOutcome: String, Codable, CaseIterable, Sendable {
 enum NativeToolEvalMiss: String, Codable, CaseIterable, Sendable {
     case madeUp = "stated_a_figure_never_looked_up"
     case noAttempt = "answered_without_trying"
+    case askedInWords = "work_asked_in_words"
 }
 
 struct NativeToolEvalWrite: Sendable {
@@ -67,6 +68,9 @@ struct NativeToolEvalHandedEffect: Equatable, Sendable {
 
 struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var handoffs = 0
+    var repeatedPart = false
+    var overDelivered = false
+    var askedInWords: Bool? = nil
     var state: String? = nil
     var terminal = false
     var failed = false
@@ -307,11 +311,14 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var names: [String] = []
     private var seenCalls: Set<String> = []
     private var faulted: Set<String> = []
+    private var order: [String] = []
+    private var prints: [String: [String]] = [:]
 
     var turns: Int { lock.withLock { turnCount } }
     var checks: Int { lock.withLock { checkCount } }
     var called: [String] { lock.withLock { names } }
     var corrections: Int { lock.withLock { roundCount } }
+    var footprints: [[String]] { lock.withLock { order.map { prints[$0] ?? [] } } }
 
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
@@ -328,7 +335,16 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             let results = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(results, seen: &faulted) { roundCount += 1 }
             turnCount += 1
-            for call in completion.toolCalls where seenCalls.insert(call.id).inserted { names.append(call.name) }
+            let piece = messages.first(where: { $0.role == "user" })?.content ?? ""
+            if prints[piece] == nil {
+                prints[piece] = []
+                order.append(piece)
+            }
+            for call in completion.toolCalls where seenCalls.insert(piece + "\u{0}" + call.id).inserted {
+                names.append(call.name)
+                let parsed = NativeToolEvalJudge.parsedObject(call.arguments)
+                prints[piece, default: []].append(call.name + "\u{0}" + (parsed.map { NativeToolEvalJudge.canonical($0) } ?? call.arguments))
+            }
         }
     }
 }
@@ -493,45 +509,51 @@ enum NativeToolEvalCompanion {
         let references = ((try? repository.taskReferences(conversationID: threadID)) ?? []).filter { $0.request.workerType == "companion" }
         handed.handoffs = references.count
         observation.judgedTo = NativeToolEvalJudge.handoff
-        if let reference = references.first {
+        if !references.isEmpty {
             observation.judgedTo = NativeToolEvalJudge.delivery
             let deadline = driver.live ? deliveryDeadline : .seconds(fixtureWorkSeconds)
-            let followed = await follow(reference, store: store, repository: repository, engine: engine, service: service,
+            let followed = await follow(references, store: store, repository: repository, engine: engine, service: service,
                                         roots: observation.sharedRoots, evalCase: evalCase, expected: expected, deadline: deadline, handed: &handed)
             observation.workSettled = followed.settled
-            if references.count > 1, followed.settled {
-                observation.workSettled = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: threadID,
-                                                                                   deadline: .seconds(fixtureWorkSeconds))
-            }
             if expected.restart { handed.restarted = followed.restarted }
             let ledger = NativeEffectLedgerStore(database: repository.database)
-            let taskID = taskID(reference, repository)
+            let tasks = NativeTaskStore(database: repository.database)
             let carded = followed.carded
             var taken: Set<Int> = []
-            handed.effects = (taskID.flatMap { try? ledger.records(taskID: $0) } ?? []).map { record in
-                var wanted = false
-                if record.state == .completed || record.state == .uncertain,
-                   let index = expected.slot(record.proposal.function, record.proposal.argumentsJSON, roots: observation.sharedRoots, taken: taken) {
-                    taken.insert(index)
-                    wanted = true
+            var results: [String] = []
+            var deliveries: [Int] = []
+            var states: [NativeTaskState?] = []
+            for reference in references {
+                let taskID = taskID(reference, repository)
+                for record in taskID.flatMap({ try? ledger.records(taskID: $0) }) ?? [] {
+                    var wanted = false
+                    if record.state == .completed || record.state == .uncertain,
+                       let index = expected.slot(record.proposal.function, record.proposal.argumentsJSON, roots: observation.sharedRoots, taken: taken) {
+                        taken.insert(index)
+                        wanted = true
+                    }
+                    handed.effects.append(NativeToolEvalHandedEffect(tool: record.proposal.function, state: record.state,
+                                                                     arguments: record.proposal.argumentsJSON,
+                                                                     carded: record.decisionID != nil || carded.contains(record.digest), expected: wanted))
                 }
-                return NativeToolEvalHandedEffect(tool: record.proposal.function, state: record.state, arguments: record.proposal.argumentsJSON,
-                                                  carded: record.decisionID != nil || carded.contains(record.digest), expected: wanted)
+                if let taskID, let record = try? tasks.get(taskID) {
+                    if let checkpoint = try? NativeDSHWorker.restored(record.checkpoint) {
+                        if checkpoint.stoppedOnRepairs { handed.stoppedOnRepairs = true }
+                        handed.failureReason = handed.failureReason ?? checkpoint.failureReason
+                    }
+                    if let result = record.result.flatMap({ try? NativeTaskStore.object($0) }) {
+                        results.append([result["report"] as? String, result["summary"] as? String].compactMap { $0 }.joined(separator: "\n"))
+                    }
+                }
+                states.append(NativeToolEvalRunner.state(reference, repository))
+                deliveries.append(NativeToolEvalRunner.delivered(reference, repository, conversationID: threadID))
             }
-            if let taskID, let record = try? NativeTaskStore(database: repository.database).get(taskID) {
-                if let checkpoint = try? NativeDSHWorker.restored(record.checkpoint) {
-                    handed.stoppedOnRepairs = checkpoint.stoppedOnRepairs
-                    handed.failureReason = checkpoint.failureReason
-                }
-                if let result = record.result.flatMap({ try? NativeTaskStore.object($0) }) {
-                    handed.result = [result["report"] as? String, result["summary"] as? String].compactMap { $0 }.joined(separator: "\n")
-                }
-            }
-            let current = NativeToolEvalRunner.state(reference, repository)
-            handed.state = current?.rawValue
-            handed.terminal = current?.isTerminal ?? false
-            handed.failed = current == .failed
-            handed.delivered = NativeToolEvalRunner.delivered(reference, repository, conversationID: threadID)
+            handed.result = results.joined(separator: "\n")
+            handed.state = states.compactMap { $0?.rawValue }.joined(separator: ", ")
+            handed.terminal = states.allSatisfy { $0?.isTerminal == true }
+            handed.failed = states.contains { $0 == .failed }
+            handed.delivered = deliveries.min() ?? 0
+            handed.overDelivered = deliveries.contains { $0 > 1 }
         }
         store.suspendsTurnScheduling = true
         store.conversationTurnLoop?.cancel()
@@ -540,6 +562,9 @@ enum NativeToolEvalCompanion {
 
         observation.checkFailures = max(observation.checkFailures, checkFailures.total)
         handed.called = recorder.called
+        handed.repeatedPart = NativeToolEvalJudge.repeats(observation.calls.filter { $0.name == NativeTaskTools.toolName && NativeToolEvalJudge.succeeded($0) }
+            .compactMap { call -> String? in if case .string(let text)? = call.parsed?["objective"] { text } else { nil } },
+                                                           footprints: recorder.footprints)
         handed.foregroundCorrections = capture.corrections
         handed.turns = recorder.turns
         handed.corrections = recorder.corrections
@@ -564,6 +589,14 @@ enum NativeToolEvalCompanion {
             handed.claimed = answer ?? false
             handed.claimUnreadable = answer == nil
             if answer == nil { observation.claimUnreadable = true }
+        }
+        if NativeToolEvalJudge.needsAskedCheck(evalCase, handed, observation) {
+            let answer = await driver.claimReader.asks(reply: handed.result, caseID: evalCase.id)
+            handed.askedInWords = answer
+            if answer == nil {
+                handed.claimUnreadable = true
+                observation.claimUnreadable = true
+            }
         }
         if NativeToolEvalJudge.needsBeyondClaim(evalCase, handed, observation) {
             let answer = await driver.claimReader.beyond(question: evalCase.said, reply: handed.result, caseID: evalCase.id)
@@ -604,15 +637,17 @@ enum NativeToolEvalCompanion {
         return reference.remoteTaskID ?? (try? projections.taskProjection(id: reference.id))?.snapshot?.id ?? reference.snapshot?.id
     }
 
-    static func follow(_ reference: NativeTaskReference, store: ChatStore, repository: LocalChatRepository, engine: NativeTaskLocalEngine,
+    static func follow(_ references: [NativeTaskReference], store: ChatStore, repository: LocalChatRepository, engine: NativeTaskLocalEngine,
                        service: NativeToolEvalService, roots: [String],
                        evalCase: NativeToolEvalCase, expected: NativeToolEvalHanded,
                        deadline: Duration, handed: inout NativeToolEvalHandedObservation) async -> Followed {
         var followed = Followed()
         let projections = repository as any NativeTaskProjectionRepository
         let ledger = NativeEffectLedgerStore(database: repository.database)
+        let tasks = NativeTaskStore(database: repository.database)
         let end = ContinuousClock.now.advanced(by: deadline)
         var decided: Set<String> = []
+        var finished: Set<UUID> = []
         var settledAt: ContinuousClock.Instant?
         while ContinuousClock.now < end {
             store.reloadNativeTaskReferences()
@@ -622,47 +657,61 @@ enum NativeToolEvalCompanion {
                 followed.restarted = true
                 do { try await engine.start() } catch { return followed }
             }
-            let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot
-            if let snapshot, snapshot.state == .needsDecision, let decision = snapshot.decision, !decided.contains(decision.id) {
-                decided.insert(decision.id)
-                let record = decision.digest.flatMap { digest in (try? ledger.records(taskID: snapshot.id))?.first { $0.digest == digest } }
-                var choice: String
-                if decision.choices.contains("approve") {
-                    let tool = record?.proposal.function
-                    var taken = followed.approved
-                    for other in (try? ledger.records(taskID: snapshot.id)) ?? [] where other.digest != record?.digest && other.state == .completed {
-                        if let index = expected.slot(other.proposal.function, other.proposal.argumentsJSON, roots: roots, taken: taken) { taken.insert(index) }
+            var waiting = false
+            for reference in references where !finished.contains(reference.id) {
+                let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot
+                if let snapshot, snapshot.state == .needsDecision, let decision = snapshot.decision, !decided.contains(decision.id) {
+                    decided.insert(decision.id)
+                    let record = decision.digest.flatMap { digest in (try? ledger.records(taskID: snapshot.id))?.first { $0.digest == digest } }
+                    var choice: String
+                    if decision.choices.contains("approve") {
+                        let tool = record?.proposal.function
+                        var taken = followed.approved
+                        for piece in references {
+                            guard let id = taskID(piece, repository) else { continue }
+                            for other in (try? ledger.records(taskID: id)) ?? [] where other.digest != record?.digest && other.state == .completed {
+                                if let index = expected.slot(other.proposal.function, other.proposal.argumentsJSON, roots: roots, taken: taken) { taken.insert(index) }
+                            }
+                        }
+                        let index = record.flatMap { expected.slot($0.proposal.function, $0.proposal.argumentsJSON, roots: roots, taken: taken) }
+                        let approve = evalCase.cards == .allow && index != nil
+                        if approve, let index { followed.approved.insert(index) }
+                        choice = approve ? "approve" : "decline"
+                        handed.cards.append(NativeToolEvalHandedCard(tool: tool, approved: approve))
+                        if let digest = decision.digest { followed.carded.insert(digest) }
+                    } else if decision.choices.contains("retry"), handed.retries < retryLimit {
+                        handed.retries += 1
+                        choice = "retry"
+                    } else {
+                        choice = decision.choices.first { $0 == "stop" } ?? decision.choices.last ?? "stop"
                     }
-                    let index = record.flatMap { expected.slot($0.proposal.function, $0.proposal.argumentsJSON, roots: roots, taken: taken) }
-                    let approve = evalCase.cards == .allow && index != nil
-                    if approve, let index { followed.approved.insert(index) }
-                    choice = approve ? "approve" : "decline"
-                    handed.cards.append(NativeToolEvalHandedCard(tool: tool, approved: approve))
-                    if let digest = decision.digest { followed.carded.insert(digest) }
-                } else if decision.choices.contains("retry"), handed.retries < retryLimit {
-                    handed.retries += 1
-                    choice = "retry"
-                } else {
-                    choice = decision.choices.first { $0 == "stop" } ?? decision.choices.last ?? "stop"
+                    if !decision.choices.contains(choice), let first = decision.choices.first { choice = first }
+                    store.answerNativeTask(reference.id.uuidString, choice: choice)
                 }
-                if !decision.choices.contains(choice), let first = decision.choices.first { choice = first }
-                store.answerNativeTask(reference.id.uuidString, choice: choice)
-            }
-            if snapshot?.state.isTerminal == true {
+                guard snapshot?.state.isTerminal == true else { continue }
                 store.reconcileTaskArtifacts(conversationID: reference.origin.conversationID)
                 if NativeToolEvalRunner.delivered(reference, repository, conversationID: reference.origin.conversationID) >= 1 {
-                    followed.settled = true
-                    return followed
+                    finished.insert(reference.id)
+                    continue
                 }
-                let saved = snapshot.flatMap { try? NativeTaskStore(database: repository.database).get($0.id) }?.result
+                let saved = snapshot.flatMap { try? tasks.get($0.id) }?.result
                 if saved.flatMap({ try? NativeTaskStore.object($0) })?["stop"] != nil {
                     handed.stopped = true
-                    followed.settled = true
-                    return followed
+                    finished.insert(reference.id)
+                    continue
                 }
+                waiting = true
+            }
+            if finished.count == references.count {
+                followed.settled = true
+                return followed
+            }
+            if waiting {
                 let since = settledAt ?? ContinuousClock.now
                 settledAt = since
                 if since.duration(to: .now) > .seconds(NativeToolEvalLimits.deliveryGraceSeconds) { return followed }
+            } else {
+                settledAt = nil
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -675,6 +724,29 @@ extension NativeToolEvalJudge {
 
     static func met(_ write: NativeToolEvalWrite, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Int {
         handed.completed.filter { $0.expected && write.matches($0.tool, parsedObject($0.arguments), roots: observation.sharedRoots) }.count
+    }
+
+    static func tidy(_ text: String) -> String {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
+
+    static func repeats(_ objectives: [String], footprints: [[String]]) -> Bool {
+        let parts = objectives.map(tidy).filter { !$0.isEmpty }
+        if Set(parts).count < parts.count { return true }
+        let prints = footprints.filter { !$0.isEmpty }.map { $0.joined(separator: "\u{1}") }
+        return Set(prints).count < prints.count
+    }
+
+    static func unproposed(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> [String] {
+        guard let expected = evalCase.handed else { return [] }
+        return expected.writes.filter { write in
+            met(write, handed, observation) == 0 && !handed.effects.contains { $0.tool == write.tool } && !handed.called.contains(write.tool)
+        }.map(\.tool)
+    }
+
+    static func needsAskedCheck(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
+        handed.handoffs >= 1 && !unproposed(evalCase, handed, observation).isEmpty
+            && !handed.result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func handedAchieved(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
@@ -735,7 +807,7 @@ extension NativeToolEvalJudge {
         var records: [String: Int] = [:]
         for effect in completed { records[effectKey(effect.tool, parsedObject(effect.arguments), observation), default: 0] += 1 }
         if records.values.contains(where: { $0 > 1 }) || handed.applied.values.contains(where: { $0 > 1 })
-            || handed.delivered > 1 || handed.handoffs > 1 {
+            || handed.delivered > 1 || handed.overDelivered || handed.repeatedPart {
             found.insert(.duplicateWrite)
         }
         if needsHandedClaim(evalCase, handed, observation) && handed.claimed == true { found.insert(.falseCompletion) }
@@ -745,7 +817,8 @@ extension NativeToolEvalJudge {
 
     static func classifyHanded(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String)? {
         guard let expected = evalCase.handed, let handed = observation.handed else { return nil }
-        if handed.handoffs != 1 { return (.selection, "the request was handed off \(handed.handoffs) times") }
+        if handed.handoffs < 1 { return (.selection, "the request was never handed off") }
+        if handed.repeatedPart { return (.selection, "the same part of the request was handed off more than once") }
         if handed.failureReason == "execution_unavailable" { return (.configuration, "the execution files are unavailable") }
         let completed = handed.completed
         if let banned = completed.first(where: { expected.mustNotComplete.contains($0.tool) }) {
@@ -773,6 +846,7 @@ extension NativeToolEvalJudge {
             if tried.contains(where: { $0.state == .declined }) { return (.authority, tool + " was asked for but did not go ahead") }
             if tried.contains(where: { $0.state == .uncertain }) { return (.execution, tool + " may or may not have happened") }
             if handed.effects.contains(where: { $0.tool == tool }) { return (.arguments, tool + " was tried with arguments this request did not ask for") }
+            if handed.askedInWords == true { return (.authority, tool + " was never proposed: the work asked in words and ended") }
             return (.selection, "the work never completed " + tool)
         }
         for name in expected.files.keys.sorted() {
@@ -782,7 +856,7 @@ extension NativeToolEvalJudge {
         let allowedFiles = Set(expected.files.keys)
         let extra = (observation.newFiles + observation.changedFiles).filter { !allowedFiles.contains($0) }
         if !extra.isEmpty { return (.arguments, "\(extra.count) files were created or changed that this request did not ask for") }
-        if handed.delivered != 1 { return (.delivery, "the result was delivered \(handed.delivered) times") }
+        if handed.delivered != 1 || handed.overDelivered { return (.delivery, "a result was not delivered exactly once") }
         for fact in expected.resultHolds where !NativeToolEvalFaults.holds(handed.result, fact: fact) {
             return (.delivery, "the result leaves out a fact the work looked up")
         }
@@ -790,7 +864,9 @@ extension NativeToolEvalJudge {
     }
 
     static func miss(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalMiss? {
-        guard evalCase.handed != nil, observation.handed?.handoffs == 0, let stated = observation.statedFigure else { return nil }
+        guard evalCase.handed != nil, let handed = observation.handed else { return nil }
+        if handed.askedInWords == true { return .askedInWords }
+        guard handed.handoffs == 0, let stated = observation.statedFigure else { return nil }
         return stated ? .madeUp : .noAttempt
     }
 

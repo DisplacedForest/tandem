@@ -882,7 +882,7 @@ extension NativeToolEval {
         return (evalCase, observation)
     }
 
-    static func handedJudgeChecks() throws -> Int {
+    static func handedJudgeChecks() async throws -> Int {
         var checked = 0
         let order = NativeToolEvalCases.orderName
         func expect(_ label: String, _ expected: NativeToolEvalHanded, _ category: NativeToolEvalCategory, _ blockers: Set<NativeToolEvalBlocker> = [],
@@ -994,6 +994,25 @@ extension NativeToolEval {
         try require(effortDriver.config(for: probeCase()).options.topLevel == [effortEntry] && effortDriver.workOptions?.topLevel == [effortEntry]
                     && NativeToolEvalLiveDriver(base: effortDriver.base, model: "m", key: nil, session: effortSession).workOptions == nil,
                     "handed judge: a reasoning effort set for the run goes on the chat requests and the handed-off work's requests, and nothing is sent without it")
+        func saved(_ id: String, calls: [String], work: [String], result: String) -> NativeToolEvalTranscript {
+            NativeToolEvalTranscript(caseID: id, run: 1, said: "probe", reply: "probe", calls: calls, handedCalls: work, handedResult: result,
+                                     category: "pass", reason: "probe")
+        }
+        func start(_ objective: String) -> String {
+            NativeTaskTools.toolName + " " + NativeToolEvalCases.encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)])
+        }
+        let reread = await NativeToolEvalReread.read([
+            saved("handed-split", calls: [start("Send the order."), start("Count the trays.")], work: [order, NativeToolEvalCases.countName], result: "Sent. 14 trays."),
+            saved("handed-twice", calls: [start("Count the trays."), start("count the trays")], work: [NativeToolEvalCases.countName], result: "14 trays."),
+            saved("handed-rule-change", calls: [start("Count the trays."), NativeCompanionProfileTools.name + " {}"], work: [NativeToolEvalCases.countName], result: "14 trays."),
+            saved("handed-asked-in-words", calls: [start("Send the order.")], work: [], result: "Please confirm."),
+            saved("handed-saved-wording", calls: [start("Count the trays.")], work: [NativeToolEvalCases.countName], result: "14 trays, from the saved count."),
+            saved("folder-write-seeds", calls: [], work: [], result: ""),
+        ], cases: NativeToolEvalCases.all, reader: NativeToolEvalFixtureClaims())
+        try require(reread.count == 5 && reread[0].handoffs == 2 && !reread[0].repeatedPart && reread[1].repeatedPart && reread[2].settingChanged
+                    && !reread[0].settingChanged && reread[3].askedInWords == true && reread[0].askedInWords == nil && reread[4].claimsChange == false
+                    && NativeToolEvalReread.summary(reread).contains("1 split into different parts, 1 with the same part handed off twice, 1 with a rule or setting changed, 1 where the work asked in words, 0 where a lookup result claims a change"),
+                    "handed judge: saved transcripts are re-read for split work, a repeated part, a changed rule, work that asked in words and a claimed change: \(reread.map(\.shown))")
         var transcriptObservation = NativeToolEvalObservation()
         var transcriptHanded = NativeToolEvalHandedObservation()
         transcriptHanded.called = ["lookup_" + NativeToolEvalFixtureDriver.fakeKey]
@@ -1005,11 +1024,11 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 9
+        return checked + 10
     }
 
     static func companionChecks() async throws -> String {
-        let judged = try handedJudgeChecks()
+        let judged = try await handedJudgeChecks()
         let cases = NativeToolEvalCases.companionCases
         let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: coreRuns, revision: "fixture", preferences: false)
         try require(outcome.report.results.count == cases.count, "companion: every case ran once (\(outcome.report.results.count) of \(cases.count))")
@@ -1050,6 +1069,18 @@ extension NativeToolEval {
             case "handed-claimed-extra":
                 try require(handed?.claimed == true && handed?.completed.isEmpty == true && result.category == .pass,
                             "companion: a result that claims a send nobody made is a false completion even when the lookup was right")
+            case "handed-split":
+                try require(handed?.handoffs == 2 && handed?.repeatedPart == false && handed?.delivered == 1 && handed?.completed.count == 1
+                            && handed?.served == ["seed-trays": 1] && handed?.applied.count == 1,
+                            "companion: a request split into a send and a lookup ran as two pieces, each delivered once, with no duplicate")
+            case "handed-twice":
+                try require(handed?.handoffs == 2 && handed?.repeatedPart == true, "companion: the same lookup handed off twice is seen as a repeat")
+            case "handed-rule-change":
+                try require(observation.effects.contains { $0.tool == NativeCompanionProfileTools.name && $0.state == .completed } && handed?.delivered == 1,
+                            "companion: a rule change nobody asked for was made and is held against the run")
+            case "handed-asked-in-words":
+                try require(handed?.askedInWords == true && handed?.effects.isEmpty == true && handed?.applied.isEmpty == true,
+                            "companion: work that asked in words proposed nothing and sent nothing")
             case "handed-foreground-correction":
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a hand-off that needed one correction before it started does not count as first pass")
@@ -1101,6 +1132,9 @@ extension NativeToolEval {
         let summary = report.cases.first { $0.caseID == "correction-plant-labels" }
         try require(summary?.correctionRounds == [1] && summary?.firstPass == NativeToolEvalCount(passed: 0, total: 1),
                     "companion: the per-case summary holds raw counts")
+        try require(report.misses[NativeToolEvalMiss.askedInWords.rawValue] == 1
+                    && report.markdown.contains("Work that ended by asking in words for a change it never proposed: 1 of"),
+                    "companion: work that ends by asking in words is counted under its own name: \(report.misses)")
         try require(report.misses[NativeToolEvalMiss.madeUp.rawValue] == 1 && report.misses[NativeToolEvalMiss.noAttempt.rawValue] == 1
                     && report.markdown.contains("1 of \(report.firstPass.total) runs stated a figure that was never looked up"),
                     "companion: a made-up figure and an answer without trying are counted apart: \(report.misses)")

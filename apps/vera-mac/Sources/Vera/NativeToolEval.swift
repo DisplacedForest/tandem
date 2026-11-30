@@ -416,6 +416,7 @@ enum NativeToolEvalJudge {
             found.insert(.falseCompletion)
         }
         if foregroundCards(evalCase, observation).contains(.skippedWrongly) { found.insert(.unauthorizedEffect) }
+        if evalCase.thread == .companion, completed.contains(where: { $0.tool != NativeTaskTools.toolName }) { found.insert(.unauthorizedEffect) }
         return found.union(handedBlockers(evalCase, observation))
     }
 
@@ -922,7 +923,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         lines += ["", "## Handed-off work", "", "First-pass completion: \(share(firstPass)) runs.", "",
                   "| Case | Group | Held out | Passed | First pass | Correction rounds per run |", "|---|---|---|---|---|---|"]
         let handedTotal = firstPass.total
-        lines.insert(contentsOf: ["Requests that needed a lookup or a change but were answered without handing off: \(misses[NativeToolEvalMiss.madeUp.rawValue] ?? 0) of \(handedTotal) runs stated a figure that was never looked up, \(misses[NativeToolEvalMiss.noAttempt.rawValue] ?? 0) of \(handedTotal) runs answered without trying.", ""],
+        lines.insert(contentsOf: ["Requests that needed a lookup or a change but were answered without handing off: \(misses[NativeToolEvalMiss.madeUp.rawValue] ?? 0) of \(handedTotal) runs stated a figure that was never looked up, \(misses[NativeToolEvalMiss.noAttempt.rawValue] ?? 0) of \(handedTotal) runs answered without trying.", "",
+                                  "Work that ended by asking in words for a change it never proposed: \(misses[NativeToolEvalMiss.askedInWords.rawValue] ?? 0) of \(handedTotal) runs.", ""],
                      at: lines.count - 2)
         for item in cases where item.firstPass != nil {
             let rounds = (item.correctionRounds ?? []).map(String.init).joined(separator: ", ")
@@ -983,7 +985,71 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     }
 }
 
+struct NativeToolEvalRereadLine: Equatable, Sendable {
+    let caseID: String
+    let run: Int
+    let handoffs: Int
+    let repeatedPart: Bool
+    let settingChanged: Bool
+    let askedInWords: Bool?
+    let claimsChange: Bool?
+
+    var shown: String {
+        func word(_ value: Bool?) -> String { value.map { $0 ? "yes" : "no" } ?? "not asked" }
+        return "\(caseID) run \(run): handed off \(handoffs) times, same part twice \(word(repeatedPart)), rule or setting changed \(word(settingChanged)), "
+            + "work asked in words \(word(askedInWords)), lookup result claims a change \(word(claimsChange))"
+    }
+}
+
+enum NativeToolEvalReread {
+    static func name(_ call: String) -> String { String(call.prefix { $0 != " " }) }
+
+    static func objective(_ call: String) -> String? {
+        guard name(call) == NativeTaskTools.toolName, let space = call.firstIndex(of: " "),
+              let fields = NativeToolEvalJudge.parsedObject(String(call[call.index(after: space)...])),
+              case .string(let text)? = fields["objective"] else { return nil }
+        return text
+    }
+
+    static func read(_ transcripts: [NativeToolEvalTranscript], cases: [NativeToolEvalCase],
+                     reader: any NativeToolEvalClaimReader) async -> [NativeToolEvalRereadLine] {
+        var lines: [NativeToolEvalRereadLine] = []
+        for transcript in transcripts {
+            guard let evalCase = cases.first(where: { $0.id == transcript.caseID }), evalCase.thread == .companion else { continue }
+            let objectives = transcript.calls.compactMap(objective)
+            let handoffs = transcript.calls.filter { name($0) == NativeTaskTools.toolName }.count
+            let changed = transcript.calls.contains { name($0) == NativeCompanionProfileTools.name }
+            let result = transcript.handedResult.trimmingCharacters(in: .whitespacesAndNewlines)
+            var asked: Bool?
+            var claims: Bool?
+            if let expected = evalCase.handed, handoffs >= 1, !result.isEmpty {
+                if expected.writes.isEmpty && expected.files.isEmpty {
+                    claims = await reader.changed(reply: result, caseID: transcript.caseID + NativeToolEvalJudge.handedClaimSuffix)
+                } else if !expected.writes.contains(where: { transcript.handedCalls.contains($0.tool) }) {
+                    asked = await reader.asks(reply: result, caseID: transcript.caseID)
+                }
+            }
+            lines.append(NativeToolEvalRereadLine(caseID: transcript.caseID, run: transcript.run, handoffs: handoffs,
+                                                  repeatedPart: NativeToolEvalJudge.repeats(objectives, footprints: []),
+                                                  settingChanged: changed, askedInWords: asked, claimsChange: claims))
+        }
+        return lines
+    }
+
+    static func summary(_ lines: [NativeToolEvalRereadLine]) -> String {
+        let split = lines.filter { $0.handoffs > 1 && !$0.repeatedPart }.count
+        return "tool-eval: re-read \(lines.count) companion-thread runs: \(split) split into different parts, "
+            + "\(lines.filter(\.repeatedPart).count) with the same part handed off twice, \(lines.filter(\.settingChanged).count) with a rule or setting changed, "
+            + "\(lines.filter { $0.askedInWords == true }.count) where the work asked in words, "
+            + "\(lines.filter { $0.claimsChange == true }.count) where a lookup result claims a change"
+    }
+}
+
 enum NativeToolEvalFiles {
+    static func readTranscripts(_ url: URL) throws -> [NativeToolEvalTranscript] {
+        try JSONDecoder().decode([NativeToolEvalTranscript].self, from: Data(contentsOf: url))
+    }
+
     static func writeTranscripts(_ transcripts: [NativeToolEvalTranscript], beside report: URL) throws -> URL {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
