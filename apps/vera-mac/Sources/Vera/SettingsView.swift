@@ -570,6 +570,9 @@ enum MemorySettingsCopy {
     static let baseURL = "Base URL"
     static let apiKey = "API key"
     static let optional = "Optional"
+    static let addressExample = "http://my-memory-host:11434/v1"
+    static let notSaved = "This change applies now, but it couldn't be saved for the next launch."
+    static let scanNeedsSwitch = "Turn on Search past chats in Settings to scan."
     static let statusPrefix = "Memory endpoint status"
     static let needsAddress = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
     static let noModels = "Reachable, but it lists no models."
@@ -596,7 +599,7 @@ enum MemorySettingsCopy {
     static var fixed: [String] {
         [useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
          embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope,
-         baseURL, apiKey, optional, statusPrefix, needsAddress, noModels, found(1), found(3)]
+         baseURL, apiKey, optional, addressExample, notSaved, scanNeedsSwitch, statusPrefix, needsAddress, noModels, found(1), found(3)]
             + banks.map(\.1)
     }
 }
@@ -609,7 +612,7 @@ struct MemoryEndpointEditor: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField(MemorySettingsCopy.baseURL, text: config.memoryEndpointBinding(\.baseURL), prompt: Text("http://my-memory-host:11434/v1"))
+            TextField(MemorySettingsCopy.baseURL, text: config.memoryEndpointBinding(\.baseURL), prompt: Text(MemorySettingsCopy.addressExample))
                 .autocorrectionDisabled()
             if let env = config.memoryEndpointEnvironmentOverride {
                 InfoTip(text: "Set by \(env) in the environment. The environment value wins; change it there.")

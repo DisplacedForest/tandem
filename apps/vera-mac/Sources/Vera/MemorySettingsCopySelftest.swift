@@ -16,7 +16,8 @@ enum MemorySettingsCopySelftest {
                         NativeMemoryVectorStatus(model: "", ready: 0, total: 0).label, NativeMemoryVectorStatus(model: "m", ready: 0, total: 0).label,
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 1).label, NativeMemoryVectorStatus(model: "m", ready: 3, total: 3).label,
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 3).label, DiscoveredModelPicker.none]
-        let options = NativeMemorySensitiveHandling.allCases.flatMap { [$0.title, $0.caption] }
+        let credentials = [NativeCredentialError.read, .format, .write, .removal, .migrationConflict].compactMap(\.errorDescription)
+        let options = NativeMemorySensitiveHandling.allCases.flatMap { [$0.title, $0.caption] } + credentials
         let shown = MemorySettingsCopy.fixed + options + statuses
         for text in shown {
             let lowered = text.lowercased()
