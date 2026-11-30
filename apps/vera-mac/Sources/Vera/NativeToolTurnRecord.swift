@@ -1,22 +1,65 @@
 import Foundation
 
 struct NativeToolTurnRecord: Equatable, Sendable {
-    private(set) var changes: [String] = []
-    private(set) var lookups: [String] = []
-    private(set) var unsure: [String] = []
+    struct Entry: Equatable, Sendable {
+        let id: String
+        let line: String
+    }
 
-    mutating func ran(_ line: String, change: Bool) {
+    private(set) var changed: [Entry] = []
+    private(set) var looked: [Entry] = []
+    private(set) var unsureOf: [Entry] = []
+
+    var changes: [String] { Self.collapsed(changed).map(Self.counted) }
+    var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
+    var unsure: [String] { Self.collapsed(unsureOf).map(Self.counted) }
+    var changeLines: [(line: String, count: Int)] { Self.collapsed(changed) }
+    var lookupLines: [(line: String, count: Int)] { Self.collapsed(looked) }
+    var unsureLines: [(line: String, count: Int)] { Self.collapsed(unsureOf) }
+
+    static func counted(_ item: (line: String, count: Int)) -> String {
+        item.count > 1 ? item.line + " (\(item.count) times)" : item.line
+    }
+
+    mutating func ran(_ id: String, _ line: String, change: Bool) {
+        unsureOf.removeAll { $0.id == id }
         if change {
-            unsure.removeAll { $0 == line }
-            if !changes.contains(line) { changes.append(line) }
-        } else if !lookups.contains(line) {
-            lookups.append(line)
+            changed.removeAll { $0.id == id }
+            changed.append(Entry(id: id, line: line))
+        } else {
+            looked.removeAll { $0.id == id }
+            looked.append(Entry(id: id, line: line))
         }
     }
 
-    mutating func unsure(_ line: String) {
-        guard !changes.contains(line), !unsure.contains(line) else { return }
-        unsure.append(line)
+    mutating func unsure(_ id: String, _ line: String) {
+        guard !changed.contains(where: { $0.id == id }), !unsureOf.contains(where: { $0.id == id }) else { return }
+        unsureOf.append(Entry(id: id, line: line))
+    }
+
+    static func makesChange(_ definition: NativeToolDefinition) -> Bool {
+        definition.effect == .write || definition.id == NativeTaskTools.toolID
+    }
+
+    static func shown(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> String {
+        switch definition.id {
+        case NativeFolderTools.toolID:
+            return NativeActionDescription.describe(definition, arguments: arguments)
+        case NativeTaskTools.toolID, NativeWebTools.searchToolID, NativeWebTools.fetchToolID, NativeWebTools.researchToolID:
+            return NativeActionDescription.builtIn(definition, arguments) ?? definition.title
+        default:
+            return definition.title
+        }
+    }
+
+    private static func collapsed(_ entries: [Entry]) -> [(line: String, count: Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            if counts[entry.line] == nil { order.append(entry.line) }
+            counts[entry.line, default: 0] += 1
+        }
+        return order.map { ($0, counts[$0] ?? 1) }
     }
 }
 

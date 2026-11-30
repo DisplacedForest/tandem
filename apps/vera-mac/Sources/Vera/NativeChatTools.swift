@@ -1120,9 +1120,12 @@ struct NativeToolLoop: Sendable {
                                         let outcome = NativeChatEffects.settlement(for: error, boundary: boundary,
                                                                                    marks: NativeChatEffects.marksBoundary(definition))
                                         if let recording, let ticket { await recording.settle(ticket, outcome) }
+                                        if case .uncertain = outcome, !(error is CancellationError), !(error is NativeRuleRefusal),
+                                           NativeToolTurnRecord.makesChange(definition) {
+                                            turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
+                                        }
                                         if let writeKey, case .uncertain = outcome, !(error is CancellationError), !(error is NativeRuleRefusal) {
                                             unconfirmedWrites.insert(writeKey)
-                                            turnRecord.unsure(NativeActionDescription.describe(definition, arguments: arguments))
                                             throw NativeToolRepair.uncertain(error.localizedDescription)
                                         }
                                         throw error
@@ -1147,9 +1150,9 @@ struct NativeToolLoop: Sendable {
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
-                                    turnRecord.unsure(NativeActionDescription.describe(definition, arguments: arguments))
+                                    turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded {
-                                    turnRecord.ran(NativeActionDescription.describe(definition, arguments: arguments), change: definition.effect == .write)
+                                    turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
                                 }
                                 if isSearch && webSearchCount >= maximumWebSearchCalls { stopped = true }
                             } catch is CancellationError {
@@ -1423,21 +1426,21 @@ struct NativeToolLoop: Sendable {
         }
         var parts = [Self.unfinishedLead + (reason.sentence.map { " " + $0 } ?? "")]
         if !record.changes.isEmpty {
-            parts.append(Self.changesHeading + "\n" + Self.listed(record.changes).joined(separator: "\n"))
+            parts.append(Self.changesHeading + "\n" + Self.listed(record.changeLines).joined(separator: "\n"))
         }
         if !record.unsure.isEmpty {
-            parts.append(Self.unsureHeading + "\n" + Self.listed(record.unsure).joined(separator: "\n"))
+            parts.append(Self.unsureHeading + "\n" + Self.listed(record.unsureLines).joined(separator: "\n"))
         }
         if record.changes.isEmpty && record.unsure.isEmpty { parts.append(Self.nothingChanged) }
         if !record.lookups.isEmpty {
-            parts.append(Self.lookupsHeading + "\n" + Self.listed(record.lookups).joined(separator: "\n"))
+            parts.append(Self.lookupsHeading + "\n" + Self.listed(record.lookupLines).joined(separator: "\n"))
         }
         if !excerpts.isEmpty { parts.append(Self.excerptsHeading + "\n\n" + excerpts.joined(separator: "\n\n")) }
         return parts.joined(separator: "\n\n")
     }
 
-    private static func listed(_ lines: [String]) -> [String] {
-        lines.map { "- " + escapedEvidence($0.split(whereSeparator: \.isNewline).joined(separator: " ")) }
+    private static func listed(_ lines: [(line: String, count: Int)]) -> [String] {
+        lines.map { NativeToolTurnRecord.counted(("- " + escapedEvidence($0.line.split(whereSeparator: \.isNewline).joined(separator: " ")), $0.count)) }
     }
 
     private static func escapedEvidence(_ text: String) -> String {

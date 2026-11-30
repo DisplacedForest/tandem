@@ -153,6 +153,12 @@ extension SelfTest {
         return [lookup, save]
     }
 
+    nonisolated static func wrapUpFlaky() -> NativeToolDefinition {
+        NativeToolDefinition(id: "flaky_save", name: "flaky_save", title: "Save after a pause",
+            description: "Saves a note and sometimes loses the reply.", parameters: .object(["type": .string("object")]), confirmation: .none,
+            timeout: .seconds(5), effect: .write, isAvailable: { true }, execute: { _ in throw NativeToolError.failed("The connection dropped") })
+    }
+
     nonisolated static func wrapUpCall(_ id: String, _ name: String, _ packet: String) -> NativeChatToolCall {
         NativeChatToolCall(id: id, name: name, arguments: "{\"packet\":\"\(packet)\"}")
     }
@@ -165,11 +171,12 @@ extension SelfTest {
     ]
 
     nonisolated static func wrapUpDrive(_ rounds: [[NativeChatToolCall]], final: NativeWrapUpFinal, checks: Bool = false,
-                                        history: [NativeChatMessage]? = nil, synthesisTimeout: Duration = .seconds(20))
+                                        history: [NativeChatMessage]? = nil, synthesisTimeout: Duration = .seconds(20),
+                                        extra: [NativeToolDefinition] = [])
         async throws -> (final: NativeToolTurnSnapshot?, strict: NativeStrictTemplateTransport, script: NativeWrapUpTransport) {
         let script = NativeWrapUpTransport(rounds: rounds, final: final)
         let strict = NativeStrictTemplateTransport(script)
-        let definitions = wrapUpTools()
+        let definitions = wrapUpTools() + extra
         var authorizer: NativeRequestAuthorizer?
         var restrictions: NativeRestrictionCheck?
         if checks {
@@ -199,9 +206,10 @@ extension SelfTest {
             try wrapUpCheckRequests(),
             try await wrapUpWorkers(),
             try await wrapUpHandedOff(),
+            try await wrapUpStartedWork(),
             try await wrapUpStore(),
         ]
-        try require(summary.count == 9, "Every request shape check ran")
+        try require(summary.count == 10, "Every request shape check ran")
         print("  request shape OK (" + summary.joined(separator: "; ") + ")")
     }
 
@@ -313,11 +321,10 @@ extension SelfTest {
             } else {
                 try require(text.hasPrefix(NativeToolLoop.unfinishedLead + "\n\n"), "With no plain reason nothing is guessed: \(text)")
             }
-            try require(text.contains(NativeToolLoop.changesHeading + "\n- " + "Use \"Save a garden note\", which makes a change")
-                        && !text.contains(NativeToolLoop.nothingChanged),
+            try require(text.contains(NativeToolLoop.changesHeading + "\n- Save a garden note\n") && !text.contains(NativeToolLoop.nothingChanged),
                         "The change already made is listed: \(text)")
-            try require(text.contains(NativeToolLoop.lookupsHeading + "\n- Look something up with \"Look up a shelf\""), "Lookups that came back are listed: \(text)")
-            try require(text.components(separatedBy: "Look something up with").count - 1 == 1, "One lookup tool reads as one line: \(text)")
+            try require(text.contains(NativeToolLoop.lookupsHeading + "\n- Look up a shelf (3 times)"), "Lookups that came back are listed once with a count: \(text)")
+            try require(!text.contains("Beans") && !text.contains("Leeks"), "Call arguments never reach the reply: \(text)")
             for word in banned {
                 try require(!text.localizedCaseInsensitiveContains(word), "The fallback never says \(word): \(text)")
             }
@@ -329,11 +336,29 @@ extension SelfTest {
         try require(readText.contains(NativeToolLoop.nothingChanged) && !readText.contains(NativeToolLoop.changesHeading),
                     "A turn that only looked things up says nothing was changed: \(readText)")
         var record = NativeToolTurnRecord()
-        record.unsure("Save the file \"a.txt\"\n[click](https://bad.test)")
+        record.unsure("u-1", "Save the file \"a.txt\"\n[click](https://bad.test)")
         let unsure = NativeToolLoop.unfinished([], record, reason: .serviceError)
         try require(unsure.contains(NativeToolLoop.unsureHeading + "\n- Save the file \"a\\.txt\" \\[click\\]\\(https://bad\\.test\\)")
                     && !unsure.contains(NativeToolLoop.nothingChanged),
                     "A write that may have happened is never reported as nothing changed, and its line is escaped onto one line: \(unsure)")
+        var collided = NativeToolTurnRecord()
+        collided.ran("r-1", "Add a reminder", change: true)
+        collided.unsure("r-2", "Add a reminder")
+        collided.unsure("r-1", "Add a reminder")
+        try require(collided.changes == ["Add a reminder"] && collided.unsure == ["Add a reminder"],
+                    "Two calls with the same wording keep their own outcomes: \(collided.changes) \(collided.unsure)")
+        let secret = "Authorization: Bearer sk-live-secret"
+        let command = NativeToolDefinition(id: NativeCommandTools.toolID, name: "run_command", title: "Run a command",
+            description: "Runs a command.", parameters: .object(["type": .string("object")]), confirmation: .none, timeout: .seconds(5),
+            effect: .write, isAvailable: { true }, execute: { _ in .object(["ok": .bool(true)]) })
+        try require(NativeToolTurnRecord.shown(command, ["command": .string("curl -H '" + secret + "' https://x.test")]) == "Run a command",
+                    "A command's own text never becomes a listed line")
+        let uncertain = try await wrapUpDrive([[wrapUpCall("t-1", "flaky_save", "Peas")], [wrapUpCall("l-1", "shelf_lookup", "Kale")],
+                                               [wrapUpCall("l-2", "shelf_lookup", "Leeks")], [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
+                                              final: .fail(NativeChatClient.ClientError.interrupted), extra: [wrapUpFlaky()])
+        let uncertainText = uncertain.final?.content ?? ""
+        try require(uncertainText.contains(NativeToolLoop.unsureHeading + "\n- Save after a pause") && !uncertainText.contains(NativeToolLoop.nothingChanged),
+                    "A write that failed after it may have started is listed to check: \(uncertainText)")
         return "a failed final answer names what happened in plain words and lists the changes and lookups already done"
     }
 
@@ -361,31 +386,69 @@ extension SelfTest {
         return "authorization, refusal list, refusal check, talk confirm, preference, title and keep checks open with their only system message"
     }
 
-    private static func wrapUpWorkers() async throws -> String {
-        let require = NativeTaskFixture.require
+    nonisolated static func wrapUpWorkerReply(_ job: NativeTaskGenerationJob) -> NativeTaskGenerationCompletion {
+        let text = job.messages.map(\.content).joined(separator: "\n")
+        let numbers = Set(ResourcePolicyFixture.found("\\[[0-9]+\\]", in: text)).sorted()
+        if job.phase == "plan" { return .text("{\"subquestions\":[\"Which rooms\",\"Which opening hours\",\"Which house rules apply\"]}") }
+        if job.phase == "review" { return .text("{}") }
+        if job.phase.hasPrefix("notes") { return .text("Notes " + numbers.joined(separator: " ")) }
+        if ["outline", "draft", "revise"].contains(where: { job.phase.hasPrefix($0) }) { return ResourcePolicyFixture.document(job) }
+        if job.phase.hasPrefix("condense") {
+            return job.messages.first?.content.contains("\"text\"") == true ? ResourcePolicyFixture.document(job) : .text("Condensed question about reading rooms.")
+        }
+        let cited = numbers.isEmpty ? ["[1]"] : numbers
+        return .text("Summary of the rooms. " + cited.map { "A finding \($0)." }.joined(separator: " ") + "\n\nSources: listed.")
+    }
+
+    private static func wrapUpWorkerRun(context: Int?, search: NativeResearchSearch? = nil,
+                                        submit: (NativeTaskEngineHarness) async throws -> NativeTaskReference) async throws -> [NativeTaskGenerationJob] {
         let recorder = NativeTaskJobRecorder()
         let repository = try LocalChatRepository(inMemory: true)
-        let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter()) { job in
+        let counter = NativeTaskEngineCounter()
+        let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter, search: search, profileContextTokens: context) { job in
             await recorder.record(job)
-            if job.phase == "plan" { return .text("{\"subquestions\": [\"Which shelf holds the packets?\"]}") }
-            if ["outline", "draft", "revise", "condense"].contains(where: { job.phase.hasPrefix($0) }) { return ResourcePolicyFixture.document(job) }
-            return .text("The packets are on shelf B3 [1].\n\nSources\n[1] Fictional moon guide")
+            return wrapUpWorkerReply(job)
         }
         try await harness.start()
-        let research = try await harness.submit("Where are the seed packets kept?")
-        let document = try await harness.submitDocument(title: "Seed packets", brief: "Write a short note on where the seed packets are kept.",
-                                                        inputs: ["They are on shelf B3."])
-        let finished = try await harness.wait(seconds: 30) { try harness.state(research) == .completed && harness.state(document) == .completed }
+        let reference = try await submit(harness)
+        let finished = try await harness.wait(seconds: 40) { try harness.state(reference) == .completed }
         await harness.stop()
-        try require(finished, "The research and document work both finish")
-        let jobs = await recorder.all()
-        let phases = Set(jobs.map { $0.phase.split(separator: "-").first.map(String.init) ?? $0.phase })
-        try require(phases.isSuperset(of: ["plan", "review", "synthesize", "outline", "draft", "revise"]), "Every research and document step was sent: \(phases.sorted())")
-        for job in jobs {
+        let late = await counter.count("late-system")
+        try NativeTaskFixture.require(finished && late == 0,
+                                      "The work finishes with no late system message: \(String(describing: try harness.state(reference)))")
+        return await recorder.all()
+    }
+
+    private static func wrapUpWorkers() async throws -> String {
+        let require = NativeTaskFixture.require
+        let small = try await wrapUpWorkerRun(context: nil) { try await $0.submit("Where are the seed packets kept?") }
+            + (try await wrapUpWorkerRun(context: nil) {
+                try await $0.submitDocument(title: "Seed packets", brief: "Write a short note on where the seed packets are kept.", inputs: ["They are on shelf B3."])
+            })
+        let wide = NativeResearchSearch { query, _ in
+            (0..<4).map { index in
+                NativeResearchSource(n: 0, title: "Source \(query.count)-\(index)", url: "https://sources.test/\(query.count)/\(index)",
+                                     content: "Finding \(query.count)-\(index). " + String(repeating: "Detail about quiet reading rooms. ", count: 60))
+            }
+        }
+        let notes = try await wrapUpWorkerRun(context: 3_000, search: wide) { try await $0.submit("Compare quiet reading rooms") }
+        let longQuestion = "Compare quiet reading rooms. " + ResourcePolicyFixture.inputs.prefix(6).joined(separator: " ")
+        let researchCondense = try await wrapUpWorkerRun(context: 3_000) { try await $0.submit(longQuestion) }
+        let documentCondense = try await wrapUpWorkerRun(context: 6_000) {
+            try await $0.submitDocument(title: "Raised beds", brief: "Write a guide to the raised beds.", inputs: ResourcePolicyFixture.inputs)
+        }
+        func phases(_ jobs: [NativeTaskGenerationJob]) -> Set<String> {
+            Set(jobs.map { $0.phase.split(separator: "-").first.map(String.init) ?? $0.phase })
+        }
+        try require(phases(small).isSuperset(of: ["plan", "review", "synthesize", "outline", "draft", "revise"]), "Every ordinary step was sent: \(phases(small).sorted())")
+        try require(phases(notes).contains("notes"), "Research read its sources in notes: \(phases(notes).sorted())")
+        try require(phases(researchCondense).contains("condense"), "Research condensed a long question: \(phases(researchCondense).sorted())")
+        try require(phases(documentCondense).contains("condense"), "A document condensed long inputs: \(phases(documentCondense).sorted())")
+        for job in small + notes + researchCondense + documentCondense {
             try require(job.messages.first?.role == "system" && NativeRequestShape.lateSystemIndex(job.messages) == nil,
                         "The \(job.phase) step has one opening system message")
         }
-        return "every research and document step opens with its only system message"
+        return "every research and document step, notes and condensing included, opens with its only system message"
     }
 
     private static func wrapUpHandedOff() async throws -> String {
@@ -407,6 +470,25 @@ extension SelfTest {
         try require(finishing.model.allRequests.contains { $0.first?.content.contains("this work stops here") == true },
                     "The closing request for handed-off work keeps its instruction in the opening system message")
         return "handed-off work keeps one opening system message, closing included"
+    }
+
+    private static func wrapUpStartedWork() async throws -> String {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let harness = try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter()) { _ in "unused" }
+        let start = NativeTaskTools.definition(service: harness.service, origin: try NativeTaskFixture.origin(repository), profile: harness.profile,
+                                               searchAvailable: { true }, didSave: { _ in })
+        let run = try await wrapUpDrive([[NativeChatToolCall(id: "h-1", name: NativeTaskTools.toolName,
+                                                             arguments: "{\"worker_type\":\"research\",\"objective\":\"Which shelf holds the packets?\"}")],
+                                         [wrapUpCall("l-1", "shelf_lookup", "Kale")], [wrapUpCall("l-2", "shelf_lookup", "Leeks")],
+                                         [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
+                                        final: .fail(NativeChatClient.ClientError.http(500, NativeStrictTemplateTransport.refusal)), extra: [start])
+        let text = run.final?.content ?? ""
+        let saved = try repository.taskReferences(conversationID: nil).count
+        try require(saved == 1 && run.final?.activities.first?.state == .succeeded, "The work was really saved: \(saved)")
+        try require(text.contains(NativeToolLoop.changesHeading + "\n- Start research") && !text.contains(NativeToolLoop.nothingChanged),
+                    "Started work is listed as a change, never as nothing changed: \(text)")
+        return "started work counts as a change in the fallback"
     }
 
     private static func wrapUpStore() async throws -> String {
