@@ -567,6 +567,16 @@ enum MemorySettingsCopy {
     static let sensitive = "Sensitive information"
     static let endpointTip = "The OpenAI-compatible endpoint that serves your embeddings, extraction and rerank models. Switching chat profiles never changes it."
     static let test = "Test memory endpoint"
+    static let baseURL = "Base URL"
+    static let apiKey = "API key"
+    static let optional = "Optional"
+    static let statusPrefix = "Memory endpoint status"
+    static let needsAddress = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
+    static let noModels = "Reachable, but it lists no models."
+
+    static func found(_ count: Int) -> String {
+        "Found \(count) model\(count == 1 ? "" : "s")."
+    }
     static let models = "Memory models"
     static let modelsTip = "Suggesting memories and finding them by meaning send the current message and your saved memories to the memory endpoint above, never to the chat endpoint."
     static let embeddings = "Embeddings model"
@@ -585,7 +595,8 @@ enum MemorySettingsCopy {
 
     static var fixed: [String] {
         [useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
-         embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope]
+         embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope,
+         baseURL, apiKey, optional, statusPrefix, needsAddress, noModels, found(1), found(3)]
             + banks.map(\.1)
     }
 }
@@ -598,7 +609,7 @@ struct MemoryEndpointEditor: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField("Base URL", text: config.memoryEndpointBinding(\.baseURL), prompt: Text("http://my-memory-host:11434/v1"))
+            TextField(MemorySettingsCopy.baseURL, text: config.memoryEndpointBinding(\.baseURL), prompt: Text("http://my-memory-host:11434/v1"))
                 .autocorrectionDisabled()
             if let env = config.memoryEndpointEnvironmentOverride {
                 InfoTip(text: "Set by \(env) in the environment. The environment value wins; change it there.")
@@ -606,7 +617,7 @@ struct MemoryEndpointEditor: View {
                 InfoTip(text: MemorySettingsCopy.endpointTip)
             }
         }
-        SecureField("API key", text: $config.memoryEndpointAPIKey, prompt: Text("Optional"))
+        SecureField(MemorySettingsCopy.apiKey, text: $config.memoryEndpointAPIKey, prompt: Text(MemorySettingsCopy.optional))
         if let credentialError = config.credentialError {
             Text(credentialError).font(.system(size: 11)).foregroundStyle(.orange)
         }
@@ -621,7 +632,7 @@ struct MemoryEndpointEditor: View {
         Text(statusLine)
             .font(.system(size: 11))
             .foregroundStyle(statusColor)
-            .accessibilityLabel("Memory endpoint status: \(statusLine)")
+            .accessibilityLabel("\(MemorySettingsCopy.statusPrefix): \(statusLine)")
             .task { await store.probeMemoryEndpoint() }
         if let progress = store.memoryIndexingProgress {
             HStack(spacing: 8) {
@@ -654,7 +665,7 @@ struct MemoryEndpointEditor: View {
             defer { testing = false }
             config.loadMemoryCredentialIfNeeded(retry: true)
             guard let resolved = config.memoryEndpointResolved else {
-                testResult = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
+                testResult = MemorySettingsCopy.needsAddress
                 return
             }
             do {
@@ -663,7 +674,7 @@ struct MemoryEndpointEditor: View {
                 try config.save()
                 store.updateNativeMemory(settings: config.nativeSettings.memory, service: config.nativeMemoryService)
                 _ = await store.probeMemoryEndpoint()
-                testResult = models.isEmpty ? "Reachable, but it lists no models." : "Found \(models.count) model\(models.count == 1 ? "" : "s")."
+                testResult = models.isEmpty ? MemorySettingsCopy.noModels : MemorySettingsCopy.found(models.count)
             } catch {
                 testResult = error.localizedDescription
                 _ = await store.probeMemoryEndpoint()
@@ -717,7 +728,7 @@ struct NativeMemorySettingsTab: View {
                 DiscoveredModelPicker(title: MemorySettingsCopy.embeddings,
                                       models: config.nativeSettings.memoryEndpoint.discoveredModels,
                                       selection: config.memoryStringBinding(\.embeddingsModel), tip: MemorySettingsCopy.embeddingsTip)
-                if let status = store.memoryVectorStatus {
+                if let status = store.memoryVectorStatus, !status.model.isEmpty {
                     Label(status.label, systemImage: status.complete ? "checkmark.circle" : "arrow.triangle.2.circlepath")
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }

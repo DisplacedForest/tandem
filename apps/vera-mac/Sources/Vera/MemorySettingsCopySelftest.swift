@@ -12,7 +12,10 @@ enum MemorySettingsCopySelftest {
                         NativeMemoryServiceState.ready.label, NativeMemoryServiceState.indexing.label,
                         NativeMemoryServiceState.pendingReview(1).label, NativeMemoryServiceState.pendingReview(3).label,
                         NativeMemoryServiceState.maintenanceNeeded.label, NativeMemoryServiceState.retrievalUnavailable("x").label,
-                        NativeMemoryServiceState.failed("x").label, NativeMemoryIndexingProgress(completed: 1, total: 2).label]
+                        NativeMemoryServiceState.failed("x").label, NativeMemoryIndexingProgress(completed: 1, total: 2).label,
+                        NativeMemoryVectorStatus(model: "", ready: 0, total: 0).label, NativeMemoryVectorStatus(model: "m", ready: 0, total: 0).label,
+                        NativeMemoryVectorStatus(model: "m", ready: 1, total: 1).label, NativeMemoryVectorStatus(model: "m", ready: 3, total: 3).label,
+                        NativeMemoryVectorStatus(model: "m", ready: 1, total: 3).label, DiscoveredModelPicker.none]
         let options = NativeMemorySensitiveHandling.allCases.flatMap { [$0.title, $0.caption] }
         let shown = MemorySettingsCopy.fixed + options + statuses
         for text in shown {
