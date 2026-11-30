@@ -103,8 +103,8 @@ enum NativeUnfinishedReason: Equatable, Sendable {
         switch self {
         case .tookTooLong: return "It took too long, so I stopped."
         case .cutOff: return "The reply stopped before it was complete."
-        case .serviceError: return "The service that writes my replies returned an error."
-        case .unreachable: return "I couldn't reach the service that writes my replies."
+        case .serviceError: return "The model returned an error."
+        case .unreachable: return "I couldn't reach the model."
         case .contextChanged: return NativeToolLoop.contextChangedMessage
         case .unknown: return nil
         }
