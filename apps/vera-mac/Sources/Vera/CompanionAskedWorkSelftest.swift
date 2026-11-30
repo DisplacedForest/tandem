@@ -8,6 +8,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
     private var captured: [Record] = []
     private var held = false
     private var restrictionAnswer: @Sendable (String) -> String = { _ in NativeRequestAuthorizer.noRestrictions }
+    private var refusalCheckAnswer = NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
 
     var holding: Bool { lock.withLock { held } }
     let reply: Reply
@@ -18,6 +19,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
 
     func answerRestrictions(_ answer: @escaping @Sendable (String) -> String) { lock.withLock { restrictionAnswer = answer } }
 
+    func answerRefusalChecks(_ answer: String) { lock.withLock { refusalCheckAnswer = answer } }
+
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
@@ -26,7 +29,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
             return NativeRequestAuthorizer.answered(answer(messages.last?.content ?? ""))
         }
         if NativeRequestAuthorizer.asksRefusalCheck(messages) {
-            return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))
+            return NativeRequestAuthorizer.answered(lock.withLock { refusalCheckAnswer })
         }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }

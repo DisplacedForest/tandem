@@ -59,7 +59,7 @@ extension ChatStore {
         }
     }
 
-    func companionHandOff(said typed: String = "") -> @Sendable (String) async throws -> NativeResearchTaskRequest {
+    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
         let said = typed.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? typed : ""
         return { [weak self] assignment in
             let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
@@ -67,14 +67,34 @@ extension ChatStore {
             }
             guard let live else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted) }
             guard !live.paused else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.pausedReply) }
-            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said)
+            var refusals: NativeCarriedRefusals?
+            if let restrictions {
+                var list = restrictions.known
+                if list == nil { list = try await restrictions.within(NativeRestrictionCheck.handOffDeadline).refusals() }
+                try Task.checkCancellation()
+                refusals = NativeCarriedRefusals.carrying(list)
+            }
+            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said, refusals: refusals)
         }
     }
 
+    func typedMessageText(conversationID: String, messageID: UUID) -> String? {
+        guard (try? turnRepository?.typedMessageIDs(conversationID: conversationID))?.contains(messageID) == true else { return nil }
+        return (try? repository?.messages(conversationID: conversationID))?.first { $0.id == messageID && $0.role == .user }?.text
+    }
+
+    func carriedRefusals(messageID: UUID, said: String, authorizer: NativeRequestAuthorizer) async -> NativeCarriedRefusals? {
+        guard !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let check = NativeRestrictionCheck(authorizer: authorizer, messageID: messageID, text: said, cache: requestRestrictionCache)
+        if let known = check.known { return NativeCarriedRefusals.carrying(known) }
+        return NativeCarriedRefusals.carrying(try? await check.within(NativeRestrictionCheck.handOffDeadline).refusals())
+    }
+
     nonisolated static func companionRequest(_ assignment: String, connectedToolIDs: [String]?, said: String? = nil,
-                                             carried: NativeCompanionCarried? = nil) throws -> NativeResearchTaskRequest {
+                                             carried: NativeCompanionCarried? = nil,
+                                             refusals: NativeCarriedRefusals? = nil) throws -> NativeResearchTaskRequest {
         try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual", connectedToolIDs: connectedToolIDs, said: said,
-                                                                      carried: carried))
+                                                                      carried: carried, refusals: refusals))
     }
 
     func cancelCompanionWork() {
