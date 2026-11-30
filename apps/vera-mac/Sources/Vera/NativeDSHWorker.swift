@@ -242,6 +242,7 @@ enum NativeDSHWorker {
         } catch is CancellationError where run.heldProbe() {
             var paused = prior
             paused.dshAttempt = NativeCompanionCheckpoint.freshAttempt()
+            paused.refusals = checkpoint.refusals
             var result = try run.progress(paused)
             result.keepsReply = prior.pending != nil
             return result

@@ -46,6 +46,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             guard let store = self?.lock.withLock({ self?.store }) else { return }
             await store.notePermissionCheck(source)
         }
+        environment.typedMessage = { [weak self] conversation, message in
+            guard let store = self?.lock.withLock({ self?.store }) else { return nil }
+            return await MainActor.run { store.typedMessageText(conversationID: conversation, messageID: message) }
+        }
         environment.preferences = { NativePreferenceStore(database: database).activeStatements() }
         environment.saveRules = { [weak self] records in
             let store = NativeRuleRecordStore(database: database)

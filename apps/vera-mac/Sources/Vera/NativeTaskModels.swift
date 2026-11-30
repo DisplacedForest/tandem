@@ -221,7 +221,7 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
 
 struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     static let modes: Set<String> = ["manual", "scheduled", "proactive"]
-    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried"]
+    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals"]
     static var assignmentBytes: Int { NativeResourcePolicy.requestBytes }
     static let emptyAssignment = "The assignment is empty. Nothing was started."
 
@@ -242,6 +242,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     let scheduleID: String?
     let said: String?
     let carried: NativeCompanionCarried?
+    let refusals: NativeCarriedRefusals?
     private var savedGoal: NativeCarriedJSON? = nil
 
     var origin: NativeRunOrigin { NativeRunOrigin(mode: mode, scheduleID: scheduleID) }
@@ -249,7 +250,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     var typedRequest: String { said ?? "" }
 
     init(assignment: String, mode: String, connectedToolIDs: [String]? = nil, scheduleID: String? = nil, said: String? = nil,
-         carried: NativeCompanionCarried? = nil, admitting: Bool = true) throws {
+         carried: NativeCompanionCarried? = nil, refusals: NativeCarriedRefusals? = nil, admitting: Bool = true) throws {
         let cleanAssignment = assignment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAssignment.isEmpty else {
             throw NativeTaskError.invalidRequest(Self.emptyAssignment)
@@ -276,6 +277,10 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         guard carried?.valid != false, carried == nil || mode == "manual" else {
             throw NativeTaskError.invalidRequest("What was carried over isn't valid.")
         }
+        guard refusals?.valid != false, refusals == nil || mode == "manual" else {
+            throw NativeTaskError.invalidRequest("What the request ruled out isn't valid.")
+        }
+        self.refusals = refusals
         self.carried = carried
         self.said = said
         self.assignment = cleanAssignment
@@ -288,7 +293,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         case assignment, mode, goal
         case connectedToolIDs = "connected_tool_ids"
         case scheduleID = "schedule_id"
-        case said, carried
+        case said, carried, refusals
     }
 
     init(from decoder: Decoder) throws {
@@ -298,7 +303,8 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
                       connectedToolIDs: container.decodeIfPresent([String].self, forKey: .connectedToolIDs),
                       scheduleID: container.decodeIfPresent(String.self, forKey: .scheduleID),
                       said: container.decodeIfPresent(String.self, forKey: .said),
-                      carried: container.decodeIfPresent(NativeCompanionCarried.self, forKey: .carried), admitting: false)
+                      carried: container.decodeIfPresent(NativeCompanionCarried.self, forKey: .carried),
+                      refusals: container.decodeIfPresent(NativeCarriedRefusals.self, forKey: .refusals), admitting: false)
         savedGoal = NativeCarriedJSON.carried(container, .goal)
     }
 
@@ -311,7 +317,26 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(scheduleID, forKey: .scheduleID)
         try container.encodeIfPresent(said, forKey: .said)
         try container.encodeIfPresent(carried, forKey: .carried)
+        try container.encodeIfPresent(refusals, forKey: .refusals)
     }
+}
+
+struct NativeCarriedRefusals: Codable, Equatable, Hashable, Sendable {
+    static let itemBytes = 2_048
+    static let unread = NativeCarriedRefusals(items: nil)
+
+    let items: [String]?
+
+    static func fits(_ items: [String]) -> Bool {
+        items.count <= NativeRequestAuthorizer.refusalItemLimit && items.allSatisfy { !$0.isEmpty && $0.utf8.count <= itemBytes }
+    }
+
+    static func carrying(_ list: NativeRefusalList?) -> NativeCarriedRefusals {
+        guard let list, list.source == .model, fits(list.items) else { return .unread }
+        return NativeCarriedRefusals(items: list.items)
+    }
+
+    var valid: Bool { items.map(Self.fits) ?? true }
 }
 
 struct NativeCompanionWorkerBudget: Equatable, Sendable {
@@ -548,6 +573,7 @@ struct NativeTaskPendingChange: Codable, Equatable, Hashable, Sendable {
     let work: String
     let said: String
     let origin: NativeTaskOrigin
+    var refusals: NativeCarriedRefusals? = nil
 }
 
 enum NativeTaskState: String, Codable, Equatable, Hashable, Sendable {

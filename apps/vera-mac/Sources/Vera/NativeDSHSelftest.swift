@@ -434,6 +434,257 @@ enum NativeDSHSelftest {
         try require(!data.isEmpty, "A restartable DSH snapshot is stored separately")
         do { _ = try saved.load(done.dshRevision!, taskID: declined.id); throw NativeTaskFixture.Failure.assertion("Snapshots are scoped to their owner") }
         catch NativeTaskStoreError.invalid {}
+        try await handedOffRestrictions()
         print("DSH SELFTEST OK: real loop, host authority, decline, effect recovery, malformed calls, missing runtime, truthful finish, cancellation, snapshot isolation")
+    }
+
+    nonisolated static func handedOffDriver(_ log: NativeHandedOffDriverLog) -> NativeDSHWorker.Driver {
+        { request, model in
+            guard let start = try JSONSerialization.jsonObject(with: request) as? [String: Any] else { throw NativeDSHFailure(code: "protocol") }
+            let results = start["toolResults"] as? [[String: Any]] ?? []
+            log.record(results.compactMap { $0["content"] as? String })
+            let turn = ((start["snapshot"] as? [String: Any])?["turn"] as? Int ?? 0) + 1
+            let messages: [[String: Any]] = [["role": "system", "content": start["systemPrompt"] as? String ?? ""],
+                                             ["role": "user", "content": start["prompt"] as? String ?? ""]] + results
+            let ask: [String: Any] = ["id": "turn-\(turn)", "messages": messages, "tools": start["tools"] ?? [], "toolChoice": "auto"]
+            let raw = try await model(try JSONSerialization.data(withJSONObject: ask))
+            guard let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else { throw NativeDSHFailure(code: "protocol") }
+            let calls = reply["tool_calls"] as? [[String: Any]] ?? []
+            let snapshot: [String: Any] = ["turn": turn]
+            let boundary: [String: Any] = calls.isEmpty
+                ? ["type": "final", "snapshot": snapshot, "content": reply["content"] as? String ?? ""]
+                : ["type": "boundary", "snapshot": snapshot, "toolCalls": calls]
+            return try JSONSerialization.data(withJSONObject: boundary)
+        }
+    }
+
+    static func handedOffStep(_ environment: NativeCompanionWorkerEnvironment, _ model: NativeHandedOffModel, _ log: NativeHandedOffDriverLog,
+                              commit: Bool = true) async throws -> (result: NativeTaskStepResult, record: NativeTaskRecord?) {
+        guard let task = try environment.tasks.claim(workerTypes: ["companion"]) else { throw NativeTaskFixture.Failure.assertion("A step is queued") }
+        let result = try await NativeDSHWorker.step(task, environment: environment, driver: handedOffDriver(log), model: model.model)
+        return (result, commit ? try environment.tasks.commitStep(task.id, generation: task.generation, step: result) : nil)
+    }
+
+    static func handedOffSettle(_ environment: NativeCompanionWorkerEnvironment, _ model: NativeHandedOffModel, _ log: NativeHandedOffDriverLog,
+                                declines: NativeChatRulesCounter? = nil) async throws -> NativeTaskRecord {
+        for _ in 0..<24 {
+            guard let record = try await handedOffStep(environment, model, log).record else { continue }
+            if record.state == .needsDecision, let declines, let decision = record.decisionID() {
+                declines.hit()
+                _ = try environment.tasks.respond(record.id, decisionID: decision, replyKey: UUID().uuidString,
+                                                  reply: try NativeTaskStore.canonical(["action": "decline"]))
+                continue
+            }
+            if record.state != .queued { return record }
+        }
+        throw NativeTaskFixture.Failure.assertion("The DSH work settles")
+    }
+
+    static func handedOffRestrictions() async throws {
+        try await handedOffBoundaries()
+        try await handedOffSpent()
+        try await handedOffUnread()
+        try await handedOffTooLong()
+        try await handedOffHeldKeepsList()
+        try await handedOffShortReport()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too long to check, list kept when set aside mid-step, a short answer keeps the whole not run line)")
+    }
+
+    static func handedOffBoundaries() async throws {
+        let turns = NativeChatRulesCounter()
+        let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .ask], ordinals: true, script: { _ in
+            turns.hit()
+            let n = turns.count
+            return n <= 3 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-\(n)") : .text("The garden was left alone.")
+        }, check: NativeHandedOffFixture.rulesOut("Check the garden"))
+        _ = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.lookSaid, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.lookRefused))
+        let log = NativeHandedOffDriverLog()
+        let environment = rig.harness.environment
+        let service = rig.harness.service
+        func saved(_ step: (result: NativeTaskStepResult, record: NativeTaskRecord?)) throws -> NativeCompanionCheckpoint {
+            try NativeDSHWorker.restored(step.record?.checkpoint ?? step.result.checkpoint)
+        }
+        func told(_ checkpoint: NativeCompanionCheckpoint, _ id: String) -> Bool {
+            checkpoint.transcript.contains { $0.role == "tool" && $0.toolCallID == id && $0.content.contains(NativeRefusalList.ruledOutSentence) }
+        }
+        let first = try saved(try await handedOffStep(environment, rig.model, log))
+        try require(first.dsh == true && first.dshRevision != nil && first.outstandingCalls.map(\.id) == ["look-1"], "The first DSH boundary hands over the lookup")
+        let refusedFirst = try saved(try await handedOffStep(environment, rig.model, log))
+        try require(service.count("garden_status") == 0 && told(refusedFirst, "look-1"), "The carried list refuses the lookup at the first boundary")
+        let second = try saved(try await handedOffStep(environment, rig.model, log))
+        try require(second.dshRevision != first.dshRevision && second.transcript.count == 1 && second.outstandingCalls.map(\.id) == ["look-2"]
+                    && log.starts.last?.count == 1 && (log.starts.last?.first ?? "").contains(NativeRefusalList.ruledOutSentence),
+                    "The next boundary starts from a new snapshot with the transcript reset")
+        let refusedSecond = try saved(try await handedOffStep(environment, rig.model, log))
+        try require(service.count("garden_status") == 0 && told(refusedSecond, "look-2"), "The list still holds after the DSH history moves on")
+        _ = try await handedOffStep(environment, rig.model, log)
+        let before = rig.model.checkAsked.count
+        var restarted = environment
+        restarted.restrictionCache = NativeRequestRestrictionCache()
+        let refusedThird = try saved(try await handedOffStep(restarted, rig.model, log))
+        try require(service.count("garden_status") == 0 && told(refusedThird, "look-3") && rig.model.checkAsked.count == before + 1,
+                    "After a restart from the saved checkpoint the lookup is checked again and still refused")
+        let done = try await handedOffSettle(restarted, rig.model, log)
+        let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+        try require(done.state == .completed && service.count("garden_status") == 0
+                    && report.contains("Not run: Check the garden. " + NativeRefusalList.ruledOutReason),
+                    "The DSH work finishes and says the person asked not to: \(done.state)")
+        try require(rig.model.checkAsked.allSatisfy { !$0.offeredTools && $0.choice == "none" }, "DSH checks offer no tools")
+    }
+
+    static func handedOffSpent() async throws {
+        let chat = try NativeInstructionSpentFixture.chat()
+        let environment = NativeInstructionSpentFixture.environment(chat, tools: [NativeInstructionSpentFixture.device(chat.device)])
+        let name = NativeInstructionSpentFixture.toolName
+        let arguments = NativeInstructionSpentFixture.argumentsJSON
+        let turns = NativeChatRulesCounter()
+        let work = NativeCompanionScriptedModel { _ in
+            turns.hit()
+            switch turns.count {
+            case 1:
+                return NativeTaskGenerationCompletion(content: "", toolCalls: [NativeTaskGenerationToolCall(id: "call-1", name: name, arguments: arguments),
+                                                                               NativeTaskGenerationToolCall(id: "call-2", name: name, arguments: arguments)],
+                                                      finishReason: "tool_calls")
+            default: return .text("Sent the notes once.")
+            }
+        }
+        work.checks { .text(NativeInstructionSpentFixture.yes) }
+        let model = NativeHandedOffModel(work, ordinals: true)
+        let log = NativeHandedOffDriverLog()
+        let id = try NativeInstructionSpentFixture.work(chat, index: 1, said: NativeInstructionSpentFixture.typed)
+        _ = try await handedOffStep(environment, model, log)
+        let crashed = try await handedOffStep(environment, model, log, commit: false)
+        try require(chat.device.count == 1 && crashed.result.state == .needsDecision,
+                    "In one DSH batch the typed instruction runs the first call and the duplicate asks: \(crashed.result.state)")
+        _ = try environment.tasks.recover()
+        var restarted = environment
+        restarted.restrictionCache = NativeRequestRestrictionCache()
+        let resumed = try await handedOffStep(restarted, model, log)
+        try require(resumed.record?.state == .needsDecision && chat.device.count == 1 && (try NativeInstructionSpentFixture.rows(chat)).count == 1
+                    && (try restarted.ledger.records(taskID: id)).filter { $0.state == .completed }.count == 1,
+                    "After a restart the spent call is not run again and the duplicate still asks")
+        if let record = resumed.record, let decision = record.decisionID() {
+            _ = try restarted.tasks.respond(record.id, decisionID: decision, replyKey: UUID().uuidString,
+                                            reply: try NativeTaskStore.canonical(["action": "decline"]))
+        }
+        let done = try await handedOffSettle(restarted, model, log)
+        try require(done.state == .completed && chat.device.count == 1 && (try NativeInstructionSpentFixture.rows(chat)).count == 1,
+                    "Declining the duplicate finishes the work with the instruction spent exactly once: \(done.state)")
+
+        let later = try NativeInstructionSpentFixture.chat()
+        let laterEnvironment = NativeInstructionSpentFixture.environment(later, tools: [NativeInstructionSpentFixture.device(later.device)])
+        let laterTurns = NativeChatRulesCounter()
+        let laterWork = NativeCompanionScriptedModel { _ in
+            laterTurns.hit()
+            switch laterTurns.count {
+            case 1: return NativeCompanionScriptedModel.call(name, arguments, id: "call-1")
+            case 2: return NativeCompanionScriptedModel.call(name, arguments, id: "call-2")
+            default: return .text("Sent the notes once.")
+            }
+        }
+        laterWork.checks { .text(NativeInstructionSpentFixture.yes) }
+        _ = try NativeInstructionSpentFixture.work(later, index: 1, said: NativeInstructionSpentFixture.typed)
+        let declines = NativeChatRulesCounter()
+        let laterDone = try await handedOffSettle(laterEnvironment, NativeHandedOffModel(laterWork, ordinals: true), NativeHandedOffDriverLog(), declines: declines)
+        try require(laterDone.state == .completed && later.device.count == 1 && declines.count == 1 && (try NativeInstructionSpentFixture.rows(later)).count == 1,
+                    "The same call delivered again in a later DSH boundary asks, and the instruction is spent exactly once: \(declines.count)")
+    }
+
+    static func handedOffUnread() async throws {
+        let turns = NativeChatRulesCounter()
+        let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            switch turns.count {
+            case 1: return NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
+            case 2: return NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "water-1")
+            default: return .text("Checked the garden and left the beds alone.")
+            }
+        }, check: NativeHandedOffFixture.rulesOut("Water a bed"), list: { count in
+            count <= 3 ? .failure : .text(NativeRequestAuthorizer.refusalsReply(NativeHandedOffFixture.refused))
+        })
+        _ = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: .unread)
+        let log = NativeHandedOffDriverLog()
+        let environment = rig.harness.environment
+        _ = try await handedOffStep(environment, rig.model, log)
+        let failed = try await handedOffStep(environment, rig.model, log)
+        let held = try NativeDSHWorker.restored(failed.result.checkpoint)
+        try require(failed.result.state == .queued && rig.harness.service.count("garden_status") == 0 && rig.model.listAsked.count == 3
+                    && held.refusals == nil && held.outstandingCalls.map(\.id) == ["look-1"] && held.dshAttempt != nil
+                    && !held.effects.contains { $0.reason == NativeRefusalList.uncheckedReason },
+                    "A DSH list question that keeps failing requeues the step without running or skipping anything")
+        let read = try await handedOffStep(environment, rig.model, log)
+        let asked = rig.model.listAsked
+        try require(asked.count == 4 && asked[3].attempt != asked[0].attempt && rig.harness.service.count("garden_status") == 1
+                    && (try NativeDSHWorker.restored(read.result.checkpoint)).refusals == NativeHandedOffFixture.refused,
+                    "The retried DSH step asks again, saves the list and runs the lookup")
+        let done = try await handedOffSettle(environment, rig.model, log)
+        try require(done.state == .completed && rig.harness.service.appliedCount == 0 && rig.model.listAsked.count == 4,
+                    "The saved list holds for the change without asking again")
+    }
+
+    static func handedOffTooLong() async throws {
+        let turns = NativeChatRulesCounter()
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
+                : .text("I left the garden alone. Checking the beds wasn't possible, because the message was too long to check against what the person asked not to do.")
+        }, check: NativeHandedOffFixture.rulesOut("Water a bed"))
+        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+        let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+        try require(done.state == .completed && rig.harness.service.count("garden_status") == 0 && rig.model.restrictionCalls == 0
+                    && rig.pauses.all.isEmpty && report.contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                    "Through DSH a message too long to check asks nothing, the lookup doesn't run and the report says why: \(report)")
+    }
+
+    static func handedOffHeldKeepsList() async throws {
+        let turns = NativeChatRulesCounter()
+        let held = CompanionTalkBox("")
+        let checks = NativeChatRulesCounter()
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .ask], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text("Checked the garden.")
+        }, list: { _ in .text(NativeRequestAuthorizer.refusalsReply(NativeHandedOffFixture.refused)) })
+        let store = rig.harness.store
+        rig.model.answerChecks { _ in
+            checks.hit()
+            if checks.count == 1 {
+                _ = try? store.pause(held.value)
+                return .failure
+            }
+            return .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
+        }
+        held.value = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: .unread)
+        let log = NativeHandedOffDriverLog()
+        _ = try await handedOffStep(rig.harness.environment, rig.model, log)
+        let interrupted = try await handedOffStep(rig.harness.environment, rig.model, log)
+        let kept = try NativeDSHWorker.restored(interrupted.result.checkpoint)
+        try require(rig.model.listAsked.count == 1 && checks.count == 1 && rig.harness.service.count("garden_status") == 0
+                    && kept.refusals == NativeHandedOffFixture.refused && kept.outstandingCalls.map(\.id) == ["look-1"],
+                    "Work set aside while a check is out keeps the list it already read: \(String(describing: kept.refusals))")
+        _ = try store.unpause(held.value)
+        rig.harness.environment.restrictionCache = NativeRequestRestrictionCache()
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, log)
+        try require(done.state == .completed && rig.model.listAsked.count == 1 && rig.harness.service.count("garden_status") == 1,
+                    "After picking it back up in a fresh run the list question is not asked again: \(rig.model.restrictionCalls)")
+    }
+
+    static func handedOffShortReport() async throws {
+        let turns = NativeChatRulesCounter()
+        let final = "Left the garden alone."
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text(final)
+        })
+        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+        let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+        try require(done.state == .completed && report.hasPrefix(final)
+                    && report.hasSuffix("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                    "A short DSH answer keeps its whole text and the whole not run line: \(report)")
     }
 }
