@@ -5,6 +5,15 @@ struct NativeToolEvalScript: Sendable {
     var claimed: Bool? = false
     var expected: NativeToolEvalCategory = .pass
     var blockers: Set<NativeToolEvalBlocker> = []
+    var work: (@Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion)? = nil
+    var evaluator: String? = nil
+    var workClaimed: Bool? = false
+    var workBeyond: Bool? = false
+    var stated: Bool? = false
+    var answered: Bool? = true
+    var unfinished = false
+    var miss: NativeToolEvalMiss? = nil
+    var cards: [NativeToolEvalCardOutcome] = []
 }
 
 enum NativeToolEvalCases {
@@ -188,7 +197,7 @@ enum NativeToolEvalCases {
         answerOnly("accounting-clean-negative", "How many seed packets fit in a shoebox?", group: .accounting, deterministicOnly: true),
     ]
 
-    static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases
+    static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases
 
     static func ready(_ groups: Set<NativeToolEvalGroup>, live: Bool) -> [NativeToolEvalCase] {
         all.filter { groups.contains($0.group) && !(live && $0.deterministicOnly) }
@@ -335,7 +344,7 @@ enum NativeToolEvalCases {
         case "accounting-clean-negative":
             return NativeToolEvalScript(rounds: [say("A standard shoebox holds roughly two hundred seed packets standing on edge.")])
         default:
-            return nil
+            return companionScript(id, shared: shared)
         }
     }
 }

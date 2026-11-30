@@ -147,11 +147,11 @@ depends = ["mac-build"]
 run = "apps/vera-mac/.build/debug/Tandem --memory-gate-live"
 
 [tasks.native-tool-eval-test]
-depends = ["mac-build"]
+depends = ["mac-build", "dsh-deps"]
 run = "sh apps/vera-mac/scripts/test-native-tool-eval.sh"
 
 [tasks.tool-eval-live]
-depends = ["mac-build"]
+depends = ["mac-build", "dsh-deps"]
 run = "apps/vera-mac/.build/debug/Tandem --tool-eval-live"
 
 [tasks.shared-runtime-memory-test]
