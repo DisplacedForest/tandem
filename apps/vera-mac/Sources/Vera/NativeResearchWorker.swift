@@ -162,12 +162,20 @@ enum NativeTaskWorkerFailures {
     static func terminalMessage(_ code: String, work: String) -> String {
         switch code {
         case "input_limit": return "This \(work) input is too large."
-        default: return "The saved model request conflicts with an earlier attempt."
+        default: return conflictMessage
         }
     }
 
+    static let noAnswerLead = "Tandem couldn't get an answer just now."
+    static let companionNoAnswerLead = "I couldn't get an answer just now."
+    static let noAnswerTryLater = noAnswerLead + " Try again in a moment."
+    static let noAnswerRetryStep = noAnswerLead + " Try this step again?"
+    static let tookTooLongMessage = noAnswerLead + " It took too long. Try this step again?"
+    static let lastTryUnsavedMessage = noAnswerLead + " The last try ended before its answer was saved. Try this step again?"
+    static let conflictMessage = "This step conflicts with an earlier try."
+
     static let unsafeToRetryCodes: Set<String> = ["previous_request_uncertain", "canceled", "provider_auth", "credential_unavailable"]
-    static let automaticRetryNote = "The model request did not complete. Trying once more."
+    static let automaticRetryNote = noAnswerLead + " Trying once more."
 
     static let replyCodes: Set<String> = ["response_cut_short", "response_finish", "response_tool_calls", "response_empty",
                                           "response_too_large", "response_unreadable", "provider_error"]
@@ -202,12 +210,12 @@ enum NativeTaskWorkerFailures {
         case "response_empty": return sections ? sectionEmptyMessage : stepEmptyMessage
         case "response_finish", "response_tool_calls", "response_unreadable", "provider_error", "response_too_large":
             return sections ? sectionUnusableMessage : stepUnusableMessage
-        case "request_timeout": return "The model request took too long."
+        case "request_timeout": return tookTooLongMessage
         case "provider_auth": return "The saved model credential was not accepted."
         case "provider_quota": return "The model provider has no usage left."
         case "credential_unavailable": return credentialUnreadableMessage
-        case "previous_request_uncertain": return "The previous model request ended without a saved response."
-        default: return "The model request did not complete."
+        case "previous_request_uncertain": return lastTryUnsavedMessage
+        default: return noAnswerRetryStep
         }
     }
 }

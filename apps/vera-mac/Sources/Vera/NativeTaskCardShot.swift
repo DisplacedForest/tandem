@@ -157,7 +157,15 @@ struct NativeTaskCardShotSurface: View {
             result.title = "Workshop plan"
             result.workerType = "document"
             result.status = .completed
-            result.milestone = "The document is ready."
+            result.milestone = ""
+            result.canCancel = false
+        case "task-card-not-finished":
+            result.title = "Water the north bed"
+            result.workerType = "companion"
+            result.status = .failed
+            result.milestone = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: "Water the north bed", outcome: "not done",
+                                                                                          reason: NativeToolRepair.notCorrected)])
+            result.answer = "I watered the south bed and the herb pots, and both look evenly damp now.\n\nThe north bed is still dry along the fence side."
             result.canCancel = false
         default: break
         }

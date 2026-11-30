@@ -567,7 +567,7 @@ extension SelfTest {
                         try require(card.scheduled == nil && card.statusTitle == card.status.title(document: workerType == "document") && card.stopTitle == stop,
                                     "A \(label) \(workerType) started from a chat reads as before: \(card.statusTitle)")
                         if label == "finished" {
-                            try require(card.milestone == (workerType == "document" ? "The document is ready." : "The report is ready.")
+                            try require(card.milestone == (workerType == "document" ? "" : "The report is ready.")
                                         && display.artifact?.openTitle == (workerType == "document" ? "Open document" : "Open report"),
                                         "Finished \(workerType) from a chat reads as before: \(card.milestone)")
                         }

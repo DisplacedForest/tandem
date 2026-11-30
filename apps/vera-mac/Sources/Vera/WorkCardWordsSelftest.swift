@@ -1,0 +1,207 @@
+import Foundation
+
+@MainActor
+enum WorkCardWordsSelftest {
+    static let banned = ["vera", "task", "background", "worker", "agent", "engine", "model request", "reservation", "\u{2014}"]
+
+    static func run() throws {
+        try waitingCards()
+        try notStartedReasons()
+        try retryHeadings()
+        try documentCard()
+        try missingAnswerLines()
+        try notFinishedReport()
+        try copy()
+    }
+
+    static func waitingCards() throws {
+        let require = NativeTaskFixture.require
+        let sources = [PulseSource(n: 1, title: "Installation reference", url: "local")]
+        for (workerType, heading) in [(nil, "Researching"), ("document", "Writing"), ("companion", "Working on it")] as [(String?, String)] {
+            let card = NativeTaskCardPresentation(id: "waiting-card", title: "Compare insulation options", status: .working,
+                                                  milestone: "Gathered one source.", sources: sources, canCancel: true, canRetry: true,
+                                                  workerType: workerType, choices: ["retry"])
+            let away = NativeDisplayBlocksView.displayed(card, connected: false)
+            let awayView = NativeTaskCardView(card: away.card, waiting: away.waiting)
+            try require(away.waiting && awayView.heading == NativeTaskCardPresentation.waitingTitle && awayView.headingIcon == .scheduled
+                        && away.card.connectionNote == NativeTaskCardPresentation.waitingLine,
+                        "A card whose work can't be reached waits to reconnect: \(heading)")
+            try require(!away.card.canCancel && !away.card.canRetry && away.card.offeredChoices.isEmpty,
+                        "A card waiting to reconnect offers no buttons: \(heading)")
+            try require(away.card.title == card.title && away.card.milestone == card.milestone && away.card.sources == card.sources,
+                        "A card waiting to reconnect keeps its title, progress and sources: \(heading)")
+            let saved = String(decoding: try JSONEncoder().encode(NativeDisplayBlock.taskCard(card)), as: UTF8.self)
+            let back = NativeDisplayBlocksView.displayed(card, connected: true)
+            let backView = NativeTaskCardView(card: back.card, waiting: back.waiting)
+            try require(!back.waiting && backView.heading == heading && back.card.connectionNote == nil
+                        && !saved.contains(NativeTaskCardPresentation.waitingTitle) && !saved.contains(NativeTaskCardPresentation.waitingLine),
+                        "Once connected the card shows its own heading and nothing saved keeps the waiting one: \(heading)")
+        }
+        var finished = NativeTaskCardPresentation(id: "finished-card", title: "Compare insulation options", status: .completed, milestone: "The report is ready.")
+        finished.sources = sources
+        let finishedAway = NativeDisplayBlocksView.displayed(finished, connected: false)
+        try require(!finishedAway.waiting && finishedAway.card.connectionNote == nil
+                    && NativeTaskCardView(card: finishedAway.card, waiting: finishedAway.waiting).heading == "Research complete",
+                    "Finished work never says it carries on")
+        try require(SavedWording.current("Saved here. This continues once it reconnects.") == NativeTaskCardPresentation.waitingLine,
+                    "A saved copy of the old waiting line reads with the new one")
+    }
+
+    static var ownReasons: [String] {
+        let http: [NativeTaskHTTPError] = [.unavailable, .status(401), .status(404), .status(409), .status(422), .status(503), .invalidResponse]
+        var reasons = http.map(\.localizedDescription)
+        reasons.append(NativeTaskError.persistenceUnavailable.localizedDescription)
+        reasons += ["The request is saved and waiting to reconnect.", "The saved research request no longer matches its original payload.",
+                    "Research progress couldn't be refreshed."]
+        do { _ = try NativeResearchTaskRequest(objective: "Lumber prices this month", deliverables: ["A short summary"], workerType: "other") }
+        catch { reasons.append(error.localizedDescription) }
+        do { _ = try NativeTaskGenerationLimits(maximumRequests: 0) } catch { reasons.append(error.localizedDescription) }
+        reasons += ["The task engine couldn't be reached.", "The task engine didn't authorize this request.", "The task engine couldn't find this task.",
+                    "The task engine found a conflicting request.", "The task engine couldn't accept this request.",
+                    "The task engine is unavailable right now.", "The task engine returned an unreadable response.",
+                    "Background work must be research or a document.", "Background generation limits must be finite and bounded."]
+        return reasons
+    }
+
+    static var actionableReasons: [(String, String)] {
+        [(NativeTaskError.invalidEngine.localizedDescription, "This can't start until Tandem is set up for it."),
+         (NativeTaskError.engineChanged.localizedDescription, "This research request was started somewhere else and can't continue here."),
+         ("Configure a valid task engine address first.", "This can't start until Tandem is set up for it."),
+         ("This research request belongs to a different engine.", "This research request was started somewhere else and can't continue here.")]
+    }
+
+    static func notStartedReasons() throws {
+        let require = NativeTaskFixture.require
+        let own = ownReasons
+        try require(own.count == 22 && Set(own).count == own.count, "Every reason of ours is listed once: \(own.count)")
+        let cases = own.map { ($0, NativeTaskCardPresentation.keepsTryingLine) } + actionableReasons
+        for (reason, shown) in cases {
+            var waiting = try OngoingWorkFixture.reference(conversationID: "not-started", title: "Lumber prices this month", state: nil)
+            waiting.deliveryState = .pending
+            waiting.lastDeliveryError = reason
+            let card = try NativeTaskProjection.display(reference: waiting, snapshot: nil).card
+            try require(card.statusTitle == NativeTaskCardPresentation.notStartedTitle && card.statusIcon == .scheduled
+                        && card.milestone == shown && card.connectionNote == nil,
+                        "Work that hasn't started shows its reason in the group it belongs to: \(reason)")
+            try require(card.canCancel && card.stopTitle == "Stop" && card.offeredChoices.isEmpty, "The card's one button is Stop: \(reason)")
+            try require(own.allSatisfy { !card.milestone.contains($0) || $0 == shown }, "No reason of ours reaches the card: \(reason)")
+            var refused = waiting
+            refused.deliveryState = .rejected
+            let refusedCard = try NativeTaskProjection.display(reference: refused, snapshot: nil).card
+            let refusedLine = shown == NativeTaskCardPresentation.keepsTryingLine ? "Research couldn't start." : shown
+            try require(refusedCard.statusTitle == "Couldn't finish" && refusedCard.notStarted == nil && refusedCard.milestone == refusedLine
+                        && !refusedCard.milestone.contains("keeps trying") && !refusedCard.canCancel,
+                        "Work refused outright never claims it keeps trying: \(reason)")
+            let noted = try OngoingWorkFixture.reference(conversationID: "not-started", title: "Lumber prices this month", state: nil)
+            try require(try NativeTaskProjection.display(reference: noted, snapshot: nil, connectionNote: reason).card.milestone == shown,
+                        "A saved note on work that hasn't started is sorted the same way: \(reason)")
+        }
+        let fresh = try OngoingWorkFixture.reference(conversationID: "not-started", title: "Lumber prices this month", state: nil)
+        let starting = try NativeTaskProjection.display(reference: fresh, snapshot: nil).card
+        try require(starting.notStarted == nil && starting.statusTitle == "Starting research", "Work that is only starting keeps its own heading")
+    }
+
+    static func retryHeadings() throws {
+        let require = NativeTaskFixture.require
+        var retry = NativeTaskCardPresentation(id: "retry-card", title: "Compare insulation options", status: .needsInput,
+                                               milestone: "The report didn't cite its sources correctly. Retry this step?")
+        retry.canRetry = true
+        try require(retry.statusTitle == "Couldn't finish", "A failed check is headed Couldn't finish")
+        var companionRetry = retry
+        companionRetry.workerType = "companion"
+        companionRetry.choices = ["retry"]
+        try require(companionRetry.statusTitle == "Couldn't finish", "A companion's failed check is headed Couldn't finish")
+        let decided = try OngoingWorkFixture.reference(conversationID: "retry", title: "Lumber prices this month", state: "needs_decision",
+                                                       decision: OngoingWorkFixture.decision)
+        try require(try NativeTaskProjection.display(reference: decided, snapshot: decided.snapshot).card.statusTitle == "Couldn't finish",
+                    "A saved retry question is headed Couldn't finish")
+        var approval = companionRetry
+        approval.choices = ["decline", "approve"]
+        var check = companionRetry
+        check.choices = ["it_happened", "it_did_not", "stop"]
+        var research = retry
+        research.canRetry = false
+        research.choices = ["approve", "decline"]
+        try require([approval, check, research].allSatisfy { $0.statusTitle == "Needs your answer" }, "A real question still needs an answer")
+    }
+
+    static func documentCard() throws {
+        let require = NativeTaskFixture.require
+        let reference = try OngoingWorkFixture.reference(conversationID: "document", title: "Workshop plan", workerType: "document",
+                                                         state: "completed", result: OngoingWorkFixture.documentResult("Workshop plan"))
+        let display = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot)
+        try require(display.card.statusTitle == "Document ready" && display.card.milestone.isEmpty && display.artifact?.isDocument == true,
+                    "A finished document says Document ready once and keeps its document card")
+    }
+
+    static func missingAnswerLines() throws {
+        let require = NativeTaskFixture.require
+        let later = "Tandem couldn't get an answer just now. Try again in a moment."
+        let step = "Tandem couldn't get an answer just now. Try this step again?"
+        let old = ["Tandem can't line up the model request right now. Try again in a moment.": later,
+                   "The model reservation came back unreadable. Try again.": later,
+                   "The model request did not complete. Retry this step?": step]
+        for (saved, shown) in old {
+            try require(SavedWording.current(saved) == shown && SavedWording.question(saved) == shown, "A saved copy reads with the new line: \(saved)")
+        }
+        let admission: [NativeInferenceAdmission.AdmissionError] = [.unavailable, .expired, .malformed]
+        try require(admission.allSatisfy { $0.localizedDescription == later }, "A missing answer in chat says what to do")
+        try require(NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage("provider_response")) == step,
+                    "A missing answer on a card asks once to try the step again")
+        try require(SavedWording.spoken(later) == "I couldn't get an answer just now. Try again in a moment."
+                    && SavedWording.spoken("Stopped.") == "Stopped.",
+                    "In its own conversation the companion says it couldn't get an answer")
+    }
+
+    static func notFinishedReport() throws {
+        let require = NativeTaskFixture.require
+        let title = "Water the north bed"
+        let notRun = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: title, outcome: "not done", reason: NativeToolRepair.notCorrected)])
+        let done = "I watered the south bed and the herb pots."
+        let checkpoint: [String: Any] = ["failure_reason": NativeDSHWorker.notFinishedReason,
+                                         "effects": [["title": title, "outcome": "not done", "reason": NativeToolRepair.notCorrected]]]
+        let result: [String: Any] = ["kind": "companion_report", "query": title, "title": title, "report": done + "\n\n" + notRun,
+                                     "summary": done, "sources": [["n": 1, "title": "Bed notes", "url": "https://garden.example/beds"]]]
+        let reference = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
+                                                         result: result, checkpoint: checkpoint)
+        let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
+        try require(card.status == .failed && card.milestone == notRun && card.answer == done
+                    && card.sources == [PulseSource(n: 1, title: "Bed notes", url: "https://garden.example/beds")],
+                    "Work that couldn't finish carries what got done, stays failed and keeps its Not run line once")
+        try require(NativeTaskProjection.answerDocument(card) == nil && card.statusTitle == "Couldn't finish",
+                    "What got done is never offered as finished work")
+        let bare = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
+                                                    checkpoint: checkpoint)
+        let bareCard = try NativeTaskProjection.display(reference: bare, snapshot: bare.snapshot).card
+        try require(bareCard.status == .failed && bareCard.milestone == notRun && bareCard.answer == nil && bareCard.sources.isEmpty,
+                    "A card without a saved report is unchanged")
+        let other = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
+                                                     result: result, checkpoint: ["failure_reason": "execution_failed"])
+        try require(try NativeTaskProjection.display(reference: other, snapshot: other.snapshot).card.answer == nil,
+                    "Only work that couldn't finish shows its report")
+        var oversized = result
+        oversized["report"] = String(repeating: "a", count: NativeTaskStore.maximumResultBytes + 1)
+        let large = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
+                                                     result: oversized, checkpoint: checkpoint)
+        try require(try NativeTaskProjection.display(reference: large, snapshot: large.snapshot).card.answer == nil,
+                    "A report past the saved size is left out")
+    }
+
+    static func copy() throws {
+        let require = NativeTaskFixture.require
+        let lines = [NativeTaskCardPresentation.waitingTitle, NativeTaskCardPresentation.waitingLine,
+                     NativeTaskCardPresentation.notStartedTitle, NativeTaskCardPresentation.keepsTryingLine, "Stop", "Couldn't finish",
+                     "Research couldn't start.", "Writing couldn't start.", "Work couldn't start.",
+                     NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerRetryStep,
+                     NativeTaskWorkerFailures.tookTooLongMessage, NativeTaskWorkerFailures.lastTryUnsavedMessage,
+                     NativeTaskWorkerFailures.conflictMessage, NativeTaskWorkerFailures.automaticRetryNote,
+                     SavedWording.spoken(NativeTaskWorkerFailures.noAnswerTryLater)]
+            + [NativeInferenceAdmission.AdmissionError.unavailable, .expired, .malformed].map(\.localizedDescription)
+            + ["provider_response", "request_timeout", "previous_request_uncertain"].map { NativeTaskWorkerFailures.pauseMessage($0) }
+            + actionableReasons.map(\.1)
+        for line in lines {
+            let lowered = line.lowercased()
+            try require(!banned.contains { lowered.contains($0) }, "A changed line uses plain words: \(line)")
+        }
+    }
+}

@@ -329,10 +329,12 @@ extension SelfTest {
                     }
                     && Words.pauseMessage("response_cut_short") == Words.stepCutShortMessage
                     && Words.pauseMessage("response_empty") == Words.stepEmptyMessage, "Each cause has its own words")
-        try require(Words.pauseMessage("provider_response") == "The model request did not complete."
-                    && Words.pauseMessage("request_timeout") == "The model request took too long.", "The existing lines are unchanged")
+        try require(Words.pauseMessage("provider_response") == "Tandem couldn't get an answer just now. Try this step again?"
+                    && Words.pauseMessage("request_timeout") == "Tandem couldn't get an answer just now. It took too long. Try this step again?",
+                    "A missing answer says what happened and what to do")
         try require(Words.retryPrompt(Words.sectionEmptyMessage) == Words.sectionEmptyMessage
-                    && Words.retryPrompt("The model request took too long.") == "The model request took too long. Retry this step?", "The question is asked once")
+                    && Words.retryPrompt(Words.pauseMessage("request_timeout")) == Words.pauseMessage("request_timeout")
+                    && Words.retryPrompt("The saved key was not accepted.") == "The saved key was not accepted. Retry this step?", "The question is asked once")
         try require(!Words.retriesAutomatically("response_cut_short") && Words.retriesAutomatically("response_empty")
                     && Words.retriesAutomatically("provider_error"), "Only a cut-short answer skips the one automatic retry")
         try require(Words.replyCodes.isSubset(of: NativeTaskGenerationExchange.failures)

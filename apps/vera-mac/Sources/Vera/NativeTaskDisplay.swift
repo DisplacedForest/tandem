@@ -198,8 +198,13 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var canSetAside: Bool? = nil
     var canPickUp: Bool? = nil
     var scheduled: Bool? = nil
+    var notStarted: Bool? = nil
 
     static let workStopped = "Work stopped"
+    static let waitingTitle = "Waiting to reconnect"
+    static let waitingLine = "Saved here. It carries on when Tandem reconnects."
+    static let notStartedTitle = "Hasn't started yet"
+    static let keepsTryingLine = "The request is saved here. Tandem keeps trying to start it."
     static let setAsideLine = "Put aside."
     static let newerLine = "A newer version of the app saved this. Update to carry on with it."
     static let setAsideTitle = "Put aside"
@@ -213,7 +218,12 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var needsYou: Bool { isCompanion && status == .completed && !stoppedHere && (why != nil || stoppedStep != nil) }
 
     func listState(_ otherwise: String) -> String { needsYou || stoppedHere ? statusTitle : otherwise }
-    var statusTitle: String { readsAsWork ? workTitle : status.title(document: isDocument) }
+    var statusTitle: String {
+        if notStarted == true { return Self.notStartedTitle }
+        if asksRetry { return Status.failed.title }
+        return readsAsWork ? workTitle : status.title(document: isDocument)
+    }
+    var asksRetry: Bool { status == .needsInput && offeredChoices == ["retry"] }
     var offeredChoices: [String] {
         guard let choices else { return canRetry ? ["retry"] : [] }
         return choices.filter { Self.choiceTitle($0) != nil }
@@ -240,6 +250,8 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         case .queued, .failed, .setAside, .newer: return status.title(document: false)
         }
     }
-    var statusIcon: InterfaceIcon { needsYou ? .needsYou : stoppedHere ? Status.stopped.icon : status.icon(document: isDocument) }
-    var stopTitle: String { readsAsWork ? "Stop work" : isDocument ? "Stop writing" : "Stop research" }
+    var statusIcon: InterfaceIcon {
+        notStarted == true ? .scheduled : needsYou ? .needsYou : stoppedHere ? Status.stopped.icon : status.icon(document: isDocument)
+    }
+    var stopTitle: String { notStarted == true ? "Stop" : readsAsWork ? "Stop work" : isDocument ? "Stop writing" : "Stop research" }
 }
