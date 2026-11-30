@@ -167,6 +167,23 @@ enum NativeDSHSelftest {
         let resumed = try await settle(paused)
         try require(resumed.state == .completed && pausedService.count("water_bed") == 1, "Pause recovery preserves the write receipt while renewing model requests")
 
+        var watched = try NativeCompanionHarness(rules: [.networkSends: .act], script: garden)
+        let seenTurns = NativeDSHOrdinal()
+        watched.environment.modelObserved = { _, _ in _ = seenTurns.next() }
+        let unwatched = try NativeCompanionHarness(rules: [.networkSends: .act], script: garden)
+        _ = try watched.create()
+        _ = try unwatched.create()
+        let watchedEnd = try await settle(watched)
+        let unwatchedEnd = try await settle(unwatched)
+        var watchedCheckpoint = try NativeDSHWorker.restored(watchedEnd.checkpoint)
+        var unwatchedCheckpoint = try NativeDSHWorker.restored(unwatchedEnd.checkpoint)
+        watchedCheckpoint.dshRevision = nil
+        unwatchedCheckpoint.dshRevision = nil
+        try require(unwatched.environment.modelObserved == nil && watchedEnd.state == unwatchedEnd.state && watchedEnd.result == unwatchedEnd.result
+            && watchedCheckpoint == unwatchedCheckpoint && watched.service.appliedCount == unwatched.service.appliedCount
+            && watched.model.callCount == unwatched.model.callCount && seenTurns.next() > watched.model.callCount,
+            "Work runs the same with and without a model turn observer, and the observer sees every turn")
+
         let malformed = try NativeCompanionHarness(rules: [:]) { messages in
             if NativeCompanionScriptedModel.toolResults(messages).isEmpty {
                 return NativeCompanionScriptedModel.call("garden_status", "{broken", id: "broken")
