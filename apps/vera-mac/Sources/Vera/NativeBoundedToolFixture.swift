@@ -55,7 +55,7 @@ enum NativeBoundedToolFixture {
         let searchCount = await searches.started
         try require(searchCount == 2 && transport.schemas.count == 2 && transport.schemas[1].isEmpty,
                     "Distinct lookups stop after two and synthesize once without tools")
-        try require(final.isPartial && final.content.contains("I found some leads.") && final.content.contains("partial source excerpts"),
+        try require(final.isPartial && final.content.contains("I found some leads.") && final.content.contains(NativeToolLoop.excerptsHeading),
                     "Fallback preserves partial model content and identifies uncertainty")
         try require(final.content.contains("https://source.test/fact") && !final.content.contains("![")
             && !final.content.contains("<script>") && !final.content.contains("user:secret")
