@@ -488,7 +488,22 @@ extension SelfTest {
         try require(saved == 1 && run.final?.activities.first?.state == .succeeded, "The work was really saved: \(saved)")
         try require(text.contains(NativeToolLoop.changesHeading + "\n- Start research") && !text.contains(NativeToolLoop.nothingChanged),
                     "Started work is listed as a change, never as nothing changed: \(text)")
-        return "started work counts as a change in the fallback"
+        let general = NativeTaskTools.definition(service: harness.service, origin: try NativeTaskFixture.origin(repository), profile: harness.profile,
+                                                 searchAvailable: { true }, allowedWorkerTypes: { [NativeTaskTools.generalWorkerType] },
+                                                 general: { assignment in try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual")) },
+                                                 didSave: { _ in })
+        let ask = { (id: String) in
+            [NativeChatToolCall(id: id, name: NativeTaskTools.toolName,
+                                arguments: "{\"worker_type\":\"" + NativeTaskTools.generalWorkerType + "\",\"objective\":\"Water the beds \(id)\"}")]
+        }
+        let late = try await wrapUpDrive([ask("g-1"), ask("g-2"), ask("g-3"), ask("g-4")],
+                                         final: .fail(NativeChatClient.ClientError.interrupted), extra: [general])
+        let lateText = late.final?.content ?? ""
+        let notStarted = (late.final?.activities ?? []).filter { $0.result?.contains("\"started\":false") == true }.count
+        try require(notStarted == 3, "Only the first hand-off started and the later ones said so: \(notStarted)")
+        try require(lateText.contains(NativeToolLoop.changesHeading + "\n- Start") && !lateText.contains("times)"),
+                    "Hand-offs that didn't start are never listed as changes: \(lateText)")
+        return "started work counts as a change in the fallback, and work that didn't start doesn't"
     }
 
     private static func wrapUpStore() async throws -> String {

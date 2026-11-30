@@ -1151,7 +1151,7 @@ struct NativeToolLoop: Sendable {
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
-                                } else if state == .succeeded {
+                                } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
                                 }
                                 if isSearch && webSearchCount >= maximumWebSearchCalls { stopped = true }
