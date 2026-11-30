@@ -242,6 +242,13 @@ enum NativeTaskProjection {
     static let actionableReasons: Set<String> = [NativeTaskError.invalidEngine.localizedDescription,
                                                   NativeTaskError.engineChanged.localizedDescription]
 
+    static let reconnectingNotes: Set<String> = [NativeTaskHTTPError.unavailable.localizedDescription,
+                                                  NativeTaskHTTPError.status(503).localizedDescription,
+                                                  NativeTaskHTTPError.invalidResponse.localizedDescription,
+                                                  refreshFailedNote, waitingToReconnectNote]
+    static let refreshFailedNote = "Research progress couldn't be refreshed."
+    static let waitingToReconnectNote = "The request is saved and waiting to reconnect."
+
     static func notStartedLine(_ saved: String) -> String {
         let shown = SavedWording.current(saved)
         return actionableReasons.contains(shown) ? shown : NativeTaskCardPresentation.keepsTryingLine

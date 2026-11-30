@@ -37,6 +37,33 @@ enum WorkCardWordsSelftest {
                         && !saved.contains(NativeTaskCardPresentation.waitingTitle) && !saved.contains(NativeTaskCardPresentation.waitingLine),
                         "Once connected the card shows its own heading and nothing saved keeps the waiting one: \(heading)")
         }
+        for note in NativeTaskProjection.reconnectingNotes.sorted() {
+            var card = NativeTaskCardPresentation(id: "noted-card", title: "Compare insulation options", status: .working,
+                                                  milestone: "Gathered one source.", sources: sources, canCancel: true)
+            card.connectionNote = note
+            let noted = NativeDisplayBlocksView.displayed(card, connected: true)
+            let notedView = NativeTaskCardView(card: noted.card, waiting: noted.waiting)
+            try require(noted.waiting && notedView.heading == NativeTaskCardPresentation.waitingTitle && notedView.headingIcon == .scheduled
+                        && noted.card.connectionNote == NativeTaskCardPresentation.waitingLine && noted.card.canCancel
+                        && noted.card.milestone == card.milestone,
+                        "Work that can't be reached over a failed connection waits to reconnect and never shows the raw reason: \(note)")
+        }
+        var denied = NativeTaskCardPresentation(id: "denied-card", title: "Compare insulation options", status: .working, milestone: "Gathered one source.")
+        denied.connectionNote = NativeTaskHTTPError.status(404).localizedDescription
+        let deniedShown = NativeDisplayBlocksView.displayed(denied, connected: true)
+        try require(!deniedShown.waiting && deniedShown.card == denied, "A note that isn't about reconnecting doesn't promise the work carries on")
+        var unstarted = NativeTaskCardPresentation(id: "unstarted-card", title: "Compare insulation options", status: .preparing,
+                                                   milestone: NativeTaskError.invalidEngine.localizedDescription, canCancel: true)
+        unstarted.notStarted = true
+        let unstartedAway = NativeDisplayBlocksView.displayed(unstarted, connected: false)
+        try require(!unstartedAway.waiting && unstartedAway.card.canCancel && unstartedAway.card.stopTitle == "Stop"
+                    && unstartedAway.card.connectionNote == nil && unstartedAway.card.milestone == unstarted.milestone,
+                    "Work that hasn't started keeps its Stop button when nothing is set to run it")
+        let retryLine = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage("request_timeout"))
+        try require(NativeTaskCardView.spokenMilestone(retryLine, companionThread: true).hasPrefix(NativeTaskWorkerFailures.companionNoAnswerLead)
+                    && NativeTaskCardView.spokenMilestone(retryLine, companionThread: false) == retryLine
+                    && NativeTaskCardView.spokenMilestone("Gathered one source.", companionThread: true) == "Gathered one source.",
+                    "In its own conversation the companion's retry line is in the first person, and other lines are left alone")
         var finished = NativeTaskCardPresentation(id: "finished-card", title: "Compare insulation options", status: .completed, milestone: "The report is ready.")
         finished.sources = sources
         let finishedAway = NativeDisplayBlocksView.displayed(finished, connected: false)

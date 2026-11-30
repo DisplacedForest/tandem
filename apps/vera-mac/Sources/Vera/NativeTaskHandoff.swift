@@ -103,7 +103,7 @@ actor NativeTaskHandoffService {
                                                   message: error.localizedDescription)
         } catch is CancellationError {
             return try repository.failTaskDelivery(
-                id: id, permanent: false, message: "The request is saved and waiting to reconnect.")
+                id: id, permanent: false, message: NativeTaskProjection.waitingToReconnectNote)
         } catch let error as NativeTaskError {
             return try repository.failTaskDelivery(id: id, permanent: false,
                                                   message: error.localizedDescription)

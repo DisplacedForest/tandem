@@ -131,7 +131,12 @@ struct NativeTaskCardView: View {
         if plainDetails, isApproval, let service = card.service {
             return .literal(CompanionPermissionText.question(service: service.service, action: service.tool, details: card.details))
         }
-        return card.milestoneLine
+        let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
+        return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
+    }
+
+    static func spokenMilestone(_ milestone: String, companionThread: Bool) -> String {
+        companionThread ? SavedWording.spoken(milestone) : milestone
     }
 
     private var isApproval: Bool {
@@ -171,7 +176,7 @@ struct NativeDisplayBlocksView: View {
                     let shown = Self.displayed(card, connected: connected(card))
                     NativeTaskCardView(
                         card: shown.card,
-                        onCancel: connected(card) ? onCancel.map { action in { action(card.id) } } : nil,
+                        onCancel: connected(card) || shown.card.canCancel ? onCancel.map { action in { action(card.id) } } : nil,
                         onRetry: connected(card) ? onRetry.map { action in { action(card.id) } } : nil,
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
@@ -209,14 +214,20 @@ struct NativeDisplayBlocksView: View {
     }
 
     static func displayed(_ card: NativeTaskCardPresentation, connected: Bool) -> (card: NativeTaskCardPresentation, waiting: Bool) {
-        guard !connected else { return (card, false) }
+        let underWay = card.notStarted != true && [.preparing, .queued, .working, .stopping, .needsInput].contains(card.status)
+        guard !connected else {
+            guard underWay, let note = card.connectionNote.map(SavedWording.current),
+                  NativeTaskProjection.reconnectingNotes.contains(note) else { return (card, false) }
+            var noted = card
+            noted.connectionNote = NativeTaskCardPresentation.waitingLine
+            return (noted, true)
+        }
         var saved = card
-        saved.canCancel = false
+        saved.canCancel = card.notStarted == true && card.canCancel
         saved.canRetry = false
         saved.choices = []
-        let waiting = card.notStarted != true && [.preparing, .queued, .working, .stopping, .needsInput].contains(card.status)
-        saved.connectionNote = waiting ? NativeTaskCardPresentation.waitingLine : nil
-        return (saved, waiting)
+        saved.connectionNote = underWay ? NativeTaskCardPresentation.waitingLine : nil
+        return (saved, underWay)
     }
 }
 

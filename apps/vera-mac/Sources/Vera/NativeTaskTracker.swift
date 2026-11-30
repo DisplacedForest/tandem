@@ -199,7 +199,7 @@ actor NativeTaskTracker {
             guard current(lease) else { return }
             states[id]?.failed(ticket)
             refreshAfter[id] = ContinuousClock.now.advanced(by: .seconds(2))
-            let note = (error as? NativeTaskHTTPError)?.localizedDescription ?? "Research progress couldn't be refreshed."
+            let note = (error as? NativeTaskHTTPError)?.localizedDescription ?? NativeTaskProjection.refreshFailedNote
             if let generation = reservedGeneration,
                let update = try? repository.projectTask(id: reference.id, snapshot: nil, cursor: 0,
                 connectionNote: note, lease: lease, generation: generation) {
