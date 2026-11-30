@@ -185,6 +185,7 @@ enum NativeDSHWorker {
                 if let result = try await answerOutstanding(run, &checkpoint) { return result }
                 return try run.progress(checkpoint)
             }
+            if checkpoint.finishing == true, prior.finishing != true { return try run.progress(checkpoint) }
             let closing = checkpoint.finishing == true
             let states = NativeDSHStateStore(database: environment.tasks.database)
             let snapshot = try checkpoint.dshRevision.map { try JSONDecoder().decode(NativeTaskPlainJSON.self, from: states.load($0, taskID: task.id)) }

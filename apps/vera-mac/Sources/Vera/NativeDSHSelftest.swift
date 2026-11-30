@@ -283,9 +283,15 @@ enum NativeDSHSelftest {
             ledger: pickyBase.ledger, tasks: pickyBase.store, now: { pickyBase.clock.now }, pause: { _ in }, defaultToolSeconds: 2)
         _ = try picky.create()
         var pickyRecord = try await settle(picky)
-        for _ in 0...NativeToolRepairs.maximumRepairs {
+        for attempt in 0...NativeToolRepairs.maximumRepairs {
             try require(pickyRecord.state == .needsDecision, "Each write asks before it runs")
             try picky.reply(pickyRecord, "approve", digest: try picky.decision(pickyRecord)["digest"] as? String)
+            if attempt == NativeToolRepairs.maximumRepairs {
+                let saved = try await step(picky)
+                let savedCheckpoint = try NativeDSHWorker.restored(saved.checkpoint)
+                try require(saved.state == .queued && savedCheckpoint.finishing == true && savedCheckpoint.stoppedOnRepairs,
+                            "Running out of repairs is saved before the closing request starts, so an interruption can't lose it")
+            }
             pickyRecord = try await settle(picky)
         }
         let pickyShown = try shown(picky, pickyRecord)
