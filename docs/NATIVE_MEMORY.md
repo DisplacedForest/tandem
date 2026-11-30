@@ -46,7 +46,7 @@ If the memory endpoint cannot be reached, recall falls back to the local lexical
 
 After an eligible completed turn, the optional extraction model receives only bounded user and assistant turn text plus a bounded summary of existing approved memory. It returns structured create, update, merge, suppress, expire, or delete proposals, and it can also suggest evidence-backed records (counts and changes to them, care, facts, corrections, and retractions) taken from the user's own words. Empty, private, excluded, failed, interrupted, or tool-only turns do not create proposals. A conversation can be excluded from memory suggestions from its sidebar menu.
 
-Search past chats, Generate proposals from completed chats, and Sensitive information are separate settings. Turning off a switch, or memory as a whole, stops work already underway. A past-chat scan stops at the next turn, and a reply that just finished isn't reviewed. The scan button in Memory never turns Search past chats on by itself.
+Search past chats, Suggest memories from finished chats, and Sensitive information are separate settings. Turning off a switch, or memory as a whole, stops work already underway. A past-chat scan stops at the next turn, and a reply that just finished isn't reviewed. The scan button in Memory never turns Search past chats on by itself.
 
 The past-chat search control reads at most 48 recent messages from each of 12 local conversations, stops after 12 eligible completed turns or 48,000 text bytes, and creates reviewable proposals with direct source-conversation links. Text that matches credential, token, password, private-key, or action-token patterns is never sent to memory services and never stored, whatever the settings say.
 
