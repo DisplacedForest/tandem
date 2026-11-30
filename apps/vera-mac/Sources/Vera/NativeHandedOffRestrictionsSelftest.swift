@@ -818,7 +818,7 @@ enum NativeHandedOffFixture {
         let require = NativeTaskFixture.require
         let aside = CompanionWorkAsideFixture.self
         let ask = "Make it five libraries, but don't water any bed. " + String(repeating: "e\u{301}\u{302}\u{303}", count: 1300)
-        try require(ask.unicodeScalars.count > 5_000 && NativeCompanionTaskPayload.carries(said: ask, assignment: "libraries"),
+        try require(ask.unicodeScalars.count > 5_000,
                     "The fixture is long in scalars and still fits one saved request")
         let released = CompanionTalkBox(false)
         let harness = try await aside.asideHarness(released: released, reply: aside.changeReply(ask, "libraries"))

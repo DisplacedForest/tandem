@@ -61,7 +61,6 @@ extension ChatStore {
 
     func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
         return { [weak self] assignment in
-            let said = NativeCompanionTaskPayload.carries(said: typed, assignment: assignment) ? typed : ""
             let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
                 self.map { ($0.dotProfile.isPaused, $0.dotProfile.connectedToolIDs?.sorted()) }
             }
@@ -74,7 +73,11 @@ extension ChatStore {
                 try Task.checkCancellation()
                 refusals = NativeCarriedRefusals.carrying(list)
             }
-            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said, refusals: refusals)
+            if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: typed, refusals: refusals),
+               ChatStore.fitsStore(whole, spare: NativeCompanionTaskPayload.carriedWordsReserveBytes) {
+                return whole
+            }
+            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: "", refusals: refusals)
         }
     }
 
@@ -97,14 +100,27 @@ extension ChatStore {
                                                                       carried: carried, refusals: refusals))
     }
 
+    nonisolated static func savedBytes(_ request: NativeResearchTaskRequest) -> Int {
+        guard let encoded = try? nativeTaskEncoded(NativeResearchTaskPayload(request: request)),
+              let saved = try? NativeTaskStore.canonical(encoded, limit: .max) else { return .max }
+        return saved.count
+    }
+
+    nonisolated static func fitsStore(_ request: NativeResearchTaskRequest, spare: Int) -> Bool {
+        let bytes = savedBytes(request)
+        return bytes != .max && bytes + spare <= NativeTaskStore.maximumJSONBytes
+    }
+
     nonisolated static func fittedChange(_ work: String, connectedToolIDs: [String]?, said: String, carried: NativeCompanionCarried,
                                          refusals: NativeCarriedRefusals?, spare: Int) -> (request: NativeResearchTaskRequest, said: String)? {
         var said = said
         var carried = carried
         while true {
-            guard let request = try? companionRequest(work, connectedToolIDs: connectedToolIDs, said: said, carried: carried, refusals: refusals),
-                  let encoded = try? nativeTaskEncoded(request),
-                  let bytes = try? NativeTaskStore.canonical(encoded, limit: .max).count else { return nil }
+            guard let request = try? companionRequest(work, connectedToolIDs: connectedToolIDs, said: said, carried: carried, refusals: refusals) else {
+                return nil
+            }
+            let bytes = savedBytes(request)
+            guard bytes != .max else { return nil }
             let over = bytes + spare - NativeTaskStore.maximumJSONBytes
             if over <= 0 { return (request, said) }
             if !carried.request.isEmpty {

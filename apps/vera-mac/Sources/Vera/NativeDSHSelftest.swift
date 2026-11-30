@@ -693,7 +693,7 @@ enum NativeDSHSelftest {
 
     static func handedOffHugeMessage() async throws {
         let huge = NativeWholeMessageFixture.message(NativeCompanionTaskPayload.assignmentBytes)
-        try require(!NativeCompanionTaskPayload.carries(said: huge, assignment: "Look after the garden"), "The saved request can't hold this message")
+        try require(huge.utf8.count + NativeCompanionTaskPayload.carriedWordsReserveBytes > NativeTaskStore.maximumJSONBytes, "The saved request can't hold this message")
         let turns = NativeChatRulesCounter()
         let lookups = NativeChatRulesCounter()
         var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in

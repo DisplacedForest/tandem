@@ -254,10 +254,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
 
     static let carriedWordsReserveBytes = 32_768
 
-    static func carries(said: String, assignment: String, earlier: String = "") -> Bool {
-        [said, assignment, earlier].reduce(carriedWordsReserveBytes) { $0 + NativeActionDescription.literal($1).utf8.count } <= assignmentBytes
-    }
-
     let assignment: String
     let mode: String
     let connectedToolIDs: [String]?

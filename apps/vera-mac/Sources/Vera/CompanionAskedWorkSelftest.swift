@@ -482,7 +482,7 @@ enum CompanionAskedWorkFixture {
                     && carriedWide.dot?.said == wide && carriedWide.dot?.typedRequest == wide,
                     "A long typed message is carried whole with the work it starts")
         let dropped = try await harness.store.companionHandOff(said: huge)(seeds)
-        try require(!NativeCompanionTaskPayload.carries(said: huge, assignment: seeds) && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
+        try require(huge.utf8.count + NativeCompanionTaskPayload.carriedWordsReserveBytes > NativeTaskStore.maximumJSONBytes && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
                     "A typed message the saved request can't hold starts the work with nothing typed instead of failing")
     }
 
