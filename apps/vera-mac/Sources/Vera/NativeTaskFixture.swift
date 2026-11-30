@@ -57,6 +57,7 @@ enum NativeTaskFixture {
         }
         try require(NativeTaskTools.enabledIDs([NativeWebTools.researchToolID], hasEngine: true, hasRepository: true)
             .contains(NativeTaskTools.toolID), "Background tool uses existing research toggle")
+        try await documentWithoutSearch()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("chat.sqlite")
@@ -161,6 +162,32 @@ enum NativeTaskFixture {
         try await configurationChecks(repository: repository, engine: engine, request: request)
         try await resistantGeneration(repository: repository, engine: engine, request: request, profile: profile)
         try await lostAcknowledgmentDeletion(directory: directory, engine: engine, request: request)
+    }
+
+    static func documentWithoutSearch() async throws {
+        let offered = NativeTaskTools.enabledIDs([NativeWebTools.researchToolID], hasEngine: true, hasRepository: true)
+        try require(offered.contains(NativeTaskTools.toolID) && !offered.contains(NativeWebTools.searchToolID),
+                    "Starting work is offered from the research and documents switch alone, with no web search turned on")
+        let repository = try LocalChatRepository(inMemory: true)
+        let client = NativeTaskClient { _, _, _, _ in (Data(), 503) }
+        let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
+        let tool = NativeTaskTools.definition(service: service, origin: try origin(repository), profile: nil,
+                                              searchAvailable: { false }, didSave: { _ in })
+        let started = try await tool.execute(["worker_type": .string("document"), "title": .string("Repotting seedlings"),
+                                              "objective": .string("Write a short guide to repotting seedlings.")])
+        let saved = try repository.taskReferences()
+        guard case .object(let reply) = started else { throw Failure.assertion("Starting a document answers with an object") }
+        try require(reply["message"] == .string(NativeTaskTools.acknowledged) && reply["error"] == nil
+                    && saved.count == 1 && saved.first?.request.workerType == "document",
+                    "With no search set up, asking for a document saves and starts one")
+        var refusal: String?
+        do {
+            _ = try await tool.execute(["worker_type": .string("research"), "objective": .string("Compare three seed suppliers.")])
+        } catch NativeToolError.failed(let message) {
+            refusal = message
+        }
+        try require(refusal == NativeTaskTools.searchUnavailable && (try repository.taskReferences().count) == 1,
+                    "With no search set up, asking for research says so and starts nothing")
     }
 
     @MainActor
