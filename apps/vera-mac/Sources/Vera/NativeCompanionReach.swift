@@ -6,6 +6,12 @@ struct NativeCompanionReach: Equatable, Sendable {
         var tools: [String]
     }
 
+    struct Member: Equatable, Sendable {
+        var group: String
+        var service: String
+        var tool: String
+    }
+
     struct BuiltIn: Equatable, Sendable {
         var name: String
         var summary: String
@@ -34,14 +40,18 @@ struct NativeCompanionReach: Equatable, Sendable {
     static func shown(_ text: String, scalars: Int) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in NativeToolRepair.plain(text).unicodeScalars where !scalar.properties.isDefaultIgnorableCodePoint {
-            kept.append(NativeContextAssembler.quoteScalars.contains(scalar) ? "'" : scalar)
+            if scalar.properties.isQuotationMark || NativeContextAssembler.quoteScalars.contains(scalar) {
+                kept.append("'")
+            } else {
+                kept.append(scalar == "\\" ? "/" : scalar)
+            }
         }
         let joined = String(kept).split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         let cut = String(String.UnicodeScalarView(joined.unicodeScalars.prefix(scalars))).trimmingCharacters(in: .whitespaces)
         return cut.isEmpty ? unnamed : cut
     }
 
-    static func build(tools: [NativeToolDefinition], memberships: [String: NativeServiceTool],
+    static func build(tools: [NativeToolDefinition], memberships: [String: Member],
                       catalog: [NativeChatToolDescriptor]) -> NativeCompanionReach {
         var reach = NativeCompanionReach()
         var positions: [String: Int] = [:]
@@ -50,10 +60,10 @@ struct NativeCompanionReach: Equatable, Sendable {
         for tool in tools {
             if let member = memberships[tool.id] {
                 let title = shown(member.tool, scalars: nameScalars)
-                if let index = positions[member.service] {
+                if let index = positions[member.group] {
                     reach.services[index].tools.append(title)
                 } else {
-                    positions[member.service] = reach.services.count
+                    positions[member.group] = reach.services.count
                     reach.services.append(Service(name: shown(member.service, scalars: nameScalars), tools: [title]))
                 }
                 continue

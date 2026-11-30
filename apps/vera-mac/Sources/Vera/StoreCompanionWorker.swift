@@ -98,9 +98,12 @@ extension ChatStore {
 
     func companionReach() -> NativeCompanionReach? {
         guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
-        var memberships: [String: NativeServiceTool] = [:]
+        var memberships: [String: NativeCompanionReach.Member] = [:]
         if let nativeMCP {
-            for record in nativeMCP.servers.flatMap(\.tools) { memberships[record.id] = nativeMCP.authority.serviceTool(record) }
+            for record in nativeMCP.servers.flatMap(\.tools) {
+                memberships[record.id] = NativeCompanionReach.Member(group: record.server.id, service: record.server.name,
+                                                                    tool: nativeMCP.authority.serviceTool(record).tool)
+            }
         }
         let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false, imageConfigured: NativeImageTools.resolvedBase() != nil,
                                                   searchConfigured: NativeWebSearch.resolvedBase() != nil, declarations: [])
