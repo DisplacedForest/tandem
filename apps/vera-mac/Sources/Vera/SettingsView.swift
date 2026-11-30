@@ -10,7 +10,7 @@ struct SettingsView: View {
             ConnectionTab().tabItem { Label("Endpoints", systemImage: "link") }.tag(SettingsTab.connection)
             ModelTab().tabItem { Label("Model", systemImage: "cpu") }.tag(SettingsTab.model)
             PersonaTab().tabItem { Label("Persona", systemImage: "text.quote") }.tag(SettingsTab.persona)
-            NativeMemorySettingsTab().tabItem { Label("Memory", systemImage: "tray.full") }.tag(SettingsTab.memory)
+            NativeMemorySettingsTab().tabItem { Label(MemorySettingsCopy.tab, systemImage: "tray.full") }.tag(SettingsTab.memory)
             KnowledgeView().tabItem { Label("Knowledge", systemImage: "books.vertical") }.tag(SettingsTab.knowledge)
             NativeToolsTab().tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }.tag(SettingsTab.nativeTools)
             RulesSettingsTab().tabItem { Label("Rules", systemImage: "checklist") }.tag(SettingsTab.rules)
@@ -558,6 +558,7 @@ struct NativeToolEditor: View {
 }
 
 enum MemorySettingsCopy {
+    static let tab = "Memory"
     static let useMemory = "Use memory in chats"
     static let useMemoryTip = "Memory is kept on this Mac. Only items you've approved are used, and anything suggested waits for you to review it."
     static let searchPastChats = "Search past chats"
@@ -597,7 +598,7 @@ enum MemorySettingsCopy {
     static let saved = "Saved"
 
     static var fixed: [String] {
-        [useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
+        [tab, useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
          embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope,
          baseURL, apiKey, optional, addressExample, notSaved, scanNeedsSwitch, statusPrefix, needsAddress, noModels, found(1), found(3)]
             + banks.map(\.1)

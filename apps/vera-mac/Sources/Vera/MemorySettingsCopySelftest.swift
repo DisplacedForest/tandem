@@ -17,7 +17,7 @@ enum MemorySettingsCopySelftest {
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 1).label, NativeMemoryVectorStatus(model: "m", ready: 3, total: 3).label,
                         NativeMemoryVectorStatus(model: "m", ready: 1, total: 3).label, DiscoveredModelPicker.none]
         let credentials = [NativeCredentialError.read, .format, .write, .removal, .migrationConflict].compactMap(\.errorDescription)
-        let clientErrors: [NativeChatClient.ClientError] = [.invalidResponse, .http(401, "sample"), .http(500, "sample"), .malformedEvent,
+        let clientErrors: [NativeChatClient.ClientError] = [.invalidResponse, .http(401, "sample"), .http(500, "sample"), .http(500, ""), .malformedEvent,
                                                             .noUsableModels, .server("sample"), .interrupted]
         let serviceErrors: [NativeMemoryServiceError] = [.notConfigured, .authentication, .malformed, .timeout, .unavailable("sample"), .sensitiveData]
         let failures = clientErrors.compactMap(\.errorDescription) + serviceErrors.compactMap(\.errorDescription)
