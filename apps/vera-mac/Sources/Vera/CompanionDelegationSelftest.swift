@@ -31,9 +31,14 @@ enum CompanionDelegationSelftest {
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll check that.") }
             return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general("Check the garden status. The confirmed original setting was 70 percent.")])
         }
+        let houseID = NativeMCPReportedToolsSelftest.id
+        let house = NativeMCPChangesConnection([NativeMCPChangesSelftest.tool("get_state", readOnly: true), NativeMCPChangesSelftest.tool("turn_on")])
+        let disk = NativeMCPReportedToolsSelftest.Disk(["native_mcp_servers": [NativeMCPReportedToolsSelftest.row]])
+        let (manager, _) = NativeMCPReportedToolsSelftest.make(disk, house)
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
             nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
             nativeAssistantName: "Ada", nativeEnabledToolIDs: Set(tools.map(\.id)), nativeToolRegistry: NativeToolRegistry(definitions: tools),
+            nativeMCP: manager,
             nativeTaskClient: engine.client, nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)
         store.loadDotProfile()
         store.skipDotSetup()
@@ -46,6 +51,7 @@ enum CompanionDelegationSelftest {
             configuredBase: { NativeTaskLocalEngine.identity.base }, onUpdate: { [weak store] updates in store?.applyNativeTaskUpdates(updates) })
         store.startNativeTaskRecovery()
         try await engine.start()
+        await manager.connect(houseID)
         do {
             let harness = CompanionAskedWorkFixture.Harness(store: store, repository: repository, transport: transport, threadID: thread, posts: NativeChatRulesCounter())
             let acknowledgment = try await CompanionAskedWorkFixture.send(harness, "Check the garden. Its original setting was 70 percent.")
@@ -57,12 +63,29 @@ enum CompanionDelegationSelftest {
             try NativeTaskFixture.require(transport.records.allSatisfy { !$0.tools.contains(where: { $0.name == "garden_status" }) }, "Service tools are absent from the companion's foreground schemas")
             let systems = transport.records.compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
             try NativeTaskFixture.require(!systems.isEmpty && systems.allSatisfy {
-                $0.contains(NativeCompanionReach.heading + "\n" + NativeCompanionReach.lead) && $0.contains("\n- Check the garden\n")
+                $0.contains(NativeCompanionReach.heading + "\n" + NativeCompanionReach.lead) && $0.contains("\n- \"Check the garden\"\n")
                     && $0.contains(NativeCompanionReach.policyLine) && $0.contains(NativeDotContext.asksHeading) && !$0.contains("garden_status")
             }, "The companion's prompt names what its work can reach without the function name")
             let reachable = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
-            try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach()?.builtIn.map(\.name).contains("Check the garden") == true,
+            try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach()?.others.contains("Check the garden") == true,
                                           "The section and the tools handed-off work gets come from the same list")
+            let houseLine = "\n- \"House\": \"get_state\", \"turn_on\"\n"
+            let houseTools = Set(manager.servers.flatMap(\.tools).map(\.id))
+            let workTools = Set(store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.id) ?? [])
+            try NativeTaskFixture.require(houseTools.count == 2 && houseTools.isSubset(of: workTools) && systems.allSatisfy { $0.contains(houseLine) }
+                                          && systems.allSatisfy { prompt in houseTools.allSatisfy { !prompt.contains($0) } },
+                                          "A connected service the work can use is named in the companion's prompt with its tool titles and no function names")
+            try NativeTaskFixture.require(transport.records.allSatisfy { record in !record.tools.contains(where: { houseTools.contains($0.name) }) },
+                                          "The connected service's tools are not offered to the companion's own turn")
+            await manager.disconnect(houseID)
+            let sentBefore = transport.records.count
+            let afterDisconnect = try await CompanionAskedWorkFixture.send(harness, "Are you still here?")
+            let laterSystems = transport.records.dropFirst(sentBefore).compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
+            let laterWork = Set(store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.id) ?? [])
+            try NativeTaskFixture.require(afterDisconnect.text == "Yes, I'm here." && !laterSystems.isEmpty
+                                          && laterSystems.allSatisfy { !$0.contains("\"House\"") && $0.contains("\n- \"Check the garden\"\n") }
+                                          && laterWork.isDisjoint(with: houseTools),
+                                          "After the service disconnects, the next turn's prompt and the work's tools both drop it")
             let connectedBefore = store.dotProfile.connectedToolIDs
             relay.extraTools = []
             store.dotProfile.connectedToolIDs = []

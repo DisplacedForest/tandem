@@ -102,10 +102,8 @@ extension ChatStore {
         if let nativeMCP {
             for record in nativeMCP.servers.flatMap(\.tools) { memberships[record.id] = nativeMCP.authority.serviceTool(record) }
         }
-        let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: VeraAPIClient.resolvedBase() != nil,
-                                                  imageConfigured: NativeImageTools.resolvedBase() != nil,
-                                                  searchConfigured: NativeWebSearch.resolvedBase() != nil,
-                                                  declarations: capabilityDeclarations)
+        let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false, imageConfigured: NativeImageTools.resolvedBase() != nil,
+                                                  searchConfigured: NativeWebSearch.resolvedBase() != nil, declarations: [])
         return NativeCompanionReach.build(tools: reachable.tools, memberships: memberships, catalog: catalog)
     }
 
