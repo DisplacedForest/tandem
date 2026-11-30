@@ -204,8 +204,8 @@ enum CompanionTalkTools {
         return (done, unsure)
     }
 
-    static func checkable(_ said: String) -> Bool {
-        said.count <= NativeInstructionCheck.saidLimit
+    static func checkable(_ said: String, action: String, earlier: String?, authorizer: NativeRequestAuthorizer) async -> Bool {
+        await authorizer.holds(NativeRequestAuthorizer.talkMessages(said: said, action: action, earlier: earlier))
     }
 
     static func firstInReply() -> Bool {
@@ -270,7 +270,7 @@ enum CompanionTalkCopy {
     static let invalid = "Nothing was changed. Give one item code from the current list, and for an answer, one of its listed answers."
     static let notGoing = "Nothing was changed. That one isn't going right now, so there's nothing to stop. Say so plainly."
     static let alreadyStopping = "Nothing was changed. That one is already stopping. Say so plainly."
-    static let tooLong = "Nothing was changed. The message is too long to be sure what it asks. Ask the person to say it again in a short message."
+    static let tooLong = "Nothing was changed. The message is too large to be sure all of it was read. Ask the person to say it again in a shorter message."
     static let answeredAndEnds = "The answer is saved, and it ends there."
     static let underWayLead = "Something that was under way when it stopped"
 

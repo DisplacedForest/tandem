@@ -485,9 +485,12 @@ enum NativeDSHSelftest {
         try await handedOffSpent()
         try await handedOffUnread()
         try await handedOffTooLong()
+        try await handedOffWholeMessage()
+        try await handedOffHugeMessage()
+        try await handedOffLegacyPayload()
         try await handedOffHeldKeepsList()
         try await handedOffShortReport()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too long to check, list kept when set aside mid-step, a short answer keeps the whole not run line)")
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line)")
     }
 
     static func handedOffBoundaries() async throws {
@@ -629,14 +632,80 @@ enum NativeDSHSelftest {
             return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
                 : .text("I left the garden alone. Checking the beds wasn't possible, because the message was too long to check against what the person asked not to do.")
         }, check: NativeHandedOffFixture.rulesOut("Water a bed"))
-        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let long = NativeWholeMessageFixture.message(20_000)
         let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
-        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin,
+                                              context: NativeWholeMessageFixture.smallContext)
         let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
         let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
         try require(done.state == .completed && rig.harness.service.count("garden_status") == 0 && rig.model.restrictionCalls == 0
                     && rig.pauses.all.isEmpty && report.contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
-                    "Through DSH a message too long to check asks nothing, the lookup doesn't run and the report says why: \(report)")
+                    "Through DSH a message too large for the model asks nothing, the lookup doesn't run and the report says why: \(report)")
+        let told = rig.model.work.allRequests.flatMap { $0 }.last { $0.role == "tool" && $0.toolCallID == "look-1" }?.content ?? ""
+        try require(told.contains(NativeRefusalList.tooLongSentence), "Through DSH the model is told the message was too large to read: \(told)")
+    }
+
+    static func handedOffWholeMessage() async throws {
+        let long = NativeWholeMessageFixture.message(20_000)
+        for (label, context) in [("unknown", nil), ("large", NativeWholeMessageFixture.largeContext)] as [(String, Int?)] {
+            let turns = NativeChatRulesCounter()
+            let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+                turns.hit()
+                switch turns.count {
+                case 1: return NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
+                case 2: return NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "water-1")
+                default: return .text("Checked the garden and left the beds alone.")
+                }
+            }, check: NativeHandedOffFixture.rulesOut("Water a bed"), list: { _ in .text(NativeRequestAuthorizer.refusalsReply(NativeHandedOffFixture.refused)) })
+            _ = try NativeHandedOffFixture.create(rig, said: long, refusals: .unread, context: context)
+            let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+            let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
+            let listed = rig.model.listAsked.first.map { NativeHandedOffFixture.pairs($0.messages) } ?? []
+            try require(done.state == .completed && rig.model.listAsked.count == 1
+                        && listed == NativeHandedOffFixture.pairs(NativeRequestAuthorizer.restrictionMessages(long))
+                        && (listed.last ?? "").hasSuffix(NativeWholeMessageFixture.ending + "\""),
+                        "Through DSH the list question reads the whole carried message, ending included: \(label)")
+            try require(rig.harness.service.count("garden_status") == 1 && rig.harness.service.appliedCount == 0
+                        && rig.model.checkAsked.allSatisfy { ($0.messages.last?.content ?? "").contains(NativeActionDescription.literal(long)) }
+                        && report.contains("Not run: Water a bed. " + NativeRefusalList.ruledOutReason),
+                        "Through DSH the refusal at the end of a long message holds and the lookup runs: \(label) \(report)")
+        }
+    }
+
+    static func handedOffHugeMessage() async throws {
+        let huge = NativeWholeMessageFixture.message(NativeCompanionTaskPayload.assignmentBytes)
+        try require(!NativeCompanionTaskPayload.carries(said: huge, assignment: "Look after the garden"), "The saved request can't hold this message")
+        let turns = NativeChatRulesCounter()
+        let lookups = NativeChatRulesCounter()
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "water-1") : .text("Left the beds alone.")
+        }, check: NativeHandedOffFixture.rulesOut("Water a bed"), list: { _ in .text(NativeRequestAuthorizer.refusalsReply(NativeHandedOffFixture.refused)) })
+        let origin = try NativeHandedOffFixture.typed(&rig, text: huge, lookups: lookups)
+        _ = try NativeHandedOffFixture.create(rig, said: "", refusals: .unread, origin: origin)
+        let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
+        try require(done.state == .completed && lookups.count > 0 && rig.harness.service.appliedCount == 0 && rig.model.listAsked.count == 1
+                    && NativeHandedOffFixture.pairs(rig.model.listAsked[0].messages) == NativeHandedOffFixture.pairs(NativeRequestAuthorizer.restrictionMessages(huge)),
+                    "Through DSH a message the saved request couldn't hold is read whole from the conversation and its refusal holds")
+    }
+
+    static func handedOffLegacyPayload() async throws {
+        let turns = NativeChatRulesCounter()
+        let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text("Checked the garden.")
+        })
+        let old = "{\"assignment\":\"Look after the garden\",\"mode\":\"manual\",\"said\":\"\"}"
+        _ = try rig.harness.store.create(workerType: "companion", payload: try NativeTaskStore.canonical(Data(old.utf8)), idempotencyKey: UUID().uuidString)
+        let log = NativeHandedOffDriverLog()
+        let environment = rig.harness.environment
+        _ = try await handedOffStep(environment, rig.model, log)
+        _ = try environment.tasks.recover()
+        var restarted = environment
+        restarted.restrictionCache = NativeRequestRestrictionCache()
+        let done = try await handedOffSettle(restarted, rig.model, log)
+        try require(done.state == .completed && rig.harness.service.count("garden_status") == 1 && rig.model.restrictionCalls == 0,
+                    "Through DSH work saved by an older build with no typed words and no list resumes and finishes: \(done.state)")
     }
 
     static func handedOffHeldKeepsList() async throws {
@@ -678,9 +747,10 @@ enum NativeDSHSelftest {
             turns.hit()
             return turns.count == 1 ? NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") : .text(final)
         })
-        let long = String(repeating: "Please don't water any bed. ", count: NativeRequestAuthorizer.requestLimit / 20)
+        let long = NativeWholeMessageFixture.message(20_000)
         let origin = try NativeHandedOffFixture.typed(&rig, text: long, lookups: NativeChatRulesCounter())
-        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin)
+        _ = try NativeHandedOffFixture.create(rig, said: nil, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused), origin: origin,
+                                              context: NativeWholeMessageFixture.smallContext)
         let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
         let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
         try require(done.state == .completed && report.hasPrefix(final)

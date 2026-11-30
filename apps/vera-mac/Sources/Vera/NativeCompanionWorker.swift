@@ -1082,16 +1082,24 @@ struct NativeCompanionRun {
         let transport = NativeRequestAuthorizer.handedOff(model: model, phase: "work-\(checkpoint.rounds)",
                                                           attempt: checkpoint.attempt + NativeRequestAuthorizer.attemptSuffix + key,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
-        return try await NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved).decide(request, proposed)
+        return try await NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
+                                                 room: checkRoom).decide(request, proposed)
     }
 
     func restrictionCheck(_ checkpoint: NativeCompanionCheckpoint, suffix: String, text: String) -> NativeRestrictionCheck {
         let deadline = NativeRequestAuthorizer.standardDeadline
         let transport = NativeRequestAuthorizer.handedOff(model: model, phase: "work-\(checkpoint.rounds)", attempt: checkpoint.attempt + suffix,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
-        return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved),
+        return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
+                                                                          room: checkRoom),
                                       messageID: typedOrigin?.userMessageID ?? UUID(uuidString: task.id) ?? UUID(),
                                       text: text, cache: environment.restrictionCache)
+    }
+
+    var checkRoom: NativeRequestAuthorizer.Room {
+        let binding = (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.nativeBinding
+        let limit = NativeRequestAuthorizer.jobRoom(contextTokens: binding?.contextTokens)
+        return { limit }
     }
 
     func restrictionPause(_ attempt: Int) async throws {
@@ -1135,12 +1143,18 @@ struct NativeCompanionRun {
         let known = carried.items ?? checkpoint.refusals
         if known?.isEmpty == true { return .allowed }
         let text = await restrictionText()
-        guard text.count <= NativeRequestAuthorizer.requestLimit else { return .tooLong }
+        let sizing = restrictionCheck(checkpoint, suffix: "", text: text).authorizer
         let items: [String]
-        if let known { items = known } else { items = try await ruledOutItems(&checkpoint, text: text) }
+        if let known {
+            items = known
+        } else {
+            guard await sizing.holds(NativeRequestAuthorizer.restrictionMessages(text)) else { return .tooLong }
+            items = try await ruledOutItems(&checkpoint, text: text)
+        }
         guard !items.isEmpty else { return .allowed }
         let proposed = NativeProposedCall(definition, arguments: arguments)
         let list = NativeRefusalList(items: items, source: .model)
+        guard await sizing.holds(NativeRequestAuthorizer.refusalCheckMessages(text, refusals: items, action: proposed.description)) else { return .tooLong }
         var attempt = 0
         while true {
             let suffix = NativeRequestAuthorizer.refusalCheckSuffix + key + "-" + String(attempt)

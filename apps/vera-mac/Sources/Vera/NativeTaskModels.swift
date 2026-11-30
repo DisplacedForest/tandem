@@ -198,7 +198,6 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
 }
 
 struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
-    static let requestLimit = 5000
     static let noteLimit = 400
     static let titleLimit = 400
     static let sourceLimit = 40
@@ -214,7 +213,7 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
         let texts = sources.map(\.title) + sources.map(\.url)
         let short = (done + unsure + sources.map(\.title)).allSatisfy { $0.unicodeScalars.count <= Self.titleLimit }
         let counted = sources.count <= Self.sourceLimit && done.count <= Self.effectLimit && unsure.count <= Self.effectLimit
-        let sized = request.unicodeScalars.count <= Self.requestLimit && (note?.unicodeScalars.count ?? 0) <= Self.noteLimit
+        let sized = (note?.unicodeScalars.count ?? 0) <= Self.noteLimit
         return short && counted && sized && texts.allSatisfy { $0.utf8.count <= 8192 }
     }
 }
@@ -234,7 +233,11 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         return "The assignment is \(room.sent) characters, and one request can hold about \(allowed). Nothing was started. Split it into more than one request."
     }
 
-    static let saidLimit = 5000
+    static let carriedWordsReserveBytes = 32_768
+
+    static func carries(said: String, assignment: String, earlier: String = "") -> Bool {
+        [said, assignment, earlier].reduce(carriedWordsReserveBytes) { $0 + NativeActionDescription.literal($1).utf8.count } <= assignmentBytes
+    }
 
     let assignment: String
     let mode: String
@@ -270,9 +273,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         }
         guard NativeRunOrigin.validSchedule(scheduleID), scheduleID == nil || mode == "scheduled" else {
             throw NativeTaskError.invalidRequest("The schedule for this work isn't valid.")
-        }
-        guard (said?.unicodeScalars.count ?? 0) <= Self.saidLimit else {
-            throw NativeTaskError.invalidRequest("The request must contain at most 5,000 characters.")
         }
         guard carried?.valid != false, carried == nil || mode == "manual" else {
             throw NativeTaskError.invalidRequest("What was carried over isn't valid.")

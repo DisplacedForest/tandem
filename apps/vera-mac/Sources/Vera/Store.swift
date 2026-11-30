@@ -168,6 +168,7 @@ final class ChatStore: ObservableObject {
     var requestAuthorization: NativeRequestAuthorizer.Transport?
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
+    @Published var answersWithUnreadMessage: Set<UUID> = []
     private let nativeTransportFactory: (NativeChatConfig) -> (any NativeChatTransport)?
     private var nativeSystemPrompt: String
     private var nativePersonaID: String?
@@ -2526,11 +2527,22 @@ final class ChatStore: ObservableObject {
         return (turnRegistry, profileTool)
     }
 
-    func turnAuthorizer(transport: any NativeChatTransport, model: String) -> NativeRequestAuthorizer {
-        let observe: NativeRequestAuthorizer.Observer = { [weak self] source in await self?.notePermissionCheck(source) }
+    func turnAuthorizer(transport: any NativeChatTransport, model: String, answer: UUID? = nil) -> NativeRequestAuthorizer {
+        let observe: NativeRequestAuthorizer.Observer = { [weak self] source in
+            await self?.notePermissionCheck(source)
+            if source == .failed(.tooLong), let answer { await self?.noteMessageNotRead(answer) }
+        }
+        var room: NativeRequestAuthorizer.Room?
+        if let config = nativeConfig {
+            let base = config.baseURL
+            let ceiling = config.options.contextCeiling
+            room = {
+                NativeRequestAuthorizer.chatRoom(contextTokens: await NativeModelContext.room(base: base, model: model, ceiling: ceiling))
+            }
+        }
         return NativeRequestAuthorizer(transport: requestAuthorization ?? NativeRequestAuthorizer.chat(transport: transport, model: model),
                                        listTransport: requestAuthorization ?? NativeRequestAuthorizer.chat(transport: transport, model: model),
-                                       deadline: instructionCheckTimeout, observe: observe)
+                                       deadline: instructionCheckTimeout, observe: observe, room: room)
     }
 
     var previewAuthorizer: NativeRequestAuthorizer? {
@@ -2574,7 +2586,7 @@ final class ChatStore: ObservableObject {
         let typed = typedWords(for: turn)
         let turnGrants = grants(for: id)
         let checkTimeout = instructionCheckTimeout
-        let authorizer = turnAuthorizer(transport: nativeTransport, model: nativeConfig.model)
+        let authorizer = turnAuthorizer(transport: nativeTransport, model: nativeConfig.model, answer: turn.assistantMessageID)
         let trusted = turn.companionEvent == nil ? NativeTrustedRequest.typed(typed, messageID: turn.userMessageID, conversationID: id) : nil
         let restrictions = trusted.map { NativeRestrictionCheck(authorizer: authorizer, messageID: $0.messageID, text: $0.text, cache: requestRestrictionCache) }
         let built = turnToolRegistry(for: turn, typed: typed, grantsAvailable: !turnGrants.isEmpty,

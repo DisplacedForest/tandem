@@ -60,8 +60,8 @@ extension ChatStore {
     }
 
     func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
-        let said = typed.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? typed : ""
         return { [weak self] assignment in
+            let said = NativeCompanionTaskPayload.carries(said: typed, assignment: assignment) ? typed : ""
             let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
                 self.map { ($0.dotProfile.isPaused, $0.dotProfile.connectedToolIDs?.sorted()) }
             }

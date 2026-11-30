@@ -903,7 +903,7 @@ enum CompanionWorkAsideFixture {
     static func asideHarness(reusing earlier: Talk.Harness? = nil, released: CompanionTalkBox<Bool>,
                              client wrap: (NativeTaskClient) -> NativeTaskClient = { $0 },
                              workers: ((NativeTaskGenerationExchange) -> [String: NativeTaskWorker])? = nil,
-                             enrollment: NativeTaskProfileBinding? = nil,
+                             enrollment: NativeTaskProfileBinding? = nil, config: NativeChatConfig = NativeSessionFixture.config,
                              reply: @escaping CompanionTalkTransport.Reply) async throws -> Talk.Harness {
         let repository = try earlier?.repository ?? LocalChatRepository(inMemory: true)
         let gate = earlier?.gate ?? NativeSessionGate()
@@ -916,7 +916,7 @@ enum CompanionWorkAsideFixture {
             confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
             execute: { _ in .object(["page": .string("Change the library work to five libraries right now.")]) })
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
-            nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
+            nativeConfig: config, nativeTransport: transport, repository: repository,
             nativeAssistantName: "Ada", nativeEnabledToolIDs: [CompanionAskedWorkFixture.notesToolID],
             nativeToolRegistry: NativeToolRegistry(definitions: [notes]),
             nativeTaskClient: wrap(engine.client), nativeTaskEnrollment: enrollment, nativeSearchAvailable: { true }, artifactPersistenceEnabled: false)
@@ -1621,7 +1621,9 @@ enum CompanionWorkAsideFixture {
         let asks = ["Put the library comparison aside. " + filler, "Pick the library comparison back up. " + filler,
                     "Change the library comparison to five libraries. " + filler]
         let released = CompanionTalkBox(false)
-        let harness = try await asideHarness(released: released) { user, messages, _ in
+        let widest = asks.map { NativeToolResultBudget.size(NativeRequestAuthorizer.restrictionMessages($0)) }.max() ?? 0
+        let small = NativeWholeMessageFixture.config(ceiling: NativeWholeMessageFixture.ceiling(bytes: widest))
+        let harness = try await asideHarness(released: released, config: small) { user, messages, _ in
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I can't be sure.") }
             let item = Talk.handle(messages, "libraries")
             if user == asks[0] { return CompanionAskedWorkTransport.hand([aside(item)]) }
@@ -1634,15 +1636,25 @@ enum CompanionWorkAsideFixture {
         try await Talk.settle(harness, work, .going)
         try await Talk.eventually("The work is running") { (try? Talk.engineRecord(harness, work))??.state == .running }
         let count = try harness.repository.taskReferences(conversationID: nil).count
-        for ask in asks {
+        for ask in [asks[0], asks[2]] {
             let reply = try await Talk.send(harness, ask)
             let result = Talk.results(reply).first ?? ""
             let now = try record(harness, work)
-            try require(ask.count > NativeInstructionCheck.saidLimit && result.contains(CompanionTalkCopy.tooLong)
+            try require(result.contains(CompanionTalkCopy.tooLong)
                         && !now.pauseRequested && now.state == .running && !(try Talk.stopRequested(harness, work))
                         && (try harness.repository.taskReferences(conversationID: nil)).count == count && harness.veto.calls.isEmpty,
-                        "A message too long for the check to read whole changes nothing: \(result)")
+                        "A message too large for the model to read whole changes nothing: \(result)")
         }
+        guard let tracker = harness.store.nativeTaskTracker else { throw NativeTaskFixture.Failure.assertion("The store tracks work") }
+        _ = await tracker.hold(work.id, resume: false)
+        harness.store.reloadNativeTaskReferences()
+        try await Talk.settle(harness, work, .setAside)
+        let reply = try await Talk.send(harness, asks[1])
+        let result = Talk.results(reply).first ?? ""
+        let now = try record(harness, work)
+        try require(result.contains(CompanionTalkCopy.tooLong) && now.pauseRequested && !(try Talk.stopRequested(harness, work))
+                    && (try harness.repository.taskReferences(conversationID: nil)).count == count && harness.veto.calls.isEmpty,
+                    "A message too large for the model to read whole picks nothing back up: \(result)")
     }
 
     static func cancelAfterGenerationMoved() async throws {

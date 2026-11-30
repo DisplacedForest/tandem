@@ -75,7 +75,7 @@ enum CompanionHoldTools {
             }
             return seen
         }
-        return NativeCompanionCarried(request: bounded(asked, NativeCompanionCarried.requestLimit),
+        return NativeCompanionCarried(request: asked,
                                       note: note.flatMap { $0.isEmpty ? nil : $0 }, sources: sources,
                                       done: kept((before?.done ?? []) + done), unsure: kept((before?.unsure ?? []) + unsure))
     }
@@ -125,7 +125,6 @@ extension ChatStore {
         func no(_ sentence: String) -> (entry: CompanionTalkEntry?, refusal: NativeJSONValue?) { (nil, CompanionTalkTools.refusal(sentence)) }
         guard gate.typedHere else { return no(CompanionTalkCopy.notTyped) }
         guard CompanionTalkTools.firstInReply() else { return no(CompanionTalkCopy.notFirst) }
-        guard CompanionTalkTools.checkable(gate.said) else { return no(CompanionTalkCopy.tooLong) }
         guard let entry = gate.control.entry(handle) else { return no(CompanionTalkCopy.unknownItem) }
         guard gate.known.contains(entry.referenceID) else { return no(CompanionTalkCopy.startedAfter) }
         let turn = gate.turn
@@ -133,6 +132,7 @@ extension ChatStore {
         guard live.0 else { return no(CompanionTalkCopy.notCurrent) }
         if let sentence = eligible(live.1) { return no(sentence) }
         let question = about(entry)
+        guard await CompanionTalkTools.checkable(gate.said, action: question, earlier: gate.earlier, authorizer: gate.authorizer) else { return no(CompanionTalkCopy.tooLong) }
         let cleared = try await gate.authorizer.confirms(said: gate.said, action: question, earlier: gate.earlier)
         try Task.checkCancellation()
         guard cleared else { return no(CompanionTalkCopy.unclear) }
@@ -249,7 +249,7 @@ extension ChatStore {
               let old = (try? projection.taskReference(id: id)) ?? nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
-        let typed = gate.said.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? gate.said : ""
+        let typed = NativeCompanionTaskPayload.carries(said: gate.said, assignment: work, earlier: companionFirstAsked(old) ?? "") ? gate.said : ""
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
         let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)

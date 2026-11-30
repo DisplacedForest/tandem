@@ -752,10 +752,9 @@ extension SelfTest {
         try require(reread.said == nil && reread.typedRequest == manual.typedRequest && (try nativeTaskEncoded(reread)) == oldBytes
                         && !(String(data: oldBytes, encoding: .utf8) ?? "").contains("said"),
                     "A saved request without the message decodes, counts nothing as typed and encodes back byte for byte")
-        do {
-            _ = try NativeCompanionTaskPayload(assignment: "Check", mode: "manual", said: String(repeating: "a", count: 5001))
-            throw NativeTaskFixture.Failure.assertion("An overlong message is refused")
-        } catch NativeTaskError.invalidRequest {}
+        let whole = String(repeating: "a", count: 500_000)
+        let long = try NativeCompanionTaskPayload(assignment: "Check", mode: "manual", said: whole)
+        try require(long.said == whole && long.typedRequest == whole, "A long typed message is kept whole by the request")
     }
 
     private static func companionInstructedSends() async throws {

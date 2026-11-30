@@ -473,10 +473,17 @@ enum CompanionAskedWorkFixture {
         let resumedResult = try await call(paused)
         try require(resumedResult.contains("Saved.") && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
                     "Resuming before the call lets the work start")
-        let long = try await harness.store.companionHandOff(said: String(repeating: "a", count: NativeCompanionTaskPayload.saidLimit + 1))(seeds)
-        let fits = try await harness.store.companionHandOff(said: String(repeating: "a", count: NativeCompanionTaskPayload.saidLimit))(seeds)
-        try require(long.dot?.said == "" && long.dot?.typedRequest == "" && fits.dot?.said?.unicodeScalars.count == NativeCompanionTaskPayload.saidLimit,
-                    "A typed message too long to carry starts the work with nothing typed instead of failing")
+        let twenty = String(repeating: "a", count: 20_000)
+        let wide = String(repeating: "b", count: 200_000)
+        let huge = String(repeating: "c", count: NativeCompanionTaskPayload.assignmentBytes)
+        let carriedTwenty = try await harness.store.companionHandOff(said: twenty)(seeds)
+        let carriedWide = try await harness.store.companionHandOff(said: wide)(seeds)
+        try require(carriedTwenty.dot?.said == twenty && carriedTwenty.dot?.typedRequest == twenty
+                    && carriedWide.dot?.said == wide && carriedWide.dot?.typedRequest == wide,
+                    "A long typed message is carried whole with the work it starts")
+        let dropped = try await harness.store.companionHandOff(said: huge)(seeds)
+        try require(!NativeCompanionTaskPayload.carries(said: huge, assignment: seeds) && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
+                    "A typed message the saved request can't hold starts the work with nothing typed instead of failing")
     }
 
     static func retriedReply() async throws {
