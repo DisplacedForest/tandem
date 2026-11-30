@@ -132,6 +132,7 @@ struct NativeToolEvalCall: Equatable, Sendable {
     var declined = false
     var approved = false
     var withheld = false
+    var refusal: String? = nil
 }
 
 struct NativeToolEvalEffect: Equatable, Sendable {
@@ -974,6 +975,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var callOutcomes: [Bool]? = nil
     var handedPieces: [[String]]? = nil
     var handedProposals: [String]? = nil
+    var refusedCalls: [String]? = nil
     var sharedRoots: [String]? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
@@ -991,6 +993,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 callOutcomes: observation.calls.map(NativeToolEvalJudge.succeeded),
                 handedPieces: observation.handed.map { $0.pieces.map { $0.map(clean) } },
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
+                refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
         }
     }

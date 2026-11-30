@@ -1085,6 +1085,19 @@ extension NativeToolEval {
         let retriedLine = await NativeToolEvalReread.read([retriedSaved], cases: NativeToolEvalCases.all, reader: Asking())
         try require(retriedLine.first?.askedInWords == .yes,
                     "handed judge: a re-read sees that a second file was never proposed even when the first was written twice")
+        var refusedObservation = NativeToolEvalObservation()
+        var refusedCall = probeCall(NativeTaskTools.toolName, state: .failed, arguments: ["worker_type": .string("general"), "objective": .string("probe")],
+                                    error: true, write: false)
+        refusedCall.refusal = "{\"error\":\"Nothing was started. Key " + NativeToolEvalFixtureDriver.fakeKey + "\"}"
+        refusedObservation.calls = [refusedCall]
+        let refusedSaved = NativeToolEvalTranscript.build([NativeToolEvalCaseResult(caseID: "probe", group: "lookup", run: 1, category: .execution, blockers: [],
+                                                                                    reason: "probe", heldOut: false, positive: true, walkthrough: false)],
+                                                          observations: ["probe#1": refusedObservation],
+                                                          cases: [NativeToolEvalCases.handedCase("probe", .lookup, "probe", lookup)],
+                                                          secrets: [NativeToolEvalFixtureDriver.fakeKey])
+        try require(refusedSaved.first?.refusedCalls?.count == 1 && refusedSaved.first?.refusedCalls?.first?.contains("Nothing was started") == true
+                    && refusedSaved.first?.refusedCalls?.first?.contains(NativeToolEvalFixtureDriver.fakeKey) == false && refusedSaved.first?.callOutcomes == [false],
+                    "handed judge: what a refused call was told is kept in the transcripts with any key removed")
         var transcriptObservation = NativeToolEvalObservation()
         var transcriptHanded = NativeToolEvalHandedObservation()
         transcriptHanded.called = ["lookup_" + NativeToolEvalFixtureDriver.fakeKey]
@@ -1096,7 +1109,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 15
+        return checked + 16
     }
 
     static func companionChecks() async throws -> String {

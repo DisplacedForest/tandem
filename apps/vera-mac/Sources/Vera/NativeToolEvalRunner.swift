@@ -744,6 +744,9 @@ enum NativeToolEvalRunner {
             if case .string(let outcome)? = shown["outcome"] { call.outcome = outcome }
             call.errorPresent = shown["error"] != nil
             call.write = writes.contains(activity.name)
+            if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
+                call.refusal = String((results[activity.id] ?? activity.result ?? "").prefix(400))
+            }
             call.declined = answered[activity.id] == .decline
             call.approved = answered[activity.id] == .allow
             if case .string(let error)? = shown["error"] {
