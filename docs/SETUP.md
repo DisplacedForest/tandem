@@ -741,7 +741,7 @@ Plugins, Public lists the services that ship with the app, Home Assistant and Gi
 
 Packaged Mac builds include the pinned DSH runtime and Node executable. No global `dsh` installation is needed. A source checkout needs Node 24.22.3 or newer and `mise run dsh-deps` before starting general delegated work. `mise run native-dsh-test` checks the real DSH loop against scripted model replies and Tandem permissions without contacting a model.
 
-The runtime uses the model profile selected in Tandem. General delegated generations default to 65,536 output tokens, reduced to half the context window for smaller models, unless the profile specifies an output allowance. The endpoint must support the configured context and output sizes. Reasoning settings are passed through without adding a separate thinking-token limit. Credentials and tool execution stay in the app. Missing or damaged runtime files stop the work with a recoverable installation error.
+The runtime uses the model profile selected in Tandem. Delegated generations send an output limit only when the profile sets Max output tokens. Without one, the runtime still plans its context around a reserve of 65,536 tokens, or half the context window for smaller models, and that number is never sent to the model. The endpoint must support the configured context size and any output limit you set. Reasoning settings are passed through without adding a separate thinking-token limit. Credentials and tool execution stay in the app. Missing or damaged runtime files stop the work with a recoverable installation error.
 
 For the host protocol, plugin composition and current text-only boundary, see [DSH integration](../services/dsh-runtime/README.md).
 
