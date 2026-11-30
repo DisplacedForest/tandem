@@ -808,10 +808,25 @@ enum NativeHandedOffFixture {
         let fresh = try aside.replacements(harness)
         try require(fresh.count == 1 && (fresh[0].request.dot?.said ?? "").isEmpty && fresh[0].request.dot?.refusals == NativeCarriedRefusals(items: refused),
                     "Typed words too long to keep are dropped and the known list is kept: \(String(describing: fresh.first?.request.dot?.refusals))")
+        let asked = CompanionTalkBox(0)
+        let failing = NativeRequestAuthorizer(transport: { _ in
+            asked.value += 1
+            throw NativeToolError.failed("down")
+        }, deadline: .seconds(2))
         let message = UUID()
-        try require(harness.store.carriedRefusals(messageID: message, said: ask) == .unread, "A long typed change with no known list carries unread")
-        harness.store.requestRestrictionCache.keep(NativeRefusalList(items: refused, source: .model), NativeRequestRestrictionCache.key(message, ask))
-        try require(harness.store.carriedRefusals(messageID: message, said: ask) == NativeCarriedRefusals(items: refused),
-                    "The list is found by the whole typed message, not the shortened one")
+        let missed = await harness.store.carriedRefusals(messageID: message, said: ask, authorizer: failing)
+        try require(missed == .unread && asked.value == 1, "A long typed change whose list question fails asks once and carries unread: \(asked.value)")
+        let answering = NativeRequestAuthorizer(transport: { _ in
+            asked.value += 1
+            return NativeRequestAuthorizer.refusalsReply(refused)
+        }, deadline: .seconds(2))
+        let read = await harness.store.carriedRefusals(messageID: message, said: ask, authorizer: answering)
+        try require(read == NativeCarriedRefusals(items: refused) && asked.value == 2,
+                    "A change with no known list asks the list question before it is saved and carries the answer")
+        let kept = await harness.store.carriedRefusals(messageID: message, said: ask, authorizer: failing)
+        try require(kept == NativeCarriedRefusals(items: refused) && asked.value == 2,
+                    "A known list is found by the whole typed message and nothing is asked")
+        let none = await harness.store.carriedRefusals(messageID: UUID(), said: "  ", authorizer: answering)
+        try require(none == nil && asked.value == 2, "A change with no typed message carries no list and asks nothing")
     }
 }

@@ -83,9 +83,11 @@ extension ChatStore {
         return (try? repository?.messages(conversationID: conversationID))?.first { $0.id == messageID && $0.role == .user }?.text
     }
 
-    func carriedRefusals(messageID: UUID, said: String) -> NativeCarriedRefusals? {
+    func carriedRefusals(messageID: UUID, said: String, authorizer: NativeRequestAuthorizer) async -> NativeCarriedRefusals? {
         guard !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return NativeCarriedRefusals.carrying(requestRestrictionCache.list(NativeRequestRestrictionCache.key(messageID, said)))
+        let check = NativeRestrictionCheck(authorizer: authorizer, messageID: messageID, text: said, cache: requestRestrictionCache)
+        if let known = check.known { return NativeCarriedRefusals.carrying(known) }
+        return NativeCarriedRefusals.carrying(try? await check.within(NativeRestrictionCheck.handOffDeadline).refusals())
     }
 
     nonisolated static func companionRequest(_ assignment: String, connectedToolIDs: [String]?, said: String? = nil,

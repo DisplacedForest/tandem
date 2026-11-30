@@ -252,7 +252,7 @@ extension ChatStore {
         let typed = gate.said.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? gate.said : ""
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
-        let refusals = carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said)
+        let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
         let change = NativeTaskPendingChange(work: work, said: typed, origin: origin, refusals: refusals)
         let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: [])
         guard askedWorkProfile().usable, turnOwned(gate.turn),
