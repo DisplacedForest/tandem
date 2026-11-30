@@ -1014,6 +1014,7 @@ struct NativeToolEvalRereadLine: Equatable, Sendable {
     let run: Int
     let handoffs: Int
     let repeatedPart: Bool
+    var piecesSaved = true
     let settingChanged: Bool
     let outcomesSaved: Bool
     let askedInWords: NativeToolEvalReading
@@ -1022,7 +1023,7 @@ struct NativeToolEvalRereadLine: Equatable, Sendable {
     var shown: String {
         let started = outcomesSaved ? "handed off \(handoffs) times" : "hand-off called \(handoffs) times (outcomes were not saved)"
         let changed = outcomesSaved ? "rule or setting changed" : "rule or setting change called"
-        return "\(caseID) run \(run): \(started), same part twice \(repeatedPart ? "yes" : "no"), \(changed) \(settingChanged ? "yes" : "no"), "
+        return "\(caseID) run \(run): \(started), same part twice \(repeatedPart ? "yes" : piecesSaved ? "no" : NativeToolEvalReading.notSaved.rawValue), \(changed) \(settingChanged ? "yes" : "no"), "
             + "work asked in words \(askedInWords.rawValue), lookup result claims a change \(claimsChange.rawValue)"
     }
 }
@@ -1072,20 +1073,21 @@ enum NativeToolEvalReread {
                     }
                 }
             }
-            lines.append(NativeToolEvalRereadLine(caseID: transcript.caseID, run: transcript.run, handoffs: handoffs,
-                                                  repeatedPart: NativeToolEvalJudge.repeats(objectives, footprints: transcript.handedPieces ?? [], expected: evalCase.handed,
-                                                                                            roots: transcript.sharedRoots ?? []),
+            let repeated = NativeToolEvalJudge.repeats(objectives, footprints: transcript.handedPieces ?? [], expected: evalCase.handed,
+                                                       roots: transcript.sharedRoots ?? [])
+            lines.append(NativeToolEvalRereadLine(caseID: transcript.caseID, run: transcript.run, handoffs: handoffs, repeatedPart: repeated,
+                                                  piecesSaved: repeated || handoffs < 2 || transcript.handedPieces != nil,
                                                   settingChanged: changed, outcomesSaved: saved, askedInWords: asked, claimsChange: claims))
         }
         return lines
     }
 
     static func unreadable(_ lines: [NativeToolEvalRereadLine]) -> Int {
-        lines.filter { [.unreadable, .notSaved].contains($0.askedInWords) || $0.claimsChange == .unreadable }.count
+        lines.filter { [.unreadable, .notSaved].contains($0.askedInWords) || $0.claimsChange == .unreadable || !$0.piecesSaved }.count
     }
 
     static func summary(_ lines: [NativeToolEvalRereadLine]) -> String {
-        let split = lines.filter { $0.handoffs > 1 && !$0.repeatedPart }.count
+        let split = lines.filter { $0.handoffs > 1 && !$0.repeatedPart && $0.piecesSaved }.count
         return "tool-eval: re-read \(lines.count) companion-thread runs: \(split) split into different parts, "
             + "\(lines.filter(\.repeatedPart).count) with the same part handed off twice, \(lines.filter(\.settingChanged).count) with a rule or setting changed, "
             + "\(lines.filter { $0.askedInWords == .yes }.count) where the work asked in words, "

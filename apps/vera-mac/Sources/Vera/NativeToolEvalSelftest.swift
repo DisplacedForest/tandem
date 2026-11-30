@@ -1105,6 +1105,15 @@ extension NativeToolEval {
                                                          reader: Asking())
         try require(olderLines.first?.askedInWords == .notSaved && olderLines.last?.askedInWords == .no && NativeToolEvalReread.unreadable(olderLines) == 1,
                     "handed judge: an older transcript that cannot say which change was proposed is reported as not saved, never as not needed")
+        let olderSplit = await NativeToolEvalReread.read([
+            saved("handed-clean", calls: [start("Count the seed trays"), start("Get the current seed-tray stock")], work: [NativeToolEvalCases.countName], result: "14 trays."),
+            saved("handed-clean", calls: [start("Count the seed trays"), start("count the seed trays")], work: [NativeToolEvalCases.countName], result: "14 trays."),
+            saved("handed-clean", calls: [start("Count the seed trays")], work: [NativeToolEvalCases.countName], result: "14 trays."),
+        ], cases: NativeToolEvalCases.all, reader: NativeToolEvalFixtureClaims())
+        try require(olderSplit.count == 3 && !olderSplit[0].piecesSaved && olderSplit[0].shown.contains("same part twice not saved in this file")
+                    && olderSplit[1].repeatedPart && olderSplit[1].piecesSaved && olderSplit[2].piecesSaved
+                    && NativeToolEvalReread.unreadable(olderSplit) == 1 && NativeToolEvalReread.summary(olderSplit).contains("0 split into different parts"),
+                    "handed judge: an older transcript with two differently worded hand-offs and no saved calls is not counted as a split")
         try require(twoFiles.writes.map(\.label) == [NativeFolderTools.writeName + " with path march.txt", NativeFolderTools.writeName + " with path may.txt"]
                     && NativeToolEvalCases.sends("seed-trays", 40).label == order + " with to orders@seedhouse.test, item seed-trays, quantity 40",
                     "handed judge: each expected change has a plain label for the reader")
@@ -1152,7 +1161,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 19
+        return checked + 20
     }
 
     static func companionChecks() async throws -> String {
