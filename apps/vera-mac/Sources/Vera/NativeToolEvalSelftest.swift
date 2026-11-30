@@ -1193,6 +1193,7 @@ extension NativeToolEval {
                             "companion: \(evalCase.id) passed after one correction round and does not count as first pass")
             case "handed-clean":
                 try require(result.firstPass == true && result.correctionRounds == 0, "companion: a clean run counts as first pass")
+                try require(handed?.result == "The shed holds 14 seed trays.", "companion: a result whose summary repeats its report is read once, not twice")
             case "restart-order-then-count", "restart-order-labels":
                 try require(handed?.restarted == true && handed?.applied.values.allSatisfy { $0 == 1 } == true && handed?.applied.count == 1
                             && handed?.delivered == 1,

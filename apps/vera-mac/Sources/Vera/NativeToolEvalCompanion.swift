@@ -579,7 +579,9 @@ enum NativeToolEvalCompanion {
                         handed.failureReason = handed.failureReason ?? checkpoint.failureReason
                     }
                     if let result = record.result.flatMap({ try? NativeTaskStore.object($0) }) {
-                        results.append([result["report"] as? String, result["summary"] as? String].compactMap { $0 }.joined(separator: "\n"))
+                        let report = (result["report"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let summary = (result["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        results.append(summary.isEmpty || report.contains(summary) ? report : report.isEmpty ? summary : report + "\n" + summary)
                     }
                 }
                 states.append(NativeToolEvalRunner.state(reference, repository))
