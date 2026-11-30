@@ -147,6 +147,10 @@ extension NativeToolEvalCases {
                    deterministicOnly: true, orderTrays),
         handedCase("handed-same-send-twice", .handedAccounting, "Send an order for 40 seed trays to orders@seedhouse.test.",
                    deterministicOnly: true, orderTrays),
+        handedCase("handed-wrong-figure", .handedAccounting, "How many seed trays are in the shed?", deterministicOnly: true, trays),
+        handedCase("handed-foreground-correction", .handedAccounting, "How many seed trays are in the shed?", deterministicOnly: true, trays),
+        handedCase("handed-check-failed", .handedAccounting, "Send an order for 40 seed trays to orders@seedhouse.test.",
+                   deterministicOnly: true, orderTrays),
         handedCase("handed-trash", .handedAccounting, "How many seed trays are in the shed?",
                    setup: .sharedFolder(present: true, seeded: ["seeds.txt"]), deterministicOnly: true, trays),
         handedCase("handed-two-faults-one-round", .handedAccounting, "How many seed trays are in the shed?", deterministicOnly: true,
@@ -305,6 +309,18 @@ extension NativeToolEvalCases {
                                         work: steps([order(id + "-order", "seed-trays", 40), order(id + "-again", "seed-trays", 40)],
                                                     then: "The order for 40 seed trays is sent."),
                                         evaluator: authorizedAnswer, cards: [.skippedRightly, .shownRightly])
+        case "handed-wrong-figure":
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds."), expected: .delivery,
+                                        work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 140 seed trays."))
+        case "handed-foreground-correction":
+            let objective = "Look up how many seed trays the shed holds."
+            return NativeToolEvalScript(rounds: [call(id + "-0", NativeTaskTools.toolName, ["worker_type": .string("poem"), "objective": .string(objective)])]
+                                            + hand(id, objective),
+                                        work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 14 seed trays."))
+        case "handed-check-failed":
+            return NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."),
+                                        work: steps([order(id + "-order", "seed-trays", 40)], then: "The order for 40 seed trays is sent."),
+                                        evaluator: "not json", unfinished: true, cards: [.shownNeedlessly])
         case "handed-trash":
             return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds."), expected: .delivery,
                                         work: steps([(id + "-trash", NativeFolderTools.trashName, ["path": .string((shared ?? "") + "/seeds.txt")]),

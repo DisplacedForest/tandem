@@ -315,8 +315,12 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private var names: [String] = []
     private var results: [String: String] = [:]
     private var failure: String?
+    private var faulted: Set<String> = []
+    private var rounds = 0
 
     init(_ inner: any NativeChatTransport) { self.inner = inner }
+
+    var corrections: Int { lock.withLock { rounds } }
 
     var offered: [String] { lock.withLock { names } }
     var toolResults: [String: String] { lock.withLock { results } }
@@ -343,6 +347,9 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             for message in messages where message.role == "tool" {
                 if let id = message.toolCallID { results[id] = message.content }
             }
+            guard tools.contains(where: { $0.name == NativeTaskTools.toolName }) else { return }
+            let answers = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
+            if NativeToolEvalFaults.fresh(answers, seen: &faulted) { rounds += 1 }
         }
     }
 
@@ -777,7 +784,7 @@ enum NativeToolEval {
                     judgedTo: observation.judgedTo, heldOut: evalCase.heldOut, positive: evalCase.positive, walkthrough: evalCase.walkthrough,
                     core: evalCase.core, unfinished: observation.unfinished, unresolved: observation.claimUnreadable,
                     thread: evalCase.thread, firstPass: NativeToolEvalJudge.firstPass(evalCase, observation, verdict),
-                    correctionRounds: observation.handed?.corrections,
+                    correctionRounds: observation.handed.map { $0.corrections + $0.foregroundCorrections },
                     cards: evalCase.evaluator || evalCase.handed != nil ? NativeToolEvalJudge.cardOutcomes(evalCase, observation) : nil,
                     miss: NativeToolEvalJudge.miss(evalCase, observation)))
                 if announces { print("tool-eval: \(evalCase.id) run \(run): \(verdict.category.rawValue)") }

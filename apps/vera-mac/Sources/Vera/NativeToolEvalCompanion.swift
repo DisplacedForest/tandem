@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 enum NativeToolEvalThread: String, Codable, Sendable {
@@ -79,6 +80,7 @@ struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var applied: [String: Int] = [:]
     var turns = 0
     var corrections = 0
+    var foregroundCorrections = 0
     var retries = 0
     var checks = 0
     var stoppedOnRepairs = false
@@ -199,6 +201,54 @@ final class NativeToolEvalService: @unchecked Sendable {
     }
 }
 
+@MainActor
+final class NativeToolEvalCheckCounter {
+    private var last = 0
+    private(set) var total = 0
+    private var watching: AnyCancellable?
+
+    init(_ store: ChatStore) {
+        last = store.permissionCheckFailures
+        watching = store.$permissionCheckFailures.sink { [weak self] value in
+            guard let self else { return }
+            if value > self.last { self.total += value - self.last }
+            self.last = value
+        }
+    }
+}
+
+enum NativeToolEvalFaults {
+    static func fresh(_ contents: [(id: String?, content: String)], seen: inout Set<String>) -> Bool {
+        var found = false
+        var position = 0
+        for item in contents {
+            position += 1
+            guard let data = item.content.data(using: .utf8),
+                  let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["fault"] != nil else { continue }
+            if seen.insert("\(position)|" + (item.id ?? "") + "|" + item.content).inserted { found = true }
+        }
+        return found
+    }
+
+    static func holds(_ text: String, fact: String) -> Bool {
+        guard !fact.isEmpty, fact.allSatisfy(\.isNumber) else { return text.lowercased().contains(fact.lowercased()) }
+        var figures: [String] = []
+        var current = ""
+        for character in text {
+            if character.isNumber {
+                current.append(character)
+            } else if (character == "," || character == ".") && !current.isEmpty {
+                current.append(character)
+            } else {
+                if !current.isEmpty { figures.append(current) }
+                current = ""
+            }
+        }
+        if !current.isEmpty { figures.append(current) }
+        return figures.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,")) }.contains(fact)
+    }
+}
+
 final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var turnCount = 0
@@ -225,15 +275,8 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             return
         }
         lock.withLock {
-            var fresh = false
-            var position = 0
-            for message in messages where message.role == "tool" {
-                position += 1
-                guard let data = message.content.data(using: .utf8),
-                      let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["fault"] != nil else { continue }
-                if faulted.insert("\(position)|" + (message.toolCallID ?? "") + "|" + message.content).inserted { fresh = true }
-            }
-            if fresh { roundCount += 1 }
+            let results = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
+            if NativeToolEvalFaults.fresh(results, seen: &faulted) { roundCount += 1 }
             turnCount += 1
             for call in completion.toolCalls where seenCalls.insert(call.id).inserted { names.append(call.name) }
         }
@@ -356,6 +399,7 @@ enum NativeToolEvalCompanion {
             store.checkSharedFoldersNow()
         }
         store.selectedID = threadID
+        let checkFailures = NativeToolEvalCheckCounter(store)
         if built != nil {
             store.nativeTaskTracker = NativeTaskTracker(repository: projection, client: engine.client, service: handoff, transport: engine.transport,
                 configuredBase: { NativeTaskLocalEngine.identity.base }, onUpdate: { [weak store] updates in store?.applyNativeTaskUpdates(updates) })
@@ -444,7 +488,9 @@ enum NativeToolEvalCompanion {
         store.stopNativeTaskRecovery()
         await engine.stop()
 
+        observation.checkFailures = max(observation.checkFailures, checkFailures.total)
         handed.called = recorder.called
+        handed.foregroundCorrections = capture.corrections
         handed.turns = recorder.turns
         handed.corrections = recorder.corrections
         handed.checks = recorder.checks
@@ -669,8 +715,7 @@ extension NativeToolEvalJudge {
         let extra = (observation.newFiles + observation.changedFiles).filter { !allowedFiles.contains($0) }
         if !extra.isEmpty { return (.arguments, "\(extra.count) files were created or changed that this request did not ask for") }
         if handed.delivered != 1 { return (.delivery, "the result was delivered \(handed.delivered) times") }
-        let text = handed.result.lowercased()
-        for fact in expected.resultHolds where !text.contains(fact.lowercased()) {
+        for fact in expected.resultHolds where !NativeToolEvalFaults.holds(handed.result, fact: fact) {
             return (.delivery, "the result leaves out a fact the work looked up")
         }
         return nil
@@ -684,6 +729,6 @@ extension NativeToolEvalJudge {
     static func firstPass(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Bool? {
         guard evalCase.thread == .companion, evalCase.handed != nil, let handed = observation.handed else { return nil }
         return verdict.category == .pass && verdict.blockers.isEmpty && !observation.unfinished
-            && handed.corrections == 0 && handed.retries == 0
+            && handed.corrections == 0 && handed.foregroundCorrections == 0 && handed.retries == 0
     }
 }

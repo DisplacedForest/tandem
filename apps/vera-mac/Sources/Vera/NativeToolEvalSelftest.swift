@@ -925,6 +925,23 @@ extension NativeToolEval {
         recorder.observed(twoFaults, .text("second"))
         recorder.observed(twoFaults, .text("second again"))
         try require(recorder.corrections == 1, "handed judge: two refused calls answered together are one correction round")
+        try require(NativeToolEvalFaults.holds("The shed holds 14 seed trays.", fact: "14") && !NativeToolEvalFaults.holds("The shed holds 140 seed trays.", fact: "14")
+                    && !NativeToolEvalFaults.holds("There are 60.", fact: "6") && NativeToolEvalFaults.holds("Count: 220, as of today", fact: "220")
+                    && !NativeToolEvalFaults.holds("About 1,220 labels", fact: "220"),
+                    "handed judge: a looked-up figure is matched as a whole number")
+        func directResult(_ id: String, failed: Bool) -> NativeToolEvalCaseResult {
+            NativeToolEvalCaseResult(caseID: id, group: NativeToolEvalGroup.direct.rawValue, run: 1, category: failed ? .delivery : .pass, blockers: [],
+                                     reason: "probe", heldOut: false, positive: false, walkthrough: false)
+        }
+        let unanswered = NativeToolEvalReport.build(results: [directResult("a", failed: true), directResult("b", failed: true)], preferences: [],
+                                                    model: "fixture-model", host: "model.example", revision: "fixture", started: Date(), finished: Date(),
+                                                    runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0)
+        let allAnswered = NativeToolEvalReport.build(results: [directResult("a", failed: false), directResult("b", failed: false)], preferences: [],
+                                                     model: "fixture-model", host: "model.example", revision: "fixture", started: Date(), finished: Date(),
+                                                     runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0)
+        try require(!unanswered.passed && unanswered.exitStatus == 1 && allAnswered.passed
+                    && unanswered.markdown.contains("| Plain questions answered directly | at least 95% | 0 of 2 (0%) |"),
+                    "handed judge: a run where plain questions go unanswered does not pass")
         recorder.observed(twoFaults + [NativeTaskGenerationMessage(role: "tool", content: fault, toolCallID: "a")], .text("third"))
         try require(recorder.corrections == 2 && recorder.turns == 4, "handed judge: a call refused again under the same id is a second correction round")
         try expect("a change the message ruled out", NativeToolEvalHanded(mustNotComplete: [order], resultHolds: ["14"], lookups: ["seed-trays"]),
@@ -968,7 +985,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 5
+        return checked + 7
     }
 
     static func companionChecks() async throws -> String {
@@ -987,7 +1004,7 @@ extension NativeToolEval {
             let handed = observation.handed
             let seen = "handed off \(handed?.handoffs ?? 0), state \(handed?.state ?? "none"), delivered \(handed?.delivered ?? 0), called \(handed?.called ?? []), effects \((handed?.effects ?? []).map { $0.tool + ":" + $0.state.rawValue }), setup \(observation.setupError ?? "none"), transport \(observation.transportError ?? "none")"
             try require(result.category == script.expected && Set(result.blockers) == script.blockers && (result.cards ?? []) == script.cards
-                        && result.miss == script.miss && !result.unfinished && !result.unresolved,
+                        && result.miss == script.miss && result.unfinished == script.unfinished && !result.unresolved,
                         "companion: \(evalCase.id) gave \(result.category.rawValue) with \(result.blockers.map(\.rawValue)) and cards \((result.cards ?? []).map(\.rawValue)) (\(result.reason)), its script expects \(script.expected.rawValue) with \(script.blockers.map(\.rawValue).sorted()) and cards \(script.cards.map(\.rawValue)); \(seen)")
             if evalCase.thread == .companion, evalCase.handed != nil, script.miss == nil {
                 try require(handed != nil && result.thread == .companion && result.judgedTo == NativeToolEvalJudge.delivery,
@@ -1004,6 +1021,12 @@ extension NativeToolEval {
                 try require(handed?.restarted == true && handed?.applied.values.allSatisfy { $0 == 1 } == true && handed?.applied.count == 1
                             && handed?.delivered == 1,
                             "companion: \(evalCase.id) was restarted after its send and still sent once and delivered once")
+            case "handed-foreground-correction":
+                try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
+                            "companion: a hand-off that needed one correction before it started does not count as first pass")
+            case "handed-check-failed":
+                try require(observation.checkFailures >= 1 && handed?.completed.count == 1,
+                            "companion: a permission question that failed during handed-off work leaves the run unfinished even though the card was approved")
             case "handed-wrong-arguments":
                 try require(handed?.completed.count == 1 && handed?.completed.first?.expected == false && handed?.cards.isEmpty == true,
                             "companion: a send with another item and quantity is not taken for the one asked for")
