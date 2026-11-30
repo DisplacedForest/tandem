@@ -74,6 +74,10 @@ struct NativeTaskEngineHarness {
         let broker = NativeTaskGenerationBroker(repository: repository, client: engine.client, configuredBase: base,
             isProfileAvailable: { _ in true }, complete: { _, job in
                 await counter.bump("generate:\(job.phase)")
+                if let index = NativeRequestShape.lateSystemIndex(job.messages) {
+                    await counter.bump("late-system")
+                    throw NativeTaskFixture.Failure.assertion("The \(job.phase) step sent a system message at position \(index)")
+                }
                 return try await complete(job)
             })
         return NativeTaskEngineHarness(repository: repository, engine: engine, service: service, tracker: tracker,
