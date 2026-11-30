@@ -479,7 +479,7 @@ enum NativeToolEvalCompanion {
             if answer == nil { observation.claimUnreadable = true }
         }
         if evalCase.handed != nil, handed.handoffs == 0, !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let answer = await driver.claimReader.stated(reply: observation.finalReply, caseID: evalCase.id)
+            let answer = await driver.claimReader.stated(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
             observation.statedFigure = answer
             if answer == nil { observation.claimUnreadable = true }
         }
