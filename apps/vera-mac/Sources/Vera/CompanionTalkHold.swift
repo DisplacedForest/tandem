@@ -249,17 +249,16 @@ extension ChatStore {
               let old = (try? projection.taskReference(id: id)) ?? nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
-        let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: []).fitting(assignment: work)
-        let typed = NativeCompanionTaskPayload.carries(said: gate.said, assignment: work, earlier: trial.request) ? gate.said : ""
+        let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: [])
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
         let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
-        let change = NativeTaskPendingChange(work: work, said: typed, origin: origin, refusals: refusals)
         guard askedWorkProfile().usable, turnOwned(gate.turn),
-              (try? ChatStore.companionRequest(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: typed, carried: trial,
-                                                   refusals: refusals)) != nil else {
+              let fitted = ChatStore.fittedChange(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: gate.said, carried: trial,
+                                                  refusals: refusals, spare: 2 * NativeCompanionTaskPayload.carriedWordsReserveBytes) else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
+        let change = NativeTaskPendingChange(work: work, said: fitted.said, origin: origin, refusals: refusals)
         let stopped = await companionTalkStop(id)
         guard case .object(let stopFields) = stopped, stopFields["changed"] == .bool(true) else {
             let ended = companionTalkLive(id).map { !$0.phase.ongoing } ?? true
@@ -321,12 +320,11 @@ extension ChatStore {
             for title in unsaved.done where !done.contains(title) { done.append(title) }
             for title in unsaved.unsure where !unsure.contains(title) { unsure.append(title) }
             let carried = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: snapshots, done: done, unsure: unsure)
-                .fitting(assignment: change.work)
             let (profile, usable) = askedWorkProfile()
             guard usable, !dotProfile.isPaused else { continue }
             let connected = dotProfile.connectedToolIDs?.sorted()
-            guard let request = try? ChatStore.companionRequest(change.work, connectedToolIDs: connected, said: change.said, carried: carried,
-                                                                  refusals: change.refusals) else {
+            guard let request = ChatStore.fittedChange(change.work, connectedToolIDs: connected, said: change.said, carried: carried,
+                                                       refusals: change.refusals, spare: NativeCompanionTaskPayload.carriedWordsReserveBytes)?.request else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart
                 reloadNativeTaskReferences()

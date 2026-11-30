@@ -362,7 +362,7 @@ struct NativeRestrictionCheck: Sendable {
     func within(_ deadline: Duration) -> NativeRestrictionCheck {
         NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: authorizer.transport, listTransport: authorizer.listTransport,
                                                                    deadline: min(deadline, authorizer.deadline), observe: authorizer.observe,
-                                                                   room: authorizer.room),
+                                                                   room: authorizer.room, tooLarge: authorizer.tooLarge),
                                messageID: messageID, text: text, cache: cache)
     }
 
@@ -388,6 +388,15 @@ struct NativeRestrictionCheck: Sendable {
         if answer.source == .model, answer.decision == .ruledOut { cache.keep(answer.decision, key) }
         return answer.outcome
     }
+}
+
+final class NativeTooLargeMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    var isSet: Bool { lock.withLock { marked } }
+
+    func set() { lock.withLock { marked = true } }
 }
 
 struct NativeRequestAuthorizer: Sendable {
@@ -456,9 +465,11 @@ struct NativeRequestAuthorizer: Sendable {
     let deadline: Duration
     let observe: Observer?
     let room: Room?
+    let tooLarge: NativeTooLargeMark
 
     init(transport: @escaping Transport, listTransport: Transport? = nil, deadline: Duration = Self.standardDeadline, observe: Observer? = nil,
-         room: Room? = nil) {
+         room: Room? = nil, tooLarge: NativeTooLargeMark = NativeTooLargeMark()) {
+        self.tooLarge = tooLarge
         self.transport = transport
         self.listTransport = listTransport ?? transport
         self.deadline = deadline
@@ -483,6 +494,11 @@ struct NativeRequestAuthorizer: Sendable {
         guard let contextTokens, contextTokens > 0 else { return nil }
         let context = min(contextTokens, largestSizedContext)
         return max(1, (context - replyReserve(context)) * NativeResourcePolicy.charactersPerToken)
+    }
+
+    func refusesAsTooLarge() async {
+        tooLarge.set()
+        await observe?(.failed(.tooLong))
     }
 
     func holds(_ prompt: [NativeChatMessage]) async -> Bool {
@@ -571,6 +587,7 @@ struct NativeRequestAuthorizer: Sendable {
     private func ask(_ prompt: [NativeChatMessage], through chosen: Transport? = nil) async throws -> Answer {
         let transport = chosen ?? self.transport
         guard await holds(prompt) else {
+            tooLarge.set()
             try Task.checkCancellation()
             return .failed(.tooLong)
         }

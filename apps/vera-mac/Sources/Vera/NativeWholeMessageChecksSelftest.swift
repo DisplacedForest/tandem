@@ -112,7 +112,9 @@ enum NativeWholeMessageFixture {
         try await carriedEarlierFits()
         try await typedLookedUp()
         try await retriedNote()
-        print("  whole message checks OK (room formulas, no fixed length, over the model's size, short prompts unchanged, chat reads the whole message, chat over the model's size asks first, chat histories unchanged, handed-off whole message, saved request too small, older saved work, typed request in a long message, changed work keeps a long request, known list with nothing to read, action question too large, very large earlier request cut to fit, typed words read from the conversation, note cleared on retry)")
+        try await confirmationTooLarge()
+        try await fittedReplacement()
+        print("  whole message checks OK (room formulas, no fixed length, over the model's size, short prompts unchanged, chat reads the whole message, chat over the model's size asks first, chat histories unchanged, handed-off whole message, saved request too small, older saved work, typed request in a long message, changed work keeps a long request, known list with nothing to read, action question too large, very large earlier request cut to fit, typed words read from the conversation, note cleared on retry, confirmation too large, replacement measured before stopping)")
     }
 
     @MainActor
@@ -755,6 +757,137 @@ enum NativeWholeMessageFixture {
         let third = try await stoppedAtCard(first.id)
         try require(third.id == first.id && store.checkNote(first.id) == NativeRefusalList.tooLongNote && lists.count == 1,
                     "Trying again with the same small model sets the note again")
+    }
+
+    @MainActor
+    static func sendDeclining(_ harness: CompanionTalkControlFixture.Harness, _ text: String) async throws -> (reply: Message, cards: Int) {
+        try NativeTaskFixture.require(harness.store.sendText(text, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        guard let user = try harness.repository.messages(conversationID: harness.threadID).last(where: { $0.role == .user && $0.text == text }) else {
+            throw NativeTaskFixture.Failure.assertion("The message is saved")
+        }
+        var cards = 0
+        for _ in 0..<1500 {
+            if let (messageID, card) = harness.store.turnConfirmations.first.map({ ($0.key, $0.value) }) {
+                cards += 1
+                harness.store.resolveTurnConfirmation(messageID, decision: .decline, requestID: card.id, token: harness.store.turnConfirmationTokens[messageID])
+            }
+            let saved = (try? harness.repository.messages(conversationID: harness.threadID)) ?? []
+            if let index = saved.firstIndex(where: { $0.id == user.id }), saved.indices.contains(index + 1), saved[index + 1].state == .complete,
+               !harness.store.conversationTurns.contains(where: { $0.userMessageID == user.id && ($0.state == .pending || $0.state == .running) }) {
+                return (saved[index + 1], cards)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw NativeTaskFixture.Failure.assertion("The reply completes")
+    }
+
+    @MainActor
+    static func confirmationTooLarge() async throws {
+        let require = NativeTaskFixture.require
+        let talk = CompanionTalkControlFixture.self
+        let aside = CompanionWorkAsideFixture.self
+        let filler = String(repeating: "Keep the rest going. ", count: 120)
+        for kind in ["stop", "set aside"] {
+            let ask = (kind == "stop" ? "Stop the library comparison right now. " : "Put the library comparison aside. ") + filler
+            let small = config(ceiling: ceiling(holding: NativeRequestAuthorizer.restrictionMessages(ask)))
+            let reply: CompanionTalkTransport.Reply = { user, messages, _ in
+                if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I can't be sure.") }
+                guard user == ask else { return CompanionAskedWorkTransport.say("Fine.") }
+                let item = talk.handle(messages, "libraries")
+                return CompanionAskedWorkTransport.hand([kind == "stop" ? talk.stop(item) : aside.aside(item), CompanionAskedWorkTransport.general(talk.seeds)])
+            }
+            let released = CompanionTalkBox(false)
+            let harness = kind == "stop" ? try await talk.harness(name: nil, config: small, reply: reply)
+                : try await aside.asideHarness(released: released, config: small, reply: reply)
+            let work = try await talk.start(harness, talk.libraries)
+            try await talk.settle(harness, work, .going)
+            try await talk.eventually("The work is running") { (try? talk.engineRecord(harness, work))??.state == .running }
+            let count = try harness.repository.taskReferences(conversationID: nil).count
+            let sent = try await sendDeclining(harness, ask)
+            let results = sent.reply.toolActivities.map { $0.result ?? "" }
+            let started = sent.reply.toolActivities.first { $0.name == NativeTaskTools.toolName }
+            let record = try talk.engineRecord(harness, work)
+            try require((results.first ?? "").contains(CompanionTalkCopy.tooLong) && harness.veto.calls.isEmpty
+                        && !(try talk.stopRequested(harness, work)) && record?.pauseRequested != true && record?.state == .running,
+                        "A \(kind) whose confirmation is too large changes nothing: \(results)")
+            try require(sent.cards == 1 && started?.confirmationRequired == true && started?.state != .succeeded
+                        && (try harness.repository.taskReferences(conversationID: nil)).count == count,
+                        "Starting other work after it in the same reply, which normally needs no card, asks first and starts nothing unasked: \(kind) \(sent.cards)")
+            try require(harness.store.checkNote(sent.reply.id) == NativeRefusalList.tooLongNote,
+                        "The line under the reply says the message was too large: \(kind)")
+            if kind == "stop" { await talk.finish(harness) } else { await aside.finishAside(harness, released) }
+        }
+    }
+
+    static func wideSources(_ count: Int, bytes: Int) -> [NativeTaskSource] {
+        (1...count).map { index in
+            let head = "https://garden.example/notes/\(index)/"
+            return NativeTaskSource(n: index, title: "Garden notes \(index)", url: head + String(repeating: "a", count: bytes - head.utf8.count))
+        }
+    }
+
+    @MainActor
+    static func fittedReplacement() async throws {
+        let require = NativeTaskFixture.require
+        let work = "Compare quiet reading spaces at five public libraries"
+        let said = "Make it five libraries."
+        let spare = 2 * NativeCompanionTaskPayload.carriedWordsReserveBytes
+        func size(_ request: NativeResearchTaskRequest) throws -> Int {
+            try NativeTaskStore.canonical(try nativeTaskEncoded(request), limit: .max).count
+        }
+        let huge = message(300_000, ending: "Compare quiet reading spaces at three public libraries.")
+        let sources = wideSources(20, bytes: 5_000)
+        let carried = NativeCompanionCarried(request: huge, note: "Read two pages", sources: sources, done: ["Checked the hours"])
+        try require(carried.valid, "The carried material passes the existing checks")
+        guard let fitted = ChatStore.fittedChange(work, connectedToolIDs: nil, said: said, carried: carried, refusals: nil, spare: spare) else {
+            throw NativeTaskFixture.Failure.assertion("A large earlier request with many sources still makes a replacement")
+        }
+        let kept = fitted.request.dot?.carried
+        try require(try size(fitted.request) + spare <= NativeTaskStore.maximumJSONBytes
+                    && (kept?.request.count ?? 0) < huge.count && huge.hasPrefix(kept?.request ?? "-") && !(kept?.request ?? "").isEmpty
+                    && kept?.sources == sources && kept?.note == "Read two pages" && kept?.done == ["Checked the hours"],
+                    "The measured replacement fits the store, the earlier request is cut from its end and the sources are untouched: \(try size(fitted.request))")
+
+        let small = NativeCompanionCarried(request: "Compare quiet reading spaces at three public libraries", note: "Read two pages",
+                                           sources: wideSources(2, bytes: 200))
+        guard let whole = ChatStore.fittedChange(work, connectedToolIDs: nil, said: said, carried: small, refusals: nil, spare: spare) else {
+            throw NativeTaskFixture.Failure.assertion("A small change makes a replacement")
+        }
+        try require(whole.said == said && whole.request.dot?.said == said && whole.request.dot?.carried == small,
+                    "A small change carries everything whole")
+
+        let crowded = NativeCompanionCarried(request: huge, sources: wideSources(40, bytes: 8_000))
+        try require(crowded.valid && ChatStore.fittedChange(work, connectedToolIDs: nil, said: said, carried: crowded, refusals: nil, spare: spare) == nil,
+                    "Carried material that can't fit even without the earlier request and typed words makes no replacement")
+
+        let talk = CompanionTalkControlFixture.self
+        let aside = CompanionWorkAsideFixture.self
+        let ask = "Make it five libraries."
+        let released = CompanionTalkBox(false)
+        let harness = try await aside.asideHarness(released: released, reply: aside.changeReply(ask, "libraries", work))
+        defer { Task { await aside.finishAside(harness, released) } }
+        let old = try await talk.start(harness, talk.libraries)
+        try await talk.settle(harness, old, .going)
+        try await talk.eventually("The work is running") { (try? talk.engineRecord(harness, old))??.state == .running }
+        guard let running = try talk.engineRecord(harness, old) else { throw NativeTaskFixture.Failure.assertion("The work was accepted") }
+        let listed = wideSources(40, bytes: 8_000).map { ["n": $0.n, "title": $0.title, "url": $0.url] as [String: Any] }
+        let checkpoint = try NativeTaskStore.canonical(["phase": "work-2", "sources": listed], limit: .max)
+        try await harness.repository.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ?, updated_at = ? WHERE id = ?",
+                           arguments: [String(decoding: checkpoint, as: UTF8.self), Date().timeIntervalSince1970 + 1, running.id])
+        }
+        _ = await harness.store.nativeTaskTracker?.fresh(old.id)
+        harness.store.reloadNativeTaskReferences()
+        try await aside.poll("The work's sources are seen", seconds: 10) {
+            (try harness.repository.taskProjection(id: old.id)?.snapshot?.checkpoint.sources.count ?? 0) == 40
+        }
+        let before = try aside.replacements(harness).count
+        let sent = try await talk.send(harness, ask)
+        let result = talk.results(sent).first ?? ""
+        let now = try talk.engineRecord(harness, old)
+        try require(result.contains(CompanionHoldCopy.couldNotChange) && !(try talk.stopRequested(harness, old)) && now?.state == .running
+                    && (try aside.replacements(harness)).count == before && (try harness.repository.taskReference(id: old.id))?.pendingChange == nil,
+                    "A change that can't be saved is refused before anything is stopped, and the original keeps running: \(result)")
     }
 }
 

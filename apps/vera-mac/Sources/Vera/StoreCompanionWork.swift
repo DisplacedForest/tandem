@@ -97,6 +97,26 @@ extension ChatStore {
                                                                       carried: carried, refusals: refusals))
     }
 
+    nonisolated static func fittedChange(_ work: String, connectedToolIDs: [String]?, said: String, carried: NativeCompanionCarried,
+                                         refusals: NativeCarriedRefusals?, spare: Int) -> (request: NativeResearchTaskRequest, said: String)? {
+        var said = said
+        var carried = carried
+        while true {
+            guard let request = try? companionRequest(work, connectedToolIDs: connectedToolIDs, said: said, carried: carried, refusals: refusals),
+                  let encoded = try? nativeTaskEncoded(request),
+                  let bytes = try? NativeTaskStore.canonical(encoded, limit: .max).count else { return nil }
+            let over = bytes + spare - NativeTaskStore.maximumJSONBytes
+            if over <= 0 { return (request, said) }
+            if !carried.request.isEmpty {
+                carried = carried.shortened(by: over)
+            } else if !said.isEmpty {
+                said = ""
+            } else {
+                return nil
+            }
+        }
+    }
+
     func cancelCompanionWork() {
         let stored = (try? nativeTaskRepository?.taskReferences(conversationID: nil)) ?? nil
         let references = (stored ?? nativeTaskReferences).filter { $0.createRequest.workerType == "companion" }

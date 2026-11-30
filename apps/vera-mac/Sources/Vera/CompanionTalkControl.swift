@@ -205,7 +205,9 @@ enum CompanionTalkTools {
     }
 
     static func checkable(_ said: String, action: String, earlier: String?, authorizer: NativeRequestAuthorizer) async -> Bool {
-        await authorizer.holds(NativeRequestAuthorizer.talkMessages(said: said, action: action, earlier: earlier))
+        if await authorizer.holds(NativeRequestAuthorizer.talkMessages(said: said, action: action, earlier: earlier)) { return true }
+        await authorizer.refusesAsTooLarge()
+        return false
     }
 
     static func firstInReply() -> Bool {
