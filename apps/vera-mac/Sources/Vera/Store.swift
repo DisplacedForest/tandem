@@ -1077,7 +1077,7 @@ final class ChatStore: ObservableObject {
             return
         }
         guard nativeMemorySettings.searchPastChats else {
-            memoryServiceState = .notice("Turn on Search past chats in Settings to scan.")
+            memoryServiceState = .notice(MemorySettingsCopy.scanNeedsSwitch)
             return
         }
         searchPastChatsForMemory()

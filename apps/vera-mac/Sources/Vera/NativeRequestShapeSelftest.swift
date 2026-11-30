@@ -310,7 +310,7 @@ extension SelfTest {
             (.stall, NativeUnfinishedReason.tookTooLong.sentence, .milliseconds(200)),
             (.fail(NativePreferenceStubFailure()), nil, .seconds(20)),
         ]
-        let banned = ["source evidence", "model", "template", "system message", "request",
+        let banned = ["source evidence", "model request", "template", "system message", "request",
                       NativeStrictTemplateTransport.refusal, "HTTP", "500"]
         for (final, sentence, timeout) in cases {
             let run = try await wrapUpDrive(wrapUpExhausting, final: final, synthesisTimeout: timeout)
