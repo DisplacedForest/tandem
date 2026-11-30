@@ -516,6 +516,7 @@ enum SelfTest {
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }
         do { try await runNativeToolExtension() } catch { print("SELFTEST ERROR: native tool extension \(error)"); exit(1) }
         do { try await runNativeToolRepair() } catch { print("SELFTEST ERROR: native tool repair \(error)"); exit(1) }
+        do { try await runNativeRequestShape() } catch { print("SELFTEST ERROR: request shape \(error)"); exit(1) }
         do { try await runModelSettingsCopy() } catch { print("SELFTEST ERROR: model settings copy \(error)"); exit(1) }
         await runNativeImageTools()
         await runNativeCapabilityTools()
