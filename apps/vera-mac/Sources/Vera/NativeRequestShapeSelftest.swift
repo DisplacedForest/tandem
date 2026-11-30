@@ -351,6 +351,15 @@ extension SelfTest {
         let command = NativeToolDefinition(id: NativeCommandTools.toolID, name: "run_command", title: "Run a command",
             description: "Runs a command.", parameters: .object(["type": .string("object")]), confirmation: .none, timeout: .seconds(5),
             effect: .write, isAvailable: { true }, execute: { _ in .object(["ok": .bool(true)]) })
+        let connected = IntegrationsShotFixture.store(variant: "integrations-reports").config.nativeMCP.authority.definitions(scope: "focused")
+        try require(!connected.isEmpty, "A connected service offers tools")
+        for definition in connected {
+            let line = NativeToolTurnRecord.shown(definition, [:])
+            let remote = definition.title.components(separatedBy: ": ").last ?? definition.title
+            try require(!line.contains(remote) && !line.contains(definition.id) && line.hasSuffix(definition.serviceName ?? "\u{0}")
+                        && line.hasPrefix(definition.effect == .write ? "A change through " : "A lookup in "),
+                        "A connected service's call is listed by the service, never its function name: \(line)")
+        }
         try require(NativeToolTurnRecord.shown(command, ["command": .string("curl -H '" + secret + "' https://x.test")]) == "Run a command",
                     "A command's own text never becomes a listed line")
         let uncertain = try await wrapUpDrive([[wrapUpCall("t-1", "flaky_save", "Peas")], [wrapUpCall("l-1", "shelf_lookup", "Kale")],

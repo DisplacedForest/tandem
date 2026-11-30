@@ -48,6 +48,9 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     }
 
     static func shown(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> String {
+        if let service = definition.serviceName {
+            return (makesChange(definition) ? "A change through " : "A lookup in ") + service
+        }
         switch definition.id {
         case NativeFolderTools.toolID:
             return NativeActionDescription.describe(definition, arguments: arguments)
