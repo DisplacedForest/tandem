@@ -43,6 +43,8 @@ struct DiscoveredModelPicker: View {
     let title: String
     let models: [String]
     @Binding var selection: String
+    var tip: String? = nil
+    static let none = "None"
 
     private var options: [String] {
         var out = models
@@ -51,9 +53,18 @@ struct DiscoveredModelPicker: View {
     }
 
     var body: some View {
-        Picker(title, selection: $selection) {
-            Text("None").tag("")
+        Picker(selection: $selection) {
+            Text(Self.none).tag("")
             ForEach(options, id: \.self) { Text($0).tag($0) }
+        } label: {
+            if let tip {
+                HStack(spacing: 6) {
+                    Text(title)
+                    InfoTip(text: tip)
+                }
+            } else {
+                Text(title)
+            }
         }
     }
 }

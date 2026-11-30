@@ -10,7 +10,7 @@ struct SettingsView: View {
             ConnectionTab().tabItem { Label("Endpoints", systemImage: "link") }.tag(SettingsTab.connection)
             ModelTab().tabItem { Label("Model", systemImage: "cpu") }.tag(SettingsTab.model)
             PersonaTab().tabItem { Label("Persona", systemImage: "text.quote") }.tag(SettingsTab.persona)
-            NativeMemorySettingsTab().tabItem { Label("Memory", systemImage: "tray.full") }.tag(SettingsTab.memory)
+            NativeMemorySettingsTab().tabItem { Label(MemorySettingsCopy.tab, systemImage: "tray.full") }.tag(SettingsTab.memory)
             KnowledgeView().tabItem { Label("Knowledge", systemImage: "books.vertical") }.tag(SettingsTab.knowledge)
             NativeToolsTab().tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }.tag(SettingsTab.nativeTools)
             RulesSettingsTab().tabItem { Label("Rules", systemImage: "checklist") }.tag(SettingsTab.rules)
@@ -557,6 +557,54 @@ struct NativeToolEditor: View {
     }
 }
 
+enum MemorySettingsCopy {
+    static let tab = "Memory"
+    static let useMemory = "Use memory in chats"
+    static let useMemoryTip = "Memory is kept on this Mac. Only items you've approved are used, and anything suggested waits for you to review it."
+    static let searchPastChats = "Search past chats"
+    static let searchPastChatsTip = "Lets Tandem look through finished chats on this Mac to suggest things to remember. Chats aren't copied into memory."
+    static let suggest = "Suggest memories from finished chats"
+    static let suggestTip = "Suggestions show up on the Memory page for you to review. Nothing is remembered until you accept it."
+    static let sensitive = "Sensitive information"
+    static let endpointTip = "The OpenAI-compatible endpoint that serves your embeddings, extraction and rerank models. Switching chat profiles never changes it."
+    static let test = "Test memory endpoint"
+    static let baseURL = "Base URL"
+    static let apiKey = "API key"
+    static let optional = "Optional"
+    static let addressExample = "http://my-memory-host:11434/v1"
+    static let notSaved = "This change applies now, but it couldn't be saved for the next launch."
+    static let scanNeedsSwitch = "Turn on Search past chats in Settings to scan."
+    static let statusPrefix = "Memory endpoint status"
+    static let needsAddress = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
+    static let noModels = "Reachable, but it lists no models."
+
+    static func found(_ count: Int) -> String {
+        "Found \(count) model\(count == 1 ? "" : "s")."
+    }
+    static let models = "Memory models"
+    static let modelsTip = "Suggesting memories and finding them by meaning send the current message and your saved memories to the memory endpoint above, never to the chat endpoint."
+    static let embeddings = "Embeddings model"
+    static let embeddingsTip = "Optional. Lets memory be found by meaning, not only by matching words. Without one, memory is searched by words on this Mac."
+    static let extraction = "Extraction model"
+    static let extractionTip = "Needed for suggestions. It reads a finished chat, or what you type on the Memory page, and drafts memories for you to review."
+    static let rerank = "Rerank model"
+    static let rerankTip = "Optional. Puts the most relevant memories first."
+    static let scope = "Recall scope"
+    static let bank = "Memory bank"
+    static let banks = [("all", "All banks"), ("personal", "Personal"), ("work", "Work"), ("family", "Family"), ("projects", "Projects")]
+    static let local = "Local memory"
+    static let endpoint = "Memory endpoint"
+    static let save = "Save"
+    static let saved = "Saved"
+
+    static var fixed: [String] {
+        [tab, useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
+         embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope,
+         baseURL, apiKey, optional, addressExample, notSaved, scanNeedsSwitch, statusPrefix, needsAddress, noModels, found(1), found(3)]
+            + banks.map(\.1)
+    }
+}
+
 struct MemoryEndpointEditor: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var store: ChatStore
@@ -565,20 +613,20 @@ struct MemoryEndpointEditor: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField("Base URL", text: config.memoryEndpointBinding(\.baseURL), prompt: Text("http://my-memory-host:11434/v1"))
+            TextField(MemorySettingsCopy.baseURL, text: config.memoryEndpointBinding(\.baseURL), prompt: Text(MemorySettingsCopy.addressExample))
                 .autocorrectionDisabled()
             if let env = config.memoryEndpointEnvironmentOverride {
                 InfoTip(text: "Set by \(env) in the environment. The environment value wins; change it there.")
             } else {
-                InfoTip(text: "The OpenAI-compatible endpoint that serves your embeddings, extraction and rerank models. Switching chat profiles never changes it.")
+                InfoTip(text: MemorySettingsCopy.endpointTip)
             }
         }
-        SecureField("API key", text: $config.memoryEndpointAPIKey, prompt: Text("Optional"))
+        SecureField(MemorySettingsCopy.apiKey, text: $config.memoryEndpointAPIKey, prompt: Text(MemorySettingsCopy.optional))
         if let credentialError = config.credentialError {
             Text(credentialError).font(.system(size: 11)).foregroundStyle(.orange)
         }
         HStack(spacing: 10) {
-            Button("Test memory endpoint") { test() }.disabled(testing)
+            Button(MemorySettingsCopy.test) { test() }.disabled(testing)
             if testing { ProgressView().controlSize(.small) }
             if let testResult {
                 Text(testResult).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
@@ -588,7 +636,8 @@ struct MemoryEndpointEditor: View {
         Text(statusLine)
             .font(.system(size: 11))
             .foregroundStyle(statusColor)
-            .accessibilityLabel("Memory endpoint status: \(statusLine)")
+            .accessibilityLabel("\(MemorySettingsCopy.statusPrefix): \(statusLine)")
+            .task { await store.probeMemoryEndpoint() }
         if let progress = store.memoryIndexingProgress {
             HStack(spacing: 8) {
                 ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1)))
@@ -596,7 +645,6 @@ struct MemoryEndpointEditor: View {
                 Text(progress.label).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
             }
         }
-        Color.clear.frame(height: 0).task { await store.probeMemoryEndpoint() }
     }
 
     private var statusLine: String {
@@ -621,7 +669,7 @@ struct MemoryEndpointEditor: View {
             defer { testing = false }
             config.loadMemoryCredentialIfNeeded(retry: true)
             guard let resolved = config.memoryEndpointResolved else {
-                testResult = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
+                testResult = MemorySettingsCopy.needsAddress
                 return
             }
             do {
@@ -630,7 +678,7 @@ struct MemoryEndpointEditor: View {
                 try config.save()
                 store.updateNativeMemory(settings: config.nativeSettings.memory, service: config.nativeMemoryService)
                 _ = await store.probeMemoryEndpoint()
-                testResult = models.isEmpty ? "Reachable, but it lists no models." : "Found \(models.count) model\(models.count == 1 ? "" : "s")."
+                testResult = models.isEmpty ? MemorySettingsCopy.noModels : MemorySettingsCopy.found(models.count)
             } catch {
                 testResult = error.localizedDescription
                 _ = await store.probeMemoryEndpoint()
@@ -652,75 +700,64 @@ struct NativeMemorySettingsTab: View {
         })
     }
 
+    private func tipped(_ title: String, _ tip: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            InfoTip(text: tip)
+        }
+    }
+
     var body: some View {
         Form {
-            Section("Local memory") {
+            Section(MemorySettingsCopy.local) {
                 if let notice = store.memorySettingsNotice {
                     Label(notice, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
-                Toggle("Use approved memory in native chat", isOn: live(\.enabled))
-                Text("Approved memory is stored only on this Mac. Tandem only recalls approved items, and every model-suggested change waits for your review.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                Toggle("Search past chats", isOn: live(\.searchPastChats))
-                Text("When enabled, Tandem may use completed local chats to suggest memory changes. Chats are not copied into memory.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                Toggle("Generate proposals from completed chats", isOn: live(\.generateFromChats))
-                Text("Suggestions appear in the Memory review queue. They never become approved memory on their own.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                Picker("Sensitive information", selection: live(\.sensitiveHandling)) {
+                Toggle(isOn: live(\.enabled)) { tipped(MemorySettingsCopy.useMemory, MemorySettingsCopy.useMemoryTip) }
+                Toggle(isOn: live(\.searchPastChats)) { tipped(MemorySettingsCopy.searchPastChats, MemorySettingsCopy.searchPastChatsTip) }
+                Toggle(isOn: live(\.generateFromChats)) { tipped(MemorySettingsCopy.suggest, MemorySettingsCopy.suggestTip) }
+                Picker(selection: live(\.sensitiveHandling)) {
                     ForEach(NativeMemorySensitiveHandling.allCases, id: \.self) { option in
                         Text(option.title).tag(option)
                     }
-                }
-                ForEach(NativeMemorySensitiveHandling.allCases, id: \.self) { option in
-                    Text("\(option.title): \(option.caption)")
-                        .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                } label: {
+                    tipped(MemorySettingsCopy.sensitive, config.nativeSettings.memory.sensitiveHandling.caption)
                 }
             }
-            Section("Memory endpoint") {
+            Section(MemorySettingsCopy.endpoint) {
                 MemoryEndpointEditor()
             }
-            Section("Memory models") {
-                Text("Generating proposals and embeddings sends the current turn and your existing memories to the memory endpoint above, never to the chat endpoint.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                DiscoveredModelPicker(title: "Embeddings model",
+            Section {
+                DiscoveredModelPicker(title: MemorySettingsCopy.embeddings,
                                       models: config.nativeSettings.memoryEndpoint.discoveredModels,
-                                      selection: config.memoryStringBinding(\.embeddingsModel))
-                Text("Leave embeddings unset to search approved memory locally. An embeddings model on the memory endpoint enables semantic recall. Model-suggested changes still require an extraction model and your review.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                if let status = store.memoryVectorStatus {
+                                      selection: config.memoryStringBinding(\.embeddingsModel), tip: MemorySettingsCopy.embeddingsTip)
+                if let status = store.memoryVectorStatus, !status.model.isEmpty {
                     Label(status.label, systemImage: status.complete ? "checkmark.circle" : "arrow.triangle.2.circlepath")
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
-                DiscoveredModelPicker(title: "Extraction model",
+                DiscoveredModelPicker(title: MemorySettingsCopy.extraction,
                                       models: config.nativeSettings.memoryEndpoint.discoveredModels,
-                                      selection: config.memoryStringBinding(\.extractionModel))
-                Text("The extraction model only creates reviewable proposals from bounded completed turns and natural-language requests in Memory.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                DiscoveredModelPicker(title: "Rerank model",
+                                      selection: config.memoryStringBinding(\.extractionModel), tip: MemorySettingsCopy.extractionTip)
+                DiscoveredModelPicker(title: MemorySettingsCopy.rerank,
                                       models: config.nativeSettings.memoryEndpoint.discoveredModels,
-                                      selection: config.memoryEndpointBinding(\.rerankModel))
-                Text("Optional. A reranker on the memory endpoint can reorder recalled memory. Leave it unset to skip rerank calls.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                                      selection: config.memoryEndpointBinding(\.rerankModel), tip: MemorySettingsCopy.rerankTip)
+            } header: {
+                tipped(MemorySettingsCopy.models, MemorySettingsCopy.modelsTip)
             }
-            Section("Recall scope") {
-                Picker("Memory bank", selection: config.memoryStringBinding(\.bankScope)) {
-                    Text("All banks").tag("all")
-                    Text("Personal").tag("personal")
-                    Text("Work").tag("work")
-                    Text("Family").tag("family")
-                    Text("Projects").tag("projects")
+            Section(MemorySettingsCopy.scope) {
+                Picker(MemorySettingsCopy.bank, selection: config.memoryStringBinding(\.bankScope)) {
+                    ForEach(MemorySettingsCopy.banks, id: \.0) { bank in
+                        Text(bank.1).tag(bank.0)
+                    }
                 }
-                Text("Tandem gathers up to \(NativeMemoryRetrievalLimits.lexicalCandidates) matches by words and \(NativeMemoryRetrievalLimits.semanticCandidates) by meaning, merges them, reranks the top \(NativeMemoryRetrievalLimits.rerankCount) when a rerank model is set, and keeps at most \(NativeMemoryRetrievalLimits.itemLimit) items within about \(NativeMemoryRetrievalLimits.tokenBudget) tokens. Expired, suppressed, deleted, pending, and unrelated items are excluded.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
             }
             Section {
                 HStack {
-                    Text(saved ? "Saved" : (store.memoryIndexingProgress?.label ?? store.memoryServiceState.label))
+                    Text(saved ? MemorySettingsCopy.saved : (store.memoryIndexingProgress?.label ?? store.memoryServiceState.label))
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     Spacer()
-                    Button("Save memory settings") {
+                    Button(MemorySettingsCopy.save) {
                         do {
                             try config.save()
                             store.updateNativeMemory(
@@ -732,6 +769,7 @@ struct NativeMemorySettingsTab: View {
                             saved = false
                         }
                     }
+                    .keyboardShortcut("s", modifiers: .command)
                 }
             }
         }

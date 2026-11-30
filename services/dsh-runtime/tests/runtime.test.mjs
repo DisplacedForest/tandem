@@ -14,6 +14,8 @@ const calls = (...tool_calls) => ({ type: 'model_result', content: '', tool_call
 const done = content => ({ type: 'model_result', content, finish_reason: 'stop' })
 const receipt = (id, content, isError = false) => ({ role: 'tool', tool_call_id: id, content, isError })
 const restore = (base, boundary, toolResults) => ({ ...base, snapshot: boundary.snapshot, toolResults })
+const openingSystemOnly = request => assert.equal(request.messages.findIndex((message, index) => index > 0 && message.role === 'system'), -1, `late system message in a ${request.purpose} request`)
+const summaries = result => result.snapshot.events.filter(event => event.type === 'compaction/summary').length
 
 async function boundary(base = start(), items = [call('read-1')]) {
   return advance(base, async request => {
@@ -95,10 +97,12 @@ test('DSH compaction summarizes old tool results and resumes with preserved host
   const base = { ...start(), contextTokens: 8192, outputTokens: 1024 }
   let current = await boundary(base)
   const purposes = []
+  const sent = []
   for (let index = 0; index < 5; index += 1) {
     const id = current.toolCalls[0].id
     current = await advance(restore(base, current, [receipt(id, `Receipt ${index}: ` + 'verified evidence '.repeat(600))]), async request => {
       purposes.push(request.purpose)
+      sent.push(structuredClone(request))
       assert.deepEqual(request.tools, tools)
       if (request.purpose === 'compaction') {
         assert.equal(request.toolChoice, 'none')
@@ -110,8 +114,37 @@ test('DSH compaction summarizes old tool results and resumes with preserved host
   }
   assert.equal(current.type, 'final')
   assert.ok(purposes.includes('compaction'))
-  assert.ok(current.snapshot.events.some(event => event.type.startsWith('compaction/')))
+  assert.ok(summaries(current) > 0)
+  sent.forEach(openingSystemOnly)
   assert.equal(current.snapshot.events.filter(event => event.type === 'tool/result').length, 5)
+})
+
+test('compaction and a changed system prompt never put a system message after the first', async () => {
+  const base = { ...start(), contextTokens: 8192, outputTokens: 1024 }
+  const sent = []
+  let current = await advance(base, async request => {
+    sent.push(structuredClone(request))
+    return calls(call('read-0'))
+  })
+  for (let index = 0; index < 6; index += 1) {
+    const id = current.toolCalls[0].id
+    const step = { ...base, systemPrompt: `Complete the assignment and verify it, step ${index}.` }
+    current = await advance(restore(step, current, [receipt(id, `Receipt ${index}: ` + 'verified evidence '.repeat(600))]), async request => {
+      sent.push(structuredClone(request))
+      if (request.purpose === 'compaction') return done('Read results verified. Continue the assignment.')
+      return index === 5 ? done('Completed after compaction.') : calls(call(`next-${index}`))
+    })
+  }
+  assert.equal(current.type, 'final')
+  assert.ok(summaries(current) > 1, `only ${summaries(current)} compaction summaries were committed`)
+  const firstCompaction = sent.findIndex(request => request.purpose === 'compaction')
+  assert.ok(firstCompaction >= 0 && sent.slice(firstCompaction + 1).some(request => request.purpose === 'conversation'))
+  for (const request of sent) {
+    openingSystemOnly(request)
+    assert.equal(request.messages[0].role, 'system')
+  }
+  const last = sent.findLast(request => request.purpose === 'conversation')
+  assert.equal(last.messages[0].content, 'Complete the assignment and verify it, step 5.')
 })
 
 function processRun(onMessage, initial = start()) {

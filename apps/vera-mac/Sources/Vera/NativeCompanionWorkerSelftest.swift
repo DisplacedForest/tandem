@@ -52,6 +52,9 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
 
     func complete(_ phase: String, _ attempt: String, _ messages: [NativeTaskGenerationMessage],
                   _ tools: [NativeTaskGenerationTool]?) throws -> NativeTaskGenerationCompletion {
+        if let index = NativeRequestShape.lateSystemIndex(messages) {
+            throw NativeTaskFixture.Failure.assertion("Handed-off work sent a system message at position \(index) in \(phase)")
+        }
         if messages.first?.content == NativeCompanionShape.classifierPrompt {
             let reply = lock.withLock { () -> @Sendable () throws -> NativeTaskGenerationCompletion in
                 classified.append(messages.last?.content ?? "")
