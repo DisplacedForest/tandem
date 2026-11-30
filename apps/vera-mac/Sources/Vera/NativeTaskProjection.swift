@@ -41,7 +41,8 @@ enum NativeTaskProjection {
                 card.canCancel = false
             } else if reference.cancelRequested {
                 card.status = .stopping
-                card.milestone = "Waiting to confirm that \(work.lowercased()) has stopped."
+                let blocked = reference.lastDeliveryError.map(SavedWording.current).map(actionableReasons.contains) ?? false
+                card.milestone = blocked ? NativeTaskCardPresentation.stoppingBlockedLine : "Waiting to confirm that \(work.lowercased()) has stopped."
                 card.canCancel = false
             } else if let reason = reference.lastDeliveryError ?? connectionNote {
                 card.notStarted = true

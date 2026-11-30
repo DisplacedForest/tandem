@@ -205,6 +205,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     static let waitingLine = "Saved here. It carries on when Tandem reconnects."
     static let notStartedTitle = "Hasn't started yet"
     static let keepsTryingLine = "The request is saved here. Tandem keeps trying to start it."
+    static let stoppingBlockedLine = "Stopping. Tandem can't confirm it until work can run here again. Check Runs in Settings, Services."
     static let setAsideLine = "Put aside."
     static let newerLine = "A newer version of the app saved this. Update to carry on with it."
     static let setAsideTitle = "Put aside"

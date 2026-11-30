@@ -55,7 +55,7 @@ enum NativeTaskCardShot {
         let variant = narrow ? String(view.dropLast("-narrow".count)) : view
         let content: AnyView
         if variant == "task-card-report" || variant == "task-card-report-unsafe" {
-            content = AnyView(NativeResearchReportView(artifact: variant == "task-card-report" ? report : unsafeReport))
+            content = AnyView(NativeResearchReportView(artifact: variant.hasSuffix("-unsafe") ? unsafeReport : report))
         } else {
             content = AnyView(NativeTaskCardShotSurface(variant: variant))
         }
@@ -160,12 +160,11 @@ struct NativeTaskCardShotSurface: View {
             result.milestone = ""
             result.canCancel = false
         case "task-card-not-finished":
-            result.title = "Water the north bed"
             result.workerType = "companion"
             result.status = .failed
-            result.milestone = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: "Water the north bed", outcome: "not done",
+            result.milestone = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: "Search the web", outcome: "not done",
                                                                                           reason: NativeToolRepair.notCorrected)])
-            result.answer = "I watered the south bed and the herb pots, and both look evenly damp now.\n\nThe north bed is still dry along the fence side."
+            result.answer = "From the two pages I'd already read, mineral wool costs a little more than fiberglass batts and handles damp better, and rigid foam board is the dearest but the thinnest for the same warmth.\n\nI couldn't look up this month's prices, so the costs above are from those pages and may be out of date."
             result.canCancel = false
         default: break
         }

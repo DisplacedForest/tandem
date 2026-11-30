@@ -11,8 +11,8 @@ enum NativeTaskError: Error, LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidRequest(let message): return message
-        case .invalidEngine: return "This can't start until Tandem is set up for it."
-        case .engineChanged: return "This research request was started somewhere else and can't continue here."
+        case .invalidEngine: return "Nothing is set to run this. Choose where work runs in Settings, Services."
+        case .engineChanged: return "This was started while work ran somewhere else. Set Runs back in Settings, Services to carry on, or stop it."
         case .invalidResponse: return "The reply couldn't be read."
         case .persistenceUnavailable: return "The research request couldn't be saved locally."
         }
