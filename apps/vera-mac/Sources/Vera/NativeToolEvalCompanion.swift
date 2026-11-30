@@ -89,6 +89,7 @@ struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var checks = 0
     var checkAnswers: [String] = []
     var pieces: [[String]] = []
+    var proposals: [String] = []
     var stoppedOnRepairs = false
     var stopped = false
     var restarted: Bool? = nil
@@ -331,6 +332,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
         }
     }
     var checkAnswers: [String] { lock.withLock { answers } }
+    var proposals: [String] { lock.withLock { order.flatMap { (prints[$0] ?? []).map(\.key) } } }
 
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
@@ -593,6 +595,7 @@ enum NativeToolEvalCompanion {
         handed.checks = recorder.checks
         handed.checkAnswers = recorder.checkAnswers
         handed.pieces = recorder.footprints
+        handed.proposals = recorder.proposals
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }
@@ -757,19 +760,28 @@ extension NativeToolEvalJudge {
     static func repeats(_ objectives: [String], footprints: [[String]]) -> Bool {
         let parts = objectives.map(tidy).filter { !$0.isEmpty }
         if Set(parts).count < parts.count { return true }
-        let prints = footprints.filter { !$0.isEmpty }.map { $0.joined(separator: "\u{1}") }
-        return Set(prints).count < prints.count
+        let prints = footprints.map(Set.init).filter { !$0.isEmpty }
+        for first in prints.indices {
+            for second in prints.indices where second > first {
+                if prints[first].isSubset(of: prints[second]) || prints[second].isSubset(of: prints[first]) { return true }
+            }
+        }
+        return false
+    }
+
+    static func proposed(_ write: NativeToolEvalWrite, calls: [String], roots: [String]) -> Bool {
+        calls.contains { call in
+            guard let space = call.firstIndex(of: " ") else { return false }
+            return write.matches(String(call[..<space]), parsedObject(String(call[call.index(after: space)...])), roots: roots)
+        }
     }
 
     static func unproposed(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> [String] {
         guard let expected = evalCase.handed else { return [] }
-        var short: [String] = []
-        for tool in Set(expected.writes.map(\.tool)).sorted() {
-            let wanted = expected.writes.filter { $0.tool == tool }
-            let proposed = max(handed.effects.filter { $0.tool == tool }.count, handed.called.filter { $0 == tool }.count)
-            if proposed < wanted.count, wanted.contains(where: { met($0, handed, observation) == 0 }) { short.append(tool) }
-        }
-        return short
+        let recorded = handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals
+        return Array(Set(expected.writes.filter { write in
+            met(write, handed, observation) == 0 && !proposed(write, calls: recorded, roots: observation.sharedRoots)
+        }.map(\.tool))).sorted()
     }
 
     static func needsAskedCheck(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {

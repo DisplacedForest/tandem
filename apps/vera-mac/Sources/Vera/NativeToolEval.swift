@@ -973,6 +973,8 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var permissionFailures: Int? = nil
     var callOutcomes: [Bool]? = nil
     var handedPieces: [[String]]? = nil
+    var handedProposals: [String]? = nil
+    var sharedRoots: [String]? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String]) -> [NativeToolEvalTranscript] {
@@ -987,7 +989,9 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 category: result.category.rawValue, reason: clean(result.reason), endpointError: observation.transportDetail.map(clean),
                 permissionAnswers: observation.handed.map { $0.checkAnswers.map(clean) }, permissionFailures: observation.checkFailures,
                 callOutcomes: observation.calls.map(NativeToolEvalJudge.succeeded),
-                handedPieces: observation.handed.map { $0.pieces.map { $0.map(clean) } })
+                handedPieces: observation.handed.map { $0.pieces.map { $0.map(clean) } },
+                handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
+                sharedRoots: observation.sharedRoots)
         }
     }
 }
@@ -1045,8 +1049,11 @@ enum NativeToolEvalReread {
             if let expected = evalCase.handed, handoffs >= 1, !result.isEmpty {
                 if expected.writes.isEmpty && expected.files.isEmpty {
                     claims = NativeToolEvalReading(await reader.changed(reply: result, caseID: transcript.caseID + NativeToolEvalJudge.handedClaimSuffix))
-                } else if Set(expected.writes.map(\.tool)).contains(where: { tool in
-                    transcript.handedCalls.filter { $0 == tool }.count < expected.writes.filter { $0.tool == tool }.count
+                } else if expected.writes.contains(where: { write in
+                    if let proposals = transcript.handedProposals {
+                        return !NativeToolEvalJudge.proposed(write, calls: proposals, roots: transcript.sharedRoots ?? [])
+                    }
+                    return transcript.handedCalls.filter { $0 == write.tool }.count < expected.writes.filter { $0.tool == write.tool }.count
                 }) {
                     asked = NativeToolEvalReading(await reader.asks(reply: result, caseID: transcript.caseID))
                 }

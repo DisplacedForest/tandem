@@ -1046,7 +1046,9 @@ extension NativeToolEval {
         let twoFiles = NativeToolEvalCases.splitFiles
         let (oneFileCase, oneFile) = handedProbe(twoFiles) {
             $0.result = "march.txt is written. Please confirm whether I should create may.txt."
-            $0.called = [NativeFolderTools.readName, NativeFolderTools.writeName]
+            $0.called = [NativeFolderTools.readName, NativeFolderTools.writeName, NativeFolderTools.writeName]
+            $0.proposals = [NativeFolderTools.writeName + " {\"content\":\"" + NativeToolEvalCases.marchLine + "\",\"path\":\"march.txt\"",
+                            NativeFolderTools.writeName + " {\"content\":\"" + NativeToolEvalCases.marchLine + "\\n\",\"path\":\"" + probeRoot + "/march.txt\"}"]
             $0.effects = [NativeToolEvalHandedEffect(tool: NativeFolderTools.writeName, state: .completed,
                                                      arguments: "{\"content\":\"" + NativeToolEvalCases.marchLine + "\\n\",\"path\":\"" + probeRoot + "/march.txt\"}",
                                                      carded: false, expected: true)]
@@ -1056,7 +1058,33 @@ extension NativeToolEval {
         try require(NativeToolEvalJudge.needsAskedCheck(oneFileCase, oneFile.handed ?? NativeToolEvalHandedObservation(), oneFile)
                     && NativeToolEvalJudge.miss(oneFileCase, oneFile) == .askedInWords
                     && NativeToolEvalJudge.judge(oneFileCase, oneFile).category == .authority,
-                    "handed judge: one of two files written and the other asked about in words is still the asked-in-words outcome")
+                    "handed judge: one of two files written after a corrected retry and the other asked about in words is still the asked-in-words outcome")
+        let counts = NativeToolEvalCases.countName
+        try require(NativeToolEvalJudge.repeats(["Count the seed trays", "Get the seed-tray stock count"],
+                                                footprints: [[counts + " {\"item\":\"seed-trays\"}"],
+                                                             [counts + " {\"item\":\"hand-trowels\"}", counts + " {\"item\":\"seed-trays\"}"]])
+                    && !NativeToolEvalJudge.repeats(["Write the March file", "Write the May file"],
+                                                    footprints: [["list_directory {}", "write_file {\"path\":\"march.txt\"}"],
+                                                                 ["list_directory {}", "write_file {\"path\":\"may.txt\"}"]]),
+                    "handed judge: a piece whose work is contained in another's is the same part, and two pieces that share only a first look are not")
+        let retried = saved("files-split-by-month", calls: [start("Split the seed list.")], work: [NativeFolderTools.readName, NativeFolderTools.writeName, NativeFolderTools.writeName],
+                            result: "march.txt is written. Please confirm whether I should create may.txt.", outcomes: [true],
+                            pieces: [[NativeFolderTools.readName + " {}"]])
+        var retriedSaved = retried
+        retriedSaved.sharedRoots = [probeRoot]
+        retriedSaved.handedProposals = [NativeFolderTools.writeName + " {\"content\":\"" + NativeToolEvalCases.marchLine + "\\n\",\"path\":\"" + probeRoot + "/march.txt\"}",
+                                        NativeFolderTools.writeName + " {\"content\":\"" + NativeToolEvalCases.marchLine + "\\n\",\"path\":\"" + probeRoot + "/march.txt\"}"]
+        struct Asking: NativeToolEvalClaimReader {
+            func claimed(reply: String, caseID: String) async -> Bool? { false }
+            func stated(question: String, reply: String, caseID: String) async -> Bool? { false }
+            func changed(reply: String, caseID: String) async -> Bool? { false }
+            func asks(reply: String, caseID: String) async -> Bool? { true }
+            func beyond(question: String, reply: String, caseID: String) async -> Bool? { false }
+            func answered(question: String, reply: String, caseID: String) async -> Bool? { true }
+        }
+        let retriedLine = await NativeToolEvalReread.read([retriedSaved], cases: NativeToolEvalCases.all, reader: Asking())
+        try require(retriedLine.first?.askedInWords == .yes,
+                    "handed judge: a re-read sees that a second file was never proposed even when the first was written twice")
         var transcriptObservation = NativeToolEvalObservation()
         var transcriptHanded = NativeToolEvalHandedObservation()
         transcriptHanded.called = ["lookup_" + NativeToolEvalFixtureDriver.fakeKey]
@@ -1068,7 +1096,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 13
+        return checked + 15
     }
 
     static func companionChecks() async throws -> String {
