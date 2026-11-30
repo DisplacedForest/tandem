@@ -169,24 +169,33 @@ enum NativeTaskFixture {
         try require(offered.contains(NativeTaskTools.toolID) && !offered.contains(NativeWebTools.searchToolID),
                     "Starting work is offered from the research and documents switch alone, with no web search turned on")
         let repository = try LocalChatRepository(inMemory: true)
-        let client = NativeTaskClient { _, _, _, _ in (Data(), 503) }
-        let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
+        let engine = NativeTaskLocalEngine(database: repository.database, pollSeconds: 0.05, workers: { _ in
+            ["document": NativeTaskWorker(timeoutSeconds: 60) { task in NativeTaskStepResult(checkpoint: task.checkpoint) }]
+        })
+        let service = NativeTaskHandoffService(repository: repository, client: engine.client, configuredBase: { NativeTaskLocalEngine.identity.base })
         let tool = NativeTaskTools.definition(service: service, origin: try origin(repository), profile: nil,
                                               searchAvailable: { false }, didSave: { _ in })
         let started = try await tool.execute(["worker_type": .string("document"), "title": .string("Repotting seedlings"),
                                               "objective": .string("Write a short guide to repotting seedlings.")])
         let saved = try repository.taskReferences()
         guard case .object(let reply) = started else { throw Failure.assertion("Starting a document answers with an object") }
-        try require(reply["message"] == .string(NativeTaskTools.acknowledged) && reply["error"] == nil
-                    && saved.count == 1 && saved.first?.request.workerType == "document",
-                    "With no search set up, asking for a document saves and starts one")
+        let submitted = try await repository.database.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_engine_tasks") ?? 0
+        }
+        try require(reply == ["message": .string(NativeTaskTools.acknowledged), "started": .bool(true)]
+                    && saved.count == 1 && saved.first?.request.workerType == "document"
+                    && saved.first?.deliveryState == .accepted && saved.first?.remoteTaskID != nil && submitted == 1,
+                    "With no search set up, asking for a document saves it and submits it once")
         var refusal: String?
         do {
             _ = try await tool.execute(["worker_type": .string("research"), "objective": .string("Compare three seed suppliers.")])
         } catch NativeToolError.failed(let message) {
             refusal = message
         }
-        try require(refusal == NativeTaskTools.searchUnavailable && (try repository.taskReferences().count) == 1,
+        let afterResearch = try await repository.database.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_engine_tasks") ?? 0
+        }
+        try require(refusal == NativeTaskTools.searchUnavailable && (try repository.taskReferences().count) == 1 && afterResearch == 1,
                     "With no search set up, asking for research says so and starts nothing")
     }
 
