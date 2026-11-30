@@ -929,7 +929,7 @@ enum NativeToolEval {
             let lines = await NativeToolEvalReread.read(transcripts, cases: NativeToolEvalCases.all, reader: reader)
             for line in lines { print("tool-eval: " + line.shown) }
             print(NativeToolEvalReread.summary(lines))
-            return 0
+            return NativeToolEvalReread.unreadable(lines) == 0 ? 0 : 4
         }
         guard let out = value("--out", in: arguments), !out.isEmpty else {
             print("tool-eval: pass --out with a folder for the report, then run again.")

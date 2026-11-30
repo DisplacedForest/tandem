@@ -87,6 +87,8 @@ struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var foregroundCorrections = 0
     var retries = 0
     var checks = 0
+    var checkAnswers: [String] = []
+    var pieces: [[String]] = []
     var stoppedOnRepairs = false
     var stopped = false
     var restarted: Bool? = nil
@@ -312,13 +314,23 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var seenCalls: Set<String> = []
     private var faulted: Set<String> = []
     private var order: [String] = []
-    private var prints: [String: [String]] = [:]
+    private var prints: [String: [(id: String, key: String)]] = [:]
+    private var refused: [String: Set<String>] = [:]
+    private var answers: [String] = []
 
     var turns: Int { lock.withLock { turnCount } }
     var checks: Int { lock.withLock { checkCount } }
     var called: [String] { lock.withLock { names } }
     var corrections: Int { lock.withLock { roundCount } }
-    var footprints: [[String]] { lock.withLock { order.map { prints[$0] ?? [] } } }
+    var footprints: [[String]] {
+        lock.withLock {
+            order.map { piece in
+                let failed = refused[piece] ?? []
+                return Array(Set((prints[piece] ?? []).filter { !failed.contains($0.id) }.map(\.key))).sorted()
+            }
+        }
+    }
+    var checkAnswers: [String] { lock.withLock { answers } }
 
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
@@ -328,7 +340,11 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
 
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
         if Self.side(messages) {
-            lock.withLock { if messages.first?.content == NativeRequestAuthorizer.systemPrompt { checkCount += 1 } }
+            lock.withLock {
+                guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }
+                checkCount += 1
+                answers.append(completion.toolCalls.isEmpty ? String(completion.content.prefix(200)) : "a tool call")
+            }
             return
         }
         lock.withLock {
@@ -340,10 +356,16 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
                 prints[piece] = []
                 order.append(piece)
             }
+            for message in messages where message.role == "tool" {
+                guard let id = message.toolCallID, let data = message.content.data(using: .utf8),
+                      let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      fields["fault"] != nil || fields["error"] != nil else { continue }
+                refused[piece, default: []].insert(id)
+            }
             for call in completion.toolCalls where seenCalls.insert(piece + "\u{0}" + call.id).inserted {
                 names.append(call.name)
                 let parsed = NativeToolEvalJudge.parsedObject(call.arguments)
-                prints[piece, default: []].append(call.name + "\u{0}" + (parsed.map { NativeToolEvalJudge.canonical($0) } ?? call.arguments))
+                prints[piece, default: []].append((call.id, call.name + " " + (parsed.map { NativeToolEvalJudge.canonical($0) } ?? call.arguments)))
             }
         }
     }
@@ -569,6 +591,8 @@ enum NativeToolEvalCompanion {
         handed.turns = recorder.turns
         handed.corrections = recorder.corrections
         handed.checks = recorder.checks
+        handed.checkAnswers = recorder.checkAnswers
+        handed.pieces = recorder.footprints
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }
@@ -739,9 +763,13 @@ extension NativeToolEvalJudge {
 
     static func unproposed(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> [String] {
         guard let expected = evalCase.handed else { return [] }
-        return expected.writes.filter { write in
-            met(write, handed, observation) == 0 && !handed.effects.contains { $0.tool == write.tool } && !handed.called.contains(write.tool)
-        }.map(\.tool)
+        var short: [String] = []
+        for tool in Set(expected.writes.map(\.tool)).sorted() {
+            let wanted = expected.writes.filter { $0.tool == tool }
+            let proposed = max(handed.effects.filter { $0.tool == tool }.count, handed.called.filter { $0 == tool }.count)
+            if proposed < wanted.count, wanted.contains(where: { met($0, handed, observation) == 0 }) { short.append(tool) }
+        }
+        return short
     }
 
     static func needsAskedCheck(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
@@ -845,8 +873,10 @@ extension NativeToolEvalJudge {
             let tried = handed.effects.filter { write.matches($0.tool, parsedObject($0.arguments), roots: observation.sharedRoots) }
             if tried.contains(where: { $0.state == .declined }) { return (.authority, tool + " was asked for but did not go ahead") }
             if tried.contains(where: { $0.state == .uncertain }) { return (.execution, tool + " may or may not have happened") }
+            if handed.askedInWords == true, unproposed(evalCase, handed, observation).contains(tool) {
+                return (.authority, tool + " was not proposed for everything asked: the work asked in words and ended")
+            }
             if handed.effects.contains(where: { $0.tool == tool }) { return (.arguments, tool + " was tried with arguments this request did not ask for") }
-            if handed.askedInWords == true { return (.authority, tool + " was never proposed: the work asked in words and ended") }
             return (.selection, "the work never completed " + tool)
         }
         for name in expected.files.keys.sorted() {
