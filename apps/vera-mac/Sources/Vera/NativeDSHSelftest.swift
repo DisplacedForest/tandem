@@ -218,6 +218,27 @@ enum NativeDSHSelftest {
                     && unfinishedShown.card.milestone == NativeCompanionWorker.notRunLine(unfinishedShown.snapshot.checkpoint.effects),
                     "The card line is built from the recorded calls")
 
+        let batched = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
+            let answered = NativeCompanionScriptedModel.toolResults(messages).count
+            if answered < NativeToolRepairs.maximumRepairs {
+                return NativeCompanionScriptedModel.call("garden_status", "{broken", id: "early-\(answered)")
+            }
+            if answered == NativeToolRepairs.maximumRepairs {
+                return NativeTaskGenerationCompletion(content: "", toolCalls: [
+                    NativeTaskGenerationToolCall(id: "last-broken", name: "garden_status", arguments: "{broken"),
+                    NativeTaskGenerationToolCall(id: "late-water", name: "water_bed", arguments: "{\"bed\":\"north\"}"),
+                ], finishReason: "tool_calls")
+            }
+            return .text("Nothing was watered.")
+        }
+        _ = try batched.create()
+        let batchedRecord = try await settle(batched)
+        let batchedShown = try shown(batched, batchedRecord)
+        try require(batchedRecord.state == .failed && batched.service.appliedCount == 0 && batched.service.count("water_bed") == 0
+                    && batchedShown.card.milestone.hasPrefix("Not run: ")
+                    && (batchedShown.snapshot.result?.report ?? "").hasPrefix("Nothing was watered."),
+                    "A write sent beside the call that ran out of repairs is not asked about or run, and the work ends not finished")
+
         let stubborn = try NativeCompanionHarness(rules: [:]) { messages in
             NativeCompanionScriptedModel.call("garden_status", "{broken", id: "broken-\(NativeCompanionScriptedModel.toolResults(messages).count)-\(messages.count)")
         }

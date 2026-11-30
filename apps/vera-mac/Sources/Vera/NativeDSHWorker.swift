@@ -74,17 +74,36 @@ enum NativeDSHWorker {
         NativeCompanionWorker.notRunLine(effects) ?? NativeCompanionWorker.stoppedShortFallback
     }
 
-    static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
+    static func unfinished(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
+        guard result.state == .completed else { return result }
+        var checkpoint = try restored(result.checkpoint)
         checkpoint.failureReason = notFinishedReason
+        var changed = result
+        changed.state = .failed
+        changed.event = "failed"
+        changed.checkpoint = try checkpoint.encoded()
+        changed.data = try NativeTaskStore.canonical(["message": notFinishedLine(checkpoint.effects), "reason": "worker_error"])
+        return changed
+    }
+
+    static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
         do {
-            var result = try await run.conclude(&checkpoint, text: text)
-            result.state = .failed
-            result.event = "failed"
-            result.data = try NativeTaskStore.canonical(["message": notFinishedLine(checkpoint.effects), "reason": "worker_error"])
-            return result
+            return try unfinished(try await run.conclude(&checkpoint, text: text))
         } catch let failure as NativeDSHFailure {
             return try failed(&checkpoint, failure)
         }
+    }
+
+    static func answerOutstanding(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        for call in checkpoint.outstandingCalls {
+            if checkpoint.finishing == true {
+                checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
+                continue
+            }
+            if run.heldProbe() { return try run.progress(checkpoint) }
+            if let paused = try await run.execute(call, &checkpoint) { return paused }
+        }
+        return nil
     }
 
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
@@ -152,11 +171,11 @@ enum NativeDSHWorker {
         do {
             if let pending = checkpoint.pending {
                 checkpoint.pending = nil
-                if let result = try await run.resolve(pending, &checkpoint) { return result }
+                if let result = try await run.resolve(pending, &checkpoint) { return closing ? try unfinished(result) : result }
             }
             if let result = try await run.reconcileUncertain(&checkpoint) { return result }
             if !checkpoint.outstandingCalls.isEmpty {
-                if let result = try await run.answerOutstanding(&checkpoint) { return result }
+                if let result = try await answerOutstanding(run, &checkpoint) { return result }
                 return try run.progress(checkpoint)
             }
             let states = NativeDSHStateStore(database: environment.tasks.database)
