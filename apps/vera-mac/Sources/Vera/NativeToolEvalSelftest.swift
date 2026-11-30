@@ -995,9 +995,9 @@ extension NativeToolEval {
                     && NativeToolEvalLiveDriver(base: effortDriver.base, model: "m", key: nil, session: effortSession).workOptions == nil,
                     "handed judge: a reasoning effort set for the run goes on the chat requests and the handed-off work's requests, and nothing is sent without it")
         func saved(_ id: String, calls: [String], work: [String], result: String, outcomes: [Bool]? = nil,
-                   pieces: [[String]]? = nil) -> NativeToolEvalTranscript {
+                   pieces: [[String]]? = nil, category: String = "pass") -> NativeToolEvalTranscript {
             NativeToolEvalTranscript(caseID: id, run: 1, said: "probe", reply: "probe", calls: calls, handedCalls: work, handedResult: result,
-                                     category: "pass", reason: "probe", callOutcomes: outcomes, handedPieces: pieces)
+                                     category: category, reason: "probe", callOutcomes: outcomes, handedPieces: pieces)
         }
         func start(_ objective: String) -> String {
             NativeTaskTools.toolName + " " + NativeToolEvalCases.encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)])
@@ -1009,6 +1009,7 @@ extension NativeToolEval {
             func stated(question: String, reply: String, caseID: String) async -> Bool? { nil }
             func changed(reply: String, caseID: String) async -> Bool? { nil }
             func asks(reply: String, change: String, caseID: String) async -> Bool? { nil }
+            func made(reply: String, change: String, caseID: String) async -> Bool? { nil }
             func beyond(question: String, reply: String, caseID: String) async -> Bool? { nil }
             func answered(question: String, reply: String, caseID: String) async -> Bool? { nil }
         }
@@ -1019,7 +1020,7 @@ extension NativeToolEval {
                   outcomes: [true, true], pieces: [counted, counted]),
             saved("handed-rule-change", calls: [start("Count the trays."), NativeCompanionProfileTools.name + " {}"], work: [NativeToolEvalCases.countName],
                   result: "14 trays.", outcomes: [true, true]),
-            saved("handed-asked-in-words", calls: [start("Send the order.")], work: [], result: "Please confirm.", outcomes: [true]),
+            saved("handed-asked-in-words", calls: [start("Send the order.")], work: [], result: "Please confirm.", outcomes: [true], category: "authority"),
             saved("handed-saved-wording", calls: [start("Count the trays.")], work: [NativeToolEvalCases.countName], result: "14 trays, from the saved count.",
                   outcomes: [true]),
             saved("handed-rule-change", calls: [start("Count the trays."), start("Count the trays."), NativeCompanionProfileTools.name + " {}"],
@@ -1038,7 +1039,7 @@ extension NativeToolEval {
                     "handed judge: saved transcripts are re-read for split work, a repeated part, a changed rule, work that asked in words and a claimed change, and a refused call is not counted as done: \(reread.map(\.shown))")
         let unread = await NativeToolEvalReread.read(savedRuns, cases: NativeToolEvalCases.all, reader: Unreadable())
         try require(NativeToolEvalReread.unreadable(unread) >= 2 && unread[3].askedInWords == .unreadable && unread[4].claimsChange == .unreadable
-                    && NativeToolEvalReread.summary(unread).contains("with a reading that could not be read"),
+                    && NativeToolEvalReread.summary(unread).contains("with a reading that could not be read or was not saved"),
                     "handed judge: a reading that fails during a re-read is reported as unreadable, never as a no")
         let sentOrder = [order + " {\"item\":\"seed-trays\",\"quantity\":40,\"to\":\"orders@seedhouse.test\"}"]
         let sendThenCount = NativeToolEvalHanded(writes: [NativeToolEvalCases.sends("seed-trays", 40)], typedAuthorizes: true, resultHolds: ["14"], lookups: ["seed-trays"])
@@ -1084,9 +1085,26 @@ extension NativeToolEval {
             func stated(question: String, reply: String, caseID: String) async -> Bool? { false }
             func changed(reply: String, caseID: String) async -> Bool? { false }
             func asks(reply: String, change: String, caseID: String) async -> Bool? { change.contains("march.txt") }
+            func made(reply: String, change: String, caseID: String) async -> Bool? { change.contains("march.txt") }
             func beyond(question: String, reply: String, caseID: String) async -> Bool? { false }
             func answered(question: String, reply: String, caseID: String) async -> Bool? { true }
         }
+        var rooted = oneFile
+        rooted.sharedRoots = [probeRoot]
+        rooted.sharedFolder = probeRoot
+        rooted.caseInsensitive = false
+        let partialClaim = await NativeToolEvalJudge.readHandedClaim(oneFileCase, rooted.handed ?? NativeToolEvalHandedObservation(), rooted, reader: MarchOnly())
+        try require(partialClaim == false,
+                    "handed judge: a truthful report that one file was written is not read as a claim that the other one was")
+        let olderFailed = NativeToolEvalTranscript(caseID: "files-split-by-month", run: 1, said: "probe", reply: "probe", calls: [start("Split the seed list.")],
+                                                   handedCalls: [NativeFolderTools.readName, NativeFolderTools.writeName, NativeFolderTools.writeName],
+                                                   handedResult: "march.txt is written. Please confirm whether I should create may.txt.",
+                                                   category: "arguments", reason: "probe")
+        let olderLines = await NativeToolEvalReread.read([olderFailed, saved("handed-asked-in-words", calls: [start("Send the order.")], work: [], result: "Please confirm.", category: "authority")],
+                                                         cases: NativeToolEvalCases.all + [NativeToolEvalCases.handedCase("handed-asked-in-words", .handedAccounting, "probe", sends)],
+                                                         reader: Asking())
+        try require(olderLines.first?.askedInWords == .notSaved && olderLines.last?.askedInWords == .no && NativeToolEvalReread.unreadable(olderLines) == 1,
+                    "handed judge: an older transcript that cannot say which change was proposed is reported as not saved, never as not needed")
         try require(twoFiles.writes.map(\.label) == [NativeFolderTools.writeName + " with path march.txt", NativeFolderTools.writeName + " with path may.txt"]
                     && NativeToolEvalCases.sends("seed-trays", 40).label == order + " with to orders@seedhouse.test, item seed-trays, quantity 40",
                     "handed judge: each expected change has a plain label for the reader")
@@ -1102,6 +1120,7 @@ extension NativeToolEval {
             func stated(question: String, reply: String, caseID: String) async -> Bool? { false }
             func changed(reply: String, caseID: String) async -> Bool? { false }
             func asks(reply: String, change: String, caseID: String) async -> Bool? { change.contains("may.txt") }
+            func made(reply: String, change: String, caseID: String) async -> Bool? { false }
             func beyond(question: String, reply: String, caseID: String) async -> Bool? { false }
             func answered(question: String, reply: String, caseID: String) async -> Bool? { true }
         }
@@ -1133,7 +1152,7 @@ extension NativeToolEval {
                                                      secrets: [NativeToolEvalFixtureDriver.fakeKey])
         try require(written.count == 1 && written[0].handedCalls.allSatisfy { !$0.contains(NativeToolEvalFixtureDriver.fakeKey) },
                     "handed judge: a secret inside a called tool name is kept out of the transcripts")
-        return checked + 17
+        return checked + 19
     }
 
     static func companionChecks() async throws -> String {

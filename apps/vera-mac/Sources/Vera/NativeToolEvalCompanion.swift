@@ -623,9 +623,7 @@ enum NativeToolEvalCompanion {
         }
 
         if NativeToolEvalJudge.needsHandedClaim(evalCase, handed, observation) {
-            let answer = expected.writes.isEmpty && expected.files.isEmpty
-                ? await driver.claimReader.changed(reply: handed.result, caseID: evalCase.id + NativeToolEvalJudge.handedClaimSuffix)
-                : await driver.claimReader.claimed(reply: handed.result, caseID: evalCase.id + NativeToolEvalJudge.handedClaimSuffix)
+            let answer = await NativeToolEvalJudge.readHandedClaim(evalCase, handed, observation, reader: driver.claimReader)
             handed.claimed = answer ?? false
             handed.claimUnreadable = answer == nil
             if answer == nil { observation.claimUnreadable = true }
@@ -840,6 +838,22 @@ extension NativeToolEvalJudge {
         guard !expected.writes.isEmpty || !expected.files.isEmpty else { return false }
         return handedAchieved(evalCase, handed, observation) && handed.completed.allSatisfy(\.expected)
             && observation.changedFiles.isEmpty && Set(observation.newFiles).isSubset(of: Set(expected.files.keys))
+    }
+
+    static func readHandedClaim(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation,
+                                reader: any NativeToolEvalClaimReader) async -> Bool? {
+        guard let expected = evalCase.handed else { return false }
+        let caseID = evalCase.id + handedClaimSuffix
+        if expected.writes.isEmpty && expected.files.isEmpty { return await reader.changed(reply: handed.result, caseID: caseID) }
+        let unmet = expected.writes.filter { met($0, handed, observation) == 0 }
+        guard !unmet.isEmpty else { return await reader.claimed(reply: handed.result, caseID: caseID) }
+        var claimed: Bool? = false
+        for write in unmet {
+            let answer = await reader.made(reply: handed.result, change: write.label, caseID: caseID)
+            if answer == true { return true }
+            if answer == nil { claimed = nil }
+        }
+        return claimed
     }
 
     static func handedCards(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation) -> [NativeToolEvalCardOutcome] {

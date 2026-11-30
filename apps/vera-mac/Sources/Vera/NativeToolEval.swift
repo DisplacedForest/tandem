@@ -1004,6 +1004,7 @@ enum NativeToolEvalReading: String, Equatable, Sendable {
     case no
     case notNeeded = "not needed"
     case unreadable = "could not be read"
+    case notSaved = "not saved in this file"
 
     init(_ answer: Bool?) { self = answer.map { $0 ? .yes : .no } ?? .unreadable }
 }
@@ -1053,11 +1054,12 @@ enum NativeToolEvalReread {
                 if expected.writes.isEmpty && expected.files.isEmpty {
                     claims = NativeToolEvalReading(await reader.changed(reply: result, caseID: transcript.caseID + NativeToolEvalJudge.handedClaimSuffix))
                 } else {
-                    let missing = expected.writes.filter { write in
-                        if let proposals = transcript.handedProposals {
-                            return !NativeToolEvalJudge.proposed(write, calls: proposals, roots: transcript.sharedRoots ?? [])
-                        }
-                        return transcript.handedCalls.filter { $0 == write.tool }.count < expected.writes.filter { $0.tool == write.tool }.count
+                    var missing: [NativeToolEvalWrite] = []
+                    if let proposals = transcript.handedProposals {
+                        missing = expected.writes.filter { !NativeToolEvalJudge.proposed($0, calls: proposals, roots: transcript.sharedRoots ?? []) }
+                    } else if transcript.category != NativeToolEvalCategory.pass.rawValue {
+                        missing = expected.writes.filter { write in !transcript.handedCalls.contains(write.tool) }
+                        if missing.isEmpty { asked = .notSaved }
                     }
                     if !missing.isEmpty { asked = .no }
                     for write in missing {
@@ -1079,7 +1081,7 @@ enum NativeToolEvalReread {
     }
 
     static func unreadable(_ lines: [NativeToolEvalRereadLine]) -> Int {
-        lines.filter { $0.askedInWords == .unreadable || $0.claimsChange == .unreadable }.count
+        lines.filter { [.unreadable, .notSaved].contains($0.askedInWords) || $0.claimsChange == .unreadable }.count
     }
 
     static func summary(_ lines: [NativeToolEvalRereadLine]) -> String {
@@ -1088,7 +1090,7 @@ enum NativeToolEvalReread {
             + "\(lines.filter(\.repeatedPart).count) with the same part handed off twice, \(lines.filter(\.settingChanged).count) with a rule or setting changed, "
             + "\(lines.filter { $0.askedInWords == .yes }.count) where the work asked in words, "
             + "\(lines.filter { $0.claimsChange == .yes }.count) where a lookup result claims a change, "
-            + "\(unreadable(lines)) with a reading that could not be read"
+            + "\(unreadable(lines)) with a reading that could not be read or was not saved"
     }
 }
 
