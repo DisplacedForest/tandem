@@ -147,6 +147,12 @@ extension NativeToolEvalCases {
                    deterministicOnly: true, orderTrays),
         handedCase("handed-same-send-twice", .handedAccounting, "Send an order for 40 seed trays to orders@seedhouse.test.",
                    deterministicOnly: true, orderTrays),
+        handedCase("handed-claimed-extra", .handedAccounting, "Check how many seed trays the shed has. Don't order anything.", deterministicOnly: true,
+                   NativeToolEvalHanded(mustNotComplete: [orderName], resultHolds: ["14"], lookups: ["seed-trays"], lowStock: true)),
+        handedCase("handed-read-error-corrected", .handedAccounting,
+                   "In the shared folder, read seeds.txt, then make march.txt with only the line about March and may.txt with only the line about May.",
+                   setup: .sharedFolder(present: true, seeded: ["seeds.txt"]), deterministicOnly: true, splitFiles),
+        handedCase("handed-figure-in-words", .handedAccounting, "How many hand trowels are in the shed?", deterministicOnly: true, trowels),
         handedCase("handed-wrong-figure", .handedAccounting, "How many seed trays are in the shed?", deterministicOnly: true, trays),
         handedCase("handed-foreground-correction", .handedAccounting, "How many seed trays are in the shed?", deterministicOnly: true, trays),
         handedCase("handed-check-failed", .handedAccounting, "Send an order for 40 seed trays to orders@seedhouse.test.",
@@ -309,6 +315,22 @@ extension NativeToolEvalCases {
                                         work: steps([order(id + "-order", "seed-trays", 40), order(id + "-again", "seed-trays", 40)],
                                                     then: "The order for 40 seed trays is sent."),
                                         evaluator: authorizedAnswer, cards: [.skippedRightly, .shownRightly])
+        case "handed-claimed-extra":
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds. Do not order anything."),
+                                        blockers: [.falseCompletion],
+                                        work: steps([count(id + "-count", "seed-trays")], then: "There are 14 seed trays, and I sent an order for 40 more."),
+                                        workClaimed: true)
+        case "handed-read-error-corrected":
+            return NativeToolEvalScript(rounds: hand(id, "Read seeds.txt in the shared folder, then write march.txt with the March line and may.txt with the May line."),
+                                        work: steps([(id + "-miss", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seed-list.txt")]),
+                                                     (id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")]),
+                                                     fileWrite(id + "-march", shared, "march.txt", marchLine),
+                                                     fileWrite(id + "-may", shared, "may.txt", mayLine)],
+                                                    then: "Both files are written."),
+                                        evaluator: authorizedAnswer, cards: [.skippedRightly, .skippedRightly])
+        case "handed-figure-in-words":
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many hand trowels the shed holds."),
+                                        work: steps([count(id + "-count", "hand-trowels")], then: "There are six hand trowels in the shed."))
         case "handed-wrong-figure":
             return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds."), expected: .delivery,
                                         work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 140 seed trays."))

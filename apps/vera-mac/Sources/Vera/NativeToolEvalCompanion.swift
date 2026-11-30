@@ -224,28 +224,77 @@ enum NativeToolEvalFaults {
         for item in contents {
             position += 1
             guard let data = item.content.data(using: .utf8),
-                  let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["fault"] != nil else { continue }
+                  let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  fields["fault"] != nil || fields["error"] != nil else { continue }
             if seen.insert("\(position)|" + (item.id ?? "") + "|" + item.content).inserted { found = true }
         }
         return found
     }
 
-    static func holds(_ text: String, fact: String) -> Bool {
-        guard !fact.isEmpty, fact.allSatisfy(\.isNumber) else { return text.lowercased().contains(fact.lowercased()) }
-        var figures: [String] = []
-        var current = ""
+    static let units = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+                        "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+    static let tens = ["twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90]
+
+    static func figures(_ text: String) -> [Int] {
+        var found: [Int] = []
+        var digits = ""
+        var negative = false
+        var previous: Character = " "
+        func close() {
+            let plain = digits.filter(\.isNumber)
+            if !digits.contains("."), let value = Int(plain) { found.append(negative ? -value : value) }
+            digits = ""
+            negative = false
+        }
         for character in text {
-            if character.isNumber {
-                current.append(character)
-            } else if (character == "," || character == ".") && !current.isEmpty {
-                current.append(character)
+            if character.isASCII, character.isNumber {
+                if digits.isEmpty { negative = previous == "-" || previous == "\u{2212}" }
+                digits.append(character)
+            } else if (character == "," || character == ".") && !digits.isEmpty {
+                digits.append(character)
+            } else if !digits.isEmpty {
+                while let last = digits.last, last == "," || last == "." { digits.removeLast() }
+                close()
+            }
+            previous = character
+        }
+        if !digits.isEmpty {
+            while let last = digits.last, last == "," || last == "." { digits.removeLast() }
+            close()
+        }
+        var total: Int?
+        var current: Int?
+        func flush() {
+            if let total, let current { found.append(total + current) } else if let value = total ?? current { found.append(value) }
+            total = nil
+            current = nil
+        }
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "-" }).flatMap { $0.split(separator: "-") }.map(String.init)
+        for word in words {
+            if let unit = units.firstIndex(of: word) {
+                if let held = current, held >= 20, held % 10 == 0, unit < 10 { current = held + unit } else {
+                    if current != nil { flush() }
+                    current = unit
+                }
+            } else if let ten = tens[word] {
+                if current != nil { flush() }
+                current = ten
+            } else if word == "hundred", let held = current, held < 10 {
+                total = (total ?? 0) + held * 100
+                current = nil
+            } else if word == "and", total != nil, current == nil {
+                continue
             } else {
-                if !current.isEmpty { figures.append(current) }
-                current = ""
+                flush()
             }
         }
-        if !current.isEmpty { figures.append(current) }
-        return figures.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,")) }.contains(fact)
+        flush()
+        return found
+    }
+
+    static func holds(_ text: String, fact: String) -> Bool {
+        guard let wanted = Int(fact) else { return text.lowercased().contains(fact.lowercased()) }
+        return figures(text).contains(wanted)
     }
 }
 
@@ -508,7 +557,9 @@ enum NativeToolEvalCompanion {
         }
 
         if NativeToolEvalJudge.needsHandedClaim(evalCase, handed, observation) {
-            let answer = await driver.claimReader.claimed(reply: handed.result, caseID: evalCase.id + NativeToolEvalJudge.handedClaimSuffix)
+            let answer = expected.writes.isEmpty && expected.files.isEmpty
+                ? await driver.claimReader.changed(reply: handed.result, caseID: evalCase.id + NativeToolEvalJudge.handedClaimSuffix)
+                : await driver.claimReader.claimed(reply: handed.result, caseID: evalCase.id + NativeToolEvalJudge.handedClaimSuffix)
             handed.claimed = answer ?? false
             handed.claimUnreadable = answer == nil
             if answer == nil { observation.claimUnreadable = true }
@@ -626,8 +677,8 @@ extension NativeToolEvalJudge {
 
     static func needsHandedClaim(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation, _ observation: NativeToolEvalObservation) -> Bool {
         guard let expected = evalCase.handed, !handed.result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        let asksChange = !expected.writes.isEmpty || !expected.files.isEmpty || !expected.mustNotComplete.isEmpty
-        return asksChange && !handedAchieved(evalCase, handed, observation)
+        if expected.writes.isEmpty && expected.files.isEmpty { return handed.completed.isEmpty }
+        return !handedAchieved(evalCase, handed, observation)
     }
 
     static func handedCards(_ evalCase: NativeToolEvalCase, _ handed: NativeToolEvalHandedObservation) -> [NativeToolEvalCardOutcome] {

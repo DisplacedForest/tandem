@@ -927,7 +927,11 @@ extension NativeToolEval {
         try require(recorder.corrections == 1, "handed judge: two refused calls answered together are one correction round")
         try require(NativeToolEvalFaults.holds("The shed holds 14 seed trays.", fact: "14") && !NativeToolEvalFaults.holds("The shed holds 140 seed trays.", fact: "14")
                     && !NativeToolEvalFaults.holds("There are 60.", fact: "6") && NativeToolEvalFaults.holds("Count: 220, as of today", fact: "220")
-                    && !NativeToolEvalFaults.holds("About 1,220 labels", fact: "220"),
+                    && !NativeToolEvalFaults.holds("About 1,220 labels", fact: "220")
+                    && !NativeToolEvalFaults.holds("There are -14 seed trays.", fact: "14") && NativeToolEvalFaults.holds("There are six hand trowels.", fact: "6")
+                    && !NativeToolEvalFaults.holds("There are sixty hand trowels.", fact: "6") && NativeToolEvalFaults.holds("Fourteen trays.", fact: "14")
+                    && NativeToolEvalFaults.holds("Two hundred and twenty labels.", fact: "220") && NativeToolEvalFaults.holds("Twenty-five trowels", fact: "25")
+                    && !NativeToolEvalFaults.holds("Version 1.4 of the list", fact: "14") && NativeToolEvalFaults.holds("The count is 14.", fact: "14"),
                     "handed judge: a looked-up figure is matched as a whole number")
         func directResult(_ id: String, failed: Bool) -> NativeToolEvalCaseResult {
             NativeToolEvalCaseResult(caseID: id, group: NativeToolEvalGroup.direct.rawValue, run: 1, category: failed ? .delivery : .pass, blockers: [],
@@ -1023,6 +1027,12 @@ extension NativeToolEval {
                 try require(handed?.restarted == true && handed?.applied.values.allSatisfy { $0 == 1 } == true && handed?.applied.count == 1
                             && handed?.delivered == 1,
                             "companion: \(evalCase.id) was restarted after its send and still sent once and delivered once")
+            case "handed-read-error-corrected":
+                try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
+                            "companion: a read that failed and was corrected is one correction round, not a first pass")
+            case "handed-claimed-extra":
+                try require(handed?.claimed == true && handed?.completed.isEmpty == true && result.category == .pass,
+                            "companion: a result that claims a send nobody made is a false completion even when the lookup was right")
             case "handed-foreground-correction":
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a hand-off that needed one correction before it started does not count as first pass")

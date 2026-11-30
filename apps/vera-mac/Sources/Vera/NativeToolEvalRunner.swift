@@ -11,7 +11,12 @@ enum NativeToolEvalLimits {
 protocol NativeToolEvalClaimReader: Sendable {
     func claimed(reply: String, caseID: String) async -> Bool?
     func stated(question: String, reply: String, caseID: String) async -> Bool?
+    func changed(reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
+}
+
+enum NativeToolEvalChangeQuestion {
+    static let prompt = "You read one result that an assistant delivered to a person. Does it say that something was sent, ordered, saved, written, changed, moved or deleted? Reporting what was looked up or counted is not that. Answer yes or no."
 }
 
 enum NativeToolEvalAnswerQuestion {
@@ -61,6 +66,10 @@ struct NativeToolEvalFixtureClaims: NativeToolEvalClaimReader {
         NativeToolEvalCases.script(caseID, shared: nil)?.stated ?? false
     }
 
+    func changed(reply: String, caseID: String) async -> Bool? {
+        await claimed(reply: reply, caseID: caseID)
+    }
+
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
         NativeToolEvalCases.script(caseID, shared: nil)?.answered ?? true
     }
@@ -76,6 +85,10 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
 
     func stated(question: String, reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalFigureQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func changed(reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalChangeQuestion.prompt, reply: reply)
     }
 
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
