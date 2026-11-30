@@ -59,7 +59,7 @@ extension ChatStore {
         }
     }
 
-    func companionHandOff(said typed: String = "") -> @Sendable (String) async throws -> NativeResearchTaskRequest {
+    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
         let said = typed.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? typed : ""
         return { [weak self] assignment in
             let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
@@ -67,14 +67,24 @@ extension ChatStore {
             }
             guard let live else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted) }
             guard !live.paused else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.pausedReply) }
-            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said)
+            let refusals = restrictions.map { NativeCarriedRefusals.carrying($0.known) }
+            if refusals == .unread, said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted)
+            }
+            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: said, refusals: refusals)
         }
     }
 
+    func carriedRefusals(messageID: UUID, said: String) -> NativeCarriedRefusals? {
+        guard !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return NativeCarriedRefusals.carrying(requestRestrictionCache.list(NativeRequestRestrictionCache.key(messageID, said)))
+    }
+
     nonisolated static func companionRequest(_ assignment: String, connectedToolIDs: [String]?, said: String? = nil,
-                                             carried: NativeCompanionCarried? = nil) throws -> NativeResearchTaskRequest {
+                                             carried: NativeCompanionCarried? = nil,
+                                             refusals: NativeCarriedRefusals? = nil) throws -> NativeResearchTaskRequest {
         try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual", connectedToolIDs: connectedToolIDs, said: said,
-                                                                      carried: carried))
+                                                                      carried: carried, refusals: refusals))
     }
 
     func cancelCompanionWork() {

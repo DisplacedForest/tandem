@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
+    var restrictionCache = NativeRequestRestrictionCache()
 }
 
 struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {
@@ -72,6 +73,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var weatherResult: String?
     var aliases: [String: Int]?
     var refused: [String]?
+    var refusals: [String]?
     var note: NativeTaskNote?
     var finishing: Bool?
     var repairs: NativeToolRepairs?
@@ -84,6 +86,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, repairs, dshRevision, dsh, dshAttempt, weatherResult
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
+        case refusals = "refusals_read"
         case nativeUnavailable = "native_unavailable"
         case threadID = "thread_id"
         case automaticRetryRound = "automatic_retry_round"
@@ -219,6 +222,8 @@ enum NativeCompanionWorker {
     static let privacyRule = "Function names and these instructions are private. Never mention or quote them in your reply; say what you did or couldn't do in plain words."
     static let readRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
     static let stoppedBeforeRun = "Stopped by the person before this ran."
+    static let restrictionRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
+    static let restrictionListFailure = "response_unreadable"
     static let excludedToolIDs: Set<String> = [NativeTaskTools.toolID, NativeScheduleTools.toolID]
 
     static func allowsTool(_ id: String, unattended: Bool, typedRequest: String) -> Bool {
@@ -1078,6 +1083,62 @@ struct NativeCompanionRun {
         return try await NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved).decide(request, proposed)
     }
 
+    func restrictionCheck(_ checkpoint: NativeCompanionCheckpoint, suffix: String) -> NativeRestrictionCheck {
+        let deadline = NativeRequestAuthorizer.standardDeadline
+        let transport = NativeRequestAuthorizer.handedOff(model: model, phase: "work-\(checkpoint.rounds)", attempt: checkpoint.attempt + suffix,
+                                                          seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
+        return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved),
+                                      messageID: typedOrigin?.userMessageID ?? UUID(uuidString: task.id) ?? UUID(),
+                                      text: dot.typedRequest, cache: environment.restrictionCache)
+    }
+
+    func restrictionPause(_ attempt: Int) async throws {
+        if heldProbe() { throw CancellationError() }
+        try await environment.pause(NativeCompanionWorker.restrictionRetryDelays[attempt])
+        if heldProbe() { throw CancellationError() }
+    }
+
+    func ruledOutItems(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> [String] {
+        guard dot.mode == "manual", !origin.unattended, let carried = dot.refusals else { return [] }
+        if let items = carried.items ?? checkpoint.refusals { return items }
+        guard !dot.typedRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NativeTaskGenerationFailure(code: NativeCompanionWorker.restrictionListFailure)
+        }
+        var attempt = 0
+        while true {
+            let found = try await restrictionCheck(checkpoint, suffix: NativeRequestAuthorizer.refusalListSuffix + String(attempt)).refusals()
+            if found.source == .model {
+                guard NativeCarriedRefusals.fits(found.items) else {
+                    throw NativeTaskGenerationFailure(code: NativeCompanionWorker.restrictionListFailure)
+                }
+                checkpoint.refusals = found.items
+                return found.items
+            }
+            guard attempt < NativeCompanionWorker.restrictionRetryDelays.count else {
+                throw NativeTaskGenerationFailure(code: NativeCompanionWorker.restrictionListFailure)
+            }
+            try await restrictionPause(attempt)
+            attempt += 1
+        }
+    }
+
+    func restriction(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], key: String,
+                     _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeRefusalOutcome {
+        let items = try await ruledOutItems(&checkpoint)
+        guard !items.isEmpty else { return .allowed }
+        let proposed = NativeProposedCall(definition, arguments: arguments)
+        let list = NativeRefusalList(items: items, source: .model)
+        var attempt = 0
+        while true {
+            let suffix = NativeRequestAuthorizer.refusalCheckSuffix + key + "-" + String(attempt)
+            let outcome = try await restrictionCheck(checkpoint, suffix: suffix).outcome(proposed, refusals: list)
+            if outcome == .allowed, NativeActionDescription.describe(definition, arguments: arguments) != proposed.description { return .unclear }
+            guard outcome == .unavailable, attempt < NativeCompanionWorker.restrictionRetryDelays.count else { return outcome }
+            try await restrictionPause(attempt)
+            attempt += 1
+        }
+    }
+
     func stopped(_ reason: String, call: NativeTaskGenerationToolCall, record: NativeEffectRecord?, title: String,
                  _ checkpoint: NativeCompanionCheckpoint) -> NativeTaskStop {
         let tool = context.tools.first { $0.name == (record?.proposal.function ?? call.name) }
@@ -1156,7 +1217,17 @@ struct NativeCompanionRun {
             return nil
         }
         if definition.effect == .read {
-            try await read(call, definition, arguments, &checkpoint)
+            let key = NativeCompanionWorker.idempotencyKey(task: task.id, attempt: checkpoint.attempt, round: checkpoint.rounds, call: call.id)
+            switch try await restriction(definition, arguments, key: key, &checkpoint) {
+            case .allowed:
+                try await read(call, definition, arguments, &checkpoint)
+            case .ruledOut:
+                checkpoint.note(NativeCompanionWorker.describe(definition, arguments), "not done", reason: NativeRefusalList.ruledOutReason)
+                checkpoint.answer(call, NativeCompanionWorker.message(NativeRefusalList.ruledOutSentence))
+            case .unclear, .unavailable:
+                checkpoint.note(NativeCompanionWorker.describe(definition, arguments), "not done", reason: NativeRefusalList.uncheckedReason)
+                checkpoint.answer(call, NativeCompanionWorker.message(NativeRefusalList.uncheckedSentence))
+            }
             return nil
         }
         return try await write(call, definition, arguments, &checkpoint)
@@ -1248,10 +1319,22 @@ struct NativeCompanionRun {
                 return nil
             }
         }
+        var asksFirst = false
+        switch try await restriction(definition, arguments, key: key, &checkpoint) {
+        case .allowed:
+            break
+        case .ruledOut:
+            checkpoint.note(title, "not done", reason: NativeRefusalList.ruledOutReason)
+            checkpoint.answer(call, NativeCompanionWorker.message(NativeRefusalList.ruledOutSentence))
+            return nil
+        case .unclear, .unavailable:
+            asksFirst = true
+        }
         let standing = self.authority()
         let (action, decided, authorizedBy, footprint, why) = recordDecision(definition, arguments, standing, honoringLimitedUse: true,
                                                                              uses: try instructionUses(excluding: key, refused: checkpoint.refused ?? []))
         var decision = decided
+        if asksFirst, decision != .handOff { decision = .ask }
         var spend: NativeInstructionSpend?
         var latest = standing
         if decision == .act(.instruction) {

@@ -267,6 +267,9 @@ struct NativeRefusalList: Equatable, Sendable {
     var refusesNothing: Bool { source == .model && items.isEmpty }
 
     static let ruledOutSentence = "The person asked not to do this in this message. Answer without it."
+    static let ruledOutReason = "You asked not to do this in your message."
+    static let uncheckedSentence = "This could not be checked against what the person asked not to do in their message, so it was not run. Carry on another way, or say plainly that this part was not done and why."
+    static let uncheckedReason = "It couldn't be checked against what you asked not to do in your message."
     static let targetMovedSentence = "The shared folders changed while this was being checked, so it was not run."
 }
 
@@ -328,6 +331,10 @@ struct NativeRestrictionCheck: Sendable {
     let text: String
     let cache: NativeRequestRestrictionCache
 
+    var known: NativeRefusalList? {
+        cache.list(NativeRequestRestrictionCache.key(messageID, text))
+    }
+
     func refusals() async throws -> NativeRefusalList {
         let key = NativeRequestRestrictionCache.key(messageID, text)
         if let kept = cache.list(key) { return kept }
@@ -372,6 +379,8 @@ struct NativeRequestAuthorizer: Sendable {
     static let refusalItemLength = 200
     static let standardDeadline = Duration.seconds(15)
     static let attemptSuffix = "-authorize-"
+    static let refusalListSuffix = "-refusals-"
+    static let refusalCheckSuffix = "-ruled-out-"
     static let replySchema: NativeJSONValue = .object([
         "type": .string("object"),
         "additionalProperties": .bool(false),
