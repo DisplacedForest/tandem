@@ -214,6 +214,7 @@ enum NativeCompanionWorker {
     static let reportScalars = NativeResourcePolicy.companionReportScalars
     static let noteScalars = NativeResourcePolicy.companionNoteScalars
     static let stoppedShortFallback = "I couldn't finish this."
+    static let finishingNotRun = "Not run: this work is finishing with what it has."
     static let outOfRoomLead = "I ran out of room to keep reading before I finished. Here's what I found so far."
     static let outOfRoomFallback = "I ran out of room to keep reading before I finished, and I couldn't write it up."
     static let summaryCharacters = NativeResourcePolicy.summaryCharacters
@@ -656,7 +657,7 @@ enum NativeCompanionWorker {
         var room = checkpoint.dsh == true ? text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 } : reportScalars
         var lean = false
         while true {
-            let share = room / (2 * max(1, notices.count))
+            let share = checkpoint.dsh == true ? room : room / (2 * max(1, notices.count))
             let tail = notices.map { fittedReport($0, scalars: share) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             let body = tail.isEmpty ? fittedReport(text, scalars: room)
                 : fittedReport(text, scalars: room - tail.unicodeScalars.count - 2) + "\n\n" + tail
@@ -963,7 +964,7 @@ struct NativeCompanionRun {
         }
         if checkpoint.finishing == true {
             for remaining in checkpoint.outstandingCalls {
-                checkpoint.answer(remaining, NativeCompanionWorker.message("Not run: this work is finishing with what it has."))
+                checkpoint.answer(remaining, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
             }
             return try await finish(&checkpoint)
         }
