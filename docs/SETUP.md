@@ -622,7 +622,7 @@ Settings, Memory controls the optional native personal-memory feature. It starts
 
 All generated changes wait in the Memory review queue. Tandem does not automatically create, update, merge, suppress, or prune approved memory. Episodic memory requires an absolute expiry date, stops appearing in recall after that date, and is removed by an automatic groom once the date has passed, with each removal recorded in the audit trail. A conversation can be excluded from suggestions through its sidebar menu.
 
-Search past chats and Generate proposals from completed chats are separate switches. Turning either one off, or turning memory off, stops work already underway: a past-chat scan stops at the next turn, and a reply that just finished doesn't get reviewed. The Memory screen's scan button won't turn Search past chats on for you.
+Search past chats and Suggest memories from finished chats are separate switches. Turning either one off, or turning memory off, stops work already underway: a past-chat scan stops at the next turn, and a reply that just finished doesn't get reviewed. The Memory screen's scan button won't turn Search past chats on for you.
 
 Sensitive information has two choices. Never remember (the default) skips any turn that looks like it holds a password, key, code, or settings text. Suggest for review only lets those turns produce suggestions marked "Contains sensitive text:" in the review queue. Nothing is saved until you accept it, and passwords and keys are skipped either way.
 

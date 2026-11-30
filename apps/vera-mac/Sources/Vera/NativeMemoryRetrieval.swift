@@ -50,10 +50,10 @@ struct NativeMemoryVectorStatus: Equatable, Sendable {
     var complete: Bool { ready >= total }
 
     var label: String {
-        guard !model.isEmpty else { return "Set an embeddings model to add semantic recall. Recall uses local search." }
+        guard !model.isEmpty else { return "No embeddings model is set. Memory is searched by words." }
         if total == 0 { return "No approved memories to prepare for \(model)." }
-        if complete { return "Semantic recall ready: \(total) \(total == 1 ? "memory" : "memories") prepared for \(model)." }
-        return "Preparing \(ready) of \(total) memories for \(model). Recall uses local search until this finishes."
+        if complete { return "Ready: \(total) \(total == 1 ? "memory" : "memories") prepared for \(model)." }
+        return "Preparing \(ready) of \(total) memories for \(model). Memory is searched by words until this finishes."
     }
 }
 
