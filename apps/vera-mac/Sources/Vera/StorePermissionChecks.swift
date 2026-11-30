@@ -12,6 +12,10 @@ extension ChatStore {
         if !answersWithUnreadMessage.contains(answer) { answersWithUnreadMessage.insert(answer) }
     }
 
+    func forgetMessageNotRead(_ answer: UUID) {
+        if answersWithUnreadMessage.contains(answer) { answersWithUnreadMessage.remove(answer) }
+    }
+
     func checkNote(_ messageID: UUID) -> String? {
         answersWithUnreadMessage.contains(messageID) ? NativeRefusalList.tooLongNote : nil
     }

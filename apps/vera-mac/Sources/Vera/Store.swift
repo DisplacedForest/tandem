@@ -2586,6 +2586,7 @@ final class ChatStore: ObservableObject {
         let typed = typedWords(for: turn)
         let turnGrants = grants(for: id)
         let checkTimeout = instructionCheckTimeout
+        forgetMessageNotRead(turn.assistantMessageID)
         let authorizer = turnAuthorizer(transport: nativeTransport, model: nativeConfig.model, answer: turn.assistantMessageID)
         let trusted = turn.companionEvent == nil ? NativeTrustedRequest.typed(typed, messageID: turn.userMessageID, conversationID: id) : nil
         let restrictions = trusted.map { NativeRestrictionCheck(authorizer: authorizer, messageID: $0.messageID, text: $0.text, cache: requestRestrictionCache) }

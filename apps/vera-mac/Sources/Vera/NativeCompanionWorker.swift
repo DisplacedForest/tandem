@@ -747,6 +747,16 @@ extension NativeCompanionWorker {
     }
 }
 
+final class NativeTypedText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String?
+
+    var value: String? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
 struct NativeCompanionDeadline: Error {}
 
 struct NativeCompanionStopped: Error {}
@@ -764,7 +774,21 @@ struct NativeCompanionRun {
     let environment: NativeCompanionWorkerEnvironment
     let model: NativeCompanionWorker.Model
 
+    let typedText = NativeTypedText()
+
     var origin: NativeRunOrigin { dot.origin }
+
+    var typedRequest: String { typedText.value ?? dot.typedRequest }
+
+    func readTyped() async {
+        guard typedText.value == nil else { return }
+        var text = dot.typedRequest
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, dot.mode == "manual", !origin.unattended, let asked = typedOrigin,
+           let kept = await environment.typedMessage?(asked.conversationID, asked.userMessageID) {
+            text = kept
+        }
+        typedText.value = text
+    }
 
     func readOnlyRefusal(_ definition: NativeToolDefinition) -> String? {
         NativeReadOnlyRun.refusal(run: origin, call: NativeRunCall(toolID: definition.id, function: definition.name, effect: definition.effect))
@@ -798,7 +822,7 @@ struct NativeCompanionRun {
 
     var usable: [NativeToolDefinition] {
         context.tools.filter {
-            NativeCompanionWorker.allowsTool($0.id, unattended: origin.unattended, typedRequest: dot.typedRequest) && $0.isAvailable()
+            NativeCompanionWorker.allowsTool($0.id, unattended: origin.unattended, typedRequest: typedRequest) && $0.isAvailable()
         }
     }
 
@@ -862,13 +886,13 @@ struct NativeCompanionRun {
     }
 
     func authority() -> NativeCompanionWorkerAuthority {
-        NativeCompanionWorker.authority(environment.authority(context.threadID, dot.typedRequest), taskID: task.id, origin: origin)
+        NativeCompanionWorker.authority(environment.authority(context.threadID, typedRequest), taskID: task.id, origin: origin)
     }
 
     var liveRevisions: @Sendable () -> (rules: Int, grants: Int) {
         let environment = self.environment
         let thread = context.threadID
-        let request = dot.typedRequest
+        let request = typedRequest
         return {
             let current = environment.authority(thread, request)
             return (current.resolver.revision, current.grantsRevision)
@@ -958,6 +982,7 @@ struct NativeCompanionRun {
     }
 
     func advance(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult {
+        await readTyped()
         if let pending = checkpoint.pending {
             let before = checkpoint
             checkpoint.pending = nil
@@ -1076,7 +1101,7 @@ struct NativeCompanionRun {
     func authorization(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], action: NativeActionClass, key: String,
                        _ checkpoint: NativeCompanionCheckpoint) async throws -> NativeAuthorizationDecision? {
         guard dot.mode == "manual", !origin.unattended,
-              let request = NativeTrustedRequest.handedOff(dot, origin: typedOrigin),
+              let request = NativeTrustedRequest.handedOff(dot, origin: typedOrigin, typed: typedRequest),
               let signature = NativeCompanionWorker.instructionSignature(definition, arguments, action: action) else { return nil }
         let proposed = NativeProposedAction(NativeProposedCall(definition, arguments: arguments), action: action, signature: signature)
         let deadline = NativeRequestAuthorizer.standardDeadline
@@ -1110,10 +1135,8 @@ struct NativeCompanionRun {
     }
 
     func restrictionText() async -> String {
-        let carried = dot.typedRequest
-        guard carried.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let origin = typedOrigin,
-              let kept = await environment.typedMessage?(origin.conversationID, origin.userMessageID) else { return carried }
-        return kept
+        await readTyped()
+        return typedRequest
     }
 
     func ruledOutItems(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> [String] {
@@ -1144,6 +1167,7 @@ struct NativeCompanionRun {
         let known = carried.items ?? checkpoint.refusals
         if known?.isEmpty == true { return .allowed }
         let text = await restrictionText()
+        if known != nil, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .unsure }
         let sizing = restrictionCheck(checkpoint, suffix: "", text: text).authorizer
         let items: [String]
         if let known {
@@ -1208,6 +1232,7 @@ struct NativeCompanionRun {
     }
 
     func answerOutstanding(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        await readTyped()
         for call in checkpoint.outstandingCalls {
             if heldProbe() { return try progress(checkpoint) }
             if let paused = try await execute(call, &checkpoint) { return paused }
@@ -1216,6 +1241,7 @@ struct NativeCompanionRun {
     }
 
     func execute(_ call: NativeTaskGenerationToolCall, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        await readTyped()
         var repairs = checkpoint.repairs ?? NativeToolRepairs()
         let repairKey = definition(named: call.name) == nil ? NativeToolRepairs.unknownKey : call.name
         func refuse(_ problem: NativeToolCallProblem) {
@@ -1550,6 +1576,7 @@ struct NativeCompanionRun {
     }
 
     func reconcileUncertain(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        await readTyped()
         let outstanding = checkpoint.outstandingCalls
         guard !outstanding.isEmpty else { return nil }
         for call in outstanding {
@@ -1573,6 +1600,7 @@ struct NativeCompanionRun {
     }
 
     func resolve(_ pending: NativeCompanionPending, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        await readTyped()
         let (given, reply) = try replyAction()
         let (action, confirmed) = given.map { text -> (String?, ServiceAllowConfirmed?) in
             let parts = NativeCardChoices.split(text)

@@ -249,12 +249,12 @@ extension ChatStore {
               let old = (try? projection.taskReference(id: id)) ?? nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
-        let typed = NativeCompanionTaskPayload.carries(said: gate.said, assignment: work, earlier: companionFirstAsked(old) ?? "") ? gate.said : ""
+        let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: []).fitting(assignment: work)
+        let typed = NativeCompanionTaskPayload.carries(said: gate.said, assignment: work, earlier: trial.request) ? gate.said : ""
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
         let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
         let change = NativeTaskPendingChange(work: work, said: typed, origin: origin, refusals: refusals)
-        let trial = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: CompanionTalkTools.oldestFirst(nil, old.snapshot), done: [], unsure: [])
         guard askedWorkProfile().usable, turnOwned(gate.turn),
               (try? ChatStore.companionRequest(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: typed, carried: trial,
                                                    refusals: refusals)) != nil else {
@@ -321,6 +321,7 @@ extension ChatStore {
             for title in unsaved.done where !done.contains(title) { done.append(title) }
             for title in unsaved.unsure where !unsure.contains(title) { unsure.append(title) }
             let carried = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: snapshots, done: done, unsure: unsure)
+                .fitting(assignment: change.work)
             let (profile, usable) = askedWorkProfile()
             guard usable, !dotProfile.isPaused else { continue }
             let connected = dotProfile.connectedToolIDs?.sorted()

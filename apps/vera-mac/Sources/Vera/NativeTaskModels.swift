@@ -209,6 +209,18 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
     var done: [String] = []
     var unsure: [String] = []
 
+    func fitting(assignment: String) -> NativeCompanionCarried {
+        let room = max(0, NativeCompanionTaskPayload.assignmentBytes - NativeActionDescription.literal(assignment).utf8.count
+                       - 2 * NativeCompanionTaskPayload.carriedWordsReserveBytes)
+        var kept = request
+        while !kept.isEmpty, NativeActionDescription.literal(kept).utf8.count > room {
+            let scalars = kept.unicodeScalars
+            let share = scalars.count * room / max(1, NativeActionDescription.literal(kept).utf8.count)
+            kept = String(String.UnicodeScalarView(scalars.prefix(min(share, scalars.count - 1))))
+        }
+        return NativeCompanionCarried(request: kept, note: note, sources: sources, done: done, unsure: unsure)
+    }
+
     var valid: Bool {
         let texts = sources.map(\.title) + sources.map(\.url)
         let short = (done + unsure + sources.map(\.title)).allSatisfy { $0.unicodeScalars.count <= Self.titleLimit }

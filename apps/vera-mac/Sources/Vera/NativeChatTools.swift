@@ -992,6 +992,7 @@ struct NativeToolLoop: Sendable {
                                             cleared = decided
                                         } else {
                                             if decided?.remembersRefusal == true { pending.refuse() }
+                                            if decided?.source == .failed(.tooLong) { refusalsDown = true }
                                             needsConfirmation = true
                                         }
                                     }

@@ -23,8 +23,8 @@ struct NativeTrustedRequest: Equatable, Sendable {
         return NativeTrustedRequest(messageID: messageID, conversationID: conversationID, text: words.said)
     }
 
-    static func handedOff(_ payload: NativeCompanionTaskPayload, origin: NativeTaskOrigin?) -> NativeTrustedRequest? {
-        guard payload.mode == "manual", !payload.origin.unattended, let origin, let said = payload.said,
+    static func handedOff(_ payload: NativeCompanionTaskPayload, origin: NativeTaskOrigin?, typed: String? = nil) -> NativeTrustedRequest? {
+        guard payload.mode == "manual", !payload.origin.unattended, let origin, let said = typed ?? payload.said,
               !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return NativeTrustedRequest(messageID: origin.userMessageID, conversationID: origin.conversationID, text: said)
     }
@@ -470,15 +470,19 @@ struct NativeRequestAuthorizer: Sendable {
         min(refusalReplyLimit, contextTokens / NativeResourcePolicy.replyShareDivisor)
     }
 
+    static let largestSizedContext = Int.max / (NativeResourcePolicy.charactersPerToken * 4)
+
     static func jobRoom(contextTokens: Int?) -> Int? {
         guard let contextTokens, contextTokens > 0 else { return nil }
-        let reserve = replyReserve(contextTokens)
-        return NativeToolResultBudget.promptRoom(contextTokens, reserve > 0 ? reserve : nil)
+        let context = min(contextTokens, largestSizedContext)
+        let reserve = replyReserve(context)
+        return NativeToolResultBudget.promptRoom(context, reserve > 0 ? reserve : nil)
     }
 
     static func chatRoom(contextTokens: Int?) -> Int? {
         guard let contextTokens, contextTokens > 0 else { return nil }
-        return max(1, (contextTokens - replyReserve(contextTokens)) * NativeResourcePolicy.charactersPerToken)
+        let context = min(contextTokens, largestSizedContext)
+        return max(1, (context - replyReserve(context)) * NativeResourcePolicy.charactersPerToken)
     }
 
     func holds(_ prompt: [NativeChatMessage]) async -> Bool {
