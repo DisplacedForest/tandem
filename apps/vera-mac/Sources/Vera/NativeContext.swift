@@ -93,6 +93,7 @@ struct NativeContextInput: Sendable {
     var contracts: Set<NativePresentationContract>
     var unavailableNotes: [String]
     var assistantProfile: String?
+    var companionReach: NativeCompanionReach?
 
     init(
         persona: String, userScope: String = "", preferences: [String] = [], conversationInstructions: String = "", projectName: String? = nil,
@@ -102,7 +103,8 @@ struct NativeContextInput: Sendable {
         capabilities: ModelCapabilityProfile = .textOnly, tools: [NativeToolDefinition] = [],
         contracts: Set<NativePresentationContract> = NativePresentationContract.chatDefaults,
         unavailableNotes: [String] = [],
-        assistantProfile: String? = nil
+        assistantProfile: String? = nil,
+        companionReach: NativeCompanionReach? = nil
     ) {
         self.persona = persona
         self.userScope = userScope
@@ -122,6 +124,7 @@ struct NativeContextInput: Sendable {
         self.contracts = contracts
         self.unavailableNotes = unavailableNotes
         self.assistantProfile = assistantProfile
+        self.companionReach = companionReach
     }
 }
 
@@ -194,7 +197,8 @@ enum NativeContextAssembler {
             let (bounded, truncated) = bounded(trimmed, cap: cap)
             sections.append(NativeContextSection(name: name, content: bounded, truncated: truncated))
         }
-        add("policy", policy, cap: Caps.policy)
+        let reach = reach(for: input)
+        add("policy", reach == nil ? policy : reachPolicy, cap: Caps.policy)
         add("persona", input.persona, cap: Caps.persona)
         add("user", userSection(input.userScope), cap: Caps.user)
         add("preferences", NativePreferencePrompt.section(input.preferences) ?? "", cap: Caps.preferences)
@@ -216,11 +220,20 @@ enum NativeContextAssembler {
         if input.capabilities.supportsTools, !input.tools.isEmpty {
             add("tools", toolsSection(input.tools), cap: Caps.tools)
         }
+        if let reach { sections.append(NativeContextSection(name: "reach", content: reach.section, truncated: false)) }
         add("unavailable", unavailableSection(input.unavailableNotes), cap: Caps.unavailable)
         for contract in NativePresentationContract.allCases where input.contracts.contains(contract) {
             add("format:\(contract.rawValue)", contract.contract.text, cap: Caps.contract)
         }
         return NativeAssembledContext(sections: sections)
+    }
+
+    static let reachPolicy = policy.replacingOccurrences(of: "\n" + missingServiceRule, with: "\n" + NativeCompanionReach.policyLine + "\n" + missingServiceRule)
+
+    static func reach(for input: NativeContextInput) -> NativeCompanionReach? {
+        guard input.companionThread, input.capabilities.supportsTools,
+              input.tools.contains(where: { $0.id == NativeTaskTools.toolID }) else { return nil }
+        return input.companionReach
     }
 
     private static func userSection(_ content: String) -> String {

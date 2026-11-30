@@ -55,6 +55,22 @@ enum CompanionDelegationSelftest {
             let available = try await CompanionAskedWorkFixture.send(harness, "Are you still here?")
             try NativeTaskFixture.require(available.text == "Yes, I'm here.", "The companion stays responsive while DSH is running")
             try NativeTaskFixture.require(transport.records.allSatisfy { !$0.tools.contains(where: { $0.name == "garden_status" }) }, "Service tools are absent from the companion's foreground schemas")
+            let systems = transport.records.compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
+            try NativeTaskFixture.require(!systems.isEmpty && systems.allSatisfy {
+                $0.contains(NativeCompanionReach.heading + "\n" + NativeCompanionReach.lead) && $0.contains("\n- Check the garden\n")
+                    && $0.contains(NativeCompanionReach.policyLine) && $0.contains(NativeDotContext.asksHeading) && !$0.contains("garden_status")
+            }, "The companion's prompt names what its work can reach without the function name")
+            let reachable = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
+            try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach()?.builtIn.map(\.name).contains("Check the garden") == true,
+                                          "The section and the tools handed-off work gets come from the same list")
+            let connectedBefore = store.dotProfile.connectedToolIDs
+            relay.extraTools = []
+            store.dotProfile.connectedToolIDs = []
+            let afterRemoval = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
+            try NativeTaskFixture.require(!afterRemoval.contains("Check the garden") && store.companionReach()?.section.contains("Check the garden") == false,
+                                          "Taking a tool away removes it from both on the next turn")
+            relay.extraTools = tools
+            store.dotProfile.connectedToolIDs = connectedBefore
             await gate.release()
             try await CompanionTalkControlFixture.eventually("The delegated result is delivered") {
                 ((try? repository.messages(conversationID: thread)) ?? []).contains { $0.text.contains("The garden check is complete.") }

@@ -68,7 +68,7 @@ extension ChatStore {
         NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in })
     }
 
-    func companionWorkerContext(connectedToolIDs: [String]?) -> NativeCompanionWorkerContext? {
+    func companionWorkerTools(connectedToolIDs: [String]?) -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
         guard let threadID = veraThreadID else { return nil }
         var definitions = nativeSharedToolDefinitions
         let mcp = nativeMCP?.authority.definitions(scope: "worker") ?? []
@@ -89,7 +89,27 @@ extension ChatStore {
         let extra = companionWorkerRelay.extraTools
         definitions.append(contentsOf: extra)
         enabled.formUnion(extra.map(\.id))
-        let tools = NativeToolRegistry(definitions: definitions).active(enabledIDs: enabled)
+        return (NativeToolRegistry(definitions: definitions).active(enabledIDs: enabled), enabled)
+    }
+
+    func companionReach() -> NativeCompanionReach? {
+        guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
+        var memberships: [String: NativeServiceTool] = [:]
+        if let nativeMCP {
+            for record in nativeMCP.servers.flatMap(\.tools) { memberships[record.id] = nativeMCP.authority.serviceTool(record) }
+        }
+        let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: VeraAPIClient.resolvedBase() != nil,
+                                                  imageConfigured: NativeImageTools.resolvedBase() != nil,
+                                                  searchConfigured: NativeWebSearch.resolvedBase() != nil,
+                                                  declarations: capabilityDeclarations)
+        return NativeCompanionReach.build(tools: reachable.tools, memberships: memberships, catalog: catalog)
+    }
+
+    func companionWorkerContext(connectedToolIDs: [String]?) -> NativeCompanionWorkerContext? {
+        guard let threadID = veraThreadID, let reachable = companionWorkerTools(connectedToolIDs: connectedToolIDs) else { return nil }
+        let source = nativeGrantSource
+        let tools = reachable.tools
+        let enabled = reachable.enabled
         var context = NativeCompanionWorkerContext(assistantName: companionName, threadID: threadID, tools: tools)
         if !tools.contains(where: { $0.id == NativeWebTools.searchToolID }) {
             context.searchNote = nativeSearchAvailable() ? NativeCompanionWorkerContext.searchNotOn : NativeCompanionWorkerContext.noSearchURL
