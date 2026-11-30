@@ -239,6 +239,61 @@ enum NativeDSHSelftest {
                     && (batchedShown.snapshot.result?.report ?? "").hasPrefix("Nothing was watered."),
                     "A write sent beside the call that ran out of repairs is not asked about or run, and the work ends not finished")
 
+        let approvalHeld = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
+            NativeCompanionScriptedModel.toolResults(messages).isEmpty
+                ? NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "held-water")
+                : .text("Nothing was watered.")
+        }
+        _ = try approvalHeld.create()
+        let heldApproval = try await settle(approvalHeld)
+        try require(heldApproval.state == .needsDecision, "The write waits for an answer before the saved work is marked as closing")
+        var closingCheckpoint = try NativeTaskStore.object(heldApproval.checkpoint)
+        closingCheckpoint["finishing"] = true
+        let closingData = try NativeTaskStore.canonical(closingCheckpoint)
+        try await approvalHeld.repository.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ? WHERE id = ?",
+                           arguments: [String(decoding: closingData, as: UTF8.self), heldApproval.id])
+        }
+        try approvalHeld.reply(heldApproval, "approve", digest: try approvalHeld.decision(heldApproval)["digest"] as? String)
+        let closedOut = try await settle(approvalHeld)
+        try require(closedOut.state == .failed && approvalHeld.service.appliedCount == 0 && approvalHeld.service.count("water_bed") == 0,
+                    "An approval answered after the work started closing runs nothing, and the work ends not finished")
+
+        var picky = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
+            let answered = NativeCompanionScriptedModel.toolResults(messages).count
+            if answered <= NativeToolRepairs.maximumRepairs {
+                return NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"bed-\(answered)\"}", id: "picky-\(answered)")
+            }
+            return .text("No bed could be watered.")
+        }
+        let pickyBase = picky
+        var pickyTools = NativeCompanionHarness.tools(pickyBase.service, reconcile: false)
+        for index in pickyTools.indices where pickyTools[index].name == "water_bed" {
+            pickyTools[index].executeWithKey = { _, _ in
+                pickyBase.service.bump("water_bed")
+                throw NativeToolError.invalidArguments("That bed can't be watered")
+            }
+        }
+        let offeredPicky = pickyTools
+        picky.environment = NativeCompanionWorkerEnvironment(
+            context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: pickyBase.thread.current, tools: offeredPicky) },
+            authority: { conversation, request in
+                NativeCompanionWorkerAuthority(resolver: pickyBase.rules.resolver(for: conversation, requestText: request), grantsRevision: pickyBase.grants.revision)
+            },
+            ledger: pickyBase.ledger, tasks: pickyBase.store, now: { pickyBase.clock.now }, pause: { _ in }, defaultToolSeconds: 2)
+        _ = try picky.create()
+        var pickyRecord = try await settle(picky)
+        for _ in 0...NativeToolRepairs.maximumRepairs {
+            try require(pickyRecord.state == .needsDecision, "Each write asks before it runs")
+            try picky.reply(pickyRecord, "approve", digest: try picky.decision(pickyRecord)["digest"] as? String)
+            pickyRecord = try await settle(picky)
+        }
+        let pickyShown = try shown(picky, pickyRecord)
+        try require(pickyRecord.state == .failed && picky.service.count("water_bed") == NativeToolRepairs.maximumRepairs + 1
+                    && picky.service.appliedCount == 0 && pickyShown.card.milestone.hasPrefix("Not run: ")
+                    && (pickyShown.snapshot.result?.report ?? "").hasPrefix("No bed could be watered."),
+                    "Repairs that run out while an approved step is refused still end the work as not finished")
+
         let stubborn = try NativeCompanionHarness(rules: [:]) { messages in
             NativeCompanionScriptedModel.call("garden_status", "{broken", id: "broken-\(NativeCompanionScriptedModel.toolResults(messages).count)-\(messages.count)")
         }
@@ -274,6 +329,19 @@ enum NativeDSHSelftest {
         _ = try empty.create()
         let emptyRecord = try await settle(empty)
         try require(emptyRecord.state == .failed && (try shown(empty, emptyRecord).card.milestone) == NativeDSHWorker.emptyMessage, "An empty reply says so")
+
+        let offeredJob = NativeTaskGenerationJob(id: UUID().uuidString, taskID: UUID().uuidString, bindingID: "wire",
+            enrollmentDigest: String(repeating: "a", count: 64), admissionBase: URL(string: "https://live.reasoning.test/v1")!,
+            phase: "work-0", attempt: "initial", messages: messages, messagesDigest: NativeTaskGenerationJob.digest(messages), deadlineSeconds: 20, generation: 1,
+            tools: [NativeToolSchema(name: "garden_status", description: "Read the beds", parameters: .object(["type": .string("object")]))], toolChoice: "auto")
+        var emptyCode: String?
+        do { _ = try NativeTaskGenerationCompletion.text(" ").validated(for: offeredJob) }
+        catch let failure as NativeTaskGenerationFailure { emptyCode = failure.code }
+        try require(emptyCode == "response_empty"
+                    && NativeTaskWorkerFailures.pauseMessage("response_empty") == NativeTaskWorkerFailures.stepEmptyMessage
+                    && NativeTaskWorkerFailures.pauseMessage("response_cut_short") == NativeTaskWorkerFailures.stepCutShortMessage
+                    && NativeTaskWorkerFailures.stepEmptyMessage != NativeTaskWorkerFailures.stepCutShortMessage,
+                    "An empty reply with tools offered is reported as empty, and the retry question says so")
 
         let oversized = try NativeCompanionHarness(rules: [:]) { _ in .text("unused") }
         let started = NativeDSHStartCapture()

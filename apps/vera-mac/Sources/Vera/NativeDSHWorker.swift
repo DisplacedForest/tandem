@@ -94,6 +94,11 @@ enum NativeDSHWorker {
         }
     }
 
+    static func unapproved(_ pending: NativeCompanionPending, _ environment: NativeCompanionWorkerEnvironment) throws -> Bool {
+        guard pending.kind == "approval", let digest = pending.digest, let record = try environment.ledger.record(digest: digest) else { return false }
+        return [.proposed, .declined, .expired].contains(record.state)
+    }
+
     static func answerOutstanding(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
         for call in checkpoint.outstandingCalls {
             if checkpoint.finishing == true {
@@ -167,17 +172,20 @@ enum NativeDSHWorker {
         }
         let run = NativeCompanionRun(task: task, dot: dot, context: context, environment: environment, model: wrappedModel)
         let prior = checkpoint
-        let closing = checkpoint.finishing == true
         do {
             if let pending = checkpoint.pending {
                 checkpoint.pending = nil
-                if let result = try await run.resolve(pending, &checkpoint) { return closing ? try unfinished(result) : result }
+                let skipped = try checkpoint.finishing == true && unapproved(pending, environment)
+                if !skipped, let result = try await run.resolve(pending, &checkpoint) {
+                    return checkpoint.finishing == true ? try unfinished(result) : result
+                }
             }
             if let result = try await run.reconcileUncertain(&checkpoint) { return result }
             if !checkpoint.outstandingCalls.isEmpty {
                 if let result = try await answerOutstanding(run, &checkpoint) { return result }
                 return try run.progress(checkpoint)
             }
+            let closing = checkpoint.finishing == true
             let states = NativeDSHStateStore(database: environment.tasks.database)
             let snapshot = try checkpoint.dshRevision.map { try JSONDecoder().decode(NativeTaskPlainJSON.self, from: states.load($0, taskID: task.id)) }
             let contextTokens = payload.nativeBinding?.contextTokens ?? 131072
@@ -241,10 +249,10 @@ enum NativeDSHWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this work."]))
         } catch let failure as NativeTaskGenerationFailure {
-            if closing, NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
+            if checkpoint.finishing == true, NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try await close(run, &checkpoint, text: NativeCompanionWorker.unfinishedReport(checkpoint))
             }
-            if closing, NativeTaskWorkerFailures.unusableReplyCodes.contains(failure.code) {
+            if checkpoint.finishing == true, NativeTaskWorkerFailures.unusableReplyCodes.contains(failure.code) {
                 return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
             }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
@@ -260,7 +268,7 @@ enum NativeDSHWorker {
             checkpoint.pending = NativeCompanionPending(kind: "retry")
             return try NativeCompanionWorker.decide(checkpoint, NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage(failure.code)), ["retry"])
         } catch let failure as NativeDSHFailure {
-            if closing, !["unavailable", "report_limit", "output_limit"].contains(failure.code) {
+            if checkpoint.finishing == true, !["unavailable", "report_limit", "output_limit"].contains(failure.code) {
                 return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
             }
             return try failed(&checkpoint, failure)
