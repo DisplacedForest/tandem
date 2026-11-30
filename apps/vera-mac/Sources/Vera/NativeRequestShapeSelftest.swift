@@ -503,7 +503,16 @@ extension SelfTest {
         try require(notStarted == 3, "Only the first hand-off started and the later ones said so: \(notStarted)")
         try require(lateText.contains(NativeToolLoop.changesHeading + "\n- Start") && !lateText.contains("times)"),
                     "Hand-offs that didn't start are never listed as changes: \(lateText)")
-        return "started work counts as a change in the fallback, and work that didn't start doesn't"
+        let posting = NativeToolDefinition(id: "post_settings", name: "post_settings", title: "Save the settings",
+            description: "Saves settings.", parameters: .object(["type": .string("object")]), confirmation: .none, timeout: .seconds(5),
+            effect: .write, isAvailable: { true }, execute: { _ in .object(["saved": .bool(true), "started": .bool(false)]) })
+        let ordinary = try await wrapUpDrive([[wrapUpCall("p-1", "post_settings", "Peas")], [wrapUpCall("l-1", "shelf_lookup", "Kale")],
+                                              [wrapUpCall("l-2", "shelf_lookup", "Leeks")], [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
+                                             final: .fail(NativeChatClient.ClientError.interrupted), extra: [posting])
+        let ordinaryText = ordinary.final?.content ?? ""
+        try require(ordinaryText.contains(NativeToolLoop.changesHeading + "\n- Save the settings") && !ordinaryText.contains(NativeToolLoop.nothingChanged),
+                    "An ordinary write whose own result says started false is still a change: \(ordinaryText)")
+        return "started work counts as a change in the fallback, work that didn't start doesn't, and other writes keep their own meaning"
     }
 
     private static func wrapUpStore() async throws -> String {
