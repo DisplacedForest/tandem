@@ -19,6 +19,7 @@ async function boundary(base = start(), items = [call('read-1')]) {
   return advance(base, async request => {
     assert.deepEqual(request.tools, base.tools)
     assert.equal(request.toolChoice, 'auto')
+    assert.deepEqual(Object.keys(request).sort(), ['id', 'messages', 'purpose', 'toolChoice', 'tools', 'type'])
     return calls(...items)
   })
 }
@@ -101,6 +102,7 @@ test('DSH compaction summarizes old tool results and resumes with preserved host
       assert.deepEqual(request.tools, tools)
       if (request.purpose === 'compaction') {
         assert.equal(request.toolChoice, 'none')
+        assert.deepEqual(Object.keys(request).sort(), ['id', 'messages', 'purpose', 'toolChoice', 'tools', 'type'])
         return done('Read results verified. Preserve completed writes and continue the assignment.')
       }
       return index === 4 ? done('Completed after compaction.') : calls(call(`next-${index}`))

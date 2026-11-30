@@ -34,7 +34,7 @@ struct NativeTaskProvider {
                ["none", "minimal", "low", "medium", "high"].contains(effort) { reasoning["effort"] = .string(effort) }
             if !reasoning.isEmpty { options.topLevel.append(.init(key: "reasoning", value: .object(reasoning), source: .saved)) }
         }
-        if let limit = NativeTaskConfiguration.outputLimit(config.options) ?? (job.phase.hasPrefix("work-") ? NativeDSHWorker.defaultOutputTokens(contextTokens: binding.contextTokens) : nil) {
+        if let limit = NativeTaskConfiguration.outputLimit(config.options) {
             options.topLevel.append(.init(key: "max_tokens", value: .number(Double(limit)), source: .saved))
         }
         if let effort = config.options.topLevel.first(where: { $0.key == "reasoning_effort" }),

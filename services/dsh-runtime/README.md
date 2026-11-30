@@ -47,7 +47,7 @@ A `cancel` input or termination signal aborts pending model requests and the DSH
 
 ## Compaction and limits
 
-The standard DSH token meter and basic compaction plugin summarize earlier history through the same host model adapter. The meter currently estimates text at four characters per token with structural overhead. It is not the selected model's exact tokenizer. The compaction threshold reserves the configured output allowance and additional headroom, and summaries request no tools. Output and thinking settings remain host-owned; this runtime adds no thinking-token cap or per-task tool-round cap.
+The standard DSH token meter and basic compaction plugin summarize earlier history through the same host model adapter. The meter currently estimates text at four characters per token with structural overhead. It is not the selected model's exact tokenizer. The compaction threshold reserves the start request's `outputTokens` and additional headroom, and summaries request no tools. `outputTokens` is a planning reserve only: it never appears in a `model` message, and the host decides whether its model request carries an output limit. Output and thinking settings remain host-owned; this runtime adds no thinking-token cap or per-task tool-round cap.
 
 Compaction reduces the model-visible conversation while preserving the full event history in snapshots. The 16 MiB protocol ceiling therefore bounds retained session history. An oversized snapshot fails explicitly rather than discarding effect receipts. A future snapshot-retention extension must preserve tool reconciliation and DSH source references before reducing the event log.
 
