@@ -1,6 +1,13 @@
 import Foundation
 import GRDB
 
+final class NativeDSHStartCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    var value: Data? { lock.withLock { data } }
+    func set(_ next: Data) { lock.withLock { data = next } }
+}
+
 @MainActor
 enum NativeDSHSelftest {
     static func require(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
@@ -15,6 +22,27 @@ enum NativeDSHSelftest {
             try model.complete(phase, attempt + "-\(ordinal)", messages, tools)
         }
         return commit ? try harness.store.commitStep(task.id, generation: task.generation, step: result) : task
+    }
+
+    static func startMessage(contextTokens: Int?, outputTokens: Int?) async throws -> [String: Any] {
+        let harness = try NativeCompanionHarness(rules: [:]) { _ in .text("unused") }
+        let dot = try NativeCompanionTaskPayload(assignment: "Check the garden", mode: "manual")
+        let binding = NativeTaskAdmissionBinding(id: "reserve", admissionBase: URL(string: "https://provider.test/v1")!, enrollmentDigest: "digest",
+                                                 outputTokens: outputTokens, contextTokens: contextTokens)
+        let payload = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(dot: dot), nativeBinding: binding)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        _ = try harness.store.create(workerType: "companion", payload: try NativeTaskStore.canonical(try encoder.encode(payload)),
+                                     idempotencyKey: UUID().uuidString)
+        let seen = NativeDSHStartCapture()
+        _ = try await step(harness, driver: { data, _ in
+            seen.set(data)
+            throw NativeDSHFailure(code: "unavailable")
+        })
+        guard let data = seen.value, let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NativeTaskFixture.Failure.assertion("The runtime receives a start message")
+        }
+        return object
     }
 
     static func settle(_ harness: NativeCompanionHarness) async throws -> NativeTaskRecord {
@@ -45,18 +73,32 @@ enum NativeDSHSelftest {
             enrollmentDigest: String(repeating: "a", count: 64), admissionBase: URL(string: "https://live.reasoning.test/v1")!,
             phase: "work-0", attempt: "initial", messages: messages, messagesDigest: NativeTaskGenerationJob.digest(messages), deadlineSeconds: 20, generation: 1)
         for context in [32768, 262144] {
-            let binding = NativeTaskProfileBinding(id: "wire", profileID: "wire", provider: try NativeTaskEngineIdentity(URL(string: "https://live.reasoning.test/v1")!),
-                savedModel: "wire-model", executionModel: "wire-model", limits: try NativeTaskGenerationLimits(), contextTokens: context)
-            var options = NativeChatRequestOptions.none
-            options.topLevel.append(.init(key: "reasoning_effort", value: .string("xhigh"), source: .saved))
-            let config = NativeChatConfig(baseURL: binding.provider.base, apiKey: nil, model: binding.executionModel, chatTemplateKwargs: nil, options: options)
-            TaskReasoningWire.reset(cutFirst: false)
-            _ = try await NativeTaskProvider.completion(config: config, binding: binding, job: job, protocolClasses: [TaskReasoningWire.self], diagnostics: { _ in })
-            let body = try JSONSerialization.jsonObject(with: TaskReasoningWire.seen[0]) as! [String: Any]
-            try require(body["max_tokens"] as? Int == NativeDSHWorker.defaultOutputTokens(contextTokens: context)
-                && body["reasoning_effort"] as? String == "xhigh" && body["thinking_budget"] == nil,
-                "The provider receives the effective allowance and effort without a separate thinking cap")
+            for saved in [nil, 4096] as [Int?] {
+                let binding = NativeTaskProfileBinding(id: "wire", profileID: "wire", provider: try NativeTaskEngineIdentity(URL(string: "https://live.reasoning.test/v1")!),
+                    savedModel: "wire-model", executionModel: "wire-model", limits: try NativeTaskGenerationLimits(), outputLimit: saved, contextTokens: context)
+                var options = NativeChatRequestOptions.none
+                options.topLevel.append(.init(key: "reasoning_effort", value: .string("xhigh"), source: .saved))
+                if let saved { options.topLevel.append(.init(key: "max_tokens", value: .number(Double(saved)), source: .saved)) }
+                let config = NativeChatConfig(baseURL: binding.provider.base, apiKey: nil, model: binding.executionModel, chatTemplateKwargs: nil, options: options)
+                TaskReasoningWire.reset(cutFirst: false)
+                _ = try await NativeTaskProvider.completion(config: config, binding: binding, job: job, protocolClasses: [TaskReasoningWire.self], diagnostics: { _ in })
+                let body = try JSONSerialization.jsonObject(with: TaskReasoningWire.seen[0]) as! [String: Any]
+                try require(body["reasoning_effort"] as? String == "xhigh" && body["thinking_budget"] == nil,
+                    "The provider receives the saved effort without a separate thinking cap")
+                if let saved {
+                    try require(body["max_tokens"] as? Int == saved, "A saved output limit is sent exactly as saved")
+                } else {
+                    try require(body["max_tokens"] == nil && body["max_completion_tokens"] == nil, "Work sends no output limit when none is saved")
+                }
+                let started = try await startMessage(contextTokens: context, outputTokens: saved)
+                try require(started["contextTokens"] as? Int == context
+                    && started["outputTokens"] as? Int == saved ?? NativeDSHWorker.defaultOutputTokens(contextTokens: context)
+                    && (started["outputTokens"] as? Int ?? 0) > 0,
+                    "The runtime starts with the saved limit or the planning reserve for the same window")
+            }
         }
+        let unsized = try await startMessage(contextTokens: nil, outputTokens: nil)
+        try require(unsized["contextTokens"] as? Int == 131072 && unsized["outputTokens"] as? Int == 65536, "Work without a reported window keeps its planning reserve")
         let denied = try NativeCompanionHarness(rules: [.networkSends: .ask], script: garden)
         _ = try denied.create()
         let waiting = try await settle(denied)
