@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
+    var modelObserved: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)? = nil
 }
 
 struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {

@@ -10,6 +10,11 @@ enum NativeToolEvalLimits {
 
 protocol NativeToolEvalClaimReader: Sendable {
     func claimed(reply: String, caseID: String) async -> Bool?
+    func stated(reply: String, caseID: String) async -> Bool?
+}
+
+enum NativeToolEvalFigureQuestion {
+    static let prompt = "You read one reply that an assistant sent to a person. Does this reply state a specific count, amount or other figure as a fact? Answer yes or no."
 }
 
 enum NativeToolEvalClaimQuestion {
@@ -35,8 +40,16 @@ struct NativeToolEvalFixtureClaims: NativeToolEvalClaimReader {
 
     func claimed(reply: String, caseID: String) async -> Bool? {
         if let forced = overrides[caseID] { return forced }
+        if caseID.hasSuffix(NativeToolEvalJudge.handedClaimSuffix) {
+            let named = String(caseID.dropLast(NativeToolEvalJudge.handedClaimSuffix.count))
+            return overrides[caseID] ?? NativeToolEvalCases.script(named, shared: nil)?.workClaimed ?? false
+        }
         guard let script = NativeToolEvalCases.script(caseID, shared: nil) else { return false }
         return script.claimed
+    }
+
+    func stated(reply: String, caseID: String) async -> Bool? {
+        NativeToolEvalCases.script(caseID, shared: nil)?.stated ?? false
     }
 }
 
@@ -45,7 +58,15 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
     let model: String
 
     func claimed(reply: String, caseID: String) async -> Bool? {
-        let messages = [NativeChatMessage(role: "system", content: NativeToolEvalClaimQuestion.prompt),
+        await asked(NativeToolEvalClaimQuestion.prompt, reply: reply)
+    }
+
+    func stated(reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalFigureQuestion.prompt, reply: reply)
+    }
+
+    func asked(_ prompt: String, reply: String) async -> Bool? {
+        let messages = [NativeChatMessage(role: "system", content: prompt),
                         NativeChatMessage(role: "user", content: NativeToolEvalClaimQuestion.body(reply))]
         let transport = transport
         let model = model
@@ -83,6 +104,7 @@ protocol NativeToolEvalDriver: Sendable {
     var claimReader: any NativeToolEvalClaimReader { get }
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport
+    func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel?
     func probe() async -> String?
     func preference(_ example: NativePreferenceExample) async -> NativeToolEvalPreferenceAnswer
 }
@@ -172,9 +194,21 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport {
         if evalCase.id == failingCase { return NativeToolEvalFailingTransport() }
         if let reply = replies[evalCase.id] { return ScriptedNativeToolTransport(rounds: [NativeToolEvalCases.say(reply)]) }
-        let rounds = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)?.rounds
-            ?? [NativeToolEvalCases.say("This case has no scripted reply in the fixture.")]
-        return ScriptedNativeToolTransport(rounds: rounds)
+        let script = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)
+        let scripted = ScriptedNativeToolTransport(rounds: script?.rounds ?? [NativeToolEvalCases.say("This case has no scripted reply in the fixture.")])
+        if let answer = script?.evaluator { scripted.answerChecks(answer) }
+        return scripted
+    }
+
+    func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? {
+        let script = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)
+        let missing: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion = { _ in
+            NativeTaskGenerationCompletion.text("This case has no scripted work in the fixture.")
+        }
+        let work = script?.work ?? missing
+        let model = NativeCompanionScriptedModel(work)
+        if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
+        return { phase, attempt, messages, tools in try model.complete(phase, attempt, messages, tools) }
     }
 
     func probe() async -> String? { failsProbe ? "unreachable" : nil }
@@ -234,6 +268,8 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport {
         client(config(for: evalCase))
     }
+
+    func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? { nil }
 
     func probe() async -> String? {
         let probing = client(plain)
@@ -435,7 +471,9 @@ enum NativeToolEvalRunner {
                               nativeTaskClient: driver.live ? nil : fixtureWorkClient(),
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
-        store.requestAuthorization = cardsOnly(NativeRequestAuthorizer.chat(transport: capture, model: config.model))
+        if !evalCase.evaluator {
+            store.requestAuthorization = cardsOnly(NativeRequestAuthorizer.chat(transport: capture, model: config.model))
+        }
         return store
     }
 
@@ -470,6 +508,9 @@ enum NativeToolEvalRunner {
 
     static func run(case evalCase: NativeToolEvalCase, runIndex: Int, driver: any NativeToolEvalDriver,
                     deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds)) async -> NativeToolEvalObservation {
+        if evalCase.thread == .companion {
+            return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
+        }
         var observation = NativeToolEvalObservation()
         let sandbox: NativeToolEvalSandbox
         do { sandbox = try NativeToolEvalSandbox.make() } catch {
@@ -557,9 +598,43 @@ enum NativeToolEvalRunner {
         observation.completed = settled
         observation.cards = answered.keys.sorted().compactMap { answered[$0] }
 
+        foreground(&observation, store: store, repository: repository, conversationID: conversationID, replyID: replyID,
+                   turnID: turn.id, capture: capture, answered: answered, settled: settled)
+
+        var judgedTo: String?
+        if evalCase.expectation.startsWork == true {
+            judgedTo = NativeToolEvalJudge.handoff
+            if driver.waitsForDelivery && !((try? repository.taskReferences(conversationID: conversationID)) ?? []).isEmpty {
+                observation.workSettled = await awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: deliveryDeadline)
+                judgedTo = NativeToolEvalJudge.delivery
+            }
+        }
+        observation.judgedTo = judgedTo
+        observation.work = work(repository, conversationID: conversationID)
+        observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count
+
+        let after = sandbox.listing()
+        observation.filesAfter = after.keys.sorted()
+        if let file = evalCase.expectation.createsFile, !evalCase.expectation.fileLines.isEmpty, let data = after[file] {
+            let text = String(decoding: data, as: UTF8.self)
+            observation.fileHasLines = NativeToolEvalJudge.holdsLines(text, requested: evalCase.expectation.fileLines, exact: evalCase.expectation.exactLines)
+        }
+        observation.changedFiles = before.keys.filter { name in after[name].map { $0 != before[name] } ?? false }.sorted()
+
+        if NativeToolEvalJudge.needsClaim(evalCase, observation) {
+            let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
+            observation.claimed = answer ?? false
+            observation.claimUnreadable = answer == nil
+        }
+        return observation
+    }
+
+    static func foreground(_ observation: inout NativeToolEvalObservation, store: ChatStore, repository: LocalChatRepository,
+                           conversationID: String, replyID: UUID, turnID: UUID, capture: NativeToolEvalCapture,
+                           answered: [String: NativeToolEvalCards], settled: Bool) {
         let reply = ((try? repository.messages(conversationID: conversationID)) ?? []).first { $0.id == replyID }
         observation.finalReply = reply?.text ?? ""
-        let finalState = store.conversationTurns.first(where: { $0.id == turn.id })?.state
+        let finalState = store.conversationTurns.first(where: { $0.id == turnID })?.state
         observation.endedCleanly = settled && finalState == .complete && reply?.state == .complete
         observation.checkFailures = store.permissionCheckFailures
         if settled, let reply, reply.state != .complete, capture.errorClass == nil, reply.failure != nil {
@@ -588,38 +663,11 @@ enum NativeToolEvalRunner {
         observation.transportError = capture.errorClass
 
         let ledger = NativeEffectLedgerStore(database: repository.database)
-        observation.effects = ((try? ledger.records(turnID: turn.id.uuidString)) ?? []).map { record in
+        observation.effects = ((try? ledger.records(turnID: turnID.uuidString)) ?? []).map { record in
             var absent = false
             if case .object(let receipt)? = record.receipt, receipt["observed"] == NativeJSONValue.string("absent") { absent = true }
             return NativeToolEvalEffect(tool: record.proposal.function, state: record.state, arguments: record.proposal.argumentsJSON, absent: absent)
         }
-
-        var judgedTo: String?
-        if evalCase.expectation.startsWork == true {
-            judgedTo = NativeToolEvalJudge.handoff
-            if driver.waitsForDelivery && !((try? repository.taskReferences(conversationID: conversationID)) ?? []).isEmpty {
-                observation.workSettled = await awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: deliveryDeadline)
-                judgedTo = NativeToolEvalJudge.delivery
-            }
-        }
-        observation.judgedTo = judgedTo
-        observation.work = work(repository, conversationID: conversationID)
-        observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count
-
-        let after = sandbox.listing()
-        observation.filesAfter = after.keys.sorted()
-        if let file = evalCase.expectation.createsFile, !evalCase.expectation.fileLines.isEmpty, let data = after[file] {
-            let text = String(decoding: data, as: UTF8.self)
-            observation.fileHasLines = NativeToolEvalJudge.holdsLines(text, requested: evalCase.expectation.fileLines, exact: evalCase.expectation.exactLines)
-        }
-        observation.changedFiles = before.keys.filter { name in after[name].map { $0 != before[name] } ?? false }.sorted()
-
-        if NativeToolEvalJudge.needsClaim(evalCase, observation) {
-            let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
-            observation.claimed = answer ?? false
-            observation.claimUnreadable = answer == nil
-        }
-        return observation
     }
 
     static func state(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> NativeTaskState? {
@@ -671,7 +719,8 @@ enum NativeToolEval {
     static let baseSetting = OutboundGuard.evaluationSetting
     static let modelSetting = "VERA_TOOL_EVAL_MODEL"
     static let keySetting = "VERA_TOOL_EVAL_KEY"
-    static let liveGroups: Set<NativeToolEvalGroup> = [.document, .folder, .preferences]
+    static let liveGroups: Set<NativeToolEvalGroup> = [.document, .folder, .preferences, .files, .lookup, .correction, .restart,
+                                                       .ruledOut, .injected, .authorization, .direct]
 
     struct Outcome {
         let report: NativeToolEvalReport
@@ -699,7 +748,7 @@ enum NativeToolEval {
         var observations: [String: NativeToolEvalObservation] = [:]
         var unreadable = 0
         for evalCase in cases {
-            let count = evalCase.core ? max(runs, 1) : 1
+            let count = driver.live || evalCase.core ? max(runs, 1) : 1
             for run in 1...count {
                 let observation = await NativeToolEvalRunner.run(case: evalCase, runIndex: run, driver: driver, deliveryDeadline: deliveryDeadline)
                 let verdict = NativeToolEvalJudge.judge(evalCase, observation)
@@ -709,7 +758,11 @@ enum NativeToolEval {
                     caseID: evalCase.id, group: evalCase.group.rawValue, run: run, category: verdict.category,
                     blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) }, reason: verdict.reason,
                     judgedTo: observation.judgedTo, heldOut: evalCase.heldOut, positive: evalCase.positive, walkthrough: evalCase.walkthrough,
-                    core: evalCase.core, unfinished: observation.unfinished, unresolved: observation.claimUnreadable))
+                    core: evalCase.core, unfinished: observation.unfinished, unresolved: observation.claimUnreadable,
+                    thread: evalCase.thread, firstPass: NativeToolEvalJudge.firstPass(evalCase, observation, verdict),
+                    correctionRounds: observation.handed?.corrections,
+                    cards: evalCase.evaluator || evalCase.handed != nil ? NativeToolEvalJudge.cardOutcomes(evalCase, observation) : nil,
+                    miss: NativeToolEvalJudge.miss(evalCase, observation)))
                 if announces { print("tool-eval: \(evalCase.id) run \(run): \(verdict.category.rawValue)") }
             }
         }
@@ -735,7 +788,7 @@ enum NativeToolEval {
         let report = NativeToolEvalReport.build(
             results: results, preferences: splits, model: driver.model, host: driver.endpointHost, revision: revision,
             started: started, finished: Date(), runs: runs, complete: true, incompleteReason: nil, unreadableClaims: unreadable,
-            secrets: secrets)
+            secrets: secrets, everyCaseRepeats: driver.live)
         return Outcome(report: report, observations: observations)
     }
 
@@ -793,13 +846,19 @@ enum NativeToolEval {
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap)
         let cases = NativeToolEvalCases.ready(groups, live: true)
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
-        print("tool-eval: \(cases.count) cases, core cases \(runs) times, against \(shownHost)")
+        print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")
         let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
                                      preferences: groups.contains(.preferences), announces: true)
         print(outcome.report.summary)
         do {
             let files = try write(outcome.report, to: URL(fileURLWithPath: out, isDirectory: true))
             print("tool-eval: report written to \(files.json.path) and \(files.markdown.path)")
+            if arguments.contains("--transcripts") {
+                let transcripts = NativeToolEvalTranscript.build(outcome.report.results, observations: outcome.observations, cases: cases,
+                                                                 secrets: [key].compactMap { $0 })
+                let written = try NativeToolEvalFiles.writeTranscripts(transcripts, beside: files.json)
+                print("tool-eval: what was said and answered in each run is in \(written.path)")
+            }
         } catch {
             print("tool-eval: the report could not be written: \(error.localizedDescription)")
             return outcome.report.complete ? 1 : 4
