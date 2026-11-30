@@ -287,7 +287,7 @@ extension SelfTest {
             throw NativeTaskFixture.Failure.assertion("The saved turn sends a system prompt")
         }
         let standing = system.components(separatedBy: "\n\n").filter { $0.hasPrefix("Your standing role") }.joined()
-        try require(standing.contains("Run commands in shared folders: the work leaves this to the user.") && standing.contains("You are the user's standing assistant."),
+        try require(standing.contains("Run commands in shared folders: Tandem leaves it to the user.") && standing.contains("You are the user's standing assistant."),
                     "The saved turn keeps its own rules")
         try requireRetiredFree([standing], "The saved turn's standing context")
         try require(!system.contains("Grow tomatoes on the balcony"), "The saved text never reaches the model")

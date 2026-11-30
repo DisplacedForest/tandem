@@ -163,8 +163,13 @@ enum NativeCompanionReachSelftest {
                     && NativeActionClass.configurable.allSatisfy { action in
                         role.contains("\(action.title): \(NativeDotContext.wording(resolver.choice(for: action))).")
                     }
-                    && [NativeRuleChoice.act, .ask, .handOff].allSatisfy { NativeDotContext.wording($0).hasPrefix("the work ") },
-                    "The companion's rule lines say what the work does, not what the companion asks in chat")
+                    && NativeDotContext.wording(.ask) == "Tandem asks the user with a card" && NativeDotContext.wording(.handOff) == "Tandem leaves it to the user"
+                    && NativeDotContext.wording(.act) == "runs without asking"
+                    && [NativeRuleChoice.act, .ask, .handOff].allSatisfy { !NativeDotContext.wording($0).contains("the work") }
+                    && role.contains("don't tell the work to ask or confirm"),
+                    "The companion's rule lines say the app asks, and tell it not to pass approval instructions along")
+        try require(NativeTaskTools.generalDescription.contains(NativeTaskTools.onlyTheRequest) && !NativeTaskTools.description.contains(NativeTaskTools.onlyTheRequest),
+                    "Only the companion's hand-off description says to write only what the person asked for")
         try require(NativeTaskTools.generalDescription.contains(NativeCompanionReach.descriptionSentence)
                     && !NativeTaskTools.description.contains(NativeCompanionReach.heading),
                     "Only the companion's hand-off description points at the section")

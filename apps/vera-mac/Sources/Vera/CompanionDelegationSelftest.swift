@@ -103,6 +103,9 @@ enum CompanionDelegationSelftest {
             try NativeTaskFixture.require(saved.filter { $0.text.contains("The garden check is complete.") }.count == 1, "The result reaches the originating conversation exactly once")
             try NativeTaskFixture.require(model.allRequests.contains { $0.contains { $0.content.contains("confirmed original setting was 70 percent") } }, "Confirmed conversational context reaches delegated work")
             try NativeTaskFixture.require(model.allOffered.contains { $0.contains("garden_status") }, "Delegated work retains the service tools hidden from the companion")
+            try NativeTaskFixture.require(model.allRequests.allSatisfy { request in
+                request.first(where: { $0.role == "system" })?.content.contains(NativeCompanionWorker.askWithTheToolRule) == true
+            } && !model.allRequests.isEmpty, "Work the person asked for is told to call the tool and let the app ask")
             store.conversationTurnLoop?.cancel()
             store.stopNativeTaskRecovery()
             await engine.stop()

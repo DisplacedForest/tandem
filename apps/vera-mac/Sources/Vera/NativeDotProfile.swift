@@ -221,13 +221,13 @@ enum NativeDotContext {
         return sentence.prefix(1).uppercased() + sentence.dropFirst() + " \(verb) always handed to the user. " + clickLine
     }
     static let coordinatorNote = NativeCompanionRouting.instruction
-    static let asksHeading = "What the work you start asks about. The work shows the user a card when it gets to one of these, so start the work without asking in chat first:"
+    static let asksHeading = "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:"
 
     static func wording(_ choice: NativeRuleChoice) -> String {
         switch choice {
-        case .act: return "the work acts without asking"
-        case .ask: return "the work asks the user before acting"
-        case .handOff: return "the work leaves this to the user"
+        case .act: return "runs without asking"
+        case .ask: return "Tandem asks the user with a card"
+        case .handOff: return "Tandem leaves it to the user"
         }
     }
 
