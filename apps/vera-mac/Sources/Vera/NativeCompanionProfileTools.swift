@@ -61,7 +61,7 @@ enum NativeCompanionProfileTools {
             guard let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
                   let choice = NativeRuleChoice(rawValue: change.value) else { return nil }
             return "Change a permission rule in this conversation: set " + CompanionTalkTools.quoted(category.title)
-                + " to " + CompanionTalkTools.quoted(choice.title) + "."
+                + " to " + CompanionTalkTools.quoted(choice.title) + meaning(choice) + "."
         case "connect":
             return "Let the assistant use the connected service " + CompanionTalkTools.quoted(change.value) + " in this conversation."
         case "disconnect":
@@ -69,6 +69,18 @@ enum NativeCompanionProfileTools {
         default:
             return nil
         }
+    }
+
+    static func meaning(_ choice: NativeRuleChoice) -> String {
+        switch choice {
+        case .act: return ", which means do it without asking"
+        case .ask: return ""
+        case .handOff: return ", which means never do it"
+        }
+    }
+
+    static func cardPrompt(_ category: NativeActionClass, _ choice: NativeRuleChoice) -> String {
+        "Set \(RefusalCopy.quoted(category.title)) to \(choice.title)?"
     }
 
     static func key(_ arguments: [String: NativeJSONValue]) -> String? {
@@ -84,7 +96,7 @@ enum NativeCompanionProfileTools {
         if change.action == "connect" { return "Allow this companion to use \(change.value)?" }
         if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
            let choice = NativeRuleChoice(rawValue: change.value) {
-            return "Change \(category.title.lowercased()) to \(choice.title.lowercased())?"
+            return cardPrompt(category, choice)
         }
         return nil
     }

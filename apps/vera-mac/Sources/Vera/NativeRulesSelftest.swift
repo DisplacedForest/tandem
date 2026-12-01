@@ -504,14 +504,14 @@ extension SelfTest {
         try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.act), name: nil) == "Your companion does it and shows you what happened.", "Unnamed first line")
         try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.handOff), name: nil) == "Your companion tells you the step and you do it yourself.", "Unnamed third line")
         try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.act), name: "Ada") == "Ada does it and shows you what happened.", "Named first line")
-        try require(NativeRuleChoice.allCases.map(\.title) == ["Do it without asking", "Ask first", "Leave it to me"], "The three choices use plain titles")
+        try require(NativeRuleChoice.allCases.map(\.title) == ["Allowed", "Ask first", "Not allowed"], "The three choices use plain titles")
         let retired = NativeRuleChoice.retiredAsk
         try require(NativeRuleChoice(rawValue: retired) == nil && NativeRuleChoice.saved(retired) == .ask && NativeRuleChoice.saved("ask") == .ask
                     && NativeRuleChoice.saved("sometimes") == nil, "A saved go ahead choice reads as Ask first and nothing else changes")
         let savedGlobal = "{\"file_edits\":\"\(retired)\",\"commands\":\"\(retired)\",\"lifted.payments\":\"\(retired)\",\"defaults_revision\":\"2\"}"
         let oldGlobal = try JSONDecoder().decode(NativeRules.self, from: Data(savedGlobal.utf8))
         try require(NativeRules.defaults.choice(for: .fileEdits) == .act && oldGlobal.choice(for: .fileEdits) == .ask && oldGlobal.choice(for: .commands) == .ask,
-                    "A saved go ahead row reads as Ask first, even where the row would otherwise do it without asking")
+                    "A saved go ahead row reads as Ask first, even where the row would otherwise be allowed")
         try require(oldGlobal.isLifted(.payments) && oldGlobal.choice(for: .payments) == .ask, "A saved go ahead Advanced item reads as Ask first")
         let resavedGlobal = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(oldGlobal)) as? [String: String] ?? [:]
         try require(resavedGlobal["file_edits"] == "ask" && resavedGlobal["commands"] == "ask" && resavedGlobal["lifted.payments"] == "ask"

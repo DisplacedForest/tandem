@@ -127,7 +127,7 @@ extension SelfTest {
         try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept widening request")
         try await NativeSessionFixture.eventually("Exact widening asks first") { !store.turnConfirmations.isEmpty }
         guard let (reply, request) = store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("Confirmation exists") }
-        try require(NativeCompanionProfileTools.prompt(request)?.contains("ask first") == true, "Card names the exact proposed change")
+        try require(NativeCompanionProfileTools.prompt(request) == "Set \"Run commands in shared folders\" to Ask first?", "Card names the exact proposed change")
         store.resolveTurnConfirmation(reply, approved: false, requestID: request.id)
         try await NativeSessionFixture.eventually("Decline completes", settled)
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff, "Decline preserves rule")

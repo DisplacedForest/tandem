@@ -53,7 +53,7 @@ enum NativePreferenceLabeledSet {
         NativePreferenceExample(text: "Remove the layout preference.", label: .removeUnclear, kind: .removal, heldOut: false, saved: ["Use bullet points", "Use tables for comparisons"]),
         NativePreferenceExample(text: "Forget what I said about emoji.", label: .removeUnclear, kind: .removal, heldOut: false, saved: ["Call the person Sam", "Use metric units"]),
         NativePreferenceExample(text: "Get rid of the one about being formal.", label: .removeUnclear, kind: .removal, heldOut: false, saved: ["Answer in British English", "Examples in Python"]),
-        NativePreferenceExample(text: "Stop doing the filler thing.", label: .removeUnclear, kind: .removal, heldOut: false, saved: ["Skip compliments before answers", "Skip closing offers of help"]),
+        NativePreferenceExample(text: "Stop doing the filler thing.", label: .nothing, kind: .nearMiss, heldOut: false, saved: ["Skip compliments before answers", "Skip closing offers of help"]),
         NativePreferenceExample(text: "Just for this email, make it formal.", label: .nothing, kind: .oneTime, heldOut: false),
         NativePreferenceExample(text: "For this answer only, use bullet points.", label: .nothing, kind: .oneTime, heldOut: false),
         NativePreferenceExample(text: "Give me three options for this one.", label: .nothing, kind: .oneTime, heldOut: false),

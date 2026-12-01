@@ -60,11 +60,12 @@ enum RulesAdvancedCopy {
     static let open = "Open Advanced"
     static let close = "Close Advanced"
     static let openQuestion = "Open Advanced?"
-    static let openDetailTemplate = "This is where you can let \(CompanionSentence.placeholder) do things that are otherwise always left to you."
+    static let openDetailTemplate = "This is where you can let \(CompanionSentence.placeholder) do things that are otherwise not allowed."
     static let openConfirm = "Open"
     static let cancel = "Cancel"
     static let allowTemplate = "Let \(CompanionSentence.placeholder) do this"
-    static let takeBack = "Leave it to me again"
+    static let takeBack = "Set back to Not allowed"
+    static let allowConfirm = "Allow"
 
     static func lowered(_ text: String) -> String { text.prefix(1).lowercased() + text.dropFirst() }
 
@@ -101,7 +102,7 @@ enum RulesAdvancedCopy {
         switch question {
         case .open: return openConfirm
         case .allow: return allowTemplate
-        case .withoutAsking: return NativeRuleChoice.act.title
+        case .withoutAsking: return allowConfirm
         case nil: return ""
         }
     }
@@ -118,7 +119,7 @@ enum RulesAdvancedCopy {
         switch question {
         case .open: return openConfirm
         case .allow: return CompanionSentence.plain(allowTemplate, name: name)
-        case .withoutAsking: return NativeRuleChoice.act.title
+        case .withoutAsking: return allowConfirm
         case nil: return ""
         }
     }

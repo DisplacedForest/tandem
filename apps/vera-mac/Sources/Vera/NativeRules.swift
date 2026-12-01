@@ -116,9 +116,9 @@ enum NativeRuleChoice: String, Codable, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .act: return "Do it without asking"
+        case .act: return "Allowed"
         case .ask: return "Ask first"
-        case .handOff: return "Leave it to me"
+        case .handOff: return "Not allowed"
         }
     }
 

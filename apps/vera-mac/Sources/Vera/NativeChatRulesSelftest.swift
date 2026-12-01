@@ -159,7 +159,7 @@ extension SelfTest {
         tight.set(NativeConversationRules(choices: [.networkSends: .handOff]), for: chat)
         let refused = await run(ruled(stricter, tight), confirmed: true)
         try require(refused?.contains("in this chat") == true && strictCount2.count == 1,
-                    "A chat set to leave sends to you stops the tool when it runs, and says the chat's own choice is why: \(refused ?? "ran")")
+                    "A chat with sending set to Not allowed stops the tool when it runs, and says the chat's own choice is why: \(refused ?? "ran")")
         let tightenedLater = source(records: [wholeKind])
         let planned = ruled(stricter, tightenedLater)
         try require(asks(planned) == false, "Planned with no stricter choice")
