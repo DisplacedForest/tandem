@@ -377,7 +377,7 @@ enum NativeChatToolCatalog {
             NativeChatToolDescriptor(
                 id: NativeCommandTools.toolID,
                 name: "Commands in shared folders",
-                summary: "Runs commands inside a folder you shared. Your rules decide whether each one runs, asks first, or is left to you.",
+                summary: "Runs commands inside a folder you shared. Your rules decide whether each one is allowed, asks first, or isn't allowed.",
                 available: true,
                 setup: "Share a folder from the message box to turn this on for that chat. Set what asks first in the Rules tab."),
             NativeChatToolDescriptor(

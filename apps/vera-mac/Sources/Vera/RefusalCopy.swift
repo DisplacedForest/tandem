@@ -3,11 +3,27 @@ import Foundation
 enum RefusalCopy {
     static let leftToYou = "Left to you"
     static let notRun = "Not run"
+    static let notAllowed = "Not allowed"
     static let needsYou = "Needs you"
     static let changeInRules = "Change in Rules"
 
     static func label(_ why: NativeRuleWhy) -> String {
-        why.kind == .rule && why.rule?.effect == .forbid ? notRun : leftToYou
+        switch why.kind {
+        case .held: return notAllowed
+        case .rule:
+            guard let effect = why.rule?.effect else { return effective(why) == .handOff ? notAllowed : leftToYou }
+            switch effect {
+            case .forbid: return notRun
+            case .handOff: return notAllowed
+            case .allow, .ask: return leftToYou
+            }
+        case .unsaved: return effective(why) == .handOff ? notAllowed : leftToYou
+        case .outside, .tool, .folder, .unnamed: return leftToYou
+        }
+    }
+
+    static func effective(_ why: NativeRuleWhy) -> NativeRuleChoice {
+        why.choice ?? (why.handsOff ? .handOff : .ask)
     }
 
     static func offersRules(_ why: NativeRuleWhy) -> Bool {
@@ -63,7 +79,7 @@ enum RefusalCopy {
     }
 
     static func setTo(_ why: NativeRuleWhy) -> String {
-        let choice = (why.choice ?? (why.handsOff ? .handOff : .ask)).title
+        let choice = effective(why).title
         let place = why.source == .chat ? " in this chat" : ""
         return "\(quoted(why.action.title)) is set to \(choice)\(place)"
     }
@@ -81,10 +97,13 @@ enum RefusalCopy {
         case .rule:
             guard let rule = why.rule else { return .literal(setTo(why) + ".") }
             let sentence = RuleRows.sentence(rule.record, tools: places.tools)
+            if rule.effect == .handOff {
+                return .parts([.text("Your rule " + quoted(sentence) + " applies ")] + RuleRows.place(rule.scope, places: places).parts + [.text(".")])
+            }
             return .parts([.text("Your rule: " + sentence + " ")] + RuleRows.place(rule.scope, places: places).parts + [.text(".")])
         case .held:
             let title = why.floorItem?.title ?? why.action.title
-            return .literal("\(quoted(title)) is left to you unless you turn it on under Advanced in Rules.")
+            return .literal("\(quoted(title)) isn't allowed unless you turn it on under Advanced in Rules.")
         case .tool:
             return .literal("This always asks you first, whatever your rules say.")
         case .folder:

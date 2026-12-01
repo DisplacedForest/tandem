@@ -99,7 +99,7 @@ extension SelfTest {
         try require(RuleRows.sentence(unnamedTool) == "Always allow: this action", "A tool with no name in its sentence falls back: \(RuleRows.sentence(unnamedTool))")
         let askTool = record(action: .networkSends, tool: "garden-log", effect: .ask, statement: "Ask: Post to the garden log")
         let handTool = record(action: .networkSends, tool: "garden-log", effect: .handOff, statement: "Leave: Post to the garden log")
-        try require(RuleRows.sentence(askTool).hasPrefix("Always ask before") && RuleRows.sentence(handTool).hasPrefix("Always leave to you"),
+        try require(RuleRows.sentence(askTool).hasPrefix("Always ask before") && RuleRows.sentence(handTool) == "Not allowed: Post to the garden log",
                     "Ask and hand off rows lead with what happens: \(RuleRows.sentence(askTool)) / \(RuleRows.sentence(handTool))")
 
         try require(RuleRows.place(.everywhere, places: places) == .literal("everywhere")
@@ -213,12 +213,14 @@ extension SelfTest {
         try require(listed.prefix(6).map(\.id) == [newer.id, older.id, inProject.id, inChat.id, inSchedule.id, inTask.id],
                     "Rows run everywhere, project, chat, schedule, task, newest first: \(listed.map(\.sentence))")
         try require(!listed.contains { $0.id == revoked.id || $0.id == unknown.id }, "Removed rules and rules for unknown places never show")
-        try require(RuleRows.chatSentence(.commands, .handOff) == "Always leave commands to me"
+        try require(RuleRows.chatSentence(.commands, .handOff) == "Not allowed: commands"
                     && RuleRows.chatSentence(.trash, .ask) == "Always ask before moving files to the Trash"
                     && NativeActionClass.configurable.allSatisfy { action in
                         NativeRuleChoice.allCases.allSatisfy { choice in
                             let sentence = RuleRows.chatSentence(action, choice)
-                            return !sentence.contains(":") && !sentence.lowercased().split(separator: " ").contains { $0 == "you" || $0 == "your" }
+                            let lead: String = choice == .handOff ? RuleRows.lead(.handOff) : ""
+                            let rest: Substring = sentence.dropFirst(lead.count)
+                            return sentence.hasPrefix(lead) && !rest.contains(":") && !sentence.lowercased().split(separator: " ").contains { $0 == "you" || $0 == "your" }
                         }
                     }, "A stricter chat reads as a sentence like every other row")
         try require(listed.count == 7 && listed[6].sentence == "Always ask before file edits" && listed[6].place == .literal("in Greenhouse notes"),

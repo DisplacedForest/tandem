@@ -17,6 +17,15 @@ INTERPOLATION = name_ratchet.INTERPOLATION
 WORDS = ("task", "tasks", "background", "backgrounds", "worker", "workers", "agent", "agents", "engine", "engines")
 WORD = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(WORDS) + r")(?![A-Za-z0-9_])", re.IGNORECASE)
 WINDOW = 160
+PHRASE_ROOT = "apps/vera-mac/Sources"
+PHRASE_DOCS = ["README.md", "docs"]
+PHRASES = ("leave it to me", "leave to you", "leave it to you", "do it without asking")
+PHRASE = re.compile("|".join(re.escape(phrase) for phrase in PHRASES), re.IGNORECASE)
+PHRASE_ALLOWED = {
+    ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "Set file edits to leave it to me, then carry on."),
+    ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "leave it to me, then carry on"),
+    ("apps/vera-mac/Sources/Vera/NativeCompanionProfileTools.swift", ", which means do it without asking"),
+}
 
 
 def flatten(body):
@@ -86,6 +95,48 @@ def scan(root):
     return found
 
 
+def phrase_excerpt(body):
+    text = flatten(body)
+    match = PHRASE.search(text)
+    if len(text) <= WINDOW or not match:
+        return text[:WINDOW]
+    start = max(0, match.start() - WINDOW // 2)
+    end = min(len(text), start + WINDOW)
+    return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def phrase_hits(root):
+    found = []
+    base = os.path.join(root, PHRASE_ROOT)
+    for folder, _, names in os.walk(base):
+        for name in sorted(names):
+            if not name.endswith(".swift"):
+                continue
+            path = os.path.join(folder, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+            for number, body in sorted(name_ratchet.string_literals(text)):
+                if (relative, body) in PHRASE_ALLOWED:
+                    continue
+                if PHRASE.search(body.replace(INTERPOLATION, " ")):
+                    found.append((relative, number, body))
+    documents = []
+    for entry in PHRASE_DOCS:
+        path = os.path.join(root, entry)
+        if os.path.isfile(path):
+            documents.append(path)
+        elif os.path.isdir(path):
+            documents += [os.path.join(path, name) for name in sorted(os.listdir(path)) if name.endswith(".md")]
+    for path in documents:
+        relative = os.path.relpath(path, root).replace(os.sep, "/")
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for number, line in enumerate(handle, 1):
+                if PHRASE.search(line):
+                    found.append((relative, number, line.rstrip("\n")))
+    return sorted(found)
+
+
 def report(key, hits, allowed, verb):
     print("%s: %d string literals use a listed word, baseline %s %d" % (key, len(hits), verb, allowed))
     for number, body in hits:
@@ -120,6 +171,13 @@ def main():
         for number in unreadable:
             print("%s:%d: a local package path that is not a plain string can't be checked" % (name_ratchet.PACKAGE_MANIFEST, number))
         print("words-ratchet: add the package's source folder to ROOTS in scripts/name-ratchet.py and spell its path as a string.")
+        return 1
+
+    phrases = phrase_hits(root)
+    if phrases:
+        for key, number, body in phrases:
+            print("%s:%d: \"%s\"" % (key, number, phrase_excerpt(body)))
+        print("words-ratchet: the rule choices are Allowed, Ask first and Not allowed. Use those words, not the old ones.")
         return 1
 
     baseline = name_ratchet.read_baseline(baseline_path)

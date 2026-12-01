@@ -184,6 +184,65 @@ class WordsRatchetTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("prototypes/other", result.stdout)
 
+    def write_doc(self, relative, lines):
+        path = os.path.join(self.root, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+    def test_old_choice_words_in_a_literal_fail_with_file_and_line(self):
+        self.write("A.swift", ['let a = "fine"', 'let b = "Leave it to me"'])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A.swift:2", result.stdout)
+        self.assertIn("Allowed, Ask first and Not allowed", result.stdout)
+
+    def test_each_old_choice_phrase_fails_in_any_case(self):
+        for text in ["DO IT WITHOUT ASKING", "Always leave to you: x", "It is leave it to you now", "leave it to me"]:
+            self.write("A.swift", ['let a = "%s"' % text])
+            self.assertNotEqual(self.run_script().returncode, 0, text)
+
+    def test_new_choice_words_pass(self):
+        self.write("A.swift", ['let a = "Allowed"', 'let b = "Not allowed: commands"', 'let c = "It\'s left to you."', 'let d = "Run without asking"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_split_literals_and_comments_do_not_count(self):
+        self.write("A.swift", ['let a = "leave it " + "to me"', '// "Leave it to me" in a comment', '/* "Do it without asking" */'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_interpolated_literal_is_checked(self):
+        self.write("A.swift", ['let a = "Always leave to you \\(name)"'])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_allowed_fixture_passes_only_in_its_own_file(self):
+        planted = 'let a = "Set file edits to leave it to me, then carry on."'
+        self.write("NativeCompanionRuleAskSelftest.swift", [planted])
+        self.assertEqual(self.run_script().returncode, 0)
+        self.write("Other.swift", [planted])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Other.swift:1", result.stdout)
+        self.assertNotIn("NativeCompanionRuleAskSelftest.swift", result.stdout)
+
+    def test_readme_and_docs_prose_fail(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("README.md", ["# Title", "Risky commands are left to you, or leave it to you."])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("README.md:2", result.stdout)
+        self.write_doc("README.md", ["# Title", "Risky commands are not allowed."])
+        self.write_doc(os.path.join("docs", "SETUP.md"), ["Choose **Do it without asking**."])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("docs/SETUP.md:1", result.stdout)
+
+    def test_other_markdown_is_not_checked(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("CONTRIBUTING.md", ["Leave it to me"])
+        self.write_doc(os.path.join("docs", "notes", "OLD.md"), ["Leave it to me"])
+        self.write_doc(os.path.join("docs", "SETUP.txt"), ["Leave it to me"])
+        self.assertEqual(self.run_script().returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
