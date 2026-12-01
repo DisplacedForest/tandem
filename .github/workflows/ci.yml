@@ -63,8 +63,12 @@ jobs:
           echo "changed files:"
           while IFS= read -r -d '' path; do
             printf '  %s\n' "$path"
-            lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+            lower="$(printf '%s' "$path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+            if printf '%s' "$path" | LC_ALL=C grep -q '[^ -~]'; then
+              lower=""
+            fi
             case "$lower" in
+              "") app=true ;;
               docs/setup.md) app=true ;;
               .git* | */.git*) app=true ;;
               services/vera-api/* | docs/*.md) ;;
