@@ -351,6 +351,8 @@ enum NativeToolEvalSavedText {
 
     static func hold(_ secrets: [String]) { lock.withLock { held = secrets } }
 
+    static var holding: Bool { lock.withLock { !held.isEmpty } }
+
     static func clean(_ text: String) -> String {
         let secrets = lock.withLock { held }
         return secrets.isEmpty ? text : NativeDiagnosticRedaction.text(text, secrets: secrets)
@@ -1169,7 +1171,7 @@ enum NativeToolEvalRunner {
         var parts = ["left " + snapshot.state.rawValue.replacingOccurrences(of: "_", with: " ")]
         if let phase = checkpoint.phase, !phase.isEmpty { parts.append("while on " + phase) }
         if !checkpoint.outline.isEmpty { parts.append("\(checkpoint.drafts.count) of \(checkpoint.outline.count) sections written") }
-        if let note = checkpoint.note.map({ NativeToolEvalSavedText.clean($0.text) })?.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
+        if !NativeToolEvalSavedText.holding, let note = checkpoint.note?.text.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
             parts.append("with the note: " + String(note.prefix(160)))
         }
         return parts.joined(separator: " ")

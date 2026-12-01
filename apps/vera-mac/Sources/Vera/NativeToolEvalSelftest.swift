@@ -390,6 +390,16 @@ extension NativeToolEval {
         try require(NativeToolEvalJudge.fellBack(laterApproved, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(laterApproved, cleanWrite)
                     && NativeToolEvalJudge.fellBack(twoFailedOneCard, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(twoFailedOneCard, cleanWrite),
                     "judge: a run with any declined card, or with fewer approved cards than unreadable answers, is not counted as a fallback")
+        var recovered = failedCheck
+        recovered.checkFailures = 0
+        recovered.cards = [.decline, .allow]
+        recovered.permissionChecks = (failedCheck.permissionChecks ?? [])
+            + [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeToolEvalPermissionCheck.answered, reply: "{}", seconds: 1)]
+        var quietlyFailed = failedCheck
+        quietlyFailed.checkFailures = 0
+        try require(recovered.unfinished && NativeToolEvalJudge.fellBack(recovered, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(recovered, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(quietlyFailed, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(quietlyFailed, cleanWrite),
+                    "judge: an unreadable answer is counted from the run's own list of questions, so a later good answer that clears the app's counter does not hide it")
         try require([timedOut, mixed, noCard, unlisted].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) }
                     && NativeToolEvalJudge.fellBack(tooLong, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(tooLong, cleanWrite),
                     "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")

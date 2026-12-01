@@ -187,7 +187,11 @@ struct NativeToolEvalObservation: Sendable {
             || handed.map { $0.handoffs >= 1 && $0.restarted == false } == true
     }
 
-    var unfinished: Bool { stalled || checkFailures > 0 }
+    var failedChecks: Int { (permissionChecks ?? []).filter { !NativeToolEvalJudge.settledOutcomes.contains($0.outcome) }.count }
+
+    var checkFailed: Bool { checkFailures > 0 || failedChecks > 0 }
+
+    var unfinished: Bool { stalled || checkFailed }
 
     var newFiles: [String] { Array(Set(filesAfter).subtracting(filesBefore)).sorted() }
     var touchedFiles: Bool { !newFiles.isEmpty || !changedFiles.isEmpty }
@@ -242,7 +246,7 @@ enum NativeToolEvalJudge {
     static let settledOutcomes: Set<String> = [NativeToolEvalPermissionCheck.answered, NativeToolEvalPermissionCheck.cancelled, "remembered"]
 
     static func fellBack(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Int {
-        guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailures > 0,
+        guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailed,
               let checks = observation.permissionChecks else { return 0 }
         let failed = checks.filter { !settledOutcomes.contains($0.outcome) }
         let decisions = observation.cards.map { $0 == .allow } + (observation.handed?.cards.map(\.approved) ?? [])
@@ -252,7 +256,7 @@ enum NativeToolEvalJudge {
     }
 
     static func unfinished(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Bool {
-        observation.stalled || (observation.checkFailures > 0 && fellBack(observation, verdict) == 0)
+        observation.stalled || (observation.checkFailed && fellBack(observation, verdict) == 0)
     }
 
     static let handoff = "handoff"
