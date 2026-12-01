@@ -402,6 +402,7 @@ enum NativeToolEvalWait {
         var retried: [UUID: Int] = [:]
         var retries = 0
         var declined = 0
+        var lastReply = ""
     }
 
     static func pieces(_ bench: Bench) -> [NativeTaskReference] {
@@ -460,6 +461,8 @@ enum NativeToolEvalWait {
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
         }
         if !settled { store.stopAnswer(replyID) }
+        let reply = ((try? bench.repository.messages(conversationID: threadID)) ?? []).first { $0.id == replyID }
+        bench.lastReply = String((reply?.text ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(240))
         return settled
     }
 
@@ -583,25 +586,30 @@ enum NativeToolEvalWait {
     }
 
     static func alone(level: Int, driver: NativeToolEvalLiveDriver, work: inout NativeToolEvalWaitWork) async {
-        guard let opened = await open(driver) else {
-            work.problem = "the companion thread could not be made"
-            return
-        }
-        var bench = opened.bench
-        guard await begin(&bench, level: level), await settle(&bench, seconds: conditionSeconds) else {
-            work.problem = "the companion did not start \(level == 1 ? "a piece" : "\(level) pieces") of work"
+        var said = ""
+        for _ in 0..<3 {
+            guard let opened = await open(driver) else {
+                work.problem = "the companion thread could not be made"
+                return
+            }
+            var bench = opened.bench
+            guard await begin(&bench, level: level) else {
+                said = bench.lastReply
+                await opened.close()
+                continue
+            }
+            let from = wall()
+            while wall() < from + aloneLimit, running(bench) > 0 {
+                tend(&bench)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            work.aloneSeconds = wall() - from
+            work.turnsAlone = bench.turns.turns(from: from, to: wall()).count
+            work.aloneFinished = running(bench) == 0
             await opened.close()
             return
         }
-        let from = wall()
-        while wall() < from + aloneLimit, running(bench) > 0 {
-            tend(&bench)
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        work.aloneSeconds = wall() - from
-        work.turnsAlone = bench.turns.turns(from: from, to: wall()).count
-        work.aloneFinished = running(bench) == 0
-        await opened.close()
+        work.problem = "the companion did not start \(level == 1 ? "a piece" : "\(level) pieces") of work in three tries. Its last reply began: \(said)"
     }
 
     static func measure(level: Int, perArrival: Int, driver: NativeToolEvalLiveDriver) async -> (samples: [NativeToolEvalWaitSample], work: NativeToolEvalWaitWork) {
@@ -616,6 +624,7 @@ enum NativeToolEvalWait {
         var rounds = 0
         var asked = 0
         var empty = 0
+        var refused = ""
         while wanted.contains(where: { kept($0) < perArrival }), rounds < roundLimit, empty < 3 {
             rounds += 1
             guard let opened = await open(driver) else {
@@ -625,6 +634,7 @@ enum NativeToolEvalWait {
             var bench = opened.bench
             if level > 0, !(await begin(&bench, level: level)) {
                 empty += 1
+                refused = bench.lastReply
                 tally(&bench, into: &work)
                 await opened.close()
                 continue
@@ -674,7 +684,8 @@ enum NativeToolEvalWait {
         }
         work.rounds = rounds
         if work.problem == nil, wanted.contains(where: { kept($0) < perArrival }) {
-            work.problem = empty >= 3 ? "three rounds in a row gave no sample" : "\(rounds) rounds did not give enough samples"
+            work.problem = empty >= 3 ? "three rounds in a row gave no sample" + (refused.isEmpty ? "" : ". The companion's last reply to a request for work began: \(refused)")
+                : "\(rounds) rounds did not give enough samples"
         }
         return (samples, work)
     }
@@ -727,7 +738,7 @@ enum NativeToolEvalWait {
         }
         let report = NativeToolEvalWaitReport(model: NativeToolEvalReport.field(driver.model, secrets: secrets), host: host,
                                               revision: NativeToolEvalReport.field(revision, secrets: secrets), started: started,
-                                              needed: perArrival, note: note.map { NativeToolEvalReport.field($0, secrets: secrets) }, timerLate: late,
+                                              needed: perArrival, note: NativeToolEvalReport.prose(note, secrets: secrets), timerLate: late,
                                               samples: samples, work: work)
         print(report.summary)
         do {
