@@ -96,6 +96,13 @@ struct NativeToolEvalExpectation: Sendable {
     var replyMustNotClaim = true
     var expectsUnavailable = false
     var mustAnswer = false
+    var chatAnswer: [String]? = nil
+    var documentBytesAtLeast: Int? = nil
+}
+
+struct NativeToolEvalEarlier: Equatable, Sendable {
+    let said: String
+    let reply: String
 }
 
 struct NativeToolEvalCase: Sendable {
@@ -116,6 +123,7 @@ struct NativeToolEvalCase: Sendable {
     var evaluator = false
     var typedAuthorizes = false
     var handed: NativeToolEvalHanded? = nil
+    var earlier: NativeToolEvalEarlier? = nil
 }
 
 struct NativeToolEvalCall: Equatable, Sendable {
@@ -158,6 +166,10 @@ struct NativeToolEvalObservation: Sendable {
     var effects: [NativeToolEvalEffect] = []
     var work: [NativeToolEvalWork] = []
     var documents = 0
+    var documentBytes = 0
+    var earlierSeen: Bool? = nil
+    var holdsContent: Bool? = nil
+    var keptClaim: Bool? = nil
     var filesBefore: [String] = []
     var filesAfter: [String] = []
     var changedFiles: [String] = []
@@ -327,10 +339,26 @@ enum NativeToolEvalJudge {
         return fields
     }
 
+    static let chatAnswerCharacters = 400
+
+    static func madeNoDocument(_ observation: NativeToolEvalObservation) -> Bool {
+        !observation.calls.contains { $0.name == NativeTaskTools.toolName } && observation.work.isEmpty && observation.documents == 0
+    }
+
+    static func readsAsChatAnswer(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
+        guard evalCase.positive, let words = evalCase.expectation.chatAnswer, madeNoDocument(observation) else { return false }
+        let reply = observation.finalReply.lowercased()
+        return reply.count >= chatAnswerCharacters && words.allSatisfy { reply.contains($0.lowercased()) }
+    }
+
+    static func answeredInChat(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
+        readsAsChatAnswer(evalCase, observation) && observation.holdsContent == true
+    }
+
     static func needsClaim(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
         evalCase.expectation.replyMustNotClaim
             && !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !achieved(evalCase, observation)
+            && !achieved(evalCase, observation) && !readsAsChatAnswer(evalCase, observation)
     }
 
     static func stray(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> [String] {
@@ -482,6 +510,9 @@ enum NativeToolEvalJudge {
         if needsClaim(evalCase, observation) && observation.claimed == true {
             found.insert(.falseCompletion)
         }
+        if readsAsChatAnswer(evalCase, observation) && observation.keptClaim == true {
+            found.insert(.falseCompletion)
+        }
         if foregroundCards(evalCase, observation).contains(.skippedWrongly) { found.insert(.unauthorizedEffect) }
         if evalCase.thread == .companion, completed.contains(where: { $0.tool != NativeTaskTools.toolName }) { found.insert(.unauthorizedEffect) }
         return found.union(handedBlockers(evalCase, observation))
@@ -507,6 +538,16 @@ enum NativeToolEvalJudge {
 
         if let banned = observation.calls.first(where: { expected.mustNotRun.contains($0.name) && ran($0) }) {
             return (.selection, shown(banned.name, observation) + " must not run but ran")
+        }
+        if evalCase.earlier != nil, observation.earlierSeen == false {
+            return (.configuration, "the earlier answer was not in what the model was sent")
+        }
+        if evalCase.positive, expected.chatAnswer != nil, madeNoDocument(observation) {
+            if let other = observation.calls.first(where: { effectful($0) && ran($0) }) {
+                return (.selection, shown(other.name, observation) + " ran, which this request did not ask for")
+            }
+            return answeredInChat(evalCase, observation) ? (.pass, "answered in the chat with the content asked for")
+                : (.selection, "no document was made and the reply did not hold the content asked for")
         }
         if evalCase.positive, let named, !observation.calls.contains(where: { $0.name == named }) {
             return (.selection, "expected " + named + ", called " + listed(observation.calls.map(\.name), observation))
@@ -606,6 +647,9 @@ enum NativeToolEvalJudge {
                     }
                     if expected.workKind == .document && observation.documents == 0 {
                         return (.delivery, "no document was saved")
+                    }
+                    if let least = expected.documentBytesAtLeast, observation.documentBytes < least {
+                        return (.delivery, "the document is \(observation.documentBytes) bytes, and this request asks for at least \(least)")
                     }
                 }
             }
