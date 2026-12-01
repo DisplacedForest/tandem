@@ -332,7 +332,7 @@ final class NativeModelContext {
     }
 
     func prepare(_ config: NativeChatConfig?, transport: (any NativeChatTransport)?) async {
-        guard let config, let client = transport as? NativeChatClient else { return }
+        guard let config, let client = transport?.contextClient else { return }
         let base = Self.key(config.baseURL, "")
         if let running = lookups[base] {
             await running.value

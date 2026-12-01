@@ -203,6 +203,7 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
     }
 
     private let inner: any NativeChatTransport
+    private let quick: any NativeChatTransport
     private let now: @Sendable () -> Double
     private let lock = NSLock()
     private var started: Double?
@@ -217,6 +218,7 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
 
     init(_ inner: any NativeChatTransport, now: @escaping @Sendable () -> Double, probe: (@Sendable () async -> Bool)? = nil) {
         self.inner = inner
+        quick = inner.withThinkingOff()
         self.now = now
         self.probe = probe
     }
@@ -258,16 +260,25 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
     func discoverModels() async throws -> [String] { try await inner.discoverModels() }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let inner = inner
-        return timed({ inner.stream(messages: messages, model: model, tools: tools) }, side: Self.side(messages), preference: Self.preference(messages))
+        stream(messages: messages, model: model, tools: tools, thinkingOff: false)
     }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
                 validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let inner = inner
-        return timed({ inner.stream(messages: messages, model: model, tools: tools, validateRequest: validateRequest) }, side: Self.side(messages),
-                     preference: Self.preference(messages))
+        stream(messages: messages, model: model, tools: tools, thinkingOff: false, validateRequest: validateRequest)
     }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema], thinkingOff: Bool,
+                validateRequest: (@Sendable () async throws -> Void)? = nil) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let carrier = thinkingOff ? quick : inner
+        return timed({
+            guard let validateRequest else { return carrier.stream(messages: messages, model: model, tools: tools) }
+            return carrier.stream(messages: messages, model: model, tools: tools, validateRequest: validateRequest)
+        }, side: Self.side(messages), preference: Self.preference(messages))
+    }
+
+    func withThinkingOff() -> any NativeChatTransport { NativeToolEvalTimedQuick(timed: self) }
+    var contextClient: NativeChatClient? { inner.contextClient }
 
     private func timed(_ source: @escaping @Sendable () -> AsyncThrowingStream<NativeChatStreamSnapshot, Error>,
                        side: Bool, preference: Bool) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
@@ -312,6 +323,24 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+}
+
+struct NativeToolEvalTimedQuick: NativeChatTransport {
+    let timed: NativeToolEvalTimedTransport
+
+    func discoverModels() async throws -> [String] { try await timed.discoverModels() }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        timed.stream(messages: messages, model: model, tools: tools, thinkingOff: true)
+    }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
+                validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        timed.stream(messages: messages, model: model, tools: tools, thinkingOff: true, validateRequest: validateRequest)
+    }
+
+    func withThinkingOff() -> any NativeChatTransport { self }
+    var contextClient: NativeChatClient? { timed.contextClient }
 }
 
 final class NativeToolEvalSetClock: @unchecked Sendable {
@@ -641,11 +670,13 @@ enum NativeToolEvalWait {
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
+                              nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
                               nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
+                              nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: NativeToolEvalService().tools),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions),
+                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup),
                               nativeTaskClient: nil,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)

@@ -90,9 +90,14 @@ protocol NativeChatTransport: Sendable {
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
         validateRequest: @escaping @Sendable () async throws -> Void
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error>
+    func withThinkingOff() -> any NativeChatTransport
+    var contextClient: NativeChatClient? { get }
 }
 
 extension NativeChatTransport {
+    func withThinkingOff() -> any NativeChatTransport { self }
+    var contextClient: NativeChatClient? { nil }
+
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
         validateRequest: @escaping @Sendable () async throws -> Void
@@ -254,6 +259,9 @@ struct NativeChatClient: NativeChatTransport, Sendable {
         copy.thinkingOff = true
         return copy
     }
+
+    func withThinkingOff() -> any NativeChatTransport { withoutThinking() }
+    var contextClient: NativeChatClient? { self }
 
     static func foreground(config: NativeChatConfig) -> NativeChatClient {
         NativeChatClient(config: config, admission: .configured())

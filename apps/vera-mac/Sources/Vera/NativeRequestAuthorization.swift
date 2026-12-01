@@ -801,7 +801,7 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     static func chat(transport: any NativeChatTransport, model: String) -> Transport {
-        let quick: any NativeChatTransport = (transport as? NativeChatClient)?.withoutThinking() ?? transport
+        let quick = transport.withThinkingOff()
         return { messages in
             var latest: NativeChatStreamSnapshot?
             for try await snapshot in quick.stream(messages: messages, model: model, tools: []) {
