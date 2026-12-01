@@ -313,6 +313,26 @@ class WordsRatchetTests(unittest.TestCase):
             self.write_doc("README.md", [text])
             self.assertNotEqual(self.run_script().returncode, 0, text)
 
+    def test_wrapped_blockquote_fails_at_the_block_start(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("README.md", ["# Rules", "", "> Some text first.", "> Choose **Do it without", "> asking** for this action."])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('README.md:3: "Some text first. Choose Do it without asking for this action."', result.stdout)
+
+    def test_nested_blockquote_fails(self):
+        self.write("A.swift", ["let a = 1"])
+        for prefix in ["> > ", ">>", "> >"]:
+            self.write_doc("README.md", [prefix + "Choose **Do it without", prefix + "asking** for this action."])
+            result = self.run_script()
+            self.assertNotEqual(result.returncode, 0, prefix)
+            self.assertIn('README.md:1: "Choose Do it without asking for this action."', result.stdout)
+
+    def test_quoted_paragraphs_stay_separate(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("README.md", ["> Choose **Do it without", ">", "> asking** for this action."])
+        self.assertEqual(self.run_script().returncode, 0)
+
     def test_markdown_blocks_stay_separate(self):
         self.write("A.swift", ["let a = 1"])
         self.write_doc("README.md", ["Do it", "", "without asking", "# Leave it", "to me", "- Do it", "- without asking"])

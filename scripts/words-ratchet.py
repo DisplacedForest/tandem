@@ -227,12 +227,14 @@ def phrase_match(relative, body):
 
 STANDALONE = re.compile(r"\s*(?:#{1,6}\s|\|)")
 ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+QUOTE = re.compile(r"^(?:[ \t]*>[ \t]?)+")
 
 
 def paragraphs(lines):
     block = []
     start = 0
     for number, line in enumerate(lines + [""], 1):
+        line = QUOTE.sub("", line)
         alone = STANDALONE.match(line) is not None
         if block and (not line.strip() or alone or ITEM.match(line)):
             yield start, " ".join(block)
