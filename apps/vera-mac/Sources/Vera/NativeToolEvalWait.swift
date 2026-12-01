@@ -225,10 +225,12 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
         messages.first?.content == NativePreferenceClassifier.instructions
     }
 
+    static let sidePrompts = [NativeRequestAuthorizer.systemPrompt, NativeRequestAuthorizer.restrictionPrompt,
+                              NativeRequestAuthorizer.refusalCheckPrompt, NativeCompanionShape.classifierPrompt]
+
     static func side(_ messages: [NativeChatMessage]) -> Bool {
-        let lead = messages.first?.content
-        return preference(messages) || lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
-            || lead == NativeRequestAuthorizer.refusalCheckPrompt
+        guard let lead = messages.first?.content else { return false }
+        return preference(messages) || sidePrompts.contains(lead)
     }
 
     func arm() {
@@ -492,8 +494,12 @@ enum NativeToolEvalWait {
     static func running(_ bench: Bench) -> Int {
         pieces(bench).filter { reference in
             guard let state = NativeToolEvalRunner.state(reference, bench.repository) else { return true }
-            return !state.isTerminal
+            return state == .queued || state == .running
         }.count
+    }
+
+    static func unsettled(_ bench: Bench) -> Int {
+        pieces(bench).filter { NativeToolEvalRunner.state($0, bench.repository)?.isTerminal != true }.count - bench.gaveUp
     }
 
     static func tend(_ bench: inout Bench) {
@@ -693,13 +699,13 @@ enum NativeToolEvalWait {
                 continue
             }
             let from = wall()
-            while wall() < from + aloneLimit, running(bench) > 0 {
+            while wall() < from + aloneLimit, unsettled(bench) > 0 {
                 tend(&bench)
                 try? await Task.sleep(for: .milliseconds(100))
             }
             work.aloneSeconds = wall() - from
             work.turnsAlone = bench.turns.turns(from: from, to: wall()).count
-            work.aloneFinished = running(bench) == 0
+            work.aloneFinished = unsettled(bench) == 0 && bench.gaveUp == 0
             await opened.close()
             return
         }
@@ -908,6 +914,14 @@ enum NativeToolEvalWait {
             throw NativeToolEvalError.check("a second sample was not timed from its own start")
         }
 
+        for prompt in NativeToolEvalTimedTransport.sidePrompts {
+            clock.advance(3)
+            timed.arm()
+            try await drain(timed.stream(messages: [NativeChatMessage(role: "system", content: prompt)] + question, model: "scripted", tools: []))
+            guard timed.reading.firstWord == nil, timed.reading.requests == 0, timed.reading.sideRequests == 1 else {
+                throw NativeToolEvalError.check("a check the app makes around a call was read as the reply's first word")
+            }
+        }
         let asked = [NativeChatMessage(role: "system", content: NativePreferenceClassifier.instructions)] + question
         clock.advance(5)
         timed.arm()
