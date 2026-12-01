@@ -7,6 +7,7 @@ enum NativeMemoryServiceState: Equatable, Sendable {
     case indexing
     case pendingReview(Int)
     case maintenanceNeeded
+    case unreachable(Int)
     case retrievalUnavailable(String)
     case failed(String)
     case notice(String)
@@ -19,7 +20,7 @@ enum NativeMemoryServiceState: Equatable, Sendable {
         case .indexing: "Working on your memories"
         case .pendingReview(let count): "\(count) change\(count == 1 ? "" : "s") waiting for review"
         case .maintenanceNeeded: "Memory needs review"
-        case .retrievalUnavailable: "Memory recall is unavailable"
+        case .unreachable, .retrievalUnavailable: MemoryScreenCopy.unavailable
         case .failed: "Memory needs attention"
         case .notice(let message): message
         }
@@ -382,13 +383,24 @@ enum NativeMemoryServiceError: Error, LocalizedError, Equatable {
     case malformed
     case timeout
     case unavailable(String)
+    case unreachable(String)
     case sensitiveData
 
     var isEndpointOutage: Bool {
         switch self {
-        case .timeout, .unavailable, .authentication: true
+        case .timeout, .unavailable, .unreachable, .authentication: true
         default: false
         }
+    }
+
+    var isUnreachable: Bool {
+        if case .unreachable = self { return true }
+        return false
+    }
+
+    static func settingsDetail(_ error: Error) -> String {
+        guard case .unreachable(let detail)? = error as? NativeMemoryServiceError else { return error.localizedDescription }
+        return "The memory endpoint could not be reached: \(detail)"
     }
 
     var errorDescription: String? {
@@ -398,6 +410,7 @@ enum NativeMemoryServiceError: Error, LocalizedError, Equatable {
         case .malformed: "The memory model returned a response Tandem could not review"
         case .timeout: "The memory model timed out"
         case .unavailable(let detail): detail
+        case .unreachable: MemoryScreenCopy.unreachable
         case .sensitiveData: "Memory skipped text that looks like a credential or secret"
         }
     }
@@ -432,7 +445,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
         } catch let error as URLError where error.code == .timedOut {
             throw NativeMemoryServiceError.timeout
         } catch let error as URLError {
-            throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached: \(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))")
+            throw NativeMemoryServiceError.unreachable(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))
         }
     }
 
@@ -465,7 +478,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
         } catch let error as URLError where error.code == .timedOut {
             throw NativeMemoryServiceError.timeout
         } catch let error as URLError {
-            throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached: \(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))")
+            throw NativeMemoryServiceError.unreachable(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))
         }
     }
 
@@ -492,7 +505,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
         } catch let error as URLError where error.code == .timedOut {
             throw NativeMemoryServiceError.timeout
         } catch let error as URLError {
-            throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached: \(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))")
+            throw NativeMemoryServiceError.unreachable(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))
         }
     }
 
@@ -623,7 +636,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
         } catch let error as URLError where error.code == .timedOut {
             throw NativeMemoryServiceError.timeout
         } catch let error as URLError {
-            throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached: \(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))")
+            throw NativeMemoryServiceError.unreachable(NativeDiagnosticRedaction.text(error.localizedDescription, secrets: redactionSecrets))
         }
     }
 
@@ -765,7 +778,7 @@ enum NativeMemoryMaintenance {
         if let pair = semanticPair(in: candidates) {
             result.append(NativeMemoryProposal(
                 id: UUID().uuidString, kind: .consolidate, title: "Review related memories",
-                summary: "These memories appear to describe the same durable context.",
+                summary: MemoryScreenCopy.relatedSummary,
                 details: Array(Set(pair.0.details + pair.1.details)).sorted(), group: pair.0.group,
                 category: pair.0.category, bank: pair.0.bank, durability: .durable, expiry: nil,
                 targetIDs: [pair.0.id, pair.1.id], sourceConversationID: pair.0.sourceConversationID,
@@ -779,8 +792,8 @@ enum NativeMemoryMaintenance {
             }.first
             if let removable {
             result.append(NativeMemoryProposal(
-                id: UUID().uuidString, kind: .cleanup, title: "Review memory capacity",
-                summary: "The local library reached its documented capacity.",
+                id: UUID().uuidString, kind: .cleanup, title: MemoryScreenCopy.fullTitle,
+                summary: MemoryScreenCopy.fullSummary,
                 details: ["Remove \"\(removable.title)\" to make room. Nothing changes until you approve."],
                 group: removable.group, category: removable.category, bank: removable.bank,
                 durability: removable.durability, expiry: removable.expiry,

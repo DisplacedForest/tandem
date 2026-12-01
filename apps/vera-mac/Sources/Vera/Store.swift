@@ -1,4 +1,5 @@
 import Combine
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -43,7 +44,6 @@ final class ChatStore: ObservableObject {
     @Published var inspectedMemoryTrace: NativeMemoryRetrievalTrace?
     @Published private(set) var queuedMemoryTurns: [NativeMemoryQueuedTurn] = []
     private var drainingMemoryQueue = false
-    private var memoryQueueStatusMessage: String?
     static let queuedMemoryTurnLimit = 20
     @Published var pendingHighlightMessageID: UUID?
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
@@ -975,10 +975,22 @@ final class ChatStore: ObservableObject {
             memoryEndpointStatus = .connected(models: models.count)
             indexApprovedMemoryIfNeeded()
             await drainQueuedMemoryTurns()
+            if case .unreachable = memoryServiceState, queuedMemoryTurns.isEmpty { reloadNativeMemory() }
         } catch {
-            memoryEndpointStatus = .unreachable(error.localizedDescription)
+            memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
+            if case .ready = memoryServiceState, (error as? NativeMemoryServiceError)?.isUnreachable == true {
+                memoryServiceState = memoryFailureState(error)
+            }
         }
         return memoryEndpointStatus
+    }
+
+    func memoryFailureState(_ error: Error) -> NativeMemoryServiceState {
+        guard case .unreachable(let detail)? = error as? NativeMemoryServiceError else {
+            return .retrievalUnavailable(error.localizedDescription)
+        }
+        Self.memoryLog.error("memory_unreachable \(detail, privacy: .public)")
+        return .unreachable(queuedMemoryTurns.count)
     }
 
     var memoryRecallDescription: String {
@@ -1003,10 +1015,7 @@ final class ChatStore: ObservableObject {
         if queuedMemoryTurns.count > Self.queuedMemoryTurnLimit {
             queuedMemoryTurns.removeFirst(queuedMemoryTurns.count - Self.queuedMemoryTurnLimit)
         }
-        let count = queuedMemoryTurns.count
-        let message = "The memory endpoint could not be reached. \(count) suggestion\(count == 1 ? "" : "s") waiting to be reviewed when it returns."
-        memoryQueueStatusMessage = message
-        memoryServiceState = .retrievalUnavailable(message)
+        memoryServiceState = .unreachable(queuedMemoryTurns.count)
     }
 
     func drainQueuedMemoryTurns() async {
@@ -1030,8 +1039,7 @@ final class ChatStore: ObservableObject {
                 return
             }
         }
-        if queuedMemoryTurns.isEmpty, case .retrievalUnavailable(let detail) = memoryServiceState, detail == memoryQueueStatusMessage {
-            memoryQueueStatusMessage = nil
+        if queuedMemoryTurns.isEmpty, case .unreachable(let waiting) = memoryServiceState, waiting > 0 {
             reloadNativeMemory()
         }
     }
@@ -1067,7 +1075,7 @@ final class ChatStore: ObservableObject {
                     allowed: { self.nativeMemorySettings.enabled })
                 reloadNativeMemory()
             } catch {
-                memoryServiceState = .retrievalUnavailable(error.localizedDescription)
+                memoryServiceState = memoryFailureState(error)
             }
         }
     }
@@ -1153,7 +1161,7 @@ final class ChatStore: ObservableObject {
                 }
                 reloadNativeMemory()
             } catch {
-                memoryServiceState = .retrievalUnavailable(error.localizedDescription)
+                memoryServiceState = memoryFailureState(error)
             }
         }
     }
@@ -1335,7 +1343,8 @@ final class ChatStore: ObservableObject {
             indexApprovedMemoryIfNeeded()
             return true
         } catch {
-            memoryServiceState = .failed("The proposal could not be applied: \(error.localizedDescription)")
+            Self.memoryLog.error("memory_approve_failed \(error.localizedDescription, privacy: .public)")
+            memoryServiceState = .failed(MemoryScreenCopy.couldntApprove)
             return false
         }
     }
@@ -1346,7 +1355,8 @@ final class ChatStore: ObservableObject {
             try memoryRepository.decideProposal(proposal.id, status: .dismissed)
             reloadNativeMemory()
         } catch {
-            memoryServiceState = .failed("The proposal could not be dismissed: \(error.localizedDescription)")
+            Self.memoryLog.error("memory_dismiss_failed \(error.localizedDescription, privacy: .public)")
+            memoryServiceState = .failed(MemoryScreenCopy.couldntDismiss)
         }
     }
 
@@ -1452,6 +1462,7 @@ final class ChatStore: ObservableObject {
             reloadNativeMemory()
             return outcome
         } catch {
+            Self.memoryLog.error("memory_groom_failed \(error.localizedDescription, privacy: .public)")
             let outcome = NativeMemoryGroomOutcome(
                 removedIDs: [], invalidatedProposalCount: 0, dryRun: dryRun,
                 error: error.localizedDescription, finishedAt: now)
@@ -1538,12 +1549,13 @@ final class ChatStore: ObservableObject {
                                   flagged: flagged, projectID: projectID, allowed: allowed)
             reloadNativeMemory()
         } catch let error as NativeMemoryServiceError where error.isEndpointOutage {
-            memoryEndpointStatus = .unreachable(error.localizedDescription)
+            memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
+            if case .unreachable(let detail) = error { Self.memoryLog.error("memory_unreachable \(detail, privacy: .public)") }
             enqueueMemoryTurn(NativeMemoryQueuedTurn(
                 user: user, assistant: assistant, source: source, turnKey: turnKey,
                 conversationExcluded: conversationExcluded, projectID: projectID))
         } catch {
-            memoryServiceState = .retrievalUnavailable(error.localizedDescription)
+            memoryServiceState = memoryFailureState(error)
         }
     }
 

@@ -18,7 +18,7 @@ final class SelfTestOutageMemoryService: NativeMemoryServing, @unchecked Sendabl
     var extractionCalls: Int { lock.lock(); defer { lock.unlock() }; return extracts }
 
     private func outage() -> NativeMemoryServiceError {
-        .unavailable("The memory endpoint could not be reached: connection refused")
+        .unreachable("Could not connect to the server.")
     }
 
     private func count(_ keyPath: ReferenceWritableKeyPath<SelfTestOutageMemoryService, Int>) -> Bool {
@@ -424,7 +424,8 @@ extension SelfTest {
             guard case .unreachable = status else { fail("unreachable status \(status)") }
             let selected = await store.selectApprovedMemory("what do I drink", settings: settings, service: outage)
             guard selected.isEmpty, outage.embedCalls == 1,
-                  case .retrievalUnavailable(let detail) = store.memoryServiceState, detail.contains("local search") else {
+                  store.memoryServiceState == .unreachable(0),
+                  MemoryScreenCopy.detail(store.memoryServiceState) == MemoryScreenCopy.unreachable + " " + MemoryScreenCopy.chatStillWorks else {
                 fail("lexical fallback \(store.memoryServiceState)")
             }
             let reply = Message(role: .assistant, text: "Noted, you prefer tea in the morning.")
@@ -451,7 +452,8 @@ extension SelfTest {
                 source: NativeMemoryTurnSource(conversationID: liveConversation, messageID: "m1", date: Date()),
                 turnKey: liveConversation + "|m1", conversationExcluded: false)
             guard store.queuedMemoryTurns.count == 2, outage.extractionCalls == 4,
-                  case .retrievalUnavailable(let waiting) = store.memoryServiceState, waiting.contains("2 suggestions waiting") else {
+                  store.memoryServiceState == .unreachable(2),
+                  MemoryScreenCopy.detail(store.memoryServiceState) == "Memory can't be reached right now. 2 suggestions are waiting until it's back." else {
                 fail("queue \(store.queuedMemoryTurns.count) \(store.memoryServiceState)")
             }
             outage.failing = false
@@ -473,7 +475,7 @@ extension SelfTest {
             _ = await store.probeMemoryEndpoint()
             guard store.queuedMemoryTurns.isEmpty,
                   case .retrievalUnavailable(let malformedDetail) = store.memoryServiceState,
-                  !malformedDetail.contains("waiting to be reviewed") else {
+                  malformedDetail == NativeMemoryServiceError.malformed.localizedDescription else {
                 fail("a fresh extraction failure during the drain must stay visible: \(store.memoryServiceState)")
             }
             outage.malformedExtraction = false

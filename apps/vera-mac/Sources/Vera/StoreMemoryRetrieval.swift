@@ -96,6 +96,7 @@ extension ChatStore {
             memoryVectorStatus = status
             trace.vectorStatus = status.label
             var semanticAvailable = false
+            var outage: NativeMemoryServiceError?
             if let semanticService, !currentSensitive, semanticService.supportsSemanticRecall || !settings.embeddingsModel.trimmingCharacters(in: .whitespaces).isEmpty {
                 if !status.complete {
                     trace.notes.append("Semantic recall is waiting for vectors, so this turn used local search only.")
@@ -112,8 +113,9 @@ extension ChatStore {
                     } catch let error as NativeMemoryServiceError where error == .timeout {
                         trace.notes.append("The embeddings request ran past the retrieval deadline, so this turn used local search.")
                     } catch let error as NativeMemoryServiceError where error.isEndpointOutage {
-                        memoryEndpointStatus = .unreachable(error.localizedDescription)
+                        memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
                         trace.notes.append("The memory endpoint could not be reached, so recall used local search.")
+                        outage = error
                     } catch {
                         trace.notes.append("The embeddings request failed: \(error.localizedDescription)")
                     }
@@ -146,7 +148,7 @@ extension ChatStore {
                             try await semanticService.rerank(query: semanticText, documents: documents)
                         }
                         if scores.isEmpty {
-                            trace.rerankNote = "No rerank ran: the endpoint returned no scores."
+                            trace.rerankNote = "No rerank ran: the memory model returned no scores."
                         } else {
                             let reranked = NativeMemoryRetrieval.applyRerank(head, scores: scores)
                             ordered = reranked + Array(ordered.dropFirst(head.count))
@@ -176,8 +178,8 @@ extension ChatStore {
                 NativeMemoryTraceEntry(id: item.record.id, title: item.record.title, source: "injected", rank: index + 1, score: item.score)
             }
             trace.elapsedMilliseconds = elapsedMilliseconds(since: started)
-            if trace.notes.contains(where: { $0.contains("could not be reached") }) {
-                memoryServiceState = .retrievalUnavailable("The memory endpoint could not be reached, so recall used local search.")
+            if let outage {
+                memoryServiceState = memoryFailureState(outage.isUnreachable ? outage : NativeMemoryServiceError.unreachable(outage.localizedDescription))
             } else {
                 memoryServiceState = memoryProposals.isEmpty ? .ready : .pendingReview(memoryProposals.count)
             }
@@ -232,7 +234,7 @@ extension ChatStore {
                 } catch NativeMemoryEvidenceError.changed {
                     continue
                 } catch {
-                    memoryServiceState = .retrievalUnavailable(error.localizedDescription)
+                    memoryServiceState = memoryFailureState(error)
                     return
                 }
             }

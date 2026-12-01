@@ -10,16 +10,10 @@ struct NativeMemoryGroomOutcome: Equatable, Sendable {
     var removedCount: Int { removedIDs.count }
 
     var label: String {
-        if let error { return "Expiry groom failed: \(error)" }
-        let noun = removedCount == 1 ? "expired memory" : "expired memories"
-        if dryRun {
-            return "Groom dry run: \(removedCount) \(noun) would be removed"
-        }
-        if removedCount == 0, invalidatedProposalCount > 0 {
-            let proposals = invalidatedProposalCount == 1 ? "proposal" : "proposals"
-            return "Dismissed \(invalidatedProposalCount) \(proposals) with no remaining target"
-        }
-        return "Removed \(removedCount) \(noun)"
+        if error != nil { return MemoryScreenCopy.groomFailed }
+        if dryRun { return MemoryScreenCopy.groomWouldRemove(removedCount) }
+        if removedCount == 0, invalidatedProposalCount > 0 { return MemoryScreenCopy.groomDismissed(invalidatedProposalCount) }
+        return MemoryScreenCopy.groomRemoved(removedCount)
     }
 }
 

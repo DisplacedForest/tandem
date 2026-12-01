@@ -66,13 +66,13 @@ struct MemoryView: View {
         .sheet(item: $openedUpcoming) { NativeUpcomingSubjectView(subject: $0) }
         .sheet(isPresented: $showDomainRecord) { NativeDomainRecordView() }
         .confirmationDialog(
-            "Clear all approved memory?", isPresented: $showClear,
+            MemoryScreenCopy.clearQuestion, isPresented: $showClear,
             titleVisibility: .visible
         ) {
-            Button("Clear approved memory", role: .destructive) { store.clearNativeMemory() }
-            Button("Cancel", role: .cancel) {}
+            Button(MemoryScreenCopy.clearApproved, role: .destructive) { store.clearNativeMemory() }
+            Button(MemoryScreenCopy.cancel, role: .cancel) {}
         } message: {
-            Text("This removes approved memory from later chat requests. Conversation history is not changed.")
+            Text(MemoryScreenCopy.clearMessage)
         }
         .memoryRemovalConfirmation($pendingRemoval)
         .task { store.loadMemoryLibrary(); loadLibraryState() }
@@ -90,20 +90,16 @@ struct MemoryView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Memory").font(.system(size: 26, weight: .bold))
+                Text(MemoryScreenCopy.title).font(.system(size: 26, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("A local, reviewable library of what Tandem may remember about you.")
+                Text(MemoryScreenCopy.subtitle)
                     .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
             }
             Spacer()
-            Button("Record from evidence") { showDomainRecord = true }
+            Button(MemoryScreenCopy.recordFromEvidence) { showDomainRecord = true }
                 .disabled(!config.nativeSettings.memory.enabled)
-                .accessibilityLabel("Record from evidence")
-                .accessibilityHint("Creates a record from a saved message for you to review")
-            Text("\(visible.count + visibleUpcoming.count) shown")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Theme.surface, in: Capsule())
+                .accessibilityLabel(MemoryScreenCopy.recordFromEvidence)
+                .accessibilityHint(MemoryScreenCopy.recordFromEvidenceHint)
         }
     }
 
@@ -118,9 +114,6 @@ struct MemoryView: View {
                 if !statusDetail.isEmpty {
                     Text(statusDetail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
-                if !store.memoryRecallDescription.isEmpty {
-                    Text(store.memoryRecallDescription).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                }
                 if let progress = store.memoryIndexingProgress {
                     Text(progress.label).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
@@ -130,9 +123,9 @@ struct MemoryView: View {
                 }
             }
             Spacer()
-            SettingsSectionLink("Memory settings", tab: .memory)
-                .accessibilityLabel("Memory settings")
-                .accessibilityHint("Opens Memory settings")
+            SettingsSectionLink(MemoryScreenCopy.settings, tab: .memory)
+                .accessibilityLabel(MemoryScreenCopy.settings)
+                .accessibilityHint(MemoryScreenCopy.settingsHint)
         }
         .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline))
@@ -146,7 +139,7 @@ struct MemoryView: View {
         case .indexing: "arrow.triangle.2.circlepath"
         case .pendingReview, .maintenanceNeeded: "tray.full.fill"
         case .setupRequired: "gearshape.fill"
-        case .retrievalUnavailable, .failed: "exclamationmark.triangle.fill"
+        case .unreachable, .retrievalUnavailable, .failed: "exclamationmark.triangle.fill"
         case .notice: "info.circle.fill"
         }
     }
@@ -155,39 +148,30 @@ struct MemoryView: View {
         switch store.memoryServiceState {
         case .ready: .green
         case .pendingReview, .maintenanceNeeded: .orange
-        case .retrievalUnavailable, .failed: .red
+        case .unreachable, .retrievalUnavailable, .failed: .red
         case .notice: Theme.textSecondary
         default: Theme.accent
         }
     }
 
     private var statusDetail: String {
-        switch store.memoryServiceState {
-        case .off: "While Memory is off, Tandem doesn't learn new memories or use them in chat."
-        case .setupRequired: "Choose a model in Memory settings so Tandem can suggest memories. The ones you approved work without it."
-        case .ready: "Tandem only uses memories you approved."
-        case .indexing: "Tandem is preparing your memories or new suggestions."
-        case .pendingReview: "Nothing changes until you accept it."
-        case .maintenanceNeeded: "Tandem has suggestions for tidying your memories. They only take effect when you approve them."
-        case .retrievalUnavailable(let detail), .failed(let detail): "\(detail) Chat still works."
-        case .notice: ""
-        }
+        MemoryScreenCopy.detail(store.memoryServiceState)
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Build your library").font(.system(size: 16, weight: .semibold))
+            Text(MemoryScreenCopy.buildLibrary).font(.system(size: 16, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 12) {
                 MemoryActionCard(
                     icon: "text.magnifyingglass",
-                    title: config.nativeSettings.memory.searchPastChats ? "Search past chats again" : "Search past chats",
-                    detail: "Scans up to 12 completed local turns and creates proposals for review.",
+                    title: config.nativeSettings.memory.searchPastChats ? MemoryScreenCopy.searchPastChatsAgain : MemoryScreenCopy.searchPastChats,
+                    detail: MemoryScreenCopy.searchPastChatsDetail,
                     action: searchPastChats)
                 MemoryActionCard(
                     icon: "sparkles",
-                    title: config.nativeSettings.memory.generateFromChats ? "Chat generation is on" : "Generate from chats",
-                    detail: "Creates proposals after eligible completed turns. It never writes approved memory directly.",
+                    title: config.nativeSettings.memory.generateFromChats ? MemoryScreenCopy.chatSuggestionsOn : MemoryScreenCopy.chatSuggestionsOff,
+                    detail: MemoryScreenCopy.chatSuggestionsDetail,
                     action: { toggle(\.generateFromChats) })
             }
         }
@@ -195,20 +179,20 @@ struct MemoryView: View {
 
     private var changeComposer: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Ask Memory to change").font(.system(size: 16, weight: .semibold))
+            Text(MemoryScreenCopy.askToChange).font(.system(size: 16, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text("Describe what to remember, correct, merge, suppress, expire, or forget. Tandem turns the request into a proposal for review.")
+            Text(MemoryScreenCopy.composerHelper)
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             HStack(spacing: 10) {
-                TextField("For example, remember that I prefer morning meetings", text: $changeRequest)
+                TextField(MemoryScreenCopy.composerPlaceholder, text: $changeRequest)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { submitChange() }
-                    .accessibilityLabel("Memory change request")
-                    .accessibilityHint("Describe what Memory should remember, correct, or forget")
-                Button("Create proposal") { submitChange() }
+                    .accessibilityLabel(MemoryScreenCopy.composerLabel)
+                    .accessibilityHint(MemoryScreenCopy.composerHint)
+                Button(MemoryScreenCopy.addSuggestion) { submitChange() }
                     .disabled(changeRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Create proposal")
-                    .accessibilityHint("Turns your request into a proposal for review")
+                    .accessibilityLabel(MemoryScreenCopy.addSuggestion)
+                    .accessibilityHint(MemoryScreenCopy.addSuggestionHint)
             }
         }
         .padding(16).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -218,12 +202,12 @@ struct MemoryView: View {
     private var reviewQueue: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Review").font(.system(size: 16, weight: .semibold))
+                Text(MemoryScreenCopy.review).font(.system(size: 16, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text("\(store.memoryProposals.count)")
                     .font(.system(size: 11, weight: .bold)).padding(.horizontal, 7).padding(.vertical, 2)
                     .background(.orange.opacity(0.16), in: Capsule())
-                    .accessibilityLabel("\(store.memoryProposals.count) waiting for review")
+                    .accessibilityLabel(MemoryScreenCopy.waiting(store.memoryProposals.count))
             }
             ForEach(store.memoryProposals) { proposal in
                 MemoryProposalRow(proposal: proposal)
@@ -234,66 +218,67 @@ struct MemoryView: View {
     private var library: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Library").font(.system(size: 16, weight: .semibold))
+                Text(MemoryScreenCopy.library).font(.system(size: 16, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu {
-                    Button("Clear approved memory", role: .destructive) { showClear = true }
+                    Button(MemoryScreenCopy.clearApproved, role: .destructive) { showClear = true }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("More library actions")
+                .accessibilityLabel(MemoryScreenCopy.moreLibraryActions)
             }
             HStack(spacing: 8) {
-                TextField("Search memory", text: $search).textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Search memory")
-                Menu(selectedGroup?.rawValue ?? "Group") {
-                    Button("All groups") { selectedGroup = nil }
+                TextField(MemoryScreenCopy.search, text: $search).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(MemoryScreenCopy.search)
+                Menu(selectedGroup?.rawValue ?? MemoryScreenCopy.group) {
+                    Button(MemoryScreenCopy.allGroups) { selectedGroup = nil }
                     ForEach(NativeMemoryGroup.allCases) { group in
                         Button(group.rawValue) { selectedGroup = group }
                     }
                 }
-                .accessibilityLabel("Filter by group")
-                .accessibilityValue(selectedGroup?.rawValue ?? "All groups")
-                Menu(selectedBank ?? "Bank") {
-                    Button("All banks") { selectedBank = nil }
+                .accessibilityLabel(MemoryScreenCopy.filterGroup)
+                .accessibilityValue(selectedGroup?.rawValue ?? MemoryScreenCopy.allGroups)
+                Menu(selectedBank ?? MemoryScreenCopy.bank) {
+                    Button(MemoryScreenCopy.allBanks) { selectedBank = nil }
                     ForEach(banks, id: \.self) { bank in
                         Button(bank) { selectedBank = bank }
                     }
                 }
-                .accessibilityLabel("Filter by bank")
-                .accessibilityValue(selectedBank ?? "All banks")
+                .accessibilityLabel(MemoryScreenCopy.filterBank)
+                .accessibilityValue(selectedBank ?? MemoryScreenCopy.allBanks)
                 if !store.projects.isEmpty {
-                    Menu(selectedProjectName ?? "Project") {
-                        Button("All projects") { selectedProject = nil }
+                    Menu(selectedProjectName ?? MemoryScreenCopy.project) {
+                        Button(MemoryScreenCopy.allProjects) { selectedProject = nil }
                         ForEach(store.projects) { project in
                             Button(project.name) { selectedProject = project.id }
                         }
                     }
-                    .accessibilityLabel("Filter by project")
-                    .accessibilityValue(selectedProjectName ?? "All projects")
+                    .accessibilityLabel(MemoryScreenCopy.filterProject)
+                    .accessibilityValue(selectedProjectName ?? MemoryScreenCopy.allProjects)
                 }
-                Menu(selectedCategory?.rawValue.capitalized ?? "Category") {
-                    Button("All categories") { selectedCategory = nil }
+                Menu(selectedCategory?.rawValue.capitalized ?? MemoryScreenCopy.category) {
+                    Button(MemoryScreenCopy.allCategories) { selectedCategory = nil }
                     ForEach(NativeMemoryCategory.allCases) { category in
                         Button(category.rawValue.capitalized) { selectedCategory = category }
                     }
                 }
-                .accessibilityLabel("Filter by category")
-                .accessibilityValue(selectedCategory?.rawValue.capitalized ?? "All categories")
-                Menu(selectedStatus?.rawValue.capitalized ?? "Status") {
-                    Button("All statuses") { selectedStatus = nil }
-                    Button("Approved") { selectedStatus = .approved }
-                    Button("Suppressed") { selectedStatus = .suppressed }
+                .accessibilityLabel(MemoryScreenCopy.filterCategory)
+                .accessibilityValue(selectedCategory?.rawValue.capitalized ?? MemoryScreenCopy.allCategories)
+                Menu(selectedStatus.map(MemoryScreenCopy.statusName) ?? MemoryScreenCopy.status) {
+                    Button(MemoryScreenCopy.allStatuses) { selectedStatus = nil }
+                    ForEach(MemoryScreenCopy.filterStatuses, id: \.self) { status in
+                        Button(MemoryScreenCopy.statusName(status)) { selectedStatus = status }
+                    }
                 }
-                .accessibilityLabel("Filter by status")
-                .accessibilityValue(selectedStatus?.rawValue.capitalized ?? "All statuses")
-                Menu(selectedExpiry == .all ? "Expiry" : selectedExpiry.rawValue) {
+                .accessibilityLabel(MemoryScreenCopy.filterStatus)
+                .accessibilityValue(selectedStatus.map(MemoryScreenCopy.statusName) ?? MemoryScreenCopy.allStatuses)
+                Menu(selectedExpiry == .all ? MemoryScreenCopy.expiry : selectedExpiry.rawValue) {
                     ForEach(NativeMemoryExpiryFilter.allCases) { expiry in
                         Button(expiry.rawValue) { selectedExpiry = expiry }
                     }
                 }
-                .accessibilityLabel("Filter by expiry")
+                .accessibilityLabel(MemoryScreenCopy.filterExpiry)
                 .accessibilityValue(selectedExpiry.rawValue)
             }
             ForEach(NativeMemoryGroup.allCases) { group in
@@ -361,7 +346,7 @@ struct NativeCareLineView: View {
         HStack(spacing: 6) {
             Image(systemName: line.state.symbol).foregroundStyle(color).accessibilityHidden(true)
             Text(line.activity).font(.system(size: size))
-            Text(dateText.map { "Upcoming, " + $0 } ?? line.state.label)
+            Text(dateText.map(MemoryScreenCopy.upcomingOn) ?? line.state.label)
                 .font(.system(size: max(size - 1, 9), weight: .semibold)).foregroundStyle(color)
         }
         .accessibilityElement(children: .combine)
@@ -410,25 +395,25 @@ private struct MemoryRemovalConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            "Delete this memory?",
+            MemoryScreenCopy.deleteQuestion,
             isPresented: Binding(get: { memory != nil }, set: { if !$0 { memory = nil } }),
             titleVisibility: .visible, presenting: memory
         ) { item in
             if let source = item.sourceConversationID, store.conversations.contains(where: { $0.id == source }) {
-                Button("Open source conversation") {
+                Button(MemoryScreenCopy.openSourceConversation) {
                     memory = nil
                     store.openMemorySource(item)
                     onLeave()
                 }
             }
-            Button("Delete", role: .destructive) {
+            Button(MemoryScreenCopy.delete, role: .destructive) {
                 memory = nil
                 store.deleteNativeMemory(item)
                 onLeave()
             }
-            Button("Cancel", role: .cancel) { memory = nil }
+            Button(MemoryScreenCopy.cancel, role: .cancel) { memory = nil }
         } message: { _ in
-            Text("Tandem stops using this memory now and after relaunch. The source conversation stays. Delete it separately if you want it gone too.")
+            Text(MemoryScreenCopy.deleteMessage)
         }
     }
 }
@@ -456,10 +441,10 @@ private struct MemoryGroupSection: View {
                 Text(group.rawValue).font(.system(size: 14, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text("\(items.count + upcomingSubjects.count)").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                    .accessibilityLabel("\(items.count + upcomingSubjects.count) items")
+                    .accessibilityLabel(MemoryScreenCopy.items(items.count + upcomingSubjects.count))
             }
             if items.isEmpty && upcomingSubjects.isEmpty {
-                Text("No approved memory in this section.")
+                Text(MemoryScreenCopy.emptySection)
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     .padding(.vertical, 8)
             }
@@ -476,7 +461,7 @@ private struct MemoryGroupSection: View {
                                         UpcomingCareView(entry: entry, size: 11)
                                     }
                                     if unavailableSources.contains(memory.id) {
-                                        Text("Source no longer available")
+                                        Text(MemoryScreenCopy.sourceGone)
                                             .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                                     }
                                 }
@@ -484,23 +469,23 @@ private struct MemoryGroupSection: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint("Opens details")
+                            .accessibilityHint(MemoryScreenCopy.opensDetails)
                             if memory.sensitiveConsent == true {
                                 Image(systemName: "lock")
                                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                                    .accessibilityLabel("Contains sensitive text")
+                                    .accessibilityLabel(MemoryScreenCopy.sensitive)
                             }
                             Text(memory.updatedAt.formatted(date: .abbreviated, time: .omitted))
                                 .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                                .accessibilityLabel("Updated " + memory.updatedAt.formatted(date: .long, time: .omitted))
+                                .accessibilityLabel(MemoryScreenCopy.updated(memory.updatedAt.formatted(date: .long, time: .omitted)))
                             Menu {
-                                Button("Open details") { selected = memory }
-                                Button("Delete", role: .destructive) { pendingRemoval = memory }
+                                Button(MemoryScreenCopy.openDetails) { selected = memory }
+                                Button(MemoryScreenCopy.delete, role: .destructive) { pendingRemoval = memory }
                             } label: {
                                 Image(systemName: "ellipsis").foregroundStyle(Theme.textSecondary)
                             }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .accessibilityLabel("More actions for " + memory.title)
+                            .accessibilityLabel(MemoryScreenCopy.moreActions(memory.title))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 11)
                         if memory.id != items.last?.id { Divider().overlay(Theme.hairline) }
@@ -514,7 +499,7 @@ private struct MemoryGroupSection: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
                             Text(subject.label).font(.system(size: 13, weight: .semibold))
-                            Text("Upcoming").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                            Text(MemoryScreenCopy.upcoming).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(Theme.accent.opacity(0.12), in: Capsule())
                         }
@@ -530,8 +515,8 @@ private struct MemoryGroupSection: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(subject.label + ", upcoming")
-                .accessibilityHint("Shows the planned care and its source")
+                .accessibilityLabel(MemoryScreenCopy.upcomingLabel(subject.label))
+                .accessibilityHint(MemoryScreenCopy.upcomingHint)
             }
         }
     }
@@ -548,11 +533,11 @@ private struct NativeUpcomingSubjectView: View {
                 Text(subject.label).font(.system(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Done") { dismiss() }
+                Button(MemoryScreenCopy.done) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Done")
+                    .accessibilityLabel(MemoryScreenCopy.done)
             }
-            Text("Nothing here is current yet. Tandem starts using it when the planned date arrives.")
+            Text(MemoryScreenCopy.upcomingNote)
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -561,13 +546,13 @@ private struct NativeUpcomingSubjectView: View {
                             UpcomingCareView(entry: entry, size: 13)
                             if let source = subject.sources.first(where: { $0.id == entry.id }) {
                                 Text(source.text).font(.system(size: 12)).textSelection(.enabled)
-                                Button("Open source message") {
+                                Button(MemoryScreenCopy.openSourceMessage) {
                                     store.openMemorySource(conversationID: source.source.conversationID, messageID: source.source.messageID)
                                     dismiss()
                                 }
-                                .accessibilityLabel("Open source message for " + source.text.prefix(60))
+                                .accessibilityLabel(MemoryScreenCopy.openSourceMessage(for: String(source.text.prefix(60))))
                             } else {
-                                Text("Original source unavailable").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                                Text(MemoryScreenCopy.sourceUnavailable).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                             }
                         }
                     }
@@ -590,17 +575,17 @@ private struct MemoryProposalRow: View {
                 .frame(width: 30, height: 30).background(.orange.opacity(0.12), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(proposal.title).font(.system(size: 13, weight: .semibold))
-                MemoryLineView(text: proposal.summary, color: Theme.textSecondary)
+                Text(SavedWording.current(proposal.title)).font(.system(size: 13, weight: .semibold))
+                MemoryLineView(text: SavedWording.current(proposal.summary), color: Theme.textSecondary)
                 Text(proposal.displayLabel).font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange)
             }
             .accessibilityElement(children: .combine)
             Spacer()
-            Button("Dismiss") { store.dismissMemoryProposal(proposal) }
-                .accessibilityLabel("Dismiss proposal " + proposal.title)
-                .accessibilityHint("Approved memory does not change")
-            Button("Review") { showReview = true }.buttonStyle(.borderedProminent)
-                .accessibilityLabel("Review proposal " + proposal.title)
+            Button(MemoryScreenCopy.dismiss) { store.dismissMemoryProposal(proposal) }
+                .accessibilityLabel(MemoryScreenCopy.dismissSuggestion(SavedWording.current(proposal.title)))
+                .accessibilityHint(MemoryScreenCopy.dismissHint)
+            Button(MemoryScreenCopy.review) { showReview = true }.buttonStyle(.borderedProminent)
+                .accessibilityLabel(MemoryScreenCopy.reviewSuggestion(SavedWording.current(proposal.title)))
         }
         .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline))
@@ -619,7 +604,7 @@ private struct MemoryProposalRow: View {
     }
 }
 
-private struct MemoryProposalReviewView: View {
+struct MemoryProposalReviewView: View {
     @EnvironmentObject var store: ChatStore
     @Environment(\.dismiss) var dismiss
     let proposal: NativeMemoryProposal
@@ -630,7 +615,7 @@ private struct MemoryProposalReviewView: View {
 
     init(proposal: NativeMemoryProposal) {
         self.proposal = proposal
-        _details = State(initialValue: proposal.details.joined(separator: "\n"))
+        _details = State(initialValue: proposal.details.map(SavedWording.current).joined(separator: "\n"))
     }
 
     private var targets: [NativeMemoryRecord] {
@@ -656,24 +641,24 @@ private struct MemoryProposalReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(proposal.title).font(.system(size: 18, weight: .semibold))
+                Text(SavedWording.current(proposal.title)).font(.system(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text(proposal.displayLabel)
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(.orange.opacity(0.12), in: Capsule())
                 Spacer()
-                Button("Close") { dismiss() }
+                Button(MemoryScreenCopy.close) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Close review")
-                    .accessibilityHint("Closes without accepting or dismissing")
+                    .accessibilityLabel(MemoryScreenCopy.closeReview)
+                    .accessibilityHint(MemoryScreenCopy.closeReviewHint)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    MemoryLineView(text: proposal.summary, size: 13, color: Theme.textSecondary)
+                    MemoryLineView(text: SavedWording.current(proposal.summary), size: 13, color: Theme.textSecondary)
                     if !affected.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(affected.count == 1 ? "Affects this memory" : "Affects these memories")
+                            Text(affected.count == 1 ? MemoryScreenCopy.affectsOne : MemoryScreenCopy.affectsMany)
                                 .font(.system(size: 12, weight: .semibold))
                             ForEach(affected) { record in
                                 Label(record.title, systemImage: "tray.full")
@@ -683,7 +668,7 @@ private struct MemoryProposalReviewView: View {
                     }
                     if !before.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Before").font(.system(size: 12, weight: .semibold))
+                            Text(MemoryScreenCopy.before).font(.system(size: 12, weight: .semibold))
                             ForEach(before) { record in
                                 VStack(alignment: .leading, spacing: 4) {
                                     if before.count > 1 {
@@ -702,7 +687,7 @@ private struct MemoryProposalReviewView: View {
                         }
                     }
                     if let domain = proposal.domain {
-                        Text("After").font(.system(size: 12, weight: .semibold))
+                        Text(MemoryScreenCopy.after).font(.system(size: 12, weight: .semibold))
                         VStack(alignment: .leading, spacing: 4) {
                             if let projected, !projected.isEmpty {
                                 ForEach(Array(projected.enumerated()), id: \.offset) { _, line in
@@ -710,8 +695,8 @@ private struct MemoryProposalReviewView: View {
                                 }
                             } else if projected != nil {
                                 Text(domain.entry.occurredAt > Date()
-                                     ? "Takes effect on " + domain.entry.occurredAt.formatted(date: .long, time: .shortened)
-                                     : "Nothing current is established yet")
+                                     ? MemoryScreenCopy.takesEffect(domain.entry.occurredAt.formatted(date: .long, time: .shortened))
+                                     : MemoryScreenCopy.nothingCurrent)
                                     .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
                             }
                         }
@@ -720,40 +705,40 @@ private struct MemoryProposalReviewView: View {
                         if let awaitingNotice {
                             Text(awaitingNotice).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                         }
-                        Text("Evidence being added").font(.system(size: 12, weight: .semibold))
+                        Text(MemoryScreenCopy.evidenceAdded).font(.system(size: 12, weight: .semibold))
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(proposal.details.enumerated()), id: \.offset) { _, line in
-                                MemoryLineView(text: line, size: 12, color: Theme.textSecondary).textSelection(.enabled)
+                                MemoryLineView(text: SavedWording.current(line), size: 12, color: Theme.textSecondary).textSelection(.enabled)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        Text(before.isEmpty ? "Proposed details" : "After").font(.system(size: 12, weight: .semibold))
+                        Text(before.isEmpty ? MemoryScreenCopy.suggestedDetails : MemoryScreenCopy.after).font(.system(size: 12, weight: .semibold))
                         TextEditor(text: $details).font(.system(size: 13)).frame(minHeight: 160)
                             .padding(6).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-                            .accessibilityLabel("Proposed details")
-                            .accessibilityHint("Edit the details before accepting. Each line is one detail.")
+                            .accessibilityLabel(MemoryScreenCopy.suggestedDetails)
+                            .accessibilityHint(MemoryScreenCopy.suggestedDetailsHint)
                     }
                 }
             }
             if let reviewError { Text(reviewError).font(.system(size: 12)).foregroundStyle(.red) }
             HStack {
                 if let source = proposal.sourceConversationID {
-                    Button("Open source conversation") {
+                    Button(MemoryScreenCopy.openSourceConversation) {
                         store.openMemorySource(conversationID: source, messageID: proposal.sourceMessageID)
                         dismiss()
                     }
-                    .accessibilityLabel("Open source conversation")
+                    .accessibilityLabel(MemoryScreenCopy.openSourceConversation)
                 } else {
-                    Text("Requested in Memory")
+                    Text(MemoryScreenCopy.requestedInMemory)
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()
-                Button("Dismiss") { store.dismissMemoryProposal(proposal); dismiss() }
-                    .accessibilityLabel("Dismiss proposal")
-                    .accessibilityHint("Approved memory does not change")
-                Button(proposal.domain == nil ? "Accept edited proposal" : "Accept record") {
+                Button(MemoryScreenCopy.dismiss) { store.dismissMemoryProposal(proposal); dismiss() }
+                    .accessibilityLabel(MemoryScreenCopy.dismissSuggestion)
+                    .accessibilityHint(MemoryScreenCopy.dismissHint)
+                Button(proposal.domain == nil ? MemoryScreenCopy.approve : MemoryScreenCopy.acceptRecord) {
                     if store.acceptMemoryProposal(proposal,
                         editedDetails: proposal.domain == nil ? details.split(whereSeparator: \.isNewline).map(String.init) : nil) {
                         dismiss()
@@ -761,8 +746,8 @@ private struct MemoryProposalReviewView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(proposal.domain == nil ? nil : .defaultAction)
-                .accessibilityLabel(proposal.domain == nil ? "Accept edited proposal" : "Accept record")
-                .accessibilityHint("Applies this change to approved memory")
+                .accessibilityLabel(proposal.domain == nil ? MemoryScreenCopy.approve : MemoryScreenCopy.acceptRecord)
+                .accessibilityHint(MemoryScreenCopy.approveHint)
             }
         }
         .padding(24).frame(width: 640, height: 600)
@@ -802,9 +787,9 @@ struct MemoryDetailView: View {
     }
 
     private var durability: String {
-        guard let expiry = memory.expiry else { return "Kept until removed" }
+        guard let expiry = memory.expiry else { return MemoryScreenCopy.keptUntilRemoved }
         let date = expiry.formatted(date: .long, time: .omitted)
-        return expiry > Date() ? "Expires on " + date : "Expired on " + date
+        return expiry > Date() ? MemoryScreenCopy.expiresOn(date) : MemoryScreenCopy.expiredOn(date)
     }
 
     private var correction: NativeDomainRecordPrefill {
@@ -814,36 +799,36 @@ struct MemoryDetailView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Memory detail").font(.system(size: 18, weight: .semibold))
+                Text(MemoryScreenCopy.detailTitle).font(.system(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Done") { dismiss() }
+                Button(MemoryScreenCopy.cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Done")
-                    .accessibilityHint("Closes without saving")
+                    .accessibilityLabel(MemoryScreenCopy.cancel)
+                    .accessibilityHint(MemoryScreenCopy.cancelHint)
             }
             if let citedRevision, evidence.first?.revision != citedRevision, !evidence.isEmpty {
-                Text("This memory has changed since the answer. Saving edits the current memory.")
+                Text(MemoryScreenCopy.changedSinceAnswer)
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             }
             Label(durability, systemImage: memory.expiry == nil ? "infinity" : "calendar.badge.clock")
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             if let project = memory.projectID.flatMap({ store.project($0) }) {
-                Label("From the \(project.name) project", systemImage: AppSection.projects.icon)
+                Label(MemoryScreenCopy.fromProject(project.name), systemImage: AppSection.projects.icon)
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             }
             if memory.sensitiveConsent == true {
-                Label("Contains sensitive text", systemImage: "lock")
+                Label(MemoryScreenCopy.sensitive, systemImage: "lock")
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             }
             if let trace, !trace.entry(for: memory.id).isEmpty {
                 MemoryRecallTraceView(trace: trace, memoryID: memory.id)
             }
-            TextField("Name", text: $title).textFieldStyle(.roundedBorder).disabled(memory.domainEntityID != nil)
-                .accessibilityLabel("Name")
-            TextField("Summary", text: $summary).textFieldStyle(.roundedBorder).disabled(memory.domainEntityID != nil)
-                .accessibilityLabel("Summary")
-            Text("Details").font(.system(size: 12, weight: .semibold))
+            TextField(MemoryScreenCopy.name, text: $title).textFieldStyle(.roundedBorder).disabled(memory.domainEntityID != nil)
+                .accessibilityLabel(MemoryScreenCopy.name)
+            TextField(MemoryScreenCopy.summary, text: $summary).textFieldStyle(.roundedBorder).disabled(memory.domainEntityID != nil)
+                .accessibilityLabel(MemoryScreenCopy.summary)
+            Text(MemoryScreenCopy.details).font(.system(size: 12, weight: .semibold))
             if memory.domainEntityID != nil {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -859,13 +844,13 @@ struct MemoryDetailView: View {
                 }
                 .frame(minHeight: 120)
                 .padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-                Text("Calculated from approved evidence. Use Correct to propose a change for review.")
+                Text(MemoryScreenCopy.calculated)
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             } else {
                 TextEditor(text: $details).font(.system(size: 13)).frame(minHeight: 180)
                     .padding(6).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel("Details")
-                    .accessibilityHint("Each line is one detail")
+                    .accessibilityLabel(MemoryScreenCopy.details)
+                    .accessibilityHint(MemoryScreenCopy.detailsHint)
             }
             if let saveError {
                 Text(saveError).font(.system(size: 12)).foregroundStyle(.red)
@@ -874,7 +859,7 @@ struct MemoryDetailView: View {
                 Text(evidenceError).font(.system(size: 12)).foregroundStyle(.red)
             }
             if !evidence.isEmpty {
-                DisclosureGroup("Sources and saved changes") {
+                DisclosureGroup(MemoryScreenCopy.sourcesAndChanges) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(Array(evidence.enumerated()), id: \.element.id) { index, item in
@@ -883,32 +868,32 @@ struct MemoryDetailView: View {
                         }
                     }.frame(maxHeight: 150)
                 }
-                .accessibilityLabel("Sources and saved changes")
+                .accessibilityLabel(MemoryScreenCopy.sourcesAndChanges)
             }
             HStack {
                 if memory.sourceConversationID != nil {
-                    Button("Open source conversation") {
+                    Button(MemoryScreenCopy.openSourceConversation) {
                         store.openMemorySource(memory)
                         dismiss()
                     }
-                    .accessibilityLabel("Open source conversation")
+                    .accessibilityLabel(MemoryScreenCopy.openSourceConversation)
                 } else {
-                    Text("Created in Memory")
+                    Text(MemoryScreenCopy.createdInMemory)
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()
-                Button("Delete", role: .destructive) { pendingRemoval = memory }
-                    .accessibilityLabel("Delete memory")
-                    .accessibilityHint("Asks for confirmation before Tandem stops using this memory")
+                Button(MemoryScreenCopy.delete, role: .destructive) { pendingRemoval = memory }
+                    .accessibilityLabel(MemoryScreenCopy.deleteMemory)
+                    .accessibilityHint(MemoryScreenCopy.deleteHint)
                 if memory.domainEntityID != nil {
-                    Button("Correct") { correcting = true }
+                    Button(MemoryScreenCopy.correct) { correcting = true }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(evidence.isEmpty)
-                        .accessibilityLabel("Correct")
-                        .accessibilityHint("Proposes a correction for review, with the current value filled in")
+                        .accessibilityLabel(MemoryScreenCopy.correct)
+                        .accessibilityHint(MemoryScreenCopy.correctHint)
                 } else {
-                    Button("Save") {
+                    Button(MemoryScreenCopy.save) {
                         if store.editNativeMemory(
                             memory, title: title, summary: summary,
                             details: details.split(whereSeparator: \.isNewline).map(String.init)) {
@@ -918,14 +903,14 @@ struct MemoryDetailView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .accessibilityLabel("Save changes")
+                    .accessibilityLabel(MemoryScreenCopy.saveChanges)
                 }
             }
         }
         .padding(24).frame(width: 620, height: 660)
         .task {
             do { evidence = try store.memoryEvidence(memory.id) }
-            catch { evidenceError = "Saved sources could not be opened. \(error.localizedDescription)" }
+            catch { evidenceError = MemoryScreenCopy.sourcesFailed(error.localizedDescription) }
             if memory.domainEntityID != nil, let repository = store.repository as? LocalChatRepository {
                 upcoming = ((try? repository.upcomingDomainCare()) ?? [:])[memory.id] ?? []
             }
@@ -937,13 +922,13 @@ struct MemoryDetailView: View {
     private func evidenceRow(_ item: NativeMemoryEvidence, current: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text(current ? "Current" : "Earlier version")
+                Text(current ? MemoryScreenCopy.current : MemoryScreenCopy.earlierVersion)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(current ? Theme.accent : Theme.textSecondary)
                 Text(item.record.updatedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 if item.revision == citedRevision {
-                    Text("Used in this answer").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                    Text(MemoryScreenCopy.usedInAnswer).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -951,31 +936,31 @@ struct MemoryDetailView: View {
             ForEach(item.domainSources) { source in
                 VStack(alignment: .leading, spacing: 3) {
                     if source.superseded {
-                        Label(source.supersededAt.map { "Superseded on " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Superseded",
+                        Label(source.supersededAt.map { MemoryScreenCopy.supersededOn($0.formatted(date: .abbreviated, time: .shortened)) } ?? MemoryScreenCopy.superseded,
                               systemImage: "arrow.uturn.backward")
                             .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     }
                     Text(source.text).font(.system(size: 12)).textSelection(.enabled)
                         .foregroundStyle(source.superseded ? Theme.textSecondary : Theme.textPrimary)
-                    Button("Open source conversation") {
+                    Button(MemoryScreenCopy.openSourceConversation) {
                         store.openMemorySource(conversationID: source.source.conversationID, messageID: source.source.messageID)
                         dismiss()
                     }
-                        .accessibilityLabel("Open source conversation for " + source.text.prefix(60))
+                        .accessibilityLabel(MemoryScreenCopy.openSourceConversation(for: String(source.text.prefix(60))))
                 }
             }
             if item.domainSources.isEmpty {
                 if let text = item.sourceText {
                     Text(text).font(.system(size: 12)).textSelection(.enabled)
                     if let conversation = item.record.sourceConversationID {
-                        Button("Open source message") {
+                        Button(MemoryScreenCopy.openSourceMessage) {
                             store.openMemorySource(conversationID: conversation, messageID: item.record.sourceMessageID, expectedText: text)
                             dismiss()
                         }
-                        .accessibilityLabel(current ? "Open source message" : "Open source message for this earlier version")
+                        .accessibilityLabel(current ? MemoryScreenCopy.openSourceMessage : MemoryScreenCopy.openSourceMessageEarlier)
                     }
                 } else {
-                    Text(item.record.sourceConversationID == nil ? "Saved in Memory" : "Original source unavailable")
+                    Text(item.record.sourceConversationID == nil ? MemoryScreenCopy.savedInMemory : MemoryScreenCopy.sourceUnavailable)
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -1160,7 +1145,7 @@ struct MemoryRecallTraceView: View {
             }
             .padding(.top, 4)
         } label: {
-            Label("Why it was recalled", systemImage: "magnifyingglass")
+            Label(MemoryScreenCopy.whyUsed, systemImage: "magnifyingglass")
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
         }
     }
