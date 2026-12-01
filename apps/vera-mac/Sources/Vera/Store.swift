@@ -2776,7 +2776,7 @@ final class ChatStore: ObservableObject {
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants),
                     assistantProfile: turnDotContext(turn),
-                    companionReach: companionThread ? companionReach() : nil))
+                    companionReach: companionThread ? companionReach(said: typed.said) : nil))
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
                 let otherWorkRule = NativeSystemPrompt.otherWorkRule(talking: talk != nil)
                 let systemPrompt = NativeSystemPrompt.compose(

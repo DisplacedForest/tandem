@@ -45,6 +45,7 @@ enum CompanionDelegationSelftest {
         store.ensureVeraThread()
         relay.attach(store)
         store.stopNativeTaskRecovery()
+        try await reachEligibility(store)
         guard let thread = store.veraThreadID, let projection = store.repository as? any NativeTaskProjectionRepository,
               let handoff = store.nativeTaskService else { throw NativeTaskFixture.Failure.assertion("The companion is ready") }
         store.nativeTaskTracker = NativeTaskTracker(repository: projection, client: engine.client, service: handoff, transport: engine.transport,
@@ -67,7 +68,7 @@ enum CompanionDelegationSelftest {
                     && $0.contains(NativeCompanionReach.policyLine) && $0.contains(NativeDotContext.asksHeading) && !$0.contains("garden_status")
             }, "The companion's prompt names what its work can reach without the function name")
             let reachable = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
-            try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach()?.others.contains("Check the garden") == true,
+            try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach(said: "Are you still here?")?.others.contains("Check the garden") == true,
                                           "The section and the tools handed-off work gets come from the same list")
             let houseLine = "\n- \"House\": \"get_state\", \"turn_on\"\n"
             let houseTools = Set(manager.servers.flatMap(\.tools).map(\.id))
@@ -90,7 +91,7 @@ enum CompanionDelegationSelftest {
             relay.extraTools = []
             store.dotProfile.connectedToolIDs = []
             let afterRemoval = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
-            try NativeTaskFixture.require(!afterRemoval.contains("Check the garden") && store.companionReach()?.section.contains("Check the garden") == false,
+            try NativeTaskFixture.require(!afterRemoval.contains("Check the garden") && store.companionReach(said: "Are you still here?")?.section.contains("Check the garden") == false,
                                           "Taking a tool away removes it from both on the next turn")
             relay.extraTools = tools
             store.dotProfile.connectedToolIDs = connectedBefore
@@ -115,6 +116,43 @@ enum CompanionDelegationSelftest {
             store.stopNativeTaskRecovery()
             await engine.stop()
             throw error
+        }
+    }
+
+    static func reachEligibility(_ store: ChatStore) async throws {
+        let require = NativeTaskFixture.require
+        let previous = store.companionWorkerRelay.extraTools
+        defer { store.companionWorkerRelay.extraTools = previous }
+        let excluded = NativeCompanionWorker.excludedToolIDs.sorted().enumerated().map { index, id in
+            NativeCompanionReachSelftest.tool(id, "excluded_\(index)", "Excluded tool \(index)")
+        }
+        let fixtures = [NativeCompanionReachSelftest.tool(NativeRemindersTools.toolID, "reach_reminders", "Apple Reminders"),
+                        NativeCompanionReachSelftest.tool(NativeWeatherTools.toolID, "reach_weather", "Weather")] + excluded
+        store.companionWorkerRelay.extraTools = previous + fixtures
+        let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false)
+        let boundary = String(repeating: "e\u{301}", count: NativeCompanionTaskPayload.saidLimit / 2)
+        let cases: [(typed: String, listed: Bool)] = [("Show my reminders.", true), (boundary, true), (boundary + "x", false), ("", false), (" \n", false)]
+        for sample in cases {
+            let request = try await store.companionHandOff(said: sample.typed)("Check my reminders and the weather.")
+            guard let dot = request.dot, let context = store.companionWorkerContext(connectedToolIDs: dot.connectedToolIDs),
+                  let reach = store.companionReach(said: sample.typed) else {
+                throw NativeTaskFixture.Failure.assertion("The hand-off and its reachable tools are available")
+            }
+            try require(!dot.origin.unattended && Set(fixtures.map(\.id)).isSubset(of: Set(context.tools.map(\.id))),
+                        "Reminders, Weather and excluded tools are enabled before the person-started worker filters them")
+            let offered = context.tools.filter {
+                NativeCompanionWorker.allowsTool($0.id, unattended: dot.origin.unattended, typedRequest: dot.typedRequest) && $0.isAvailable()
+            }
+            let expected = NativeCompanionReach.build(tools: offered, memberships: [:], catalog: catalog)
+            try require(reach.section == expected.section,
+                        "The reach section agrees with the worker filter using the typed text actually carried by the hand-off")
+            try require(reach.section.contains("Apple Reminders") == sample.listed && reach.section.contains("Weather") == sample.listed
+                        && offered.contains(where: { $0.id == NativeRemindersTools.toolID }) == sample.listed
+                        && offered.contains(where: { $0.id == NativeWeatherTools.toolID }) == sample.listed,
+                        "Reminders and Weather are listed for ordinary and limit-sized requests, but not over-limit, empty or whitespace requests")
+            try require(excluded.allSatisfy { !reach.section.contains($0.title) }
+                        && offered.allSatisfy { !NativeCompanionWorker.excludedToolIDs.contains($0.id) },
+                        "Tools excluded by the worker never appear in reach")
         }
     }
 }

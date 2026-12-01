@@ -49,7 +49,7 @@ extension ChatStore {
                 + systemAccessNotes(registry, enabledIDs: enabledToolIDs)
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants),
             assistantProfile: dotContext(for: conversationID, requestText: ""),
-            companionReach: companion ? companionReach() : nil))
+            companionReach: companion ? companionReach(said: "Show my reminders.") : nil))
         let companionInstruction = companionProfileInstruction(conversationID: conversationID)
         let grantNote = NativeFolderTools.turnGrantNote(enabledIDs: enabledToolIDs, grants: turnGrants)
         let parts = NativeSystemPrompt.parts(assembled: assembled, companionInstruction: companionInstruction,

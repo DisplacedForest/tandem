@@ -103,8 +103,10 @@ extension ChatStore {
         return (NativeToolRegistry(definitions: definitions).active(enabledIDs: enabled), enabled)
     }
 
-    func companionReach() -> NativeCompanionReach? {
+    func companionReach(said typed: String) -> NativeCompanionReach? {
         guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
+        let said = typed.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? typed : ""
+        let tools = reachable.tools.filter { NativeCompanionWorker.allowsTool($0.id, unattended: false, typedRequest: said) }
         var memberships: [String: NativeCompanionReach.Member] = [:]
         if let nativeMCP {
             for record in nativeMCP.servers.flatMap(\.tools) {
@@ -114,7 +116,7 @@ extension ChatStore {
         }
         let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false, imageConfigured: NativeImageTools.resolvedBase() != nil,
                                                   searchConfigured: NativeWebSearch.resolvedBase() != nil, declarations: [])
-        return NativeCompanionReach.build(tools: reachable.tools, memberships: memberships, catalog: catalog)
+        return NativeCompanionReach.build(tools: tools, memberships: memberships, catalog: catalog)
     }
 
     func companionWorkerContext(connectedToolIDs: [String]?) -> NativeCompanionWorkerContext? {
