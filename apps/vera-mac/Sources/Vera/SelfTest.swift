@@ -580,6 +580,7 @@ enum SelfTest {
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
         do { try MemorySettingsCopySelftest.run() } catch { print("SELFTEST ERROR: memory settings copy \(error)"); exit(1) }
+        do { try SettingsPlainWordsSelftest.run() } catch { print("SELFTEST ERROR: settings plain words \(error)"); exit(1) }
         await runCapabilityRouting()
         await runPulseContinuation()
         runKnowledge()

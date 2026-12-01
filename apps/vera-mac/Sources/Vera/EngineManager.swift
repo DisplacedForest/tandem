@@ -1,9 +1,31 @@
 import SwiftUI
 import AppKit
 import CryptoKit
+import os
 
 enum EngineMode: String, CaseIterable {
     case remote, local, off
+}
+
+enum EngineFailure: String, Sendable {
+    case start
+    case stop
+    case removeFiles
+    case deleteData
+
+    static let startFailed = "Tandem couldn't start the local server on this Mac."
+    static let stopFailed = "Tandem couldn't stop the local server."
+    static let removeFailed = "Tandem couldn't remove the local server's files. They may be in use."
+    static let deleteFailed = "Tandem couldn't delete the data folder. It may be in use."
+
+    var shown: String {
+        switch self {
+        case .start: Self.startFailed
+        case .stop: Self.stopFailed
+        case .removeFiles: Self.removeFailed
+        case .deleteData: Self.deleteFailed
+        }
+    }
 }
 
 @MainActor
@@ -47,8 +69,8 @@ final class EngineManager: ObservableObject {
         return base.isEmpty ? .off : .remote
     }
 
-    var logPathDisplay: String { lifecycle.layout.logFile.path }
-    var dataPathDisplay: String { lifecycle.layout.dataDir.path }
+    var logURL: URL { lifecycle.layout.logFile }
+    var dataURL: URL { lifecycle.layout.dataDir }
 
     func reconcileOnLaunch() async {
         guard currentMode == .local else {
@@ -59,7 +81,7 @@ final class EngineManager: ObservableObject {
         do { try await lifecycle.recoverPending() }
         catch {
             guard revision == modeRevision, currentMode == .local else { return }
-            phase = .failed(error.localizedDescription)
+            fail(error, .start)
             synchronize()
             return
         }
@@ -87,7 +109,7 @@ final class EngineManager: ObservableObject {
             try lifecycle.stop()
             phase = .idle
         } catch {
-            phase = .failed(error.localizedDescription)
+            fail(error, .stop)
         }
         synchronize()
     }
@@ -109,7 +131,7 @@ final class EngineManager: ObservableObject {
             }
             if mode != .local { await stopEngine() }
         } catch {
-            phase = .failed(error.localizedDescription)
+            fail(error, mode == .local ? .start : .stop)
         }
     }
 
@@ -119,14 +141,14 @@ final class EngineManager: ObservableObject {
             try lifecycle.removeFiles()
             phase = .idle
         } catch {
-            phase = .failed(error.localizedDescription)
+            fail(error, .removeFiles)
         }
         synchronize()
     }
 
     func deleteData() {
         do { try lifecycle.deleteData() }
-        catch { phase = .failed(error.localizedDescription) }
+        catch { fail(error, .deleteData) }
     }
 
     @discardableResult
@@ -174,9 +196,27 @@ final class EngineManager: ObservableObject {
         } catch is CancellationError {
             phase = .idle
         } catch {
-            phase = .failed(error.localizedDescription)
+            fail(error, .start)
         }
         return false
+    }
+
+    private func fail(_ error: Error, _ operation: EngineFailure) {
+        Self.record(error, operation: operation)
+        phase = .failed(Self.shownFailure(error, operation: operation))
+    }
+
+    nonisolated static func shownFailure(_ error: Error, operation: EngineFailure) -> String {
+        if let own = error as? EngineError { return own.message }
+        if let own = error as? EngineLifecycleError { return own.message }
+        return operation.shown
+    }
+
+    nonisolated static func record(_ error: Error, operation: EngineFailure) {
+        var text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if let detail = (error as? EngineLifecycleError)?.detail { text += " " + detail }
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "local-server")
+            .error("\(operation.rawValue, privacy: .public): \(text, privacy: .public)")
     }
 
     private func synchronize() {

@@ -191,7 +191,7 @@ struct IntegrationsClient: Sendable {
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let code = (resp as? HTTPURLResponse)?.statusCode else {
-            return (false, "vera-api unreachable")
+            return (false, PluginsSettingsCopy.unreachableDetail)
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return (false, "HTTP \(code)")
@@ -199,8 +199,6 @@ struct IntegrationsClient: Sendable {
         return ((json["ok"] as? Bool) ?? false, (json["detail"] as? String) ?? "HTTP \(code)")
     }
 
-    /// PUT field values / enabled / feature toggles. Returns the server's error detail on
-    /// refusal (the 400/409 ack and gating contract), nil on success.
     func save(id: String, fields: [String: String]? = nil, enabled: Bool? = nil,
               features: [String: (enabled: Bool, ack: Bool)]? = nil) async -> String? {
         var body: [String: Any] = [:]
@@ -215,7 +213,7 @@ struct IntegrationsClient: Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let code = (resp as? HTTPURLResponse)?.statusCode else { return "vera-api unreachable" }
+              let code = (resp as? HTTPURLResponse)?.statusCode else { return PluginsSettingsCopy.unreachableDetail }
         if (200..<300).contains(code) { return nil }
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         return (json?["detail"] as? String) ?? "HTTP \(code)"

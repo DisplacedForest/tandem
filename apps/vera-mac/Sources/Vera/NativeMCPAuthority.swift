@@ -19,12 +19,14 @@ struct NativeMCPServerConfiguration: Identifiable, Equatable, Sendable {
     let publisher: String?
     let sourceURL: URL?
     private(set) var permissions: NativeMCPStandingPermission
+    static let timeoutRange: ClosedRange<TimeInterval> = 0.1...20
+
     init(id: String, name: String, endpoint: URL, readTools: Set<String>, actTools: Set<String> = [], asksTools: Set<String> = [], offTools: Set<String> = [], staysConnected: Bool = false, locked: Bool = false, scopes: Set<String> = ["focused", "assistant"], timeout: TimeInterval = 20, authentication: Authentication = .none, oauth: NativeMCPOAuthConfiguration? = nil, publisher: String? = nil, sourceURL: URL? = nil, permissions: NativeMCPStandingPermission = NativeMCPStandingPermission()) throws {
         try NativeMCPAddress.validate(endpoint, personSupplied: true)
         guard UUID(uuidString: id) != nil, !name.isEmpty, name.utf8.count <= 100,
               readTools.union(actTools).allSatisfy({ !$0.isEmpty && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }),
               offTools.allSatisfy({ !$0.isEmpty }), asksTools.allSatisfy({ !$0.isEmpty && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }),
-              !scopes.isEmpty, scopes.isSubset(of: ["focused", "assistant", "worker"]), timeout.isFinite, (0.1...20).contains(timeout) else { throw NativeToolError.failed("The connected service configuration is invalid.") }
+              !scopes.isEmpty, scopes.isSubset(of: ["focused", "assistant", "worker"]), timeout.isFinite, Self.timeoutRange.contains(timeout) else { throw NativeToolError.failed("The connected service configuration is invalid.") }
         guard (authentication == .oauth) == (oauth != nil), oauth == nil || oauth?.resource == endpoint else { throw NativeToolError.failed("The sign-in configuration is invalid.") }
         guard publisher.map({ !$0.isEmpty && $0.utf8.count <= 100 }) ?? true,
               sourceURL.map({ $0.scheme == "https" && $0.host != nil && $0.user == nil && $0.password == nil }) ?? true else { throw NativeToolError.failed("The connected service configuration is invalid.") }

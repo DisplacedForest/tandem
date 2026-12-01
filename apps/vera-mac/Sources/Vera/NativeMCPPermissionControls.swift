@@ -7,6 +7,7 @@ struct NativeMCPPermissionControls: View {
         VStack(alignment: .leading, spacing: 5) {
             Toggle("Allow this service without asking", isOn: $permission.all)
                 .toggleStyle(.checkbox)
+                .tint(Theme.accent)
             Text("Includes tools added later. Tools you turn off stay off, and your saved restrictions still apply.")
                 .font(.callout).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

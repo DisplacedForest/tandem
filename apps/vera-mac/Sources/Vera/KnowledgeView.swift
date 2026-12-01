@@ -57,26 +57,26 @@ struct KnowledgeView: View {
             ProgressView().frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 40)
         case .unconfigured:
             statusCard(icon: "books.vertical",
-                       title: "Knowledge lights up with vera-api",
-                       note: "Connect a vera-api URL in Settings and your document collections appear here, ready to ground chat answers.")
+                       title: KnowledgeSettingsCopy.needsServer,
+                       note: KnowledgeSettingsCopy.needsServerNote)
         case .unreachable:
             statusCard(icon: "exclamationmark.triangle",
-                       title: "Couldn't reach vera-api",
-                       note: "Couldn't load collections from \(knowledge.baseDescription).", retry: true)
+                       title: KnowledgeSettingsCopy.unreachableTitle,
+                       note: KnowledgeSettingsCopy.couldNotLoad(knowledge.baseDescription), retry: true)
         case .unsupported:
             statusCard(icon: "shippingbox",
-                       title: "This vera-api doesn't serve documents yet",
-                       note: "Update vera-api to a build with the documents capability, then retry.", retry: true)
+                       title: KnowledgeSettingsCopy.unsupported,
+                       note: KnowledgeSettingsCopy.unsupportedNote, retry: true)
         case .ready:
             if !knowledge.embeddingsConfigured {
                 statusCard(icon: "clock",
-                           title: "Indexing is paused",
-                           note: "Collections and files are manageable, but indexing and retrieval wait for an embeddings endpoint on vera-api.")
+                           title: KnowledgeSettingsCopy.paused,
+                           note: KnowledgeSettingsCopy.pausedNote)
             }
             if knowledge.collections.isEmpty {
                 statusCard(icon: "books.vertical",
-                           title: "No collections yet",
-                           note: "Create a collection and add txt, md, pdf, docx, or html files. Chats can then ground answers in them.")
+                           title: KnowledgeSettingsCopy.empty,
+                           note: KnowledgeSettingsCopy.emptyNote)
             } else {
                 grid
             }
@@ -258,7 +258,7 @@ struct KnowledgeCollectionDetail: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its files and their index are removed from vera-api.")
+            Text(KnowledgeSettingsCopy.deleteNote)
         }
         .task { await reload() }
     }
@@ -548,7 +548,7 @@ struct KnowledgeGroundingChip: View {
                 case .idle, .loading:
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .center)
                 case .failed:
-                    Text("Couldn't load collections from vera-api.")
+                    Text(KnowledgeSettingsCopy.couldNotLoad(KnowledgeSettingsCopy.server))
                         .font(.system(size: 11)).foregroundStyle(.red)
                 case .loaded:
                     if available.isEmpty {
@@ -662,8 +662,8 @@ struct KnowledgeShotSurface: View {
             switch variant {
             case "knowledge-unconfigured":
                 shotStatusCard(icon: "books.vertical",
-                               title: "Knowledge lights up with vera-api",
-                               note: "Connect a vera-api URL in Settings and your document collections appear here, ready to ground chat answers.")
+                               title: KnowledgeSettingsCopy.needsServer,
+                               note: KnowledgeSettingsCopy.needsServerNote)
             case "knowledge-empty":
                 shotStatusCard(icon: "books.vertical",
                                title: "No collections yet",
@@ -733,5 +733,27 @@ struct KnowledgeShotSurface: View {
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+enum KnowledgeSettingsCopy {
+    static let server = "your Tandem server"
+    static let needsServer = "Knowledge needs your Tandem server"
+    static let needsServerNote = "Set your Tandem server's address in Settings, Services and your document collections appear here, ready to ground chat answers."
+    static let unreachableTitle = "Couldn't reach your Tandem server"
+    static let unreachable = "Couldn't reach your Tandem server."
+    static let unsupported = "Your Tandem server doesn't serve documents yet"
+    static let unsupportedNote = "Update your Tandem server, then try again."
+    static let paused = "Indexing is paused"
+    static let pausedNote = "You can manage collections and files, but indexing and search wait until your Tandem server has an embeddings endpoint."
+    static let empty = "No collections yet"
+    static let emptyNote = "Create a collection and add txt, md, pdf, docx, or html files. Chats can then ground answers in them."
+    static let deleteNote = "Its files and their index are removed from your Tandem server."
+
+    static func couldNotLoad(_ place: String) -> String { "Couldn't load collections from \(place)." }
+
+    static var fixed: [String] {
+        [server, needsServer, needsServerNote, unreachableTitle, unreachable, unsupported, unsupportedNote, paused, pausedNote, empty, emptyNote,
+         deleteNote, couldNotLoad(server)]
     }
 }
