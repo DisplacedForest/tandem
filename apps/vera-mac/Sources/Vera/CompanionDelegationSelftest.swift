@@ -139,20 +139,20 @@ enum CompanionDelegationSelftest {
                 throw NativeTaskFixture.Failure.assertion("The hand-off and its reachable tools are available")
             }
             try require(!dot.origin.unattended && Set(fixtures.map(\.id)).isSubset(of: Set(context.tools.map(\.id))),
-                        "Reminders, Weather and excluded tools are enabled before the person-started worker filters them")
+                        "Reminders, Weather and excluded tools are enabled before work the person started filters them")
             let offered = context.tools.filter {
                 NativeCompanionWorker.allowsTool($0.id, unattended: dot.origin.unattended, typedRequest: dot.typedRequest) && $0.isAvailable()
             }
             let expected = NativeCompanionReach.build(tools: offered, memberships: [:], catalog: catalog)
             try require(reach.section == expected.section,
-                        "The reach section agrees with the worker filter using the typed text actually carried by the hand-off")
+                        "The reach section agrees with the filter the work applies, using the typed text the hand-off actually carries")
             try require(reach.section.contains("Apple Reminders") == sample.listed && reach.section.contains("Weather") == sample.listed
                         && offered.contains(where: { $0.id == NativeRemindersTools.toolID }) == sample.listed
                         && offered.contains(where: { $0.id == NativeWeatherTools.toolID }) == sample.listed,
                         "Reminders and Weather are listed for ordinary and limit-sized requests, but not over-limit, empty or whitespace requests")
             try require(excluded.allSatisfy { !reach.section.contains($0.title) }
                         && offered.allSatisfy { !NativeCompanionWorker.excludedToolIDs.contains($0.id) },
-                        "Tools excluded by the worker never appear in reach")
+                        "Tools that work is never given never appear in reach")
         }
     }
 }
