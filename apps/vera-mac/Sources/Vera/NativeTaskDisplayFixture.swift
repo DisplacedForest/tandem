@@ -208,6 +208,7 @@ enum NativeTaskDisplayFixture {
         try require(try repository.pendingTaskRetries().isEmpty, "Deleting the original conversation removes retry UI content")
         try await restoredControls()
         try WorkCardWordsSelftest.run()
+        try await WorkCardWordsSelftest.stopBeforeStart()
     }
 
     static func restoredControls() async throws {

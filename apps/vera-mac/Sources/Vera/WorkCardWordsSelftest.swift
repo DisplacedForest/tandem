@@ -60,6 +60,13 @@ enum WorkCardWordsSelftest {
                     && unstartedAway.card.connectionNote == nil && unstartedAway.card.milestone == unstarted.milestone,
                     "Work that hasn't started keeps its Stop button when nothing is set to run it")
         let retryLine = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage("request_timeout"))
+        for saved in [retryLine, "The model request took too long. Retry this step?"] {
+            let own = ChatStore.checkInQuestion(saved, companion: true)
+            let other = ChatStore.checkInQuestion(saved, companion: false)
+            try require(own.hasPrefix(NativeTaskWorkerFailures.companionNoAnswerLead) && other.hasPrefix(NativeTaskWorkerFailures.noAnswerLead)
+                        && !banned.contains { own.lowercased().contains($0) || other.lowercased().contains($0) },
+                        "A scheduled check-in in the companion's conversation asks in the first person: \(saved)")
+        }
         try require(NativeTaskCardView.spokenMilestone(retryLine, companionThread: true).hasPrefix(NativeTaskWorkerFailures.companionNoAnswerLead)
                     && NativeTaskCardView.spokenMilestone(retryLine, companionThread: false) == retryLine
                     && NativeTaskCardView.spokenMilestone("Gathered one source.", companionThread: true) == "Gathered one source.",
@@ -237,6 +244,49 @@ enum WorkCardWordsSelftest {
                                                      result: oversized, checkpoint: checkpoint)
         try require(try NativeTaskProjection.display(reference: large, snapshot: large.snapshot).card.answer == nil,
                     "A report past the saved size is left out")
+    }
+
+    static func stopBeforeStart() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let steps = NativeChatRulesCounter()
+        let engine = NativeTaskLocalEngine(database: repository.database, pollSeconds: 0.05, workers: { _ in
+            ["document": NativeTaskWorker(timeoutSeconds: 60) { task in
+                steps.hit()
+                return NativeTaskStepResult(checkpoint: task.checkpoint)
+            }]
+        })
+        let base = CompanionTalkBox<URL?>(nil)
+        let service = NativeTaskHandoffService(repository: repository, client: engine.client, configuredBase: { base.value })
+        let tracker = NativeTaskTracker(repository: repository, client: engine.client, service: service, configuredBase: { base.value })
+        let request = try NativeResearchTaskRequest(objective: "Write a short guide to repotting seedlings.", deliverables: [],
+                                                    workerType: "document", title: "Repotting seedlings")
+        let waiting = try repository.prepareTaskReference(origin: try NativeTaskFixture.origin(repository), engine: NativeTaskLocalEngine.identity,
+                                                          request: request, profile: nil)
+        await tracker.cancel(waiting.id)
+        guard let stopping = try repository.taskReference(id: waiting.id) else { throw NativeTaskFixture.Failure.assertion("The request is still saved") }
+        let card = try NativeTaskProjection.display(reference: stopping, snapshot: nil).card
+        let sent = try await repository.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_engine_tasks") ?? 0 }
+        try require(stopping.cancelRequested && !stopping.cancelDelivered && stopping.remoteTaskID == nil && sent == 0
+                    && card.status == .stopping && card.milestone == NativeTaskCardPresentation.stoppingBlockedLine,
+                    "Stop on work that hasn't started is saved when nothing is set to run it, and nothing is sent")
+        base.value = NativeTaskLocalEngine.identity.base
+        await service.recoverPending()
+        let settled = try repository.taskReference(id: waiting.id)
+        try require(settled?.cancelDelivered == true && settled?.snapshot?.state == .canceled,
+                    "When the setting comes back the saved stop is confirmed")
+        try await engine.start()
+        try await Task.sleep(for: .milliseconds(400))
+        await engine.stop()
+        try require(steps.count == 0, "Work stopped before it started never runs a step")
+
+        let started = try await service.submit(origin: try NativeTaskFixture.origin(repository), request: request)
+        try require(started.remoteTaskID != nil && started.deliveryState == .accepted, "A second request starts while work can run")
+        base.value = nil
+        await tracker.cancel(started.id)
+        try require(try repository.taskReference(id: started.id)?.cancelRequested == false,
+                    "Work that already started somewhere keeps waiting for a place to confirm a stop, as before")
+        await tracker.stop()
     }
 
     static func copy() throws {

@@ -228,9 +228,22 @@ actor NativeTaskTracker {
         if await decide(reference.id, choice: "continue") { carriedOn.insert(decision.id) }
     }
 
+    private func stopBeforeStart(_ reference: NativeTaskReference) async {
+        guard configuredEngine() != reference.engine, reference.remoteTaskID == nil, reference.snapshot == nil,
+              reference.deliveryState == .pending, !reference.cancelRequested else { return }
+        actions.insert(reference.id)
+        defer { actions.remove(reference.id) }
+        guard (try? await service.requestCancellation(reference.id)) != nil else { return }
+        if let update = try? repository.projectTask(id: reference.id, snapshot: nil, cursor: 0,
+            connectionNote: nil, lease: nil, generation: nil) { await onUpdate([update]) }
+    }
+
     func cancel(_ id: UUID) async {
-        guard !actions.contains(id), let reference = try? repository.taskReference(id: id),
-              let lease = try? actionSession(for: reference) else { return }
+        guard !actions.contains(id), let reference = try? repository.taskReference(id: id) else { return }
+        guard let lease = try? actionSession(for: reference) else {
+            await stopBeforeStart(reference)
+            return
+        }
         actions.insert(id)
         defer { actions.remove(id) }
         if let remote = reference.remoteTaskID { states[remote]?.invalidate() }
