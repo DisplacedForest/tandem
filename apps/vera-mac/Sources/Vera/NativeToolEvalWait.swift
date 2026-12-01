@@ -77,6 +77,7 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
     static let barWorst = 10.0
     static let barLevel = 1
     static let levels = [0, 1, 3]
+    static let timerLimit = 0.025
 
     var schema = 1
     let model: String
@@ -85,6 +86,7 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
     let started: String
     let needed: Int
     var note: String? = nil
+    var timerLate: Double? = nil
     let samples: [NativeToolEvalWaitSample]
     let work: [NativeToolEvalWaitWork]
 
@@ -104,14 +106,17 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
         }
     }
 
+    var timersHeld: Bool { (timerLate ?? 0) <= Self.timerLimit }
+
     var complete: Bool {
-        Self.levels.allSatisfy { level in
+        timersHeld && Self.levels.allSatisfy { level in
             guard counted(level).count >= needed else { return false }
             return level == 0 || (counted(level, .during).count >= needed && counted(level, .between).count >= needed)
         }
     }
 
     var barMet: Bool? {
+        guard timersHeld else { return nil }
         guard let figures = row(Self.barLevel).firstWord, counted(Self.barLevel).count >= needed else { return nil }
         return figures.median <= Self.barMedian && figures.worst <= Self.barWorst
     }
@@ -135,6 +140,9 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
 
     var verdict: String {
         let bar = "first word within \(Int(Self.barMedian)) seconds at the median and \(Int(Self.barWorst)) seconds worst case with one piece of work running"
+        guard timersHeld else {
+            return "Not a scored run: short waits on this Mac were running \(Int(((timerLate ?? 0) * 1000).rounded())) ms late, so its timing can't be trusted. The bar (\(bar)) is not judged."
+        }
         guard let barMet else { return "The bar (\(bar)) could not be judged: too few samples were kept." }
         let figures = row(Self.barLevel).firstWord
         let measured = "median \(Self.seconds(figures?.median)), worst \(Self.seconds(figures?.worst)) over \(figures?.samples ?? 0) samples"
@@ -698,6 +706,10 @@ enum NativeToolEvalWait {
             return 4
         }
         let started = ISO8601DateFormatter().string(from: Date())
+        let late = await timerLateness()
+        if late > NativeToolEvalWaitReport.timerLimit {
+            print("tool-eval: short waits on this Mac are running \(Int((late * 1000).rounded())) ms late, so this run is not scored.")
+        }
         var samples: [NativeToolEvalWaitSample] = []
         var work: [NativeToolEvalWaitWork] = []
         for level in NativeToolEvalWaitReport.levels {
@@ -715,7 +727,7 @@ enum NativeToolEvalWait {
         }
         let report = NativeToolEvalWaitReport(model: NativeToolEvalReport.field(driver.model, secrets: secrets), host: host,
                                               revision: NativeToolEvalReport.field(revision, secrets: secrets), started: started,
-                                              needed: perArrival, note: note.map { NativeToolEvalReport.field($0, secrets: secrets) },
+                                              needed: perArrival, note: note.map { NativeToolEvalReport.field($0, secrets: secrets) }, timerLate: late,
                                               samples: samples, work: work)
         print(report.summary)
         do {
@@ -726,6 +738,16 @@ enum NativeToolEvalWait {
             return 4
         }
         return report.exitStatus
+    }
+
+    static func timerLateness() async -> Double {
+        var late: [Double] = []
+        for _ in 0..<15 {
+            let from = wall()
+            try? await Task.sleep(for: .milliseconds(20))
+            late.append(wall() - from - 0.02)
+        }
+        return NativeToolEvalWaitFigures.of(late)?.median ?? 0
     }
 
     static func near(_ value: Double?, _ wanted: Double) -> Bool {
@@ -804,6 +826,11 @@ enum NativeToolEvalWait {
         guard !short.complete, short.barMet == nil, short.exitStatus == 4 else {
             throw NativeToolEvalError.check("a run with too few samples was not read as incomplete")
         }
+        var late = built([1, 2, 2.9, 9])
+        late.timerLate = 0.1
+        guard !late.complete, late.barMet == nil, late.exitStatus == 4, late.markdown.contains("Not a scored run") else {
+            throw NativeToolEvalError.check("a run on late timers was read as scored")
+        }
         let decoded = try JSONDecoder().decode(NativeToolEvalWaitReport.self, from: JSONEncoder().encode(met))
         guard decoded == met, met.markdown.contains("The bar is met"), slowWorst.markdown.contains("The bar is missed") else {
             throw NativeToolEvalError.check("the chat wait report did not read back equal or did not state its verdict")
@@ -811,6 +838,6 @@ enum NativeToolEvalWait {
         return "the chat wait timing read a scripted reply's first word at 1.6 seconds and its end at 2.7 seconds exactly on a set clock, "
             + "left a side request out of the first word, timed a second sample from its own start, and its report holds the bar at "
             + "\(Int(NativeToolEvalWaitReport.barMedian)) seconds median and \(Int(NativeToolEvalWaitReport.barWorst)) seconds worst case, "
-            + "leaving out handed-off questions and ending incomplete when samples are short"
+            + "leaving out handed-off questions, ending incomplete when samples are short, and refusing to score a run whose short waits ran late"
     }
 }
