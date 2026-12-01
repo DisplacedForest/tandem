@@ -94,7 +94,7 @@ enum IntegrationsShotFixture {
            var state = manager.authority.access.snapshot().first(where: { $0.id == wikiID }) {
             let tools: [(String, String)] = [
                 ("read_wiki_structure", "List the documentation topics for a public repository."),
-                ("read_wiki_contents", "Read the generated documentation for a public repository."),
+                ("read_wiki_contents", variant == "integrations-same" ? "List the documentation topics for a public repository." : "Read the generated documentation for a public repository."),
                 ("ask_question", "Ask a question about a public repository and get an answer grounded in its code."),
             ]
             state.connected = true

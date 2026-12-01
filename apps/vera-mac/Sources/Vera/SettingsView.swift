@@ -1084,8 +1084,17 @@ struct EngineSection: View {
     }
 
     static func reveal(_ url: URL) {
-        let shown = FileManager.default.fileExists(atPath: url.path) ? url : url.deletingLastPathComponent()
-        NSWorkspace.shared.activateFileViewerSelecting([shown])
+        NSWorkspace.shared.activateFileViewerSelecting([nearestExisting(url) { FileManager.default.fileExists(atPath: $0) }])
+    }
+
+    static func nearestExisting(_ url: URL, exists: (String) -> Bool) -> URL {
+        var current = url.standardizedFileURL
+        while !exists(current.path) {
+            let parent = current.deletingLastPathComponent().standardizedFileURL
+            if parent.path == current.path || current.path == "/" { return current }
+            current = parent
+        }
+        return current
     }
 
     private var phaseMessage: String? {

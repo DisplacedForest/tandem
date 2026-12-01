@@ -485,12 +485,13 @@ enum PluginsSettingsCopy {
     static let unconfigured = "Plugins need your Tandem server"
     static let unconfiguredNote = "Set your Tandem server's address in Settings, Services to manage plugins here."
     static let unreachable = "Couldn't reach your Tandem server"
+    static let unreachableDetail = "Couldn't reach your Tandem server."
     static let unsupported = "Plugins aren't available yet"
     static let unsupportedNote = "Your Tandem server doesn't offer plugins yet. Update your Tandem server, then try again."
 
     static func couldNotLoad(_ place: String) -> String { "Couldn't load plugins from \(place)." }
 
     static var fixed: [String] {
-        [server, unconfigured, unconfiguredNote, unreachable, unsupported, unsupportedNote, couldNotLoad(server)]
+        [server, unconfigured, unconfiguredNote, unreachable, unreachableDetail, unsupported, unsupportedNote, couldNotLoad(server)]
     }
 }

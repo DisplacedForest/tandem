@@ -14,6 +14,11 @@ enum IntegrationsTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+struct IntegrationsRowLabel: Equatable, Sendable {
+    let title: String
+    let detail: String?
+}
+
 enum IntegrationsText {
     static let companionScope = "assistant"
     static let ownWorkScope = "worker"
@@ -69,24 +74,82 @@ enum IntegrationsText {
     static let signInWithAccount = "Sign in with an account"
     static let advanced = "Advanced"
     static let timeout = "Timeout in seconds"
-    static let timeoutUnreadable = "Enter the timeout as a number of seconds."
+    static let timeoutUnreadable = timeoutRangeNote(NativeMCPServerConfiguration.timeoutRange)
     static let tryTitle = "Try"
 
     static func tryLabel(_ title: String) -> String { "\(tryTitle), \(title)" }
+
+    static func accessibleTitle(_ label: IntegrationsRowLabel) -> String {
+        label.detail.map { "\(label.title), \($0)" } ?? label.title
+    }
+
+    static func seconds(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(value)
+    }
+
+    static func timeoutRangeNote(_ range: ClosedRange<Double>) -> String {
+        "Enter a timeout from \(seconds(range.lowerBound)) to \(seconds(range.upperBound)) seconds."
+    }
 
     static func rowTitle(description: String, title: String?, remoteName: String) -> String {
         let described = NativeToolRepair.plain(description).trimmingCharacters(in: .whitespacesAndNewlines)
         if !described.isEmpty { return described }
         if let declared = title.map({ NativeToolRepair.plain($0).trimmingCharacters(in: .whitespacesAndNewlines) }), !declared.isEmpty { return declared }
-        let words = NativeToolRepair.plain(remoteName)
-            .replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
-            .split(separator: " ").joined(separator: " ")
-        guard let first = words.first else { return remoteName }
-        return first.uppercased() + words.dropFirst()
+        return words(remoteName)
+    }
+
+    static func rowLabels(_ rows: [(id: String, description: String, title: String?, remoteName: String)]) -> [String: IntegrationsRowLabel] {
+        let titles = rows.map { rowTitle(description: $0.description, title: $0.title, remoteName: $0.remoteName) }
+        var counts: [String: Int] = [:]
+        for title in titles { counts[title.lowercased(), default: 0] += 1 }
+        var labels: [String: IntegrationsRowLabel] = [:]
+        for (row, title) in zip(rows, titles) {
+            let shared = (counts[title.lowercased()] ?? 0) > 1
+            labels[row.id] = IntegrationsRowLabel(title: title, detail: shared ? words(row.remoteName) : nil)
+        }
+        return labels
+    }
+
+    static func words(_ name: String) -> String {
+        let tokens = NativeToolRepair.plain(name)
+            .split(whereSeparator: { $0 == "_" || $0 == "-" || $0.isWhitespace })
+            .flatMap { camelWords(Array($0)) }
+        guard let first = tokens.first else { return name }
+        let keepCapitals = tokens.count == 1 || !tokens.allSatisfy(capitalRun)
+        let rest = tokens.dropFirst().map { keepCapitals && capitalRun($0) ? $0 : $0.lowercased() }
+        let lead = keepCapitals && capitalRun(first) ? first : first.prefix(1).uppercased() + (keepCapitals ? String(first.dropFirst()) : first.dropFirst().lowercased())
+        return ([lead] + rest).joined(separator: " ")
+    }
+
+    private static func camelWords(_ chars: [Character]) -> [String] {
+        var words: [String] = []
+        var current = ""
+        for index in chars.indices {
+            let char = chars[index]
+            if !current.isEmpty, char.isUppercase {
+                let previous = chars[index - 1]
+                let next = index + 1 < chars.count ? chars[index + 1] : nil
+                let plural = next == "s" && (index + 2 >= chars.count || !chars[index + 2].isLowercase)
+                if previous.isLowercase || previous.isNumber || (previous.isUppercase && next?.isLowercase == true && !plural) {
+                    words.append(current)
+                    current = ""
+                }
+            }
+            current.append(char)
+        }
+        if !current.isEmpty { words.append(current) }
+        return words
+    }
+
+    private static func capitalRun(_ word: String) -> Bool {
+        var letters = word.filter(\.isLetter)
+        if letters.count > 2, letters.hasSuffix("s"), letters.dropLast().last?.isUppercase == true { letters.removeLast() }
+        return letters.count >= 2 && letters.allSatisfy(\.isUppercase)
     }
 
     static var fixed: [String] {
-        [accountSignInNote, signIn, signInWithAccount, advanced, timeout, timeoutUnreadable, tryTitle, tryLabel("Read wiki structure")]
+        [accountSignInNote, signIn, signInWithAccount, advanced, timeout, timeoutUnreadable, tryTitle, tryLabel("Read wiki structure"),
+         accessibleTitle(IntegrationsRowLabel(title: "Reads a page.", detail: "Read wiki page"))]
     }
 
     static func removeQuestion(_ name: String) -> String { "Remove \(name)? Its tools stop being available everywhere right away." }
@@ -431,6 +494,7 @@ struct IntegrationsDetailSheet: View {
         let reads = server.tools.filter { $0.state == .read || $0.asksBecauseOfService }
         let changes = server.tools.filter { $0.state == .change && !$0.asksBecauseOfService }
         let unapproved = server.tools.filter { $0.state == .unapproved }
+        let labels = IntegrationsText.rowLabels(server.tools.map { (id: $0.id, description: $0.description, title: $0.title, remoteName: $0.remoteName) })
         let listed = IntegrationsPageModel.entry(for: server, in: entries)
         return VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 12) {
@@ -490,21 +554,21 @@ struct IntegrationsDetailSheet: View {
                         .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 } else {
                     VStack(spacing: 6) {
-                        ForEach(reads) { tool in toolRow(tool, warning: tool.asksBecauseOfService ? "\(configuration.name) says this can change things, so it asks first." : nil) }
+                        ForEach(reads) { tool in toolRow(tool, label: labels[tool.id], warning: tool.asksBecauseOfService ? "\(configuration.name) says this can change things, so it asks first." : nil) }
                     }
                 }
             }
             if !changes.isEmpty {
                 IntegrationsSection(title: "Write") {
                     VStack(spacing: 6) {
-                        ForEach(changes) { tool in toolRow(tool, warning: nil) }
+                        ForEach(changes) { tool in toolRow(tool, label: labels[tool.id], warning: nil) }
                     }
                 }
             }
             if !unapproved.isEmpty {
                 IntegrationsSection(title: "Not approved") {
                     VStack(spacing: 6) {
-                        ForEach(unapproved) { tool in toolRow(tool, warning: nil, described: true) }
+                        ForEach(unapproved) { tool in toolRow(tool, label: labels[tool.id], warning: nil, described: true) }
                     }
                 }
             }
@@ -548,20 +612,26 @@ struct IntegrationsDetailSheet: View {
         }
     }
 
-    private func toolRow(_ tool: NativeMCPToolRecord, warning: String?, described: Bool = false) -> some View {
+    private func toolRow(_ tool: NativeMCPToolRecord, label: IntegrationsRowLabel?, warning: String?, described: Bool = false) -> some View {
         let enabled = manager.authority.access.isOn(tool)
         let tryable = tool.state == .read
         let canTry = !renderSafe && NativeMCPReadTestController.scope(authority: manager.authority, record: tool) != nil
-        let title = IntegrationsText.rowTitle(description: tool.description, title: tool.title, remoteName: tool.remoteName)
+        let shown = label ?? IntegrationsRowLabel(title: IntegrationsText.rowTitle(description: tool.description, title: tool.title, remoteName: tool.remoteName), detail: nil)
+        let title = shown.title
+        let spoken = IntegrationsText.accessibleTitle(shown)
         return HStack(alignment: .top, spacing: 10) {
             if !described {
                 IntegrationsSwitch(isOn: Binding(get: { enabled }, set: { setTool(tool, enabled: $0) }),
-                                   label: title, disabled: !tool.callable)
+                                   label: spoken, disabled: !tool.callable)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(tool.callable ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .help(title)
+                if let detail = shown.detail {
+                    Text(verbatim: detail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                }
                 if let reason = tool.reason, !described {
                     Text(reason).font(.system(size: 11)).foregroundStyle(Theme.accent)
                 }
@@ -573,7 +643,7 @@ struct IntegrationsDetailSheet: View {
             Spacer(minLength: 8)
             if tryable {
                 IntegrationsAction(title: IntegrationsText.tryTitle, symbol: "play", disabled: !(canTry || (renderSafe && enabled && tool.callable)),
-                                   accessibilityName: IntegrationsText.tryLabel(title)) {
+                                   accessibilityName: IntegrationsText.tryLabel(spoken)) {
                     readTest = NativeMCPReadTestController(manager: manager, record: tool)
                 }
             }
@@ -1001,11 +1071,13 @@ struct IntegrationsManageSheet: View {
     }
 
     static func timeoutText(_ row: [String: Any]) -> String? {
-        (row["timeout_seconds"] as? Double).map { $0 == $0.rounded() ? String(Int($0)) : String($0) }
+        (row["timeout_seconds"] as? Double).flatMap { $0.isFinite ? IntegrationsText.seconds($0) : nil }
     }
 
     static func timeoutSeconds(_ text: String) -> Double? {
-        Double(text.trimmingCharacters(in: .whitespaces))
+        guard let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite,
+              NativeMCPServerConfiguration.timeoutRange.contains(value) else { return nil }
+        return value
     }
 
     static func row(_ existing: [String: Any], id: String, name: String, endpoint: String, reads: String, acts: String, scopes: Set<String>,
