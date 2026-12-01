@@ -53,18 +53,28 @@ jobs:
             echo "app=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! git rev-parse --verify --quiet HEAD^2 >/dev/null || ! changed="$(git diff --name-only HEAD^1 HEAD)"; then
+          changes="$RUNNER_TEMP/changed-paths"
+          if ! git rev-parse --verify --quiet HEAD^2 >/dev/null || ! git diff -z --no-renames --name-only HEAD^1 HEAD > "$changes"; then
             echo "could not list the changed files, checking everything"
             echo "app=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          printf '%s\n' "$changed"
-          if grep -Eq '^(apps/vera-mac/|services/dsh-runtime/|prototypes/assistant-ui/|scripts/|VERSION$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "nothing the Mac app depends on changed, skipping the build and selftests"
-            echo "app=false" >> "$GITHUB_OUTPUT"
+          app=false
+          echo "changed files:"
+          while IFS= read -r -d '' path; do
+            printf '  %s\n' "$path"
+            case "$path" in
+              docs/SETUP.md) app=true ;;
+              services/vera-api/* | docs/*) ;;
+              */*) app=true ;;
+              *.md | LICENSE) ;;
+              *) app=true ;;
+            esac
+          done < "$changes"
+          if [ "$app" = "false" ]; then
+            echo "only server code or documentation the Mac app doesn't read changed, skipping the build and selftests"
           fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
       - name: Use the newest installed Xcode
         if: steps.scope.outputs.app == 'true'
         run: |
@@ -107,14 +117,15 @@ jobs:
             echo "restored build matches this commit"
             exit 0
           fi
-          if git fetch --quiet --depth=1 --no-tags origin "$cached" && changed="$(git diff --name-only "$cached" HEAD -- apps/vera-mac prototypes/assistant-ui)"; then
-            printf '%s\n' "$changed" | while IFS= read -r path; do
-              if [ -n "$path" ] && [ -e "$path" ]; then
-                touch "$path"
-              fi
-            done
+          changes="$RUNNER_TEMP/changed-sources"
+          if git fetch --quiet --depth=1 --no-tags origin "$cached" && git diff -z --no-renames --name-only "$cached" HEAD -- apps/vera-mac prototypes/assistant-ui > "$changes"; then
             echo "files changed since the restored build:"
-            printf '%s\n' "$changed"
+            while IFS= read -r -d '' path; do
+              printf '  %s\n' "$path"
+              if [ -e "$path" ] || [ -L "$path" ]; then
+                touch -h "$path"
+              fi
+            done < "$changes"
           else
             echo "could not compare with the restored build's commit, rebuilding every source"
             git ls-files -z -- apps/vera-mac prototypes/assistant-ui | xargs -0 touch -h
