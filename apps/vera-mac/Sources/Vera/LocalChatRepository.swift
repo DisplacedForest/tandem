@@ -638,7 +638,7 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
     ) throws {
         guard memory.durability == .durable || memory.expiry != nil else {
             throw NSError(domain: "NativeMemory", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Episodic memory requires an absolute expiry date"])
+                          userInfo: [NSLocalizedDescriptionKey: "A memory that ends needs an end date"])
         }
         guard NativeMemorySafety.recordIsSafe(memory) else {
             throw NSError(domain: "NativeMemory", code: 3,
@@ -659,7 +659,7 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
                 db, sql: "SELECT COUNT(*) FROM native_memories WHERE status = 'approved'") ?? 0
             if memory.status == .approved, !exists, approvedCount >= NativeMemoryRecall.capacity {
                 throw NSError(domain: "NativeMemory", code: 4,
-                              userInfo: [NSLocalizedDescriptionKey: "Review the capacity proposal before adding memory"])
+                              userInfo: [NSLocalizedDescriptionKey: MemoryScreenCopy.fullSummary])
             }
             if try String.fetchOne(db, sql: "SELECT status FROM native_memories WHERE id = ?", arguments: [memory.id]) == "deleted" {
                 throw NativeMemoryEvidenceError.removed
@@ -680,11 +680,11 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         guard proposal.domain == nil else { throw NativeDomainError.invalid }
         guard proposal.durability == .durable || proposal.expiry != nil else {
             throw NSError(domain: "NativeMemory", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "Episodic proposal requires an absolute expiry date"])
+                          userInfo: [NSLocalizedDescriptionKey: "A suggestion that ends needs an end date"])
         }
         guard NativeMemorySafety.proposalIsSafe(proposal) else {
             throw NSError(domain: "NativeMemory", code: 5,
-                          userInfo: [NSLocalizedDescriptionKey: "Memory proposals cannot store credentials or secrets"])
+                          userInfo: [NSLocalizedDescriptionKey: "Suggested memories can't hold passwords or secrets"])
         }
         let raw = try Self.encode(proposal)
         let targets = try Self.encode(proposal.targetIDs)

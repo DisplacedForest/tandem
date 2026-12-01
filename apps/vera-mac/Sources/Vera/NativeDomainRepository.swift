@@ -447,8 +447,8 @@ extension LocalChatRepository {
         do {
             return NativeDomainReviewPreview(after: try domainProjectionPreview(domain.entry, now: now), notice: notice, error: nil)
         } catch {
-            return NativeDomainReviewPreview(after: nil, notice: notice,
-                error: "The result of this record could not be calculated. " + error.localizedDescription)
+            ChatStore.logMemoryProblem(error, "memory_record_preview_failed")
+            return NativeDomainReviewPreview(after: nil, notice: notice, error: MemoryScreenCopy.recordNotCalculated)
         }
     }
 
