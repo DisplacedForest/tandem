@@ -73,8 +73,11 @@ actor NativeTaskHandoffService {
             throw NativeTaskError.persistenceUnavailable
         }
         guard !active.contains(id) else { return reference }
-        guard let base = configuredBase(), let engine = try? NativeTaskEngineIdentity(base),
-              engine == reference.engine else {
+        guard let base = configuredBase(), let engine = try? NativeTaskEngineIdentity(base) else {
+            return try repository.failTaskDelivery(
+                id: id, permanent: false, message: NativeTaskError.invalidEngine.localizedDescription)
+        }
+        guard engine == reference.engine else {
             return try repository.failTaskDelivery(
                 id: id, permanent: false, message: NativeTaskError.engineChanged.localizedDescription)
         }
@@ -100,7 +103,7 @@ actor NativeTaskHandoffService {
                                                   message: error.localizedDescription)
         } catch is CancellationError {
             return try repository.failTaskDelivery(
-                id: id, permanent: false, message: "The request is saved and waiting to reconnect.")
+                id: id, permanent: false, message: NativeTaskProjection.waitingToReconnectNote)
         } catch let error as NativeTaskError {
             return try repository.failTaskDelivery(id: id, permanent: false,
                                                   message: error.localizedDescription)

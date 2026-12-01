@@ -36,14 +36,18 @@ enum NativeTaskProjection {
         guard let snapshot else {
             if reference.deliveryState == .rejected {
                 card.status = .failed
-                card.milestone = reference.lastDeliveryError.map(SavedWording.current) ?? "\(work) couldn't start."
+                card.milestone = reference.lastDeliveryError.map(SavedWording.current).flatMap { actionableReasons.contains($0) ? $0 : nil }
+                    ?? "\(work) couldn't start."
                 card.canCancel = false
             } else if reference.cancelRequested {
                 card.status = .stopping
-                card.milestone = "Waiting to confirm that \(work.lowercased()) has stopped."
+                let blocked = reference.lastDeliveryError.map(SavedWording.current).map(actionableReasons.contains) ?? false
+                card.milestone = blocked ? NativeTaskCardPresentation.stoppingBlockedLine : "Waiting to confirm that \(work.lowercased()) has stopped."
                 card.canCancel = false
-            } else if let error = reference.lastDeliveryError {
-                card.connectionNote = SavedWording.current(error)
+            } else if let reason = reference.lastDeliveryError ?? connectionNote {
+                card.notStarted = true
+                card.milestone = notStartedLine(reason)
+                card.connectionNote = nil
             }
             return (card, nil)
         }
@@ -157,6 +161,11 @@ enum NativeTaskProjection {
                     card.milestone = count > 0 ? "\(lead) The gathered sources are saved." : lead
                 }
             }
+            if dot, snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason,
+               let done = unfinishedReport(snapshot.result, objective: reference.request.objective, shown: card.milestone) {
+                card.answer = done.answer
+                card.sources = done.sources
+            }
         case .canceled:
             card.status = .stopped
             if dot {
@@ -210,7 +219,7 @@ enum NativeTaskProjection {
                 }
                 card.status = .completed
                 card.milestone = !snapshot.checkpoint.unrevised.isEmpty ? NativeTaskProjection.unrevisedLine(snapshot.checkpoint.unrevised.count)
-                    : scheduled ? "It's ready to open." : "The document is ready."
+                    : scheduled ? "It's ready to open." : ""
                 return (card, NativeResearchArtifact(
                     id: snapshot.id, title: reference.request.displayTitle,
                     report: result.report, sources: [], kind: "document", scheduled: scheduled ? true : nil))
@@ -228,6 +237,35 @@ enum NativeTaskProjection {
                 report: result.report, sources: resultSources, scheduled: scheduled ? true : nil))
         }
         return (card, nil)
+    }
+
+    static let actionableReasons: Set<String> = [NativeTaskError.invalidEngine.localizedDescription,
+                                                  NativeTaskError.engineChanged.localizedDescription]
+
+    static let reconnectingNotes: Set<String> = [NativeTaskHTTPError.unavailable.localizedDescription,
+                                                  NativeTaskHTTPError.status(503).localizedDescription,
+                                                  NativeTaskHTTPError.invalidResponse.localizedDescription,
+                                                  refreshFailedNote, waitingToReconnectNote]
+    static let refreshFailedNote = "Research progress couldn't be refreshed."
+    static let waitingToReconnectNote = "The request is saved and waiting to reconnect."
+
+    static func notStartedLine(_ saved: String) -> String {
+        let shown = SavedWording.current(saved)
+        return actionableReasons.contains(shown) ? shown : NativeTaskCardPresentation.keepsTryingLine
+    }
+
+    static func unfinishedReport(_ result: NativeResearchTaskResult?, objective: String, shown: String) -> (answer: String, sources: [PulseSource])? {
+        guard let result, result.query == objective, result.kind == "companion_report",
+              result.report.utf8.count <= NativeTaskStore.maximumResultBytes,
+              (result.summary ?? "").unicodeScalars.count <= 2000,
+              (result.title ?? "").unicodeScalars.count <= 200,
+              [nil, NativeCompanionShape.answer, NativeCompanionShape.document].contains(result.shape),
+              let sources = try? displaySources(result.sources, numbered: NativeWebTools.maximumSources) else { return nil }
+        let line = shown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = result.report.components(separatedBy: "\n\n")
+            .filter { $0.trimmingCharacters(in: .whitespacesAndNewlines) != line }
+            .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return answer.isEmpty ? nil : (answer, sources)
     }
 
     static func answerDocument(_ card: NativeTaskCardPresentation) -> NativeResearchArtifact? {

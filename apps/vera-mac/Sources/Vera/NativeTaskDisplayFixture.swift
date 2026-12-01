@@ -207,6 +207,8 @@ enum NativeTaskDisplayFixture {
         try repository.deleteConversation(nextOrigin.conversationID)
         try require(try repository.pendingTaskRetries().isEmpty, "Deleting the original conversation removes retry UI content")
         try await restoredControls()
+        try WorkCardWordsSelftest.run()
+        try await WorkCardWordsSelftest.stopBeforeStart()
     }
 
     static func restoredControls() async throws {
@@ -471,17 +473,21 @@ extension NativeTaskDisplayFixture {
             try require(words.isDisjoint(with: listed) && SavedWording.current(old) == new,
                         "A message saved with earlier words reads with the current ones: \(old)")
             try require(NativeScheduler.shownNote(old) == new, "A saved run note reads with the current words: \(old)")
+            let actionable = NativeTaskProjection.actionableReasons.contains(new)
             var refused = try OngoingWorkFixture.reference(conversationID: "words-saved", title: "Lumber prices this month", state: nil)
             refused.deliveryState = .rejected
             refused.lastDeliveryError = old
-            try require(NativeTaskProjection.display(reference: refused, snapshot: nil).card.milestone == new, "A refused card saved earlier reads with the current words: \(old)")
+            let refusedCard = try NativeTaskProjection.display(reference: refused, snapshot: nil).card
+            try require(refusedCard.milestone == (actionable ? new : "Research couldn't start.") && refusedCard.statusTitle == "Couldn't finish" && refusedCard.notStarted == nil,
+                        "A refused card saved earlier reads with the current words: \(old)")
             var waiting = try OngoingWorkFixture.reference(conversationID: "words-saved", title: "Lumber prices this month", state: nil)
             waiting.lastDeliveryError = old
-            try require(waiting.deliveryState != .rejected && !waiting.cancelRequested
-                            && NativeTaskProjection.display(reference: waiting, snapshot: nil).card.connectionNote == new,
-                        "A card still waiting to connect reads with the current words: \(old)")
+            let waitingCard = try NativeTaskProjection.display(reference: waiting, snapshot: nil).card
+            try require(waiting.deliveryState != .rejected && !waiting.cancelRequested && waitingCard.connectionNote == nil
+                            && waitingCard.milestone == (actionable ? new : NativeTaskCardPresentation.keepsTryingLine),
+                        "A card still waiting to start reads with the current words: \(old)")
             waiting.lastDeliveryError = nil
-            try require(NativeTaskProjection.display(reference: waiting, snapshot: nil, connectionNote: old).card.connectionNote == new,
+            try require(NativeTaskProjection.display(reference: waiting, snapshot: nil, connectionNote: old).card.milestone == waitingCard.milestone,
                         "A saved connection note reads with the current words: \(old)")
         }
         let typed = ["Is the task engine down? The task engine couldn't be reached. is all it says", "The task engine couldn't be reached. Again.",

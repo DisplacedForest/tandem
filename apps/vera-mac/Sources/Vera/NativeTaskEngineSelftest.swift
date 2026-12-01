@@ -834,7 +834,7 @@ extension SelfTest {
                     && artifact?.kind == "document" && artifact?.title == "Workshop plan" && artifact?.report == report,
                     "The document arrives as the next message with the document attached, and the reply has no card")
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: projection.snapshot).card
-        try require(card.workerType == "document" && card.status == .completed && card.statusTitle == "Document ready" && card.milestone == "The document is ready.", "The card speaks about writing, not research")
+        try require(card.workerType == "document" && card.status == .completed && card.statusTitle == "Document ready" && card.milestone.isEmpty, "The card speaks about writing, not research")
         await harness.stop()
 
         let bulletRepository = try LocalChatRepository(inMemory: true)
