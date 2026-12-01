@@ -684,7 +684,15 @@ extension SelfTest {
                                       [.condense: "Condensing the material so it fits.", .draft: "Drafting section 2 of 3.", .revise: "Revising section 1 of 3.",
                                        .assemble: "Putting the document together."][phase] ?? "Planning the outline."))
                         if [.draft, .revise].contains(phase) {
-                            steps.append((["phase": name, "outline": outline, "drafts": ["Frost is likely."], "shrink_step": "\(name):1:0"], "Asking for a shorter section."))
+                            let ordinary: String = phase == .draft ? "Drafting section 2 of 3." : "Revising section 1 of 3."
+                            let step: String = "\(name):1:0"
+                            steps.append((["phase": name, "outline": outline, "drafts": ["Frost is likely."], "shrink_step": step], ordinary))
+                            steps.append((["phase": name, "outline": outline, "drafts": ["Frost is likely."], "shrink_step": step, "reask_reason": "not_json"],
+                                          NativeTaskWorkerFailures.askingAgainNote))
+                        }
+                        if phase == .draft {
+                            steps.append((["phase": name, "outline": outline, "drafts": ["Frost is likely."], "shrink_step": "\(name):1:0", "splitting": true],
+                                          NativeTaskWorkerFailures.splittingNote))
                         }
                     }
                 } else {

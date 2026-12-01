@@ -190,11 +190,19 @@ enum NativeTaskWorkerFailures {
     static let outlineCutShortMessage = "The plan for this document was cut off before it finished, even after asking for a shorter one. Try this step again?"
     static let modelChangedMessage = "The model this document was using has changed in Settings. Start the document again to use the new one."
     static let shorterSectionNote = "Asking for a shorter section."
+    static let askingAgainNote = "Asking for that again."
+    static let splittingNote = "Splitting a long section."
+    static let sectionUnusableAgainMessage = "The model's replies for this section weren't in a form Tandem could use, even after asking again. The sections already written are kept."
+    static let sectionTooLongMessage = "This section is too long for the model to write in one reply. The sections already written are kept."
+    static let planUnusableMessage = "The model's replies for the plan weren't in a form Tandem could use, even after asking again."
+    static let planTooLongMessage = "The plan is too long for the writing model to carry with each section, even after asking for a shorter one."
+    static let notesUnusableMessage = "The model's replies for the material weren't in a form Tandem could use, even after asking again."
     static let credentialUnreadableMessage = "Tandem couldn't read the saved key for this model. Check it in Settings, then try this step again?"
 
     static let replySentences = [sectionCutShortMessage, sectionEmptyMessage, sectionUnusableMessage,
                                  stepCutShortMessage, stepEmptyMessage, stepUnusableMessage, outlineCutShortMessage, modelChangedMessage, shorterSectionNote,
-                                 credentialUnreadableMessage]
+                                 credentialUnreadableMessage, askingAgainNote, splittingNote, sectionUnusableAgainMessage, sectionTooLongMessage,
+                                 planUnusableMessage, planTooLongMessage, notesUnusableMessage]
 
     static func retriesAutomatically(_ code: String) -> Bool {
         !terminalCodes.contains(code) && !unsafeToRetryCodes.contains(code) && code != "response_cut_short"
