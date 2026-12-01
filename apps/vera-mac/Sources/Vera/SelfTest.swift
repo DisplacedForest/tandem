@@ -349,6 +349,11 @@ enum SelfTest {
             catch { print("COMPANION TALK CONTROL SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
+            do { try await runNativeCompanionRuleAsk(); print("COMPANION RULE ASK SELFTEST OK") }
+            catch { print("COMPANION RULE ASK SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_WORK_ASIDE_SELFTEST"] == "1" {
             do { try await runCompanionWorkAside(); print("COMPANION WORK ASIDE SELFTEST OK") }
             catch { print("COMPANION WORK ASIDE SELFTEST FAILED: \(error)"); exit(1) }
@@ -469,6 +474,7 @@ enum SelfTest {
         do { try runComposerEditing() } catch { print("SELFTEST ERROR: composer editing \(error)"); exit(1) }
         do { try await runNativeScheduleTools() } catch { print("SELFTEST ERROR: native schedule tool \(error)"); exit(1) }
         do { try await runScheduleWithoutKinds() } catch { print("SELFTEST ERROR: schedule without kinds \(error)"); exit(1) }
+        do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
         do { try await runNativeFolderTools() } catch { print("SELFTEST ERROR: native folder tools \(error)"); exit(1) }
         do { try await runNativeRules() } catch { print("SELFTEST ERROR: native rules \(error)"); exit(1) }
         do { try runNativeCardChoices() } catch { print("SELFTEST ERROR: native card choices \(error)"); exit(1) }
@@ -490,6 +496,8 @@ enum SelfTest {
         do { try await runUnnamedRecipients() } catch { print("SELFTEST ERROR: unnamed recipients \(error)"); exit(1) }
         do { try await runInstructions() } catch { print("SELFTEST ERROR: instructions \(error)"); exit(1) }
         do { try await runInstructionCheck() } catch { print("SELFTEST ERROR: instruction check \(error)"); exit(1) }
+        do { try await runTypedRecipients() } catch { print("SELFTEST ERROR: typed recipients \(error)"); exit(1) }
+        do { try await runApprovedCard() } catch { print("SELFTEST ERROR: approved card \(error)"); exit(1) }
         do { try await runRequestRestrictions() } catch { print("SELFTEST ERROR: request restrictions \(error)"); exit(1) }
         do { try await runInstructionSpent() } catch { print("SELFTEST ERROR: instruction spent \(error)"); exit(1) }
         do { try await runHandedOffRestrictions() } catch { print("SELFTEST ERROR: handed-off restrictions \(error)"); exit(1) }
@@ -503,6 +511,7 @@ enum SelfTest {
         do { try await runToolSystemAccess() } catch { print("SELFTEST ERROR: tool system access \(error)"); exit(1) }
         do { try await runNativeDot() } catch { print("SELFTEST ERROR: dot \(error)"); exit(1) }
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
+        do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await runNativeCompanionFinish() } catch { print("SELFTEST ERROR: companion finish \(error)"); exit(1) }
@@ -580,6 +589,7 @@ enum SelfTest {
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
         do { try MemorySettingsCopySelftest.run() } catch { print("SELFTEST ERROR: memory settings copy \(error)"); exit(1) }
         do { try await MemoryScreenCopySelftest.run() } catch { print("SELFTEST ERROR: memory screen copy \(error)"); exit(1) }
+        do { try SettingsPlainWordsSelftest.run() } catch { print("SELFTEST ERROR: settings plain words \(error)"); exit(1) }
         await runCapabilityRouting()
         await runPulseContinuation()
         runKnowledge()

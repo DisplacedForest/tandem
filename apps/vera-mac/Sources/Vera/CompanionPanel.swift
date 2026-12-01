@@ -257,7 +257,7 @@ struct CompanionPanelView: View {
                     .padding(.top, 40)
             } else {
                 ForEach(recent) { message in
-                    CompanionMessageRow(message: message, onOpen: openInMain)
+                    CompanionMessageRow(message: message, ranAt: store.scheduledResultStart(message), onOpen: openInMain)
                 }
             }
         }
@@ -424,6 +424,7 @@ struct CompanionPanelView: View {
 
 private struct CompanionMessageRow: View {
     let message: Message
+    var ranAt: Date? = nil
     let onOpen: () -> Void
 
     private var failed: Bool {
@@ -464,11 +465,16 @@ private struct CompanionMessageRow: View {
         } else if message.state == .streaming && message.text.isEmpty {
             TypingDots(size: 6)
         } else {
-            Text(message.text)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                if let ranAt {
+                    ScheduledRunTimeLine(date: ranAt)
+                }
+                Text(message.text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(6)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

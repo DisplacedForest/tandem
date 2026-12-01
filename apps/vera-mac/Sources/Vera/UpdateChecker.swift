@@ -88,7 +88,7 @@ final class UpdateChecker: ObservableObject {
                 if manual { lastResult = "Up to date (\(AppVersion.current))" }
             }
         } catch {
-            if manual { lastResult = "Check failed: \(error.localizedDescription)" }
+            if manual { lastResult = UpdateError.checkFailed }
             NSLog("UpdateChecker: \(error.localizedDescription)")
         }
     }
@@ -135,7 +135,8 @@ final class UpdateChecker: ObservableObject {
             NSLog("Update installed; rollback receipt: %@", receipt.path)
             NSApp.terminate(nil)
         } catch {
-            lastResult = "Install failed: \(error.localizedDescription)"
+            NSLog("UpdateChecker: \(error.localizedDescription)")
+            lastResult = UpdateError.shown(error)
         }
     }
 
@@ -145,6 +146,15 @@ struct UpdateError: LocalizedError {
     let message: String
     init(_ m: String) { message = m }
     var errorDescription: String? { message }
+
+    static let checkFailed = "Tandem couldn't check for updates. Try again later."
+    static let installFailed = "Tandem couldn't install the update. Try again later."
+
+    static func shown(_ error: Error) -> String {
+        if let own = error as? UpdateError { return "Install failed: \(own.message)" }
+        if let own = error as? AppReplacementError { return "Install failed: \(own.message)" }
+        return installFailed
+    }
 }
 
 struct UpdateBanner: View {

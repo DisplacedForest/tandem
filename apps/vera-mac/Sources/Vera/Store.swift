@@ -237,6 +237,7 @@ final class ChatStore: ObservableObject {
     var grantsRevision: Int { nativeGrantSource.revision }
     @Published var schedules: [NativeSchedule] = []
     @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
+    @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleError: String?
     @Published var menuBarPreference: Bool?
     var nativeScheduleStore: NativeScheduleStore?
@@ -2475,7 +2476,8 @@ final class ChatStore: ObservableObject {
     }
 
     func turnToolRegistry(for turn: NativeConversationTurn, typed: NativeTypedWords, grantsAvailable: Bool,
-                          includeTasks: Bool, prepareTasks: Bool, restrictions: NativeRestrictionCheck? = nil) -> (registry: NativeToolRegistry, profileTool: NativeToolDefinition?) {
+                          includeTasks: Bool, prepareTasks: Bool, restrictions: NativeRestrictionCheck? = nil,
+                          profileGate: NativeCompanionProfileGate? = nil) -> (registry: NativeToolRegistry, profileTool: NativeToolDefinition?) {
         let id = turn.conversationID
         let companion = isVeraThread(id)
         let sharedDefinitions = companion ? [] : nativeToolRegistry.definitions + (turn.mode == .continuous ? [] : (nativeMCP?.authority.definitions(scope: "focused") ?? []))
@@ -2529,7 +2531,7 @@ final class ChatStore: ObservableObject {
                 },
                 alwaysAvailable: true))
         }
-        let profileTool = companionProfileTool(for: turn)
+        let profileTool = companionProfileTool(for: turn, gate: profileGate)
         if let profileTool { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [profileTool]) }
         let turnRules = nativeRuleSource
         let turnRecords = nativeRuleRecordStore
@@ -2602,11 +2604,14 @@ final class ChatStore: ObservableObject {
         let authorizer = turnAuthorizer(transport: nativeTransport, model: nativeConfig.model, answer: turn.assistantMessageID)
         let trusted = turn.companionEvent == nil ? NativeTrustedRequest.typed(typed, messageID: turn.userMessageID, conversationID: id) : nil
         let restrictions = trusted.map { NativeRestrictionCheck(authorizer: authorizer, messageID: $0.messageID, text: $0.text, cache: requestRestrictionCache) }
+        let capture = composerSentTurns.removeValue(forKey: turn.id)
+        let profileGate = NativeCompanionProfileGate(typedHere: CompanionTalkTools.typed(turn, typed, captured: capture != nil),
+                                                     said: typed.said, earlier: companionTalkEarlier(turn), authorizer: authorizer)
         let built = turnToolRegistry(for: turn, typed: typed, grantsAvailable: !turnGrants.isEmpty,
-                                     includeTasks: turnOwned(turn), prepareTasks: true, restrictions: restrictions)
+                                     includeTasks: turnOwned(turn), prepareTasks: true, restrictions: restrictions,
+                                     profileGate: profileGate)
         var turnRegistry = built.registry
         let profileTool = built.profileTool
-        let capture = composerSentTurns.removeValue(forKey: turn.id)
         let talkSetup = companionTalkSetup(for: turn, supportsTools: ModelCapabilityCatalog.resolve(model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile.supportsTools,
                                            typed: typed, capture: capture, authorizer: authorizer, timeout: checkTimeout)
         let talk = talkSetup?.control

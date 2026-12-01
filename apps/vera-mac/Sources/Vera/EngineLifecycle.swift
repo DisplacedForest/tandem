@@ -48,7 +48,14 @@ enum EngineProbe: Equatable {
 
 struct EngineLifecycleError: LocalizedError {
     let message: String
+    var detail: String? = nil
     var errorDescription: String? { message }
+}
+
+struct EngineCommandFailure: LocalizedError {
+    let tool: String
+    let status: Int32
+    var errorDescription: String? { "\(tool) exited \(status)." }
 }
 
 @MainActor
@@ -234,7 +241,7 @@ final class EngineLifecycle {
                     try await restore(previous: priorBytes, operation: operation)
                     try removeIfPresent(receipt)
                 } catch {
-                    throw EngineLifecycleError(message: "The engine update failed and recovery needs attention: \(error.localizedDescription)")
+                    throw EngineLifecycleError(message: "The engine update failed and recovery needs attention.", detail: error.localizedDescription)
                 }
             }
             throw error
@@ -370,7 +377,7 @@ final class EngineLifecycle {
     private func command(_ path: String, _ arguments: [String]) throws {
         let result = try operations.command(path, arguments)
         guard result.status == 0 else {
-            throw EngineLifecycleError(message: "\(URL(fileURLWithPath: path).lastPathComponent) exited \(result.status).")
+            throw EngineCommandFailure(tool: URL(fileURLWithPath: path).lastPathComponent, status: result.status)
         }
     }
 

@@ -110,7 +110,7 @@
 21 apps/vera-mac/Sources/Vera/SavedWording.swift
 23 apps/vera-mac/Sources/Vera/SelfTest.swift
 5 apps/vera-mac/Sources/Vera/SettingsView.swift
-5 apps/vera-mac/Sources/Vera/Shot.swift
+3 apps/vera-mac/Sources/Vera/Shot.swift
 2 apps/vera-mac/Sources/Vera/StoppedStepSelftest.swift
 1 apps/vera-mac/Sources/Vera/StoreArtifacts.swift
 2 apps/vera-mac/Sources/Vera/StoreCompanionWorker.swift

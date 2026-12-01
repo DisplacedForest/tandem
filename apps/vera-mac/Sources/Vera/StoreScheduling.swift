@@ -193,6 +193,17 @@ extension ChatStore {
             runs[schedule.id] = (try? store.runs(scheduleID: schedule.id)) ?? []
         }
         if runs != scheduleRuns { scheduleRuns = runs }
+        let starts = (try? store.runStarts()) ?? [:]
+        if starts != scheduleRunStarts { scheduleRunStarts = starts }
+    }
+
+    func scheduleRunStart(_ referenceID: String?) -> Date? {
+        referenceID.flatMap { scheduleRunStarts[$0.lowercased()] }
+    }
+
+    func scheduledResultStart(_ message: Message) -> Date? {
+        guard let delivery = message.delivery, delivery.kind == NativeDeliveredMessage.result else { return nil }
+        return scheduleRunStart(delivery.referenceID)
     }
 
     @discardableResult

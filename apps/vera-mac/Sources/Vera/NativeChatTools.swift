@@ -215,6 +215,7 @@ struct NativeToolDefinition: Sendable {
     var execute: @Sendable ([String: NativeJSONValue]) async throws -> NativeJSONValue
 
     var argumentValidator: (@Sendable ([String: NativeJSONValue]) throws -> Void)? = nil
+    var admission: (@Sendable ([String: NativeJSONValue], Int) async throws -> Void)? = nil
     var classify: (@Sendable ([String: NativeJSONValue]) -> NativeActionClass)? = nil
     var executeWithKey: (@Sendable ([String: NativeJSONValue], String) async throws -> NativeJSONValue)? = nil
     var reconcile: (@Sendable ([String: NativeJSONValue], String) async throws -> NativeEffectObservation)? = nil
@@ -888,7 +889,7 @@ struct NativeToolLoop: Sendable {
                         for call in last.toolCalls {
                             let replyOrdinal = replyCallCount
                             replyCallCount += 1
-                            let ranOther = otherToolRan
+                            let ranOther = round == 1 ? false : otherToolRan
                             if definitions[call.name]?.id != NativeTaskTools.toolID { otherToolRan = true }
                             let toolKey = definitions[call.name]?.id ?? "\u{0}" + call.name
                             let ordinal = toolOrdinals[toolKey, default: 0]
@@ -956,6 +957,11 @@ struct NativeToolLoop: Sendable {
                                     if isSearch && webSearchCount >= maximumWebSearchCalls {
                                         stopped = true
                                         throw NativeToolError.failed("The lookup limit was reached. This call was not run.")
+                                    }
+                                    if let admission = definition.admission {
+                                        try await checkAuthorization()
+                                        try await admission(arguments, round)
+                                        try await checkAuthorization()
                                     }
                                     var refusalCard = false
                                     var evaluated: String?

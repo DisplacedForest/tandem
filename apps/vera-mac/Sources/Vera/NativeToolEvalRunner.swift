@@ -978,6 +978,14 @@ enum NativeToolEval {
         let note = value("--note", in: arguments)
         let key = rawKey.isEmpty ? nil : rawKey
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort)
+        if arguments.contains("--chat-wait") {
+            let samples = value("--samples", in: arguments).flatMap { Int($0) } ?? 10
+            guard samples >= 1 else {
+                print("tool-eval: --samples must be a whole number of at least 1.")
+                return 2
+            }
+            return await NativeToolEvalWait.live(driver: driver, out: out, perArrival: samples, revision: revision, note: note)
+        }
         let cases = NativeToolEvalCases.ready(groups, live: true)
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
         print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")

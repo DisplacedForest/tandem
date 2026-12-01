@@ -501,6 +501,7 @@ enum NativeDSHSelftest {
     static func handedOffRestrictions() async throws {
         try await handedOffBoundaries()
         try await handedOffSpent()
+        try await handedOffChangedArgument()
         try await handedOffUnread()
         try await handedOffTooLong()
         try await handedOffWholeMessage()
@@ -511,7 +512,32 @@ enum NativeDSHSelftest {
         try await handedOffOverRequestLimit()
         try await handedOffHeldKeepsList()
         try await handedOffShortReport()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line)")
+        try await handedOffApprovedCard()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, a changed send asks, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval)")
+    }
+
+    static func handedOffApprovedCard() async throws {
+        let turns = NativeChatRulesCounter()
+        let unclear: @Sendable (String) -> NativeHandedOffModel.Reply = { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.unclear)) }
+        let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "water-1") : .text("Watered the north bed.")
+        }, check: unclear)
+        let id = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused))
+        let log = NativeHandedOffDriverLog()
+        let environment = rig.harness.environment
+        let waiting = try await handedOffSettle(environment, rig.model, log)
+        try require(waiting.state == .needsDecision && rig.harness.service.count("water_bed") == 0, "Through DSH an unsure change waits on the card")
+        let digest = try rig.harness.decision(waiting)["digest"] as? String
+        try rig.harness.reply(waiting, "approve", digest: digest)
+        let done = try await handedOffSettle(environment, rig.model, log)
+        let results: [String] = log.starts.flatMap { $0 }
+        let uncleared: Bool = results.contains { $0.contains(NativeRuleResolver.unclearedMessage) }
+        let changed: Bool = results.contains { $0.contains(NativeRuleResolver.changedMessage) }
+        let ran: Bool = done.state == .completed && rig.harness.service.count("water_bed") == 1
+        let effects = try rig.harness.effects(id).filter { $0.state == .completed }
+        try require(ran && effects.count == 1 && !uncleared && !changed,
+                    "Through DSH an unsure change runs once after approval and the model gets its normal result: \(results)")
     }
 
     static func handedOffBoundaries() async throws {
@@ -612,6 +638,48 @@ enum NativeDSHSelftest {
         let laterDone = try await handedOffSettle(laterEnvironment, NativeHandedOffModel(laterWork, ordinals: true), NativeHandedOffDriverLog(), declines: declines)
         try require(laterDone.state == .completed && later.device.count == 1 && declines.count == 1 && (try NativeInstructionSpentFixture.rows(later)).count == 1,
                     "The same call delivered again in a later DSH boundary asks, and the instruction is spent exactly once: \(declines.count)")
+    }
+
+    static func handedOffChangedSend(_ first: String, then second: String?) async throws
+        -> (done: NativeTaskRecord, sent: Int, cards: Int, checks: Int, spent: Int) {
+        let chat = try NativeInstructionSpentFixture.chat()
+        let environment = NativeInstructionSpentFixture.environment(chat, tools: [NativeInstructionSpentFixture.device(chat.device)])
+        let name = NativeInstructionSpentFixture.toolName
+        let turns = NativeChatRulesCounter()
+        let work = NativeCompanionScriptedModel { _ in
+            turns.hit()
+            let count: Int = turns.count
+            if count == 1 { return NativeCompanionScriptedModel.call(name, first, id: "call-1") }
+            if count == 2, let second { return NativeCompanionScriptedModel.call(name, second, id: "call-2") }
+            return .text("Finished with the notes.")
+        }
+        work.checks { .text(NativeInstructionSpentFixture.yes) }
+        _ = try NativeInstructionSpentFixture.work(chat, index: 1, said: NativeInstructionSpentFixture.typed)
+        let cards = NativeChatRulesCounter()
+        let done = try await handedOffSettle(environment, NativeHandedOffModel(work, ordinals: true), NativeHandedOffDriverLog(), declines: cards)
+        let spent: Int = try NativeInstructionSpentFixture.rows(chat).count
+        return (done, chat.device.count, cards.count, work.instructionChecks.count, spent)
+    }
+
+    static func handedOffChangedArgument() async throws {
+        let typedJSON = NativeInstructionSpentFixture.argumentsJSON
+        let otherJSON = "{\"body\":\"bedroom notes\",\"to\":\"other@example.com\"}"
+        let bodyJSON = "{\"body\":\"the kitchen list instead\",\"to\":\"ana@example.com\"}"
+
+        let swapped = try await handedOffChangedSend(otherJSON, then: nil)
+        let swappedHeld: Bool = swapped.sent == 0 && swapped.cards == 1 && swapped.checks == 0
+        try require(swappedHeld && swapped.done.state == .completed && swapped.spent == 0,
+                    "Through DSH a send to an address the person never typed shows the card without asking the check: \(swapped.done.state) sent \(swapped.sent) cards \(swapped.cards) checks \(swapped.checks) spent \(swapped.spent)")
+
+        let moved = try await handedOffChangedSend(typedJSON, then: otherJSON)
+        let movedFirst: Bool = moved.sent == 1 && moved.checks == 1 && moved.spent == 1
+        try require(movedFirst && moved.cards == 1 && moved.done.state == .completed,
+                    "Through DSH the typed send runs once with no card and a second send to another address shows the card: \(moved.done.state) sent \(moved.sent) cards \(moved.cards) checks \(moved.checks) spent \(moved.spent)")
+
+        let rewritten = try await handedOffChangedSend(typedJSON, then: bodyJSON)
+        let rewrittenFirst: Bool = rewritten.sent == 1 && rewritten.checks == 1 && rewritten.spent == 1
+        try require(rewrittenFirst && rewritten.cards == 1 && rewritten.done.state == .completed,
+                    "Through DSH a second send to the same address with a new body shows the card once the typed request is used: \(rewritten.done.state) sent \(rewritten.sent) cards \(rewritten.cards) checks \(rewritten.checks) spent \(rewritten.spent)")
     }
 
     static func handedOffUnread() async throws {

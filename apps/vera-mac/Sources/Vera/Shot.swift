@@ -110,6 +110,8 @@ enum Shot {
             size = CGSize(width: 1900, height: 760)
         } else if view.hasPrefix("integrations") && view.hasSuffix("narrow") {
             size = CGSize(width: 920, height: 760)
+        } else if view.hasPrefix("integrations-manage") {
+            size = CGSize(width: 1180, height: 1320)
         } else if view.hasPrefix("agentic-editor") || view == "agentic-run" {
             size = CGSize(width: 2048, height: 1100)
         } else if view.hasPrefix("settings-advanced") {
@@ -405,7 +407,8 @@ enum Shot {
                 IntegrationsManageSheet(target: IntegrationsManageTarget(id: view == "integrations-manage-reports" ? IntegrationsShotFixture.reportsID : IntegrationsShotFixture.codeID),
                                         filled: view == "integrations-manage-reports"
                                             ? seed.config.nativeMCPServerRows.first { $0["id"] as? String == IntegrationsShotFixture.reportsID } ?? IntegrationsShotFixture.reportsRow
-                                            : IntegrationsShotFixture.codeRow) { _ in }
+                                            : IntegrationsShotFixture.codeRow,
+                                        advancedOpen: view == "integrations-manage-advanced") { _ in }
                     .background(Theme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
@@ -1468,7 +1471,7 @@ struct EngineSettingsShotView: View {
             Spacer()
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 3) {
-                    shotTab("Connection", "link", active: false)
+                    shotTab(SettingsTab.connection.title, SettingsTab.connection.symbol, active: false)
                     shotTab("Model", "cpu", active: false)
                     shotTab("Services", "server.rack", active: true)
                     shotTab("Identity", "person", active: false)
@@ -1506,23 +1509,23 @@ struct EngineSettingsShotView: View {
     @ViewBuilder private var modeBody: some View {
         switch mode {
         case "remote":
-            fieldRow("Base URL", "http://my-api-host:8089")
+            fieldRow(ServicesSettingsCopy.baseURL, ServicesSettingsCopy.baseURLExample)
             HStack(spacing: 10) {
-                pill("Test vera-api")
-                Label("vera-api is reachable", systemImage: "checkmark.circle.fill")
+                pill(ServicesSettingsCopy.test)
+                Label("Your Tandem server is reachable", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 12)).foregroundStyle(Color(red: 0.36, green: 0.78, blue: 0.5))
                 Spacer()
             }
         case "off":
-            Text("vera-api is turned off. Pulse, veins, and the ambient features stay in their unconfigured state.")
+            Text(ServicesSettingsCopy.off)
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
         default:
-            infoRow("Version", isError ? "0.3.0" : "0.3.0")
-            infoRow("Status", isError ? "Stopped" : "Running")
-            infoRow("Data", "~/.vera/data")
-            fieldRow("Port", "8089")
+            infoRow(ServicesSettingsCopy.version, "0.3.0")
+            infoRow(ServicesSettingsCopy.status, isError ? ServicesSettingsCopy.stopped : ServicesSettingsCopy.running)
+            infoRow(ServicesSettingsCopy.address, EngineSection.localAddress(port: 8089))
+            fieldRow(ServicesSettingsCopy.port, ServicesSettingsCopy.portExample)
             HStack(spacing: 10) {
-                pill(isError ? "Start" : "Stop")
+                pill(isError ? ServicesSettingsCopy.start : ServicesSettingsCopy.stop)
                 if isError {
                     Label("Port 8089 is in use by another program. Change the port and try again.",
                           systemImage: "xmark.circle.fill")
@@ -1533,11 +1536,19 @@ struct EngineSettingsShotView: View {
                 }
                 Spacer()
             }
-            Text("Log: ~/.vera/engine/engine.log")
-                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+            HStack {
+                Text(ServicesSettingsCopy.data).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                Spacer()
+                pill(ServicesSettingsCopy.showInFinder)
+            }
+            HStack {
+                Text(ServicesSettingsCopy.log).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                Spacer()
+                pill(ServicesSettingsCopy.showInFinder)
+            }
             HStack(spacing: 10) {
-                pill("Remove engine files")
-                pill("Delete data")
+                pill(ServicesSettingsCopy.removeFiles)
+                pill(ServicesSettingsCopy.deleteData)
                 Spacer()
             }
         }
@@ -1688,7 +1699,7 @@ struct UpdateShotView: View {
             Text("Settings · About").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
             VStack(alignment: .leading, spacing: 10) {
                 HStack { Text("App").foregroundStyle(Theme.textSecondary); Spacer(); Text("0.1.0") }
-                HStack { Text("vera-api").foregroundStyle(Theme.textSecondary); Spacer(); Text("0.2.0") }
+                HStack { Text(AboutSettingsCopy.server).foregroundStyle(Theme.textSecondary); Spacer(); Text("0.2.0") }
                 Label("App and server minor versions differ. Update the older side when convenient.",
                       systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)

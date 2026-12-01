@@ -13,7 +13,8 @@ struct OpenSettingsSection {
 
     @MainActor
     func callAsFunction(_ tab: SettingsTab) {
-        SettingsSection.open(tab, select: { store.settingsTab = $0 }, open: { openSettings() })
+        SettingsSection.open(SettingsTab.resolved(tab, serverConnected: VeraAPIClient.resolvedBase() != nil),
+                             select: { store.settingsTab = $0 }, open: { openSettings() })
     }
 }
 

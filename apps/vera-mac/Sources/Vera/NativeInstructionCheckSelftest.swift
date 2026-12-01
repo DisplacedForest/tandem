@@ -475,7 +475,7 @@ extension SelfTest {
                 }
             }
         } catch { failure = error.localizedDescription }
-        try require(failure == NativeRuleResolver.changedMessage && sent.count == 0,
+        try require(failure == NativeRuleResolver.unclearedMessage && sent.count == 0,
                     "A decision about one set of arguments never runs a call with different ones: \(failure ?? "ran")")
         let elsewhere = try authorizationRequest(authorizationTold, message: UUID())
         let foreign = NativeAuthorizationDecision(.authorized, source: .model, request: elsewhere, action: pending.action)
@@ -487,7 +487,7 @@ extension SelfTest {
                 }
             }
         } catch { foreignFailure = error.localizedDescription }
-        try require(foreignFailure == NativeRuleResolver.changedMessage && sent.count == 0, "A decision about another message never runs this one")
+        try require(foreignFailure == NativeRuleResolver.unclearedMessage && sent.count == 0, "A decision about another message never runs this one")
         let sink = NativeToolReasonSink()
         _ = try await NativeToolCallContext.$confirmed.withValue(false) {
             try await NativeToolCallContext.$reason.withValue(sink) {
