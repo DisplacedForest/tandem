@@ -390,8 +390,11 @@ enum SelfTest {
             do { try NativeCredentialLifecycleFixture.run(); exit(0) }
             catch { print("NATIVE CREDENTIAL LIFECYCLE FIXTURE FAILED: \(error)"); exit(1) }
         }
+        SelfTestGroup.begin()
+        if SelfTestGroup.runs(1) {
         do { try NativeCredentialLifecycleFixture.run() }
         catch { print("NATIVE CREDENTIAL LIFECYCLE FIXTURE FAILED: \(error)"); exit(1) }
+        SelfTestGroup.finished(1) }
         if let raw = ProcessInfo.processInfo.environment["VERA_SESSION_RESTART_FIXTURE"] {
             do { try await NativeSessionHTTPFixture.restart(raw); exit(0) }
             catch { print("SESSION_RESTART_ERROR: \(error)"); exit(1) }
@@ -428,6 +431,7 @@ enum SelfTest {
             }
             return
         }
+        if SelfTestGroup.runs(1) {
         do { try await NativeSessionFixture.run() }
         catch { print("NATIVE SESSION FIXTURE FAILED: \(error)"); exit(1) }
         do { try await NativeTaskDisplayFixture.run() }
@@ -481,6 +485,8 @@ enum SelfTest {
         do { try await runNativeCardChoiceStore() } catch { print("SELFTEST ERROR: native card choice store \(error)"); exit(1) }
         do { try runRuleOfferModel() } catch { print("SELFTEST ERROR: rule offer model \(error)"); exit(1) }
         do { try runRuleOfferCopy() } catch { print("SELFTEST ERROR: rule offer copy \(error)"); exit(1) }
+        SelfTestGroup.finished(1) }
+        if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
         do { try await runRuleOfferRelaunch() } catch { print("SELFTEST ERROR: rule offer relaunch \(error)"); exit(1) }
         do { try await runNativeChatRules() } catch { print("SELFTEST ERROR: native chat rules \(error)"); exit(1) }
@@ -519,6 +525,8 @@ enum SelfTest {
         do { try await runNativeChatLedger() } catch { print("SELFTEST ERROR: chat ledger \(error)"); exit(1) }
         do { try await runStoppedStep() } catch { print("SELFTEST ERROR: stopped step \(error)"); exit(1) }
         do { try await runOpenedStep() } catch { print("SELFTEST ERROR: opened step \(error)"); exit(1) }
+        SelfTestGroup.finished(2) }
+        if SelfTestGroup.runs(3) {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
@@ -594,6 +602,8 @@ enum SelfTest {
         await runCapabilityRouting()
         await runPulseContinuation()
         runKnowledge()
+        SelfTestGroup.finished(3) }
+        SelfTestGroup.end()
         print("SELFTEST OK")
         exit(0)
     }
@@ -5181,5 +5191,165 @@ extension SelfTest {
             print("SELFTEST ERROR: grounding persistence threw: \(error)"); exit(1)
         }
         print("selftest: knowledge OK")
+    }
+}
+
+@MainActor
+enum SelfTestGroup {
+    static let count = 3
+    static let setting = "TANDEM_SELFTEST_GROUP"
+    private static var selected: Int?
+    private static var layout: [Int] = []
+    private static var entered: [Int] = []
+    private static var completed: [Int] = []
+
+    struct Layout: Equatable {
+        var blocks: [Int]
+        var suites: [Int: Int]
+    }
+
+    struct LayoutError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    static func begin() {
+        if let raw = ProcessInfo.processInfo.environment[setting] {
+            guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
+                print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count)")
+                exit(2)
+            }
+            selected = value
+            if isatty(STDOUT_FILENO) == 0 { setlinebuf(stdout) }
+        }
+        let found: Layout
+        do {
+            found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
+            try checkReader()
+        } catch {
+            print("SELFTEST ERROR: selftest groups \(error)")
+            exit(1)
+        }
+        layout = found.blocks
+        if let selected {
+            let total = found.suites.values.reduce(0, +)
+            print("selftest group \(selected) of \(count): \(found.suites[selected] ?? 0) of \(total) suites")
+        }
+    }
+
+    static func runs(_ group: Int) -> Bool {
+        guard selected == nil || selected == group else { return false }
+        entered.append(group)
+        return true
+    }
+
+    static func finished(_ group: Int) {
+        completed.append(group)
+    }
+
+    static func end() {
+        let expected = layout.filter { selected == nil || $0 == selected }
+        guard !expected.isEmpty, entered == expected, completed == expected else {
+            print("SELFTEST ERROR: selftest groups ran \(entered) and finished \(completed), expected \(expected)")
+            exit(1)
+        }
+    }
+
+    static func read(_ source: String) throws -> Layout {
+        let opener = "if SelfTestGroup.runs("
+        let closer = "SelfTestGroup.finished("
+        let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let start = lines.firstIndex(where: { $0.hasPrefix(opener) }),
+              let stop = lines.firstIndex(where: { $0 == "SelfTestGroup.end()" }), start < stop else {
+            throw LayoutError(description: "the suite list has no groups")
+        }
+        var open: Int?
+        var blocks: [Int] = []
+        var suites: [Int: Int] = [:]
+        var setup = 0
+        for line in lines[start..<stop] {
+            if setup > 0 {
+                setup += braces(line)
+                continue
+            }
+            if line.isEmpty { continue }
+            if line.hasPrefix(opener) {
+                guard open == nil, let group = number(line, after: opener), line.hasSuffix("{") else {
+                    throw LayoutError(description: "a group opens inside another group: \(line)")
+                }
+                open = group
+                blocks.append(group)
+                continue
+            }
+            if line.hasPrefix(closer) {
+                guard let group = number(line, after: closer), group == open, line.hasSuffix("}") else {
+                    throw LayoutError(description: "a group closes out of order: \(line)")
+                }
+                open = nil
+                continue
+            }
+            if let group = open {
+                if suite(line) { suites[group, default: 0] += 1 }
+                continue
+            }
+            if line.hasPrefix("if ") && line.contains("ProcessInfo.processInfo.environment") {
+                setup = braces(line)
+                continue
+            }
+            throw LayoutError(description: "this line runs outside every group: \(line)")
+        }
+        guard open == nil else { throw LayoutError(description: "group \(open ?? 0) never closes") }
+        guard Set(blocks) == Set(1...count) else {
+            throw LayoutError(description: "groups \(Set(blocks).sorted()) do not cover 1 to \(count)")
+        }
+        for group in 1...count where (suites[group] ?? 0) == 0 {
+            throw LayoutError(description: "group \(group) runs no suites")
+        }
+        return Layout(blocks: blocks, suites: suites)
+    }
+
+    private static func checkReader() throws {
+        let sample = """
+                if SelfTestGroup.runs(1) {
+                do { try first() } catch { exit(1) }
+                SelfTestGroup.finished(1) }
+                if ProcessInfo.processInfo.environment["X"] == "1" {
+                    do { try only() }
+                    catch { exit(1) }
+                }
+                if SelfTestGroup.runs(2) {
+                do {
+                    try second()
+                    try third()
+                }
+                catch { exit(1) }
+                await runFourth()
+                SelfTestGroup.finished(2) }
+                if SelfTestGroup.runs(3) {
+                runFifth()
+                SelfTestGroup.finished(3) }
+                SelfTestGroup.end()
+        """
+        guard try read(sample) == Layout(blocks: [1, 2, 3], suites: [1: 1, 2: 3, 3: 1]) else {
+            throw LayoutError(description: "the group reader miscounts a known list")
+        }
+        let stray = sample.replacingOccurrences(of: "SelfTestGroup.end()", with: "runStray()\n        SelfTestGroup.end()")
+        let missing = sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)")
+        for broken in [stray, missing] where (try? read(broken)) != nil {
+            throw LayoutError(description: "the group reader accepts a list with a suite outside every group")
+        }
+    }
+
+    private static func number(_ line: String, after prefix: String) -> Int? {
+        Int(line.dropFirst(prefix.count).prefix { $0.isNumber })
+    }
+
+    private static func braces(_ line: String) -> Int {
+        line.reduce(0) { $0 + ($1 == "{" ? 1 : $1 == "}" ? -1 : 0) }
+    }
+
+    private static func suite(_ line: String) -> Bool {
+        if line.hasPrefix("do {") { return line.contains("try") }
+        if line.hasPrefix("try ") || line.hasPrefix("await ") { return true }
+        return line.hasPrefix("run") && line.contains("(")
     }
 }
