@@ -977,11 +977,17 @@ enum ServicesSettingsCopy {
     static let deleteQuestion = "Delete the engine's data directory?"
     static let deleteWarning = "This permanently removes Tandem's data on this Mac (Pulse history, memory, veins). This can't be undone."
     static let cancel = "Cancel"
+    static let startFailed = "Tandem couldn't start the local server on this Mac."
+    static let stopFailed = "Tandem couldn't stop the local server."
+    static let logHasDetails = "The log has the details."
+    static let removeFailed = "Tandem couldn't remove the local server's files. They may be in use."
+    static let deleteFailed = "Tandem couldn't delete the data folder. It may be in use."
 
     static var fixed: [String] {
         [section, runs, remote, onThisMac, offMode, baseURL, baseURLExample, server, test, off, version, notInstalled, status, running, stopped,
          data, log, showInFinder, port, portExample, portTip, start, starting, stop, address, finding, downloading, verifying, installing,
-         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel]
+         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel, startFailed, stopFailed, logHasDetails, removeFailed,
+         deleteFailed, startFailed + " " + logHasDetails, stopFailed + " " + logHasDetails]
     }
 }
 

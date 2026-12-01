@@ -76,6 +76,7 @@ enum IntegrationsText {
     static let timeout = "Timeout in seconds"
     static let timeoutUnreadable = timeoutRangeNote(NativeMCPServerConfiguration.timeoutRange)
     static let tryTitle = "Try"
+    static let unnamed = "Unnamed"
 
     static func tryLabel(_ title: String) -> String { "\(tryTitle), \(title)" }
 
@@ -100,21 +101,34 @@ enum IntegrationsText {
 
     static func rowLabels(_ rows: [(id: String, description: String, title: String?, remoteName: String)]) -> [String: IntegrationsRowLabel] {
         let titles = rows.map { rowTitle(description: $0.description, title: $0.title, remoteName: $0.remoteName) }
-        var counts: [String: Int] = [:]
-        for title in titles { counts[title.lowercased(), default: 0] += 1 }
-        var labels: [String: IntegrationsRowLabel] = [:]
-        for (row, title) in zip(rows, titles) {
-            let shared = (counts[title.lowercased()] ?? 0) > 1
-            labels[row.id] = IntegrationsRowLabel(title: title, detail: shared ? words(row.remoteName) : nil)
+        var details: [String?] = Array(repeating: nil, count: rows.count)
+        for indices in Dictionary(grouping: rows.indices, by: { compared(titles[$0]) }).values where indices.count > 1 {
+            for index in indices { details[index] = words(rows[index].remoteName) }
+            var exact = Set<Int>()
+            while true {
+                let clashing = Dictionary(grouping: indices, by: { compared(details[$0] ?? "") }).values
+                    .filter { $0.count > 1 }.flatMap { $0 }.filter { !exact.contains($0) }
+                if clashing.isEmpty { break }
+                for index in clashing {
+                    details[index] = rows[index].remoteName
+                    exact.insert(index)
+                }
+            }
         }
+        var labels: [String: IntegrationsRowLabel] = [:]
+        for index in rows.indices { labels[rows[index].id] = IntegrationsRowLabel(title: titles[index], detail: details[index]) }
         return labels
+    }
+
+    static func compared(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
     static func words(_ name: String) -> String {
         let tokens = NativeToolRepair.plain(name)
-            .split(whereSeparator: { $0 == "_" || $0 == "-" || $0.isWhitespace })
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
             .flatMap { camelWords(Array($0)) }
-        guard let first = tokens.first else { return name }
+        guard let first = tokens.first else { return unnamed }
         let keepCapitals = tokens.count == 1 || !tokens.allSatisfy(capitalRun)
         let rest = tokens.dropFirst().map { keepCapitals && capitalRun($0) ? $0 : $0.lowercased() }
         let lead = keepCapitals && capitalRun(first) ? first : first.prefix(1).uppercased() + (keepCapitals ? String(first.dropFirst()) : first.dropFirst().lowercased())
@@ -148,7 +162,7 @@ enum IntegrationsText {
     }
 
     static var fixed: [String] {
-        [accountSignInNote, signIn, signInWithAccount, advanced, timeout, timeoutUnreadable, tryTitle, tryLabel("Read wiki structure"),
+        [accountSignInNote, signIn, signInWithAccount, advanced, timeout, timeoutUnreadable, tryTitle, unnamed, tryLabel("Read wiki structure"),
          accessibleTitle(IntegrationsRowLabel(title: "Reads a page.", detail: "Read wiki page"))]
     }
 
@@ -629,7 +643,7 @@ struct IntegrationsDetailSheet: View {
                     .foregroundStyle(tool.callable ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     .help(title)
-                if let detail = shown.detail {
+                if let detail = shown.detail, !detail.isEmpty {
                     Text(verbatim: detail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 if let reason = tool.reason, !described {

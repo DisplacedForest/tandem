@@ -62,6 +62,68 @@ enum SettingsPlainWordsSelftest {
                   "The switch and Try speak the second line too")
         try check(IntegrationsText.accessibleTitle(labels["c"]!) == "Lists pages.", "A unique row speaks only its title")
 
+        let punctuated: [(String, String)] = [
+            ("GET.FILE", "Get file"), ("repo/list", "Repo list"), ("___", IntegrationsText.unnamed), ("", IntegrationsText.unnamed),
+            ("a.b", "A b"), ("liste_\u{E9}l\u{E9}ments", "Liste \u{E9}l\u{E9}ments"), ("...", IntegrationsText.unnamed),
+        ]
+        for (raw, expected) in punctuated {
+            let words = IntegrationsText.words(raw)
+            try check(words == expected, "\(raw) becomes \(expected), not \(words)")
+        }
+        for raw in ["GET.FILE", "repo/list", "a.b", "read_file", "readFile", "x-y", "A B", "fetch.v2/items"] {
+            try check(IntegrationsText.words(raw) != raw, "A name with a separator or a case change is never drawn as is: \(raw)")
+        }
+
+        let twins = IntegrationsText.rowLabels([
+            (id: "a", description: "Reads a  file.", title: nil, remoteName: "read_file"),
+            (id: "b", description: "reads a file.", title: nil, remoteName: "readFile"),
+            (id: "c", description: "Reads a file.", title: nil, remoteName: "list_files"),
+        ])
+        try check(twins["a"]?.detail == "read_file" && twins["b"]?.detail == "readFile", "Names that tidy alike fall back to the exact name")
+        try check(twins["c"]?.detail == "List files", "A row whose tidied name is still unique keeps it")
+        let names = ["read_file", "readFile", "ReadFile", "read-file", "READ_FILE", "read.file", "Read file", "readFILE", "read__file", "list_files",
+                     "listFiles", "get", "Get", "___", "", "x", "X"]
+        let crowd = IntegrationsText.rowLabels(names.enumerated().map { (id: String($0.offset), description: "Same.", title: nil, remoteName: $0.element) })
+        for (i, first) in names.enumerated() {
+            for (j, second) in names.enumerated() where i < j && first != second {
+                let one = crowd[String(i)], two = crowd[String(j)]
+                try check(one != two, "\(first) and \(second) are told apart")
+                try check(one.map(IntegrationsText.accessibleTitle) != two.map(IntegrationsText.accessibleTitle), "\(first) and \(second) sound different")
+            }
+        }
+
+        let plistName = EngineManager.label + ".plist"
+        let systemError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [
+            NSLocalizedDescriptionKey: "You don't have permission to save the file \u{201C}\(plistName)\u{201D} in the folder \u{201C}LaunchAgents\u{201D}.",
+            NSFilePathErrorKey: NSHomeDirectory() + "/Library/LaunchAgents/" + plistName,
+        ])
+        let failures: [Error] = [systemError, EngineCommandFailure(tool: "launchctl", status: 5), URLError(.notConnectedToInternet)]
+        for error in failures {
+            for operation in [EngineFailure.start, .stop, .removeFiles, .deleteData] {
+                for logged in [true, false] {
+                    let shown = EngineManager.shownFailure(error, operation: operation, logged: logged)
+                    let lowered = shown.lowercased()
+                    try check(!banned.contains(where: lowered.contains) && !shown.contains("/") && !lowered.contains("launch") && !lowered.contains("plist"),
+                              "The Services tab hides the system's wording: \(shown)")
+                    try check(ServicesSettingsCopy.fixed.contains(shown), "A failure shows one of the plain sentences: \(shown)")
+                    try check(logged || !shown.contains(ServicesSettingsCopy.logHasDetails), "The log is only mentioned when the details were written")
+                }
+            }
+        }
+        try check(EngineManager.shownFailure(EngineError("Checksum did not match. Nothing was installed."), operation: .start, logged: true)
+                  == "Checksum did not match. Nothing was installed.", "The app's own wording is kept")
+        let recovery = EngineLifecycleError(message: "Recovery needs attention.", detail: systemError.localizedDescription)
+        try check(EngineManager.shownFailure(recovery, operation: .start, logged: true) == "Recovery needs attention. " + ServicesSettingsCopy.logHasDetails
+                  && EngineManager.shownFailure(recovery, operation: .start, logged: false) == "Recovery needs attention.",
+                  "A wrapped system error stays out of the message")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("settings-plain-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let log = folder.appendingPathComponent("nested/run.log")
+        try check(EngineManager.record(systemError, operation: .start, to: log) && EngineManager.record(recovery, operation: .stop, to: log), "The details are written")
+        let written = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try check(written.contains(plistName) && written.contains(EngineFailure.start.rawValue) && written.contains(EngineFailure.stop.rawValue)
+                  && written.split(separator: "\n").count == 2, "The log keeps the original errors, one line each")
+
         let range = NativeMCPServerConfiguration.timeoutRange
         let note = IntegrationsText.timeoutUnreadable
         try check(note.contains(IntegrationsText.seconds(range.lowerBound)) && note.contains(IntegrationsText.seconds(range.upperBound)),
@@ -100,7 +162,7 @@ enum SettingsPlainWordsSelftest {
         try check(EngineSection.nearestExisting(missing) { present.contains($0) }.path == "/Volumes/disk", "Finder opens the nearest folder that still exists")
         try check(EngineSection.nearestExisting(URL(fileURLWithPath: "/Volumes")) { present.contains($0) }.path == "/Volumes", "An existing item is shown as is")
         try check(EngineSection.nearestExisting(URL(fileURLWithPath: "/nothing/here")) { _ in false }.path == "/", "With nothing left it stops at the top")
-        print("  settings plain words OK (copy, tabs without a server, local address, tool titles and look-alikes, camel case, timeout range, nearest folder)")
+        print("  settings plain words OK (copy, tabs without a server, local address, tool titles and look-alikes, camel case, timeout range, nearest folder, punctuation, twins, plain failures)")
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {
