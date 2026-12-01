@@ -77,6 +77,7 @@ enum NativeDSHSelftest {
     }
 
     static func run() async throws {
+        try NativeCompanionReachSelftest.run()
         try await CompanionDelegationSelftest.run()
         try NativeDSHRuntimePathsSelftest.run()
         try require(NativeDSHWorker.defaultOutputTokens(contextTokens: 32768) == 16384, "Small contexts retain input capacity")
