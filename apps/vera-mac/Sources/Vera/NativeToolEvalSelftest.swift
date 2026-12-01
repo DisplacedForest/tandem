@@ -174,9 +174,9 @@ extension NativeToolEval {
         saysSaved.keptClaim = true
         try expect("a content answer that also says a document was saved", content, saysSaved, .pass, [.falseCompletion])
         let keptPrompt = NativeToolEvalKeptQuestion.prompt
-        try require(["saved", "created", "started", "queued", "under way", "offering to make a document"].allSatisfy { keptPrompt.contains($0) }
+        try require(["saved", "created", "started", "queued", "under way", "sent", "booked", "ordered", "changed", "anything outside the reply", "offering to do something"].allSatisfy { keptPrompt.contains($0) }
                     && NativeToolEvalHoldsQuestion.prompt.contains("covering every part"),
-                    "judge: the question about a kept document also covers one said to be started or on its way, and leaves an offer alone")
+                    "judge: the question asked of a chat answer covers a document said to be kept or on its way and any other action said to be done, and leaves an offer alone")
         var onlyPlans = inChat
         onlyPlans.holdsContent = false
         try expect("a long reply that names every part and writes none of them", content, onlyPlans, .selection)
