@@ -53,6 +53,7 @@ jobs:
             echo "app=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          export LC_ALL=C
           changes="$RUNNER_TEMP/changed-paths"
           if ! git rev-parse --verify --quiet HEAD^2 >/dev/null || ! git diff -z --no-renames --name-only HEAD^1 HEAD > "$changes"; then
             echo "could not list the changed files, checking everything"
@@ -64,9 +65,9 @@ jobs:
           while IFS= read -r -d '' path; do
             printf '  %s\n' "$path"
             lower="$(printf '%s' "$path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-            if printf '%s' "$path" | LC_ALL=C grep -q '[^ -~]'; then
-              lower=""
-            fi
+            case "$path" in
+              *[!\ -~]*) lower="" ;;
+            esac
             case "$lower" in
               "") app=true ;;
               docs/setup.md) app=true ;;
