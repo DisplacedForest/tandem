@@ -416,6 +416,9 @@ extension SelfTest {
         try require(done.state == .completed && harness.service.count("water_bed") == 0 && (try harness.effects(id)).isEmpty,
                     "A proactive run refuses a write even under an act rule and proposes nothing")
         try require(harness.model.allOffered.allSatisfy { $0 == ["garden_status"] }, "A proactive run is offered read tools only")
+        try require(!harness.model.allRequests.isEmpty && harness.model.allRequests.allSatisfy { request in
+            request.first(where: { $0.role == "system" })?.content.contains(NativeCompanionWorker.askWithTheToolRule) == false
+        }, "A read-only run is not told to call tools that need the person's say")
         try require(NativeCompanionScriptedModel.toolResults(harness.model.allRequests.last ?? []).first?.contains("read-only") == true,
                     "The model is told why the write was refused")
     }
