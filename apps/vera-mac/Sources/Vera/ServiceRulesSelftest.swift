@@ -386,7 +386,7 @@ enum ServiceRulesSelftest {
             let kindNever = record(.forbid, tool: nil, updated: first)
             try require(decided([kindNever, allow]) == .handOff, "A never for every service change beats a conditional allow")
             let leave = record(.handOff, updated: first)
-            try require(decided([leave, allow]) == .handOff, "Always leave to you beats a conditional allow")
+            try require(decided([leave, allow]) == .handOff, "A rule that stops beats a conditional allow")
             let wholeTool = record(.allow, scope: .conversation("fixture-chat"), updated: second)
             try require(decided([never, wholeTool]) == .handOff, "A never beats a whole tool allow in either save order")
             let toolLess = record(.forbid, action: nil, updated: first)
