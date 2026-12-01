@@ -660,6 +660,8 @@ enum NativeToolEvalRunner {
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
+        let checkLog = NativeToolEvalCheckLog()
+        store.permissionCheckRecorded = checkLog.hook
         defer {
             store.suspendsTurnScheduling = true
             store.conversationTurnLoop?.cancel()
@@ -719,6 +721,7 @@ enum NativeToolEvalRunner {
                 judgedTo = NativeToolEvalJudge.delivery
             }
         }
+        observation.permissionChecks = checkLog.entries
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
         observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count

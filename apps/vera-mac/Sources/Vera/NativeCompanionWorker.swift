@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
+    var checkRecorded: NativeRequestAuthorizer.Recorder? = nil
     var modelObserved: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)? = nil
     var restrictionCache = NativeRequestRestrictionCache()
     var typedMessage: (@Sendable (_ conversationID: String, _ messageID: UUID) async -> String?)? = nil
@@ -1111,7 +1112,7 @@ struct NativeCompanionRun {
                                                           attempt: checkpoint.attempt + NativeRequestAuthorizer.attemptSuffix + key,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
         return try await NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
-                                                 room: checkRoom, sends: checkSends).decide(request, proposed)
+                                                 record: environment.checkRecorded, room: checkRoom, sends: checkSends).decide(request, proposed)
     }
 
     func restrictionCheck(_ checkpoint: NativeCompanionCheckpoint, suffix: String, text: String) -> NativeRestrictionCheck {
@@ -1119,7 +1120,7 @@ struct NativeCompanionRun {
         let transport = NativeRequestAuthorizer.handedOff(model: model, phase: "work-\(checkpoint.rounds)", attempt: checkpoint.attempt + suffix,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
         return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
-                                                                          room: checkRoom, sends: checkSends),
+                                                                          record: environment.checkRecorded, room: checkRoom, sends: checkSends),
                                       messageID: typedOrigin?.userMessageID ?? UUID(uuidString: task.id) ?? UUID(),
                                       text: text, cache: environment.restrictionCache)
     }

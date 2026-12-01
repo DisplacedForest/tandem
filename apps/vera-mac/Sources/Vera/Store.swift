@@ -168,6 +168,7 @@ final class ChatStore: ObservableObject {
     var requestAuthorization: NativeRequestAuthorizer.Transport?
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
+    var permissionCheckRecorded: (@Sendable (NativePermissionCheckRecord) -> Void)?
     @Published var answersWithUnreadMessage: Set<UUID> = []
     private let nativeTransportFactory: (NativeChatConfig) -> (any NativeChatTransport)?
     private var nativeSystemPrompt: String
@@ -2534,6 +2535,9 @@ final class ChatStore: ObservableObject {
             await self?.notePermissionCheck(source)
             if source == .failed(.tooLong), let answer { await self?.noteMessageNotRead(answer) }
         }
+        let record: NativeRequestAuthorizer.Recorder = { [weak self] entry in
+            await self?.notePermissionCheckRecord(entry)
+        }
         var room: NativeRequestAuthorizer.Room?
         if let config = nativeConfig {
             let base = config.baseURL
@@ -2544,7 +2548,7 @@ final class ChatStore: ObservableObject {
         }
         return NativeRequestAuthorizer(transport: requestAuthorization ?? NativeRequestAuthorizer.chat(transport: transport, model: model),
                                        listTransport: requestAuthorization ?? NativeRequestAuthorizer.chat(transport: transport, model: model),
-                                       deadline: instructionCheckTimeout, observe: observe, room: room)
+                                       deadline: instructionCheckTimeout, observe: observe, record: record, room: room)
     }
 
     var previewAuthorizer: NativeRequestAuthorizer? {

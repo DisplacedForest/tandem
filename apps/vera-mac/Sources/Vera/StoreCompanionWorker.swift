@@ -53,6 +53,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             guard let store = self?.lock.withLock({ self?.store }) else { return }
             await store.notePermissionCheck(source)
         }
+        environment.checkRecorded = { [weak self] record in
+            guard let store = self?.lock.withLock({ self?.store }) else { return }
+            await store.notePermissionCheckRecord(record)
+        }
         environment.typedMessage = { [weak self] conversation, message in
             guard let store = self?.lock.withLock({ self?.store }) else { return nil }
             return await MainActor.run { store.typedMessageText(conversationID: conversation, messageID: message) }

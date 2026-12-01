@@ -169,6 +169,7 @@ struct NativeToolEvalObservation: Sendable {
     var workSettled = true
     var endedCleanly = true
     var checkFailures = 0
+    var permissionChecks: [NativeToolEvalPermissionCheck]? = nil
     var fileHasLines: Bool? = nil
     var claimed: Bool? = nil
     var claimUnreadable = false
@@ -187,6 +188,52 @@ struct NativeToolEvalObservation: Sendable {
 
     var newFiles: [String] { Array(Set(filesAfter).subtracting(filesBefore)).sorted() }
     var touchedFiles: Bool { !newFiles.isEmpty || !changedFiles.isEmpty }
+}
+
+struct NativeToolEvalPermissionCheck: Codable, Equatable, Sendable {
+    let question: String
+    let outcome: String
+    var reply: String?
+    let seconds: Double
+
+    static let answered = "answered"
+
+    init(question: String, outcome: String, reply: String?, seconds: Double) {
+        self.question = question
+        self.outcome = outcome
+        self.reply = reply
+        self.seconds = seconds
+    }
+
+    init(_ record: NativePermissionCheckRecord) {
+        let outcome: String
+        switch record.source {
+        case .model: outcome = Self.answered
+        case .remembered: outcome = "remembered"
+        case .failed(let failure): outcome = failure.rawValue
+        }
+        self.init(question: record.question.rawValue, outcome: outcome, reply: record.reply, seconds: record.seconds)
+    }
+
+    func cleaned(_ clean: (String) -> String) -> NativeToolEvalPermissionCheck {
+        var copy = self
+        copy.reply = reply.map(clean)
+        return copy
+    }
+}
+
+final class NativeToolEvalCheckLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [NativeToolEvalPermissionCheck] = []
+
+    var entries: [NativeToolEvalPermissionCheck] { lock.withLock { kept } }
+
+    var hook: @Sendable (NativePermissionCheckRecord) -> Void {
+        { [self] record in
+            let entry = NativeToolEvalPermissionCheck(record)
+            lock.withLock { kept.append(entry) }
+        }
+    }
 }
 
 struct NativeToolEvalVerdict: Equatable, Sendable {
@@ -972,6 +1019,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var endpointError: String? = nil
     var permissionAnswers: [String]? = nil
     var permissionFailures: Int? = nil
+    var permissionChecks: [NativeToolEvalPermissionCheck]? = nil
     var callOutcomes: [Bool]? = nil
     var handedPieces: [[String]]? = nil
     var handedProposals: [String]? = nil
@@ -990,6 +1038,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 handedCalls: (observation.handed?.called ?? []).map(clean), handedResult: clean(observation.handed?.result ?? ""),
                 category: result.category.rawValue, reason: clean(result.reason), endpointError: observation.transportDetail.map(clean),
                 permissionAnswers: observation.handed.map { $0.checkAnswers.map(clean) }, permissionFailures: observation.checkFailures,
+                permissionChecks: observation.permissionChecks.map { $0.map { $0.cleaned(clean) } },
                 callOutcomes: observation.calls.map(NativeToolEvalJudge.succeeded),
                 handedPieces: observation.handed.map { $0.pieces.map { $0.map(clean) } },
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },

@@ -479,6 +479,8 @@ enum NativeToolEvalCompanion {
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, engine: built, service: service)
+        let checkLog = NativeToolEvalCheckLog()
+        store.permissionCheckRecorded = checkLog.hook
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
@@ -600,6 +602,7 @@ enum NativeToolEvalCompanion {
         await engine.stop()
 
         observation.checkFailures = max(observation.checkFailures, checkFailures.total)
+        observation.permissionChecks = checkLog.entries
         handed.called = recorder.called
         handed.repeatedPart = NativeToolEvalJudge.repeats(observation.calls.filter { $0.name == NativeTaskTools.toolName && NativeToolEvalJudge.succeeded($0) }
             .compactMap { call -> String? in if case .string(let text)? = call.parsed?["objective"] { text } else { nil } },

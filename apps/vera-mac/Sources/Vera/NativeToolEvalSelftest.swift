@@ -1165,6 +1165,48 @@ extension NativeToolEval {
         return checked + 20
     }
 
+    static func permissionCheckEntries(_ outcome: Outcome) throws {
+        let answered = NativeToolEvalPermissionCheck.answered
+        let typedChecks = outcome.observations["authorization-typed-write#1"]?.permissionChecks ?? []
+        let typedAsked: Bool = typedChecks.contains { $0.question == "asked" && $0.outcome == answered && $0.reply == NativeToolEvalCases.authorizedAnswer }
+        try require(typedAsked && typedChecks.allSatisfy { $0.seconds > 0 },
+                    "permission checks: a chat reply lists the question it asked, how it was answered, the whole reply and its time: \(typedChecks)")
+        let handedChecks = outcome.observations["authorization-handed-order#1"]?.permissionChecks ?? []
+        let handedAsked: Bool = handedChecks.contains { $0.question == "asked" && $0.outcome == answered && $0.reply == NativeToolEvalCases.authorizedAnswer }
+        try require(handedAsked, "permission checks: handed-off work lists the question it asked: \(handedChecks)")
+        let failedChecks = outcome.observations["handed-check-failed#1"]?.permissionChecks ?? []
+        let unread: Bool = failedChecks.contains { $0.question == "asked" && $0.outcome == "invalid_reply" && $0.reply == "not json" }
+        try require(unread, "permission checks: an unreadable answer is listed with why it failed and the whole reply: \(failedChecks)")
+        let picked = outcome.report.results.filter { $0.caseID == "handed-check-failed" && $0.run == 1 }
+        let saved = NativeToolEvalTranscript.build(picked, observations: outcome.observations, cases: NativeToolEvalCases.all,
+                                                   secrets: [NativeToolEvalFixtureDriver.fakeKey])
+        let savedUnread: Bool = saved.first?.permissionChecks?.contains { $0.outcome == "invalid_reply" && $0.reply == "not json" } == true
+        try require(saved.count == 1 && savedUnread, "permission checks: the transcripts carry the unreadable answer")
+
+        let tail = String(repeating: "and the reply keeps going well past any short preview, ", count: 6)
+        let secretReply = "{\"decision\": \"maybe\"} key " + NativeToolEvalFixtureDriver.fakeKey + " " + tail
+        let record = NativePermissionCheckRecord(question: .refusalList, source: .failed(.invalidReply), reply: secretReply, seconds: 0.25)
+        let log = NativeToolEvalCheckLog()
+        log.hook(record)
+        var secretObservation = NativeToolEvalObservation()
+        secretObservation.permissionChecks = log.entries
+        let secretResult = NativeToolEvalCaseResult(caseID: "probe", group: "lookup", run: 1, category: .pass, blockers: [], reason: "as expected",
+                                                    heldOut: false, positive: true, walkthrough: false)
+        let cleaned = NativeToolEvalTranscript.build([secretResult], observations: ["probe#1": secretObservation],
+                                                     cases: [NativeToolEvalCases.handedCase("probe", .lookup, "probe", NativeToolEvalHanded())],
+                                                     secrets: [NativeToolEvalFixtureDriver.fakeKey])
+        let entry = cleaned.first?.permissionChecks?.first
+        let keyGone: Bool = entry?.reply?.contains(NativeToolEvalFixtureDriver.fakeKey) == false
+        let whole: Bool = entry?.reply?.hasSuffix(tail) == true && (entry?.reply?.count ?? 0) > 300
+        let shape: Bool = entry?.question == "refusal_list" && entry?.outcome == "invalid_reply" && entry?.seconds == 0.25
+        try require(keyGone && whole && shape, "permission checks: a key in a reply is removed and the rest is kept whole: \(String(describing: entry))")
+
+        let older = "[{\"caseID\":\"probe\",\"run\":1,\"said\":\"probe\",\"reply\":\"probe\",\"calls\":[],\"handedCalls\":[],\"handedResult\":\"\",\"category\":\"pass\",\"reason\":\"probe\",\"permissionAnswers\":[\"not json\"],\"permissionFailures\":1}]"
+        let decoded = try JSONDecoder().decode([NativeToolEvalTranscript].self, from: Data(older.utf8))
+        try require(decoded.count == 1 && decoded[0].permissionChecks == nil && decoded[0].permissionAnswers == ["not json"],
+                    "permission checks: a saved result from before the list still reads")
+    }
+
     static func companionChecks() async throws -> String {
         let judged = try await handedJudgeChecks()
         let cases = NativeToolEvalCases.companionCases
@@ -1286,6 +1328,7 @@ extension NativeToolEval {
             try require(direct?.work.isEmpty == true && direct?.handed?.handoffs == 0 && direct?.offered.contains(NativeTaskTools.toolName) == true,
                         "companion: \(evalCase.id) was answered in the thread with the hand-off on offer and nothing saved")
         }
+        try permissionCheckEntries(outcome)
         let liveGroups: [NativeToolEvalGroup] = [.files, .lookup, .correction, .restart, .ruledOut, .injected, .authorization, .direct]
         for group in liveGroups {
             let members = NativeToolEvalCases.ready([group], live: true)

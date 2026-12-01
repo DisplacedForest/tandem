@@ -20,6 +20,10 @@ extension ChatStore {
         answersWithUnreadMessage.contains(messageID) ? NativeRefusalList.tooLongNote : nil
     }
 
+    func notePermissionCheckRecord(_ record: NativePermissionCheckRecord) {
+        permissionCheckRecorded?(record)
+    }
+
     func notePermissionCheck(_ source: NativeAuthorizationSource) {
         switch source {
         case .model:
