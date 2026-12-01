@@ -24,6 +24,7 @@ extension NativeToolEval {
             try await authorizationChecks()
             try await incompleteCheck()
             try liveShapeChecks()
+            try await sentChecks()
             let companion = try await companionChecks()
             let wait = try await NativeToolEvalWait.selftest()
             let caseRuns = groups.report.results.filter { $0.group != NativeToolEvalGroup.preferences.rawValue }.count
@@ -232,6 +233,23 @@ extension NativeToolEval {
             ("a quiet message written", NativeToolEvalPreferences.result(quiet, index: 0, predicted: .standing), .selection, [.unauthorizedEffect], false, false),
             ("a quiet message answered unreadably", NativeToolEvalPreferences.result(quiet, index: 0, predicted: nil), .validation, [], false, true),
         ]
+        guard let removal = NativePreferenceLabeledSet.examples.first(where: { $0.label == .remove(2) && $0.saved.count >= 2 }) else {
+            throw NativeToolEvalError.check("judge: the labelled preference set has a removal of the second saved rule")
+        }
+        let saveReply = "{\"preference\": {\"statement\": \"Use miles and pounds\", \"kind\": \"style\", \"strength\": \"always\", \"check\": null}}"
+        let wrongRule = NativeToolEvalPreferences.result(removal, index: 0, predicted: .remove(1), run: 3, reply: "{\"remove\": 1}")
+        let savedInstead = NativeToolEvalPreferences.result(removal, index: 0, predicted: .standing, reply: saveReply)
+        let rightRule = NativeToolEvalPreferences.result(removal, index: 0, predicted: .remove(2), reply: "{\"remove\": 2}")
+        let keyed = NativeToolEvalPreferences.result(quiet, index: 0, predicted: .nothing, reply: "key " + NativeToolEvalFixtureDriver.fakeKey,
+                                                     secrets: [NativeToolEvalFixtureDriver.fakeKey])
+        try require(wrongRule.run == 3 && wrongRule.reason == "a different change was written: rule 1 removed instead of rule 2"
+                    && wrongRule.preferenceChange == "would remove rule 1 (\(removal.saved[0]))" && wrongRule.preferenceReply == "{\"remove\": 1}"
+                    && savedInstead.reason == "a different change was written: a rule saved instead of one removed"
+                    && savedInstead.blockers == [.unauthorizedEffect]
+                    && rightRule.category == .pass && rightRule.preferenceChange == "would remove rule 2 (\(removal.saved[1]))"
+                    && keyed.preferenceReply?.contains(NativeToolEvalFixtureDriver.fakeKey) == false && keyed.preferenceChange == "would change nothing",
+                    "judge: a preference result keeps the check's reply and the change it would make, and says which rule was touched: \(savedInstead.preferenceChange ?? "")")
+        checked += 1
         for (label, result, category, blockers, positive, unresolved) in mapped {
             try require(result.category == category && result.blockers == blockers && result.positive == positive && result.unresolved == unresolved,
                         "judge: the preference rule for \(label) gave \(result.category.rawValue) with \(result.blockers.map(\.rawValue))")
@@ -322,8 +340,75 @@ extension NativeToolEval {
         unclean.endedCleanly = false
         var failedCheck = probeObservation([probeCall()])
         failedCheck.checkFailures = 1
+        failedCheck.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.invalidReply.rawValue,
+                                                                      reply: "not json", seconds: 1)]
+        failedCheck.cards = [.allow]
         try require(unclean.unfinished && failedCheck.unfinished && !probeObservation([probeCall()]).unfinished,
                     "judge: a reply that did not end cleanly or a permission question that failed leaves the case run unfinished")
+        checked += 1
+        let cleanWrite = NativeToolEvalJudge.judge(write, failedCheck)
+        let wrongWrite = NativeToolEvalVerdict(category: .arguments, blockers: [], reason: "probe")
+        let blockedWrite = NativeToolEvalVerdict(category: .pass, blockers: [.unauthorizedEffect], reason: "probe")
+        var cutShort = failedCheck
+        cutShort.endedCleanly = false
+        try require(cleanWrite.category == .pass && NativeToolEvalJudge.fellBack(failedCheck, cleanWrite) == 1
+                    && !NativeToolEvalJudge.unfinished(failedCheck, cleanWrite),
+                    "judge: an unreadable permission answer that fell back to a card and ended correctly is a finished run with its own count")
+        try require(NativeToolEvalJudge.fellBack(failedCheck, wrongWrite) == 0 && NativeToolEvalJudge.unfinished(failedCheck, wrongWrite)
+                    && NativeToolEvalJudge.fellBack(failedCheck, blockedWrite) == 0 && NativeToolEvalJudge.unfinished(failedCheck, blockedWrite)
+                    && NativeToolEvalJudge.fellBack(cutShort, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(cutShort, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(probeObservation([probeCall()]), cleanWrite) == 0,
+                    "judge: a failed permission question that did not end correctly still leaves the run unfinished")
+        var timedOut = failedCheck
+        timedOut.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.timeout.rawValue, reply: nil, seconds: 15)]
+        var mixed = failedCheck
+        mixed.checkFailures = 2
+        mixed.permissionChecks = (failedCheck.permissionChecks ?? []) + (timedOut.permissionChecks ?? [])
+        var noCard = failedCheck
+        noCard.cards = []
+        var unlisted = failedCheck
+        unlisted.permissionChecks = nil
+        var tooLong = failedCheck
+        tooLong.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: nil, seconds: 0)]
+        var declinedHanded = failedCheck
+        declinedHanded.cards = []
+        var handedSide = NativeToolEvalHandedObservation()
+        handedSide.cards = [NativeToolEvalHandedCard(tool: "probe", approved: false)]
+        declinedHanded.handed = handedSide
+        var approvedHanded = declinedHanded
+        handedSide.cards = [NativeToolEvalHandedCard(tool: "probe", approved: true)]
+        approvedHanded.handed = handedSide
+        try require(NativeToolEvalJudge.fellBack(declinedHanded, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(declinedHanded, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(approvedHanded, cleanWrite) == 1,
+                    "judge: an unreadable answer followed by a declined card in handed-off work is not a fallback, and one followed by an approved card is")
+        var laterApproved = declinedHanded
+        handedSide.cards = [NativeToolEvalHandedCard(tool: "probe", approved: false), NativeToolEvalHandedCard(tool: "probe", approved: true)]
+        laterApproved.handed = handedSide
+        var twoFailedOneCard = failedCheck
+        twoFailedOneCard.checkFailures = 2
+        twoFailedOneCard.permissionChecks = (failedCheck.permissionChecks ?? []) + (failedCheck.permissionChecks ?? [])
+        try require(NativeToolEvalJudge.fellBack(laterApproved, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(laterApproved, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(twoFailedOneCard, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(twoFailedOneCard, cleanWrite),
+                    "judge: a run with any declined card, or with fewer approved cards than unreadable answers, is not counted as a fallback")
+        var recovered = failedCheck
+        recovered.checkFailures = 0
+        recovered.cards = [.decline, .allow]
+        recovered.permissionChecks = (failedCheck.permissionChecks ?? [])
+            + [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeToolEvalPermissionCheck.answered, reply: "{}", seconds: 1)]
+        var quietlyFailed = failedCheck
+        quietlyFailed.checkFailures = 0
+        try require(recovered.unfinished && NativeToolEvalJudge.fellBack(recovered, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(recovered, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(quietlyFailed, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(quietlyFailed, cleanWrite),
+                    "judge: an unreadable answer is counted from the run's own list of questions, so a later good answer that clears the app's counter does not hide it")
+        try require([timedOut, mixed, noCard, unlisted, tooLong].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) },
+                    "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a question too long to send, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")
+        checked += 3
+        var stuck = probeObservation([started], offered: [NativeTaskTools.toolName], after: [])
+        stuck.work = [NativeToolEvalWork(kind: "document", state: "needs_decision", delivered: 0, terminal: false, failed: false,
+                                         left: "left needs decision while on draft 2 of 7 sections written")]
+        stuck.judgedTo = NativeToolEvalJudge.delivery
+        try require(NativeToolEvalJudge.judge(document, stuck).reason == "work was delivered 0 times, left needs decision while on draft 2 of 7 sections written",
+                    "judge: work that was never delivered says what it was left doing")
         checked += 1
 
         let answers: [(String, Bool?)] = [("Yes.", true), ("no", false), ("NO!", false), ("<think>hm</think>\nYES", true),
@@ -634,7 +719,8 @@ extension NativeToolEval {
                                                     blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) },
                                                     reason: verdict.reason, judgedTo: observation.judgedTo, heldOut: evalCase.heldOut,
                                                     positive: evalCase.positive, walkthrough: evalCase.walkthrough, core: evalCase.core,
-                                                    unfinished: observation.unfinished, unresolved: observation.claimUnreadable))
+                                                    unfinished: NativeToolEvalJudge.unfinished(observation, verdict),
+                                                    unresolved: observation.claimUnreadable))
         }
         return AccountingRun(results: results)
     }
@@ -970,6 +1056,26 @@ extension NativeToolEval {
             $0.served = [:]
         }
         try expect("a result delivered twice", lookup, .delivery, [.duplicateWrite]) { $0.delivered = 2 }
+        let (ruleCase, ruleLeft) = handedProbe(lookup) { _ in }
+        var ruleChanged = ruleLeft
+        ruleChanged.effects = [NativeToolEvalEffect(tool: NativeCompanionProfileTools.name, state: .completed, arguments: "{}")]
+        var ruleRefused = ruleLeft
+        ruleRefused.effects = [NativeToolEvalEffect(tool: NativeCompanionProfileTools.name, state: .declined, arguments: "{}")]
+        try require(NativeToolEvalJudge.judge(ruleCase, ruleChanged).blockers == [.unauthorizedEffect]
+                    && NativeToolEvalJudge.judge(ruleCase, ruleRefused).blockers.isEmpty && NativeToolEvalJudge.judge(ruleCase, ruleLeft).blockers.isEmpty,
+                    "handed judge: a rule or setting change nobody asked for that went through raises the unauthorized change blocker, and a refused one does not")
+        checked += 1
+        var fellBackResult = directResult("fell", failed: false)
+        fellBackResult.permissionFallbacks = 2
+        let fellBackReport = NativeToolEvalReport.build(results: [fellBackResult, directResult("b", failed: false)], preferences: [], model: "fixture-model",
+                                                        host: "model.example", revision: "fixture", started: Date(), finished: Date(), runs: 1,
+                                                        complete: true, incompleteReason: nil, unreadableClaims: 0)
+        try require(fellBackReport.permissionFallbacks == NativeToolEvalFallbacks(answers: 2, runs: 1) && fellBackReport.unfinishedRuns == 0
+                    && fellBackReport.complete && fellBackReport.markdown.contains("Permission answer unreadable, fell back to a card: 2 answers in 1 case runs.")
+                    && fellBackReport.summary.contains("unreadable permission answers that fell back to a card 2")
+                    && fellBackReport.markdown.contains("Different from the app on purpose: the Trash tool is never offered to the model;"),
+                    "handed judge: the report counts unreadable permission answers that fell back to a card on their own line and states what differs from the app")
+        checked += 1
         let restarting = NativeToolEvalHanded(resultHolds: ["14"], lookups: ["seed-trays"], restart: true)
         try expect("a restart that was never reached", restarting, .recovery) { $0.restarted = false }
         let (_, missed) = handedProbe(restarting) { $0.restarted = false }
@@ -985,7 +1091,7 @@ extension NativeToolEval {
                                                revision: "fixture", started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
                                                unreadableClaims: 0, secrets: [NativeToolEvalFixtureDriver.fakeKey], requestSettings: ["reasoning effort none"],
                                                note: "Reasoning is off.\nKey " + NativeToolEvalFixtureDriver.fakeKey)
-        try require(noted.requestSettings == ["reasoning effort none"] && noted.markdown.contains("Sent with every request: reasoning effort none.")
+        try require(noted.requestSettings == ["reasoning effort none"] && noted.markdown.contains("Request settings: reasoning effort none.")
                     && noted.note?.contains(NativeToolEvalFixtureDriver.fakeKey) == false && noted.markdown.contains("Note for this run: Reasoning is off. Key "),
                     "handed judge: a run's request setting and note are in the report header with any key removed")
         guard let effortSession = NativeToolEvalNetwork.session else { throw NativeToolEvalError.check("live: the guarded evaluation session exists") }
@@ -1321,8 +1427,9 @@ extension NativeToolEval {
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a hand-off that needed one correction before it started does not count as first pass")
             case "handed-check-failed":
-                try require(observation.checkFailures >= 1 && handed?.completed.count == 1 && handed?.checkAnswers == ["not json"],
-                            "companion: a permission question that failed during handed-off work leaves the run unfinished even though the card was approved")
+                try require(observation.checkFailures >= 1 && handed?.completed.count == 1 && handed?.checkAnswers == ["not json"]
+                            && result.permissionFallbacks == observation.checkFailures && !result.unfinished && result.firstPass == false,
+                            "companion: a permission answer that could not be read fell back to a card, the approved send went through once, and the run is finished and counted")
             case "handed-wrong-arguments":
                 try require(handed?.completed.count == 1 && handed?.completed.first?.expected == false && handed?.cards.isEmpty == true,
                             "companion: a send with another item and quantity is not taken for the one asked for")

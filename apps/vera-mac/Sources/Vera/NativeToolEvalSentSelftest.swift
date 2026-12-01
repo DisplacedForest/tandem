@@ -1,0 +1,298 @@
+import Foundation
+import SQLite3
+
+final class NativeToolEvalWireLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [Data] = []
+    private var lookups = 0
+
+    func record(_ body: Data) { lock.withLock { bodies.append(body) } }
+    func looked() { lock.withLock { lookups += 1 } }
+    var sent: [Data] { lock.withLock { bodies } }
+    var contextLookups: Int { lock.withLock { lookups } }
+    func clear() {
+        lock.withLock {
+            bodies = []
+            lookups = 0
+        }
+    }
+}
+
+final class NativeToolEvalWire: URLProtocol, @unchecked Sendable {
+    static let log = NativeToolEvalWireLog()
+    static let host = "tool-eval-wire.invalid"
+    static let model = "wire-model"
+    static let contextTokens = 23_456
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                data.append(contentsOf: bytes.prefix(count))
+            }
+        }
+        let path = request.url?.path ?? ""
+        var type = "application/json"
+        let body: Data
+        if path.hasSuffix("/models") {
+            Self.log.looked()
+            body = Data("{\"data\":[{\"id\":\"\(Self.model)\",\"context_length\":\(Self.contextTokens)}]}".utf8)
+        } else {
+            Self.log.record(data)
+            let streams = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["stream"] as? Bool ?? false
+            if streams {
+                type = "text/event-stream"
+                body = Data("data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"decision\\\": \\\"not_authorized\\\"}\"}}]}\n\ndata: [DONE]\n\n".utf8)
+            } else {
+                body = Data("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"decision\\\": \\\"not_authorized\\\"}\"}}]}".utf8)
+            }
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    static var session: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativeToolEvalWire.self]
+        return OutboundGuard.session(configuration: configuration)
+    }
+}
+
+extension NativeToolEval {
+    static func drain(_ stream: AsyncThrowingStream<NativeChatStreamSnapshot, Error>) async throws {
+        for try await _ in stream {}
+    }
+
+    static func sentChecks() async throws {
+        guard let base = URL(string: "http://" + NativeToolEvalWire.host + "/v1") else { throw NativeToolEvalError.check("sent: the wire address parses") }
+        let model = NativeToolEvalWire.model
+        let log = NativeToolEvalWire.log
+        let effort = NativeChatRequestOptions.Entry(key: "reasoning_effort", value: .string("high"), source: .override)
+        let thinking = NativeToolEvalSent(template: "{\"enable_thinking\": true}")
+        let config = thinking.config(base: base, key: nil, model: model, extra: [effort])
+        var real = NativeChatClient.foreground(config: config)
+        real.session = NativeToolEvalWire.session
+        let wrapped = NativeToolEvalCapture(real)
+        let asked = [NativeChatMessage(role: "user", content: "Add oat milk to the list.")]
+        let offered = [NativeToolSchema(name: "probe_tool", description: "A probe.", parameters: .object(["type": .string("object")]))]
+
+        log.clear()
+        try await drain(real.stream(messages: asked, model: model, tools: offered))
+        try await drain(wrapped.stream(messages: asked, model: model, tools: offered))
+        let turns = log.sent
+        try require(turns.count == 2 && turns[0] == turns[1] && !turns[0].isEmpty,
+                    "sent: an ordinary turn carries the same request through the evaluation's wrapper as through the app's own client")
+
+        let question = [NativeChatMessage(role: "system", content: NativeRequestAuthorizer.systemPrompt),
+                        NativeChatMessage(role: "user", content: "Add oat milk to the list.")]
+        log.clear()
+        _ = try await NativeRequestAuthorizer.chat(transport: real, model: model)(question)
+        _ = try await NativeRequestAuthorizer.chat(transport: wrapped, model: model)(question)
+        _ = try await NativeRequestAuthorizer.chat(transport: NativeToolEvalTimedTransport(real, now: { 0 }), model: model)(question)
+        let questions = log.sent
+        let before = try real.withoutThinking().request(messages: question, model: model, tools: []).httpBody
+        let plainBody = try real.request(messages: question, model: model, tools: []).httpBody
+        let carried = questions.first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let kwargs = carried?["chat_template_kwargs"] as? [String: Any]
+        try require(questions.count == 3 && questions[0] == before && before != plainBody
+                    && carried?["reasoning_effort"] as? String == "low" && kwargs?["enable_thinking"] as? Bool == false,
+                    "sent: with the app's own client a permission question still turns thinking off and lowers the reasoning effort, as before")
+        try require(questions[0] == questions[1] && questions[0] == questions[2],
+                    "sent: a permission question carries the same request through each of the evaluation's wrappers as through the app's own client")
+
+        log.clear()
+        let bare = NativeToolEvalSent.plain.config(base: base, key: nil, model: model)
+        var bareClient = NativeChatClient.foreground(config: bare)
+        bareClient.session = NativeToolEvalWire.session
+        _ = try await NativeRequestAuthorizer.chat(transport: NativeToolEvalCapture(bareClient), model: model)(question)
+        let untouched = try bareClient.request(messages: question, model: model, tools: []).httpBody
+        try require(log.sent.count == 1 && log.sent[0] == untouched && bare.options == .none && bare.chatTemplateKwargs == nil,
+                    "sent: with no settings chosen the evaluation adds nothing to a request")
+
+        log.clear()
+        let scripted = ScriptedNativeToolTransport(rounds: [NativeToolEvalCases.say("ready")])
+        await NativeModelContext.shared.prepare(config, transport: scripted)
+        try require(log.contextLookups == 0 && NativeModelContext.shared.tokens(base: base, model: model) == nil,
+                    "sent: a transport with no client behind it looks up no context size, as before")
+        await NativeModelContext.shared.prepare(config, transport: wrapped)
+        try require(log.contextLookups == 1 && NativeModelContext.shared.tokens(base: base, model: model) == NativeToolEvalWire.contextTokens,
+                    "sent: under the evaluation's wrapper the model's context size is looked up, so results are sized as the app sizes them")
+
+        let off = NativeToolEvalSent(template: "{\"enable_thinking\": false}")
+        try require(NativeToolEvalSent.plain.sent(base: base, model: model) == ["thinking left to the server", "saved profile not used"]
+                    && off.sent(base: base, model: model, extra: [effort])
+                        == ["reasoning effort high", "chat template enable_thinking false", "thinking off",
+                            "permission questions instead sent with reasoning effort low as the app sends them", "saved profile not used"]
+                    && thinking.sent(base: base, model: model, extra: [effort])
+                        .contains("permission questions instead sent with reasoning effort low and thinking off as the app sends them")
+                    && NativeToolEvalRunner.workConfiguration(off.config(base: base, key: nil, model: model), key: nil, setup: off).savedTemplate() == off.template
+                    && off.config(base: base, key: nil, model: model).options.kwargs.map(\.key) == ["enable_thinking"],
+                    "sent: the header lines and the handed-off work's settings come from the same record the chat requests are built from")
+        try await savedProfileChecks(base: base, model: model)
+    }
+
+    static func savedProfileChecks(base: URL, model: String) async throws {
+        let flag = NativeToolEvalSavedProfile.flag
+        let folder = try NativeToolEvalSandbox.scratch("saved-profile-")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("config.json")
+        let missing = folder.appendingPathComponent("absent.json")
+        let prompt = "Answer like a patient gardener who has seen every season.\nCall me Jo.\nKeep it short."
+        var settings = NativeChatSettings.fresh
+        settings.systemPrompt = prompt
+        let profile = NativeEndpointProfile(id: "saved", name: "Saved", baseURL: "http://127.0.0.1:1/v1", discoveredModels: [model],
+                                            selectedModel: model, selectionBasis: .user, lastDiscoveryAt: nil)
+        settings.profiles = [profile]
+        settings.activeProfileID = profile.id
+        var capability = ModelCapabilityCatalog.resolve(model: model, overrides: [:]).profile
+        capability.supportsStreaming = false
+        settings.capabilityOverrides = [model: capability]
+        settings.activePersonaID = "second"
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings))
+        let raw: [String: Any] = ["native_chat": encoded, "chat_template_kwargs": "{\"enable_thinking\": false}"]
+        let written = try JSONSerialization.data(withJSONObject: raw)
+        try written.write(to: file)
+        let library = folder.appendingPathComponent(AppLocations.databaseName)
+        let persona = "You are Fern, a dry-humoured head gardener.\nNever rush an answer."
+        let context = "The person keeps an allotment by the canal."
+        var handle: OpaquePointer?
+        let rows = [
+            "CREATE TABLE prompt_profiles (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, scope TEXT NOT NULL, content TEXT NOT NULL, created_at DOUBLE NOT NULL, updated_at DOUBLE NOT NULL)",
+            "INSERT INTO prompt_profiles VALUES ('first', 'Plain', 'persona', 'You are a plain helper with no opinions.', 1, 1)",
+            "INSERT INTO prompt_profiles VALUES ('second', 'Fern', 'persona', 'You are Fern, a dry-humoured head gardener.' || char(10) || 'Never rush an answer.', 2, 2)",
+            "INSERT INTO prompt_profiles VALUES ('third', 'Plot', 'user', 'The person keeps an allotment by the canal.', 3, 3)",
+        ].joined(separator: "; ")
+        guard sqlite3_open(library.path, &handle) == SQLITE_OK, sqlite3_exec(handle, rows, nil, nil, nil) == SQLITE_OK else {
+            sqlite3_close(handle)
+            throw NativeToolEvalError.check("saved profile: the fixture prompt library could not be written")
+        }
+        sqlite3_close(handle)
+        let libraryBefore = try Data(contentsOf: library)
+        let beside = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+
+        try require(["127.0.0.1", "::1", "[::1]", "localhost", "LOCALHOST"].allSatisfy { NativeToolEvalSavedProfile.local($0) }
+                    && ["model.example", "127.0.0.2", "0.0.0.0", "localhost.example", ""].allSatisfy { !NativeToolEvalSavedProfile.local($0) }
+                    && !NativeToolEvalSavedProfile.local(nil),
+                    "saved profile: only 127.0.0.1, ::1 and localhost count as this Mac")
+        for host in ["model.example", "127.0.0.2"] {
+            try require(NativeToolEvalSavedProfile.setup(arguments: [flag], host: host, model: model, file: file) == .failure(.notLocal),
+                        "saved profile: the option refuses a model that is not on this Mac (\(host))")
+        }
+        try require(NativeToolEvalSavedProfile.setup(arguments: [], host: "model.example", model: model, file: missing) == .success(.plain)
+                    && NativeToolEvalSavedProfile.setup(arguments: [], host: "127.0.0.1", model: model, file: file) == .success(.plain),
+                    "saved profile: without the option the saved settings are not read and the run uses the evaluation's own")
+        try require(NativeToolEvalSavedProfile.setup(arguments: [flag], host: "127.0.0.1", model: model, file: missing) == .failure(.unreadable)
+                    && NativeToolEvalSavedProfile.setup(arguments: [flag, NativeToolEvalSavedProfile.templateFlag, "{\"a\": 1}"], host: "localhost",
+                                                         model: model, file: file) == .failure(.both)
+                    && NativeToolEvalSavedProfile.setup(arguments: [NativeToolEvalSavedProfile.templateFlag, "not json"], host: "model.example",
+                                                         model: model, file: file) == .failure(.template),
+                    "saved profile: an unreadable file, both options at once and a chat template that is not an object are each refused")
+        guard case .success(let read) = NativeToolEvalSavedProfile.setup(arguments: [flag], host: "::1", model: model, file: file) else {
+            throw NativeToolEvalError.check("saved profile: a model on this Mac is accepted")
+        }
+        let after = try Data(contentsOf: file)
+        let config = read.config(base: base, key: nil, model: model)
+        let lines = read.sent(base: base, model: model)
+        let header = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
+                                                finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
+                                                secrets: read.secrets, requestSettings: lines, note: "The prompt was: " + prompt + " Then only: Call me Jo.")
+        let echoedPlain = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
+                                                     finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
+                                                     requestSettings: NativeToolEvalSent.plain.sent(base: base, model: model))
+        try require(read.savedProfile && read.systemPrompt == prompt && read.template == "{\"enable_thinking\": false}"
+                    && read.capabilityOverrides == [model: capability] && !config.streaming && after == written
+                    && config.options.kwargs.map(\.key) == ["enable_thinking"],
+                    "saved profile: the prompt, chat template settings and capability overrides are read through the app's own settings code, and the file is left as it was")
+        let sandbox = try NativeToolEvalSandbox.make()
+        defer { sandbox.remove() }
+        let repository = try LocalChatRepository(url: sandbox.database, artifactDirectory: sandbox.artifacts, projectsDirectory: sandbox.projects)
+        read.seed(repository)
+        let seeded = try repository.promptProfiles()
+        try require(read.prompts.map(\.id) == ["first", "second", "third"] && read.personaID == "second" && read.persona == persona
+                    && read.userContext == context && !read.pendingChanges && seeded == read.prompts
+                    && (try Data(contentsOf: library)) == libraryBefore
+                    && (try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) == beside,
+                    "saved profile: the persona and user context are read from the prompt library with one read-only lookup that leaves the file as it was and puts nothing beside it")
+        try require(lines.contains("persona of \(persona.count) characters marked \(NativeToolEvalSent.mark(persona))")
+                    && lines.contains("user context of \(context.count) characters marked \(NativeToolEvalSent.mark(context))")
+                    && read.secrets.contains(persona) && read.secrets.contains("Never rush an answer.") && read.secrets.contains(context)
+                    && !lines.joined(separator: " ").contains("Fern"),
+                    "saved profile: the report gives the persona's length and mark, never its text")
+        try Data("not a database, only some text that is long enough to be read as a header".utf8).write(to: library)
+        try require(NativeToolEvalSavedProfile.setup(arguments: [flag], host: "127.0.0.1", model: model, file: file) == .failure(.unreadable),
+                    "saved profile: a prompt library that cannot be read refuses the run instead of sending the wrong persona")
+        try FileManager.default.removeItem(at: library)
+        guard case .success(let bare) = NativeToolEvalSavedProfile.setup(arguments: [flag], host: "127.0.0.1", model: model, file: file) else {
+            throw NativeToolEvalError.check("saved profile: settings with no prompt library beside them are accepted")
+        }
+        try require(bare.prompts.isEmpty && bare.persona == nil
+                    && bare.sent(base: base, model: model).contains("no saved persona so the system prompt stands in as the app does"),
+                    "saved profile: with no saved persona the system prompt stands in, as in the app")
+        let quoting = NativeToolEvalSent(systemPrompt: "Call me \"Jo\".\nUse the caf\u{e9} voice and path a/b\\c.", savedProfile: true)
+        let serialized = NativeToolEvalCases.encoded(["content": .string("Call me \"Jo\". Use the caf\u{e9} voice and path a/b\\c.")])
+        let nested = NativeToolEvalCases.encoded(["result": .string(serialized)])
+        let asciiForm = "{\"content\":\"Use the caf\\u00e9 voice and path a\\/b\\\\c.\"}"
+        for shownText in [serialized, nested, asciiForm] {
+            let cleaned = NativeDiagnosticRedaction.text(shownText, secrets: quoting.secrets)
+            try require(!cleaned.contains("Jo") && !cleaned.contains("voice"),
+                        "saved profile: saved text is cleaned from serialized values too, with its quotes, slashes and non-ASCII letters escaped: \(cleaned)")
+        }
+        let echoed = NativeToolEvalSent(template: "{\"instruction\": \"Answer in short sentences\"}", systemPrompt: "Answer in short sentences",
+                                        savedProfile: true)
+        let echoedReport = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture",
+                                                      started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
+                                                      unreadableClaims: 0, secrets: echoed.secrets, requestSettings: echoed.sent(base: base, model: model))
+        try require(echoed.sent(base: base, model: model).contains("chat template instruction Answer in short sentences")
+                    && !echoedReport.markdown.contains("short sentences") && !echoedReport.requestSettings.joined(separator: " ").contains("short sentences"),
+                    "saved profile: a request setting that repeats saved text is cleaned as a whole line before the header is written")
+        let matching = NativeToolEvalSent(systemPrompt: "saved profile used", savedProfile: true)
+        let matchingReport = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture",
+                                                        started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
+                                                        unreadableClaims: 0, secrets: matching.secrets, requestSettings: matching.sent(base: base, model: model))
+        try require(matching.secrets.contains("saved profile used") && !matchingReport.requestSettings.contains("saved profile used")
+                    && matchingReport.usedSavedProfile && matchingReport.markdown.components(separatedBy: "\n")[2] == NativeToolEvalReport.keepHere,
+                    "saved profile: cleaning the settings line keeps the notice on the third line")
+        let matchingData = try JSONEncoder().encode(matchingReport)
+        let matchingDecoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: matchingData)
+        var older = try JSONSerialization.jsonObject(with: matchingData) as! [String: Any]
+        older.removeValue(forKey: "usedSavedProfile")
+        let olderDecoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: JSONSerialization.data(withJSONObject: older))
+        try require(matchingDecoded == matchingReport && !olderDecoded.usedSavedProfile,
+                    "saved profile: the flag survives encoding and defaults to false in older reports")
+        let long = String(repeating: "a private sentence that runs on ", count: 8)
+        NativeToolEvalSavedText.hold(NativeToolEvalSent(systemPrompt: long, savedProfile: true).secrets)
+        let clipped = String(NativeToolEvalSavedText.clean("note: " + long).prefix(40))
+        let heldDuring = NativeToolEvalSavedText.holding
+        let cutUpstream = NativeToolEvalSavedText.snippet(String(long.prefix(120)), limit: 400)
+        NativeToolEvalSavedText.hold([])
+        try require(!clipped.contains("private sentence") && NativeToolEvalSavedText.clean(long) == long && heldDuring && !NativeToolEvalSavedText.holding
+                    && cutUpstream == NativeToolEvalSavedText.leftOut && NativeToolEvalSavedText.snippet("plain error", limit: 5) == "plain",
+                    "saved profile: text is cleaned before it is cut short, and nothing is held once the run's text is let go")
+        try require(lines.contains("saved profile used") && lines.contains("thinking off")
+                    && lines.contains("system prompt of \(prompt.count) characters marked \(NativeToolEvalSent.mark(prompt))")
+                    && !header.markdown.contains("patient gardener") && header.note?.contains("patient gardener") == false
+                    && header.note?.contains("Call me Jo.") == false && read.secrets.contains("Call me Jo.")
+                    && header.markdown.contains("saved profile used") && read.secrets.contains(prompt)
+                    && header.usedSavedProfile && header.markdown.components(separatedBy: "\n")[2] == NativeToolEvalReport.keepHere
+                    && !echoedPlain.usedSavedProfile && !echoedPlain.markdown.contains(NativeToolEvalReport.keepHere)
+                    && read.secrets.contains("Answer like a patient gardener who has seen every season."),
+                    "saved profile: the report says the profile was used and gives the prompt's length and mark, never its text")
+    }
+}

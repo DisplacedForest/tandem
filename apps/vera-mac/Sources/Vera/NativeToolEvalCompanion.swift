@@ -358,7 +358,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             lock.withLock {
                 guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }
                 checkCount += 1
-                answers.append(completion.toolCalls.isEmpty ? String(completion.content.prefix(200)) : "a tool call")
+                answers.append(completion.toolCalls.isEmpty ? String(NativeToolEvalSavedText.clean(completion.content).prefix(200)) : "a tool call")
             }
             return
         }
@@ -409,6 +409,7 @@ enum NativeToolEvalCompanion {
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, engine: NativeTaskLocalEngine?,
                           service: NativeToolEvalService) -> ChatStore {
         let config = driver.config(for: evalCase)
+        driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
         rules.set(.handOff, for: .trash)
@@ -416,11 +417,14 @@ enum NativeToolEvalCompanion {
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
+                              nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
+                              nativePersonaID: driver.setup.personaID,
                               nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
+                              nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: tools),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: driver.live ? NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions) : nil,
+                              nativeTaskConfiguration: driver.live ? NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup) : nil,
                               nativeTaskClient: engine?.client,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)

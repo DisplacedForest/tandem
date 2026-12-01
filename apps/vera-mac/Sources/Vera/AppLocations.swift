@@ -46,6 +46,12 @@ struct AppLocations: Equatable, Sendable {
     @discardableResult
     static func settle() -> AppLocations { current }
 
+    static var savedSettingsFile: URL {
+        resolve(environment: [:], home: FileManager.default.homeDirectoryForCurrentUser,
+                applicationSupport: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+                headlessRoot: nil).configFile
+    }
+
     static var settingInEffect: Bool {
         if case .setting = current.situation { return true }
         return false

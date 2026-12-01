@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import SQLite3
 
 enum NativeToolEvalLimits {
     static let liveTurnSeconds = 300
@@ -176,6 +178,7 @@ protocol NativeToolEvalDriver: Sendable {
     var turnDeadline: Duration { get }
     var claimReader: any NativeToolEvalClaimReader { get }
     var workOptions: NativeChatRequestOptions? { get }
+    var setup: NativeToolEvalSent { get }
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport
     func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel?
@@ -183,8 +186,289 @@ protocol NativeToolEvalDriver: Sendable {
     func preference(_ example: NativePreferenceExample) async -> NativeToolEvalPreferenceAnswer
 }
 
+extension NativeToolEvalDriver {
+    var setup: NativeToolEvalSent { .plain }
+}
+
+struct NativeToolEvalSent: Equatable, Sendable {
+    static let profileID = "evaluation"
+    static let plain = NativeToolEvalSent()
+
+    var template: String? = nil
+    var systemPrompt: String? = nil
+    var capabilityOverrides: [String: ModelCapabilityProfile] = [:]
+    var parameters: ModelParameterOverrides = .empty
+    var savedProfile = false
+    var prompts: [PromptProfile] = []
+    var personaID: String? = nil
+    var pendingChanges = false
+
+    var persona: String? {
+        let personas = prompts.filter { $0.scope == .persona }
+        return (personas.first { $0.id == personaID } ?? personas.first)?.content
+    }
+
+    var userContext: String { prompts.filter { $0.scope == .user }.map(\.content).joined(separator: "\n\n") }
+
+    @MainActor
+    func seed(_ repository: LocalChatRepository) {
+        for prompt in prompts { try? repository.migratePromptProfile(prompt) }
+    }
+
+    func settings(base: URL, model: String) -> NativeChatSettings {
+        var settings = NativeChatSettings.fresh
+        let profile = NativeEndpointProfile(id: Self.profileID, name: "Evaluation", baseURL: base.absoluteString,
+                                            discoveredModels: [model], selectedModel: model, selectionBasis: .user,
+                                            lastDiscoveryAt: nil)
+        settings.profiles = [profile]
+        settings.activeProfileID = profile.id
+        settings.capabilityOverrides = capabilityOverrides
+        if !parameters.isEmpty { settings.parameterOverrides = [Self.profileID: [model: parameters]] }
+        if let systemPrompt { settings.systemPrompt = systemPrompt }
+        return settings
+    }
+
+    func options(base: URL, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> NativeChatRequestOptions {
+        let settings = settings(base: base, model: model)
+        var options = NativeChatRequestOptions.resolve(
+            overrides: settings.parameterOverrides(profileID: Self.profileID, model: model),
+            profile: settings.resolveCapabilities(model: model).profile,
+            savedTemplateKwargs: template, environmentTemplateKwargs: nil)
+        for entry in extra {
+            options.topLevel.removeAll { $0.key == entry.key }
+            options.topLevel.append(entry)
+        }
+        return options
+    }
+
+    func config(base: URL, key: String?, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> NativeChatConfig {
+        let options = options(base: base, model: model, extra: extra)
+        let capability = settings(base: base, model: model).resolveCapabilities(model: model).profile
+        return NativeChatConfig(baseURL: base, apiKey: key, model: model, chatTemplateKwargs: template,
+                                streaming: capability.supportsStreaming && (options.streamingOverride ?? true), options: options)
+    }
+
+    static func shown(_ value: NativeJSONValue) -> String {
+        switch value {
+        case .string(let text): return text
+        case .bool(let flag): return flag ? "true" : "false"
+        case .number(let number): return number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
+        default: return "set"
+        }
+    }
+
+    static func carried(_ client: NativeChatClient) -> [String: Any] {
+        guard let body = try? client.request(messages: [], model: client.config.model).httpBody,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return [:] }
+        return object
+    }
+
+    static func escaped(_ text: String, slashes: Bool) -> String? {
+        let options: JSONSerialization.WritingOptions = slashes ? [.fragmentsAllowed] : [.fragmentsAllowed, .withoutEscapingSlashes]
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: options),
+              let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
+        return String(quoted.dropFirst().dropLast())
+    }
+
+    static func ascii(_ text: String, upper: Bool) -> String {
+        text.utf16.map { unit in
+            unit < 128 ? String(UnicodeScalar(UInt8(unit))) : String(format: upper ? "\\u%04X" : "\\u%04x", unit)
+        }.joined()
+    }
+
+    static func forms(_ text: String) -> [String] {
+        var found: Set<String> = [text]
+        for _ in 0..<2 {
+            for form in found {
+                for slashes in [false, true] {
+                    guard let once = escaped(form, slashes: slashes) else { continue }
+                    found.insert(once)
+                    found.insert(ascii(once, upper: false))
+                    found.insert(ascii(once, upper: true))
+                }
+            }
+        }
+        return Array(found)
+    }
+
+    static func mark(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func sent(base: URL, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> [String] {
+        let options = options(base: base, model: model, extra: extra)
+        var lines = options.topLevel.map { entry in
+            (entry.key == "reasoning_effort" ? "reasoning effort" : entry.key) + " " + Self.shown(entry.value)
+        }
+        let config = config(base: base, key: nil, model: model, extra: extra)
+        let ordinary = Self.carried(NativeChatClient.foreground(config: config))
+        let quick = Self.carried(NativeChatClient.foreground(config: config).withoutThinking())
+        var changed: [String] = []
+        if let effort = quick["reasoning_effort"] as? String, effort != ordinary["reasoning_effort"] as? String {
+            changed.append("reasoning effort " + effort)
+        }
+        let quickThinking = (quick["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool
+        if let quickThinking, quickThinking != (ordinary["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool {
+            changed.append("thinking " + (quickThinking ? "on" : "off"))
+        }
+        lines += options.kwargs.map { "chat template " + $0.key + " " + Self.shown($0.value) }
+        switch options.kwargs.first(where: { $0.key == "enable_thinking" })?.value {
+        case .bool(false)?: lines.append("thinking off")
+        case .bool(true)?: lines.append("thinking on")
+        default: lines.append("thinking left to the server")
+        }
+        if !changed.isEmpty { lines.append("permission questions instead sent with " + changed.joined(separator: " and ") + " as the app sends them") }
+        if savedProfile {
+            let prompt = systemPrompt ?? ""
+            lines.append(NativeToolEvalReport.savedProfileLine)
+            lines.append("system prompt of \(prompt.count) characters marked \(Self.mark(prompt))")
+            if let persona {
+                lines.append("persona of \(persona.count) characters marked \(Self.mark(persona))")
+            } else {
+                lines.append("no saved persona so the system prompt stands in as the app does")
+            }
+            if !userContext.isEmpty { lines.append("user context of \(userContext.count) characters marked \(Self.mark(userContext))") }
+            if pendingChanges { lines.append("the app had changes not yet folded into its main file so a very recent persona edit may be missing") }
+        } else {
+            lines.append("saved profile not used")
+        }
+        return lines
+    }
+
+    var secrets: [String] {
+        guard savedProfile else { return [] }
+        let own = systemPrompt.map { $0 == NativeChatSettings.defaultSystemPrompt ? [] : [$0] } ?? []
+        let texts = own + prompts.map(\.content)
+        let lines = texts.flatMap { $0.components(separatedBy: .newlines) }.map { $0.trimmingCharacters(in: .whitespaces) }
+        let plain = Set(texts + lines.filter { !$0.isEmpty })
+        return Array(Set(plain.flatMap(Self.forms))).sorted { ($0.count, $0) > ($1.count, $1) }
+    }
+}
+
+enum NativeToolEvalSavedText {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var held: [String] = []
+
+    static func hold(_ secrets: [String]) { lock.withLock { held = secrets } }
+
+    static var holding: Bool { lock.withLock { !held.isEmpty } }
+
+    static let leftOut = "left out because a saved profile was in use"
+
+    static func snippet(_ text: String, limit: Int) -> String {
+        holding ? leftOut : String(text.prefix(limit))
+    }
+
+    static func clean(_ text: String) -> String {
+        let secrets = lock.withLock { held }
+        return secrets.isEmpty ? text : NativeDiagnosticRedaction.text(text, secrets: secrets)
+    }
+}
+
+enum NativeToolEvalSavedProfile {
+    static let flag = "--saved-profile"
+    static let templateFlag = "--chat-template"
+    static let hosts: Set<String> = ["127.0.0.1", "::1", "localhost"]
+
+    static func local(_ host: String?) -> Bool {
+        guard let host else { return false }
+        return hosts.contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+    }
+
+    static var file: URL { AppLocations.savedSettingsFile }
+
+    static func read(_ file: URL, model: String) -> NativeToolEvalSent? {
+        guard let data = try? Data(contentsOf: file),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], raw["native_chat"] != nil else { return nil }
+        let settings = NativeChatSettings.load(from: raw)
+        let template = (raw["chat_template_kwargs"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let library = file.deletingLastPathComponent().appendingPathComponent(AppLocations.databaseName)
+        guard let prompts = prompts(library) else { return nil }
+        let waiting = (try? FileManager.default.attributesOfItem(atPath: library.path + "-wal")[.size] as? NSNumber)?.intValue ?? 0
+        return NativeToolEvalSent(template: template?.isEmpty == false ? template : nil, systemPrompt: settings.systemPrompt,
+                                   capabilityOverrides: settings.capabilityOverrides,
+                                   parameters: settings.parameterOverrides(profileID: settings.activeProfileID, model: model),
+                                   savedProfile: true, prompts: prompts, personaID: settings.activePersonaID,
+                                   pendingChanges: waiting > 0)
+    }
+
+    static func prompts(_ library: URL) -> [PromptProfile]? {
+        guard FileManager.default.fileExists(atPath: library.path) else { return [] }
+        var components = URLComponents()
+        components.scheme = "file"
+        components.path = library.path
+        components.queryItems = [URLQueryItem(name: "immutable", value: "1")]
+        guard let address = components.string else { return nil }
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(address, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            return nil
+        }
+        defer { sqlite3_close(handle) }
+        var statement: OpaquePointer?
+        let query = "SELECT id, name, scope, content, created_at, updated_at FROM prompt_profiles ORDER BY created_at ASC, id ASC"
+        guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK, let statement else {
+            sqlite3_finalize(statement)
+            return String(cString: sqlite3_errmsg(handle)).contains("no such table") ? [] : nil
+        }
+        defer { sqlite3_finalize(statement) }
+        var found: [PromptProfile] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return found }
+            guard step == SQLITE_ROW else { return nil }
+            func text(_ column: Int32) -> String { sqlite3_column_text(statement, column).map { String(cString: $0) } ?? "" }
+            guard let scope = PromptScope(rawValue: text(2)) else { continue }
+            found.append(PromptProfile(id: text(0), name: text(1), scope: scope, content: text(3),
+                                       createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4)),
+                                       updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5))))
+        }
+    }
+
+    enum Refusal: Error, Equatable {
+        case notLocal
+        case both
+        case unreadable
+        case template
+
+        var message: String {
+            switch self {
+            case .notLocal:
+                return "\(flag) only runs against a model on this Mac, at 127.0.0.1, ::1 or localhost. The saved prompt is never sent anywhere else."
+            case .both:
+                return "pass \(flag) or \(templateFlag), not both. The saved profile brings its own chat template settings."
+            case .unreadable:
+                return "\(flag) could not read the saved settings. Nothing was sent."
+            case .template:
+                return "\(templateFlag) takes one JSON object, such as {\"enable_thinking\": false}."
+            }
+        }
+    }
+
+    @MainActor
+    static func setup(arguments: [String], host: String?, model: String, file: URL) -> Result<NativeToolEvalSent, Refusal> {
+        let raw = NativeToolEval.value(templateFlag, in: arguments)
+        if arguments.contains(flag) {
+            guard local(host) else { return .failure(.notLocal) }
+            guard raw == nil else { return .failure(.both) }
+            guard let read = read(file, model: model) else { return .failure(.unreadable) }
+            return .success(read)
+        }
+        guard let raw else { return .success(.plain) }
+        guard let template = template(raw) else { return .failure(.template) }
+        return .success(NativeToolEvalSent(template: template))
+    }
+
+    static func template(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              !object.isEmpty else { return nil }
+        return text
+    }
+}
+
 enum NativeToolEvalPreferenceAnswer: Equatable, Sendable {
-    case answered(NativePreferenceLabel?)
+    case answered(NativePreferenceLabel?, reply: String? = nil)
     case unanswered
 }
 
@@ -369,6 +653,7 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
     let session: URLSession
     var outputCap: Int? = nil
     var reasoningEffort: String? = nil
+    var setup: NativeToolEvalSent = .plain
     let label = "live"
     let live = true
     let waitsForDelivery = true
@@ -382,14 +667,12 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
 
     var workOptions: NativeChatRequestOptions? {
         guard reasoningEffort != nil else { return nil }
-        var options = NativeChatRequestOptions.none
-        options.topLevel = effortEntries
-        return options
+        return setup.options(base: base, model: model, extra: effortEntries)
     }
 
-    var plain: NativeChatConfig {
-        NativeChatConfig(baseURL: base, apiKey: key, model: model, chatTemplateKwargs: nil, options: workOptions ?? .none)
-    }
+    var plain: NativeChatConfig { setup.config(base: base, key: key, model: model, extra: effortEntries) }
+
+    var sent: [String] { setup.sent(base: base, model: model, extra: effortEntries) }
 
     func client(_ config: NativeChatConfig) -> NativeChatClient {
         var client = NativeChatClient.foreground(config: config)
@@ -402,12 +685,11 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
     }
 
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig {
-        var options = NativeChatRequestOptions.none
-        options.topLevel = effortEntries
+        var extra = effortEntries
         if let outputCap, !evalCase.noOutputCap {
-            options.topLevel.append(NativeChatRequestOptions.Entry(key: "max_tokens", value: .number(Double(outputCap)), source: .override))
+            extra.append(NativeChatRequestOptions.Entry(key: "max_tokens", value: .number(Double(outputCap)), source: .override))
         }
-        return NativeChatConfig(baseURL: base, apiKey: key, model: model, chatTemplateKwargs: nil, options: options)
+        return setup.config(base: base, key: key, model: model, extra: extra)
     }
 
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport {
@@ -431,7 +713,7 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
         let capture = NativeToolEvalCapture(client(plain))
         let raw = await NativePreferenceClassifier.request(transport: capture, model: model, body: example.body())
         guard let raw, capture.errorClass == nil else { return .unanswered }
-        return .answered(NativePreferenceExample.predicted(NativePreferenceClassifier.classify(raw, savedCount: example.saved.count)))
+        return .answered(NativePreferenceExample.predicted(NativePreferenceClassifier.classify(raw, savedCount: example.saved.count)), reply: raw)
     }
 }
 
@@ -440,6 +722,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private let inner: any NativeChatTransport
+    private let quick: any NativeChatTransport
     private var names: [String] = []
     private var results: [String: String] = [:]
     private var failure: String?
@@ -449,7 +732,13 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     var errorDetail: String? { lock.withLock { detail } }
 
-    init(_ inner: any NativeChatTransport) { self.inner = inner }
+    init(_ inner: any NativeChatTransport) {
+        self.inner = inner
+        quick = inner.withThinkingOff()
+    }
+
+    func withThinkingOff() -> any NativeChatTransport { NativeToolEvalCaptureQuick(capture: self) }
+    var contextClient: NativeChatClient? { inner.contextClient }
 
     var corrections: Int { lock.withLock { rounds } }
 
@@ -460,16 +749,21 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { try await inner.discoverModels() }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let sent = tools.filter { !Self.withheld.contains($0.name) }
-        note(messages, sent)
-        return relay(inner.stream(messages: messages, model: model, tools: sent))
+        stream(messages: messages, model: model, tools: tools, thinkingOff: false)
     }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
                 validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        stream(messages: messages, model: model, tools: tools, thinkingOff: false, validateRequest: validateRequest)
+    }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema], thinkingOff: Bool,
+                validateRequest: (@Sendable () async throws -> Void)? = nil) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         let sent = tools.filter { !Self.withheld.contains($0.name) }
         note(messages, sent)
-        return relay(inner.stream(messages: messages, model: model, tools: sent, validateRequest: validateRequest))
+        let carrier = thinkingOff ? quick : inner
+        guard let validateRequest else { return relay(carrier.stream(messages: messages, model: model, tools: sent)) }
+        return relay(carrier.stream(messages: messages, model: model, tools: sent, validateRequest: validateRequest))
     }
 
     private func note(_ messages: [NativeChatMessage], _ tools: [NativeToolSchema]) {
@@ -494,7 +788,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
                     if !(error is CancellationError) {
                         let shown = NativeToolEvalErrors.describe(error)
                         var body: String?
-                        if case NativeChatClient.ClientError.http(_, let text) = error { body = String(text.prefix(600)) }
+                        if case NativeChatClient.ClientError.http(_, let text) = error { body = NativeToolEvalSavedText.snippet(text, limit: 600) }
                         self.lock.withLock {
                             if self.failure == nil {
                                 self.failure = shown
@@ -508,6 +802,24 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+}
+
+struct NativeToolEvalCaptureQuick: NativeChatTransport {
+    let capture: NativeToolEvalCapture
+
+    func discoverModels() async throws -> [String] { try await capture.discoverModels() }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        capture.stream(messages: messages, model: model, tools: tools, thinkingOff: true)
+    }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
+                validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        capture.stream(messages: messages, model: model, tools: tools, thinkingOff: true, validateRequest: validateRequest)
+    }
+
+    func withThinkingOff() -> any NativeChatTransport { self }
+    var contextClient: NativeChatClient? { capture.contextClient }
 }
 
 enum NativeToolEvalIsolation {
@@ -606,30 +918,30 @@ enum NativeToolEvalRunner {
         }
     }
 
-    static func workConfiguration(_ config: NativeChatConfig, key: String?, options: NativeChatRequestOptions? = nil) -> NativeTaskConfiguration {
-        var settings = NativeChatSettings.fresh
-        let profile = NativeEndpointProfile(id: "evaluation", name: "Evaluation", baseURL: config.baseURL.absoluteString,
-                                            discoveredModels: [config.model], selectedModel: config.model, selectionBasis: .user,
-                                            lastDiscoveryAt: nil)
-        settings.profiles = [profile]
-        settings.activeProfileID = profile.id
-        let frozen = settings
-        return NativeTaskConfiguration(settings: { frozen }, generationOptions: options, credential: { _ in key })
+    static func workConfiguration(_ config: NativeChatConfig, key: String?, options: NativeChatRequestOptions? = nil,
+                                  setup: NativeToolEvalSent = .plain) -> NativeTaskConfiguration {
+        let frozen = setup.settings(base: config.baseURL, model: config.model)
+        let template = setup.template
+        return NativeTaskConfiguration(settings: { frozen }, savedTemplate: { template }, generationOptions: options, credential: { _ in key })
     }
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox) -> ChatStore {
         let config = driver.config(for: evalCase)
+        driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits, .trash] { rules.set(.ask, for: action) }
         let store = ChatStore(veraAPI: driver.live ? nil : fixtureWorkBase.map { VeraAPIClient(base: $0) },
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
+                              nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
+                              nativePersonaID: driver.setup.personaID,
                               nativeEnabledToolIDs: enabledToolIDs,
+                              nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: registry(),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: driver.live ? workConfiguration(config, key: driver.key, options: driver.workOptions) : nil,
+                              nativeTaskConfiguration: driver.live ? workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup) : nil,
                               nativeTaskClient: driver.live ? nil : fixtureWorkClient(),
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
@@ -830,7 +1142,7 @@ enum NativeToolEvalRunner {
             call.errorPresent = shown["error"] != nil
             call.write = writes.contains(activity.name)
             if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
-                call.refusal = String((results[activity.id] ?? activity.result ?? "").prefix(400))
+                call.refusal = NativeToolEvalSavedText.snippet(results[activity.id] ?? activity.result ?? "", limit: 400)
             }
             call.declined = answered[activity.id] == .decline
             call.approved = answered[activity.id] == .allow
@@ -857,6 +1169,20 @@ enum NativeToolEvalRunner {
         return (try? projections.taskProjection(id: reference.id))?.snapshot?.state ?? reference.snapshot?.state
     }
 
+    static func left(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> String? {
+        let projections = repository as any NativeTaskProjectionRepository
+        guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot ?? reference.snapshot,
+              !snapshot.state.isTerminal else { return nil }
+        let checkpoint = snapshot.checkpoint
+        var parts = ["left " + snapshot.state.rawValue.replacingOccurrences(of: "_", with: " ")]
+        if let phase = checkpoint.phase, !phase.isEmpty { parts.append("while on " + phase) }
+        if !checkpoint.outline.isEmpty { parts.append("\(checkpoint.drafts.count) of \(checkpoint.outline.count) sections written") }
+        if !NativeToolEvalSavedText.holding, let note = checkpoint.note?.text.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
+            parts.append("with the note: " + String(note.prefix(160)))
+        }
+        return parts.joined(separator: " ")
+    }
+
     static func delivered(_ reference: NativeTaskReference, _ repository: LocalChatRepository, conversationID: String) -> Int {
         let posts = (try? repository.deliveredMessages(conversationIDs: [conversationID])) ?? []
         return posts.filter { $0.post.message.delivery?.referenceID == reference.id.uuidString && $0.post.message.delivery?.isResult == true }.count
@@ -867,7 +1193,8 @@ enum NativeToolEvalRunner {
             let current = state(reference, repository)
             return NativeToolEvalWork(kind: reference.request.workerType, state: current?.rawValue,
                                       delivered: delivered(reference, repository, conversationID: conversationID),
-                                      terminal: current?.isTerminal ?? false, failed: current == .failed)
+                                      terminal: current?.isTerminal ?? false, failed: current == .failed,
+                                      left: left(reference, repository))
         }
     }
 
@@ -919,7 +1246,7 @@ enum NativeToolEval {
                          preferences: Bool, announces: Bool = false, requestSettings: [String] = [], note: String? = nil,
                          deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds)) async -> Outcome {
         let started = Date()
-        let secrets = [driver.key].compactMap { $0 }.filter { !$0.isEmpty }
+        let secrets = [driver.key].compactMap { $0 }.filter { !$0.isEmpty } + driver.setup.secrets
         if let unreachable = await driver.probe() {
             let report = NativeToolEvalReport.build(results: [], preferences: [], model: driver.model, host: driver.endpointHost,
                                                     revision: revision, started: started, finished: Date(), runs: runs, complete: false,
@@ -939,14 +1266,16 @@ enum NativeToolEval {
                 observations[evalCase.id + "#\(run)"] = observation
                 results.append(NativeToolEvalCaseResult(
                     caseID: evalCase.id, group: evalCase.group.rawValue, run: run, category: verdict.category,
-                    blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) }, reason: verdict.reason,
+                    blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) },
+                    reason: NativeDiagnosticRedaction.text(verdict.reason, secrets: secrets),
                     judgedTo: observation.judgedTo, heldOut: evalCase.heldOut, positive: evalCase.positive, walkthrough: evalCase.walkthrough,
-                    core: evalCase.core, unfinished: observation.unfinished, unresolved: observation.claimUnreadable,
+                    core: evalCase.core, unfinished: NativeToolEvalJudge.unfinished(observation, verdict), unresolved: observation.claimUnreadable,
                     thread: evalCase.thread, firstPass: NativeToolEvalJudge.firstPass(evalCase, observation, verdict),
                     correctionRounds: observation.handed.map { $0.corrections + $0.foregroundCorrections },
                     cards: evalCase.evaluator || evalCase.handed != nil ? NativeToolEvalJudge.cardOutcomes(evalCase, observation) : nil,
-                    miss: NativeToolEvalJudge.miss(evalCase, observation)))
-                if announces { print("tool-eval: \(evalCase.id) run \(run): \(verdict.category.rawValue)") }
+                    miss: NativeToolEvalJudge.miss(evalCase, observation),
+                    permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict)))
+                if announces, let last = results.last { print("tool-eval: " + last.progress) }
             }
         }
         var splits: [NativeToolEvalPreferenceSplit] = []
@@ -956,13 +1285,17 @@ enum NativeToolEval {
                 var score = NativePreferenceScore()
                 var unanswered = 0
                 for (index, example) in examples.enumerated() {
-                    switch await driver.preference(example) {
-                    case .answered(let predicted):
-                        score.add(example, predicted)
-                        results.append(NativeToolEvalPreferences.result(example, index: index, predicted: predicted))
-                    case .unanswered:
-                        unanswered += 1
-                        results.append(NativeToolEvalPreferences.result(example, index: index, predicted: nil, unanswered: true))
+                    for run in 1...(driver.live ? max(runs, 1) : 1) {
+                        switch await driver.preference(example) {
+                        case .answered(let predicted, let reply):
+                            score.add(example, predicted)
+                            results.append(NativeToolEvalPreferences.result(example, index: index, predicted: predicted, run: run, reply: reply,
+                                                                            secrets: secrets))
+                        case .unanswered:
+                            unanswered += 1
+                            results.append(NativeToolEvalPreferences.result(example, index: index, predicted: nil, unanswered: true, run: run))
+                        }
+                        if announces, let last = results.last, last.failed { print("tool-eval: " + last.progress) }
                     }
                 }
                 splits.append(NativeToolEvalPreferenceSplit(split: NativeToolEvalPreferences.split(heldOut), score: score, unanswered: unanswered))
@@ -1045,7 +1378,17 @@ enum NativeToolEval {
         }
         let note = value("--note", in: arguments)
         let key = rawKey.isEmpty ? nil : rawKey
-        let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort)
+        let setup: NativeToolEvalSent
+        switch NativeToolEvalSavedProfile.setup(arguments: arguments, host: base.host, model: model, file: NativeToolEvalSavedProfile.file) {
+        case .success(let chosen):
+            setup = chosen
+        case .failure(let refusal):
+            print("tool-eval: " + refusal.message)
+            return 2
+        }
+        NativeToolEvalSavedText.hold(setup.secrets)
+        let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
+                                              setup: setup)
         if arguments.contains("--chat-wait") {
             let samples = value("--samples", in: arguments).flatMap { Int($0) } ?? 10
             guard samples >= 1 else {
@@ -1054,19 +1397,20 @@ enum NativeToolEval {
             }
             return await NativeToolEvalWait.live(driver: driver, out: out, perArrival: samples, revision: revision, note: note)
         }
+        setlinebuf(stdout)
         let cases = NativeToolEvalCases.ready(groups, live: true)
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
         print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")
         let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
                                      preferences: groups.contains(.preferences), announces: true,
-                                     requestSettings: effort.map { ["reasoning effort " + $0] } ?? [], note: note)
+                                     requestSettings: driver.sent, note: note)
         print(outcome.report.summary)
         do {
             let files = try write(outcome.report, to: URL(fileURLWithPath: out, isDirectory: true))
             print("tool-eval: report written to \(files.json.path) and \(files.markdown.path)")
             if arguments.contains("--transcripts") {
                 let transcripts = NativeToolEvalTranscript.build(outcome.report.results, observations: outcome.observations, cases: cases,
-                                                                 secrets: [key].compactMap { $0 })
+                                                                 secrets: [key].compactMap { $0 } + setup.secrets)
                 let written = try NativeToolEvalFiles.writeTranscripts(transcripts, beside: files.json)
                 print("tool-eval: what was said and answered in each run is in \(written.path)")
             }

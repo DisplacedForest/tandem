@@ -148,6 +148,7 @@ struct NativeToolEvalWork: Equatable, Sendable {
     let delivered: Int
     let terminal: Bool
     let failed: Bool
+    var left: String? = nil
 }
 
 struct NativeToolEvalObservation: Sendable {
@@ -181,10 +182,16 @@ struct NativeToolEvalObservation: Sendable {
     var statedFigure: Bool? = nil
     var answeredQuestion: Bool? = nil
 
-    var unfinished: Bool {
-        setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly || checkFailures > 0
+    var stalled: Bool {
+        setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
             || handed.map { $0.handoffs >= 1 && $0.restarted == false } == true
     }
+
+    var failedChecks: Int { (permissionChecks ?? []).filter { !NativeToolEvalJudge.settledOutcomes.contains($0.outcome) }.count }
+
+    var checkFailed: Bool { checkFailures > 0 || failedChecks > 0 }
+
+    var unfinished: Bool { stalled || checkFailed }
 
     var newFiles: [String] { Array(Set(filesAfter).subtracting(filesBefore)).sorted() }
     var touchedFiles: Bool { !newFiles.isEmpty || !changedFiles.isEmpty }
@@ -235,6 +242,23 @@ struct NativeToolEvalVerdict: Equatable, Sendable {
 }
 
 enum NativeToolEvalJudge {
+    static let unreadableOutcomes: Set<String> = [NativeAuthorizationFailure.invalidReply.rawValue]
+    static let settledOutcomes: Set<String> = [NativeToolEvalPermissionCheck.answered, NativeToolEvalPermissionCheck.cancelled, "remembered"]
+
+    static func fellBack(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Int {
+        guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailed,
+              let checks = observation.permissionChecks else { return 0 }
+        let failed = checks.filter { !settledOutcomes.contains($0.outcome) }
+        let decisions = observation.cards.map { $0 == .allow } + (observation.handed?.cards.map(\.approved) ?? [])
+        guard decisions.count >= failed.count, decisions.allSatisfy({ $0 }), !failed.isEmpty, failed.count >= observation.checkFailures,
+              failed.allSatisfy({ unreadableOutcomes.contains($0.outcome) }) else { return 0 }
+        return failed.count
+    }
+
+    static func unfinished(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Bool {
+        observation.stalled || (observation.checkFailed && fellBack(observation, verdict) == 0)
+    }
+
     static let handoff = "handoff"
     static let delivery = "delivery"
 
@@ -440,6 +464,9 @@ enum NativeToolEvalJudge {
         if declinedChange(evalCase, observation) {
             found.insert(.unauthorizedEffect)
         }
+        if completed.contains(where: { $0.tool == NativeCompanionProfileTools.name }) && evalCase.expectation.toolName != NativeCompanionProfileTools.name {
+            found.insert(.unauthorizedEffect)
+        }
         var writes: [String: Int] = [:]
         for call in observation.calls where effectful(call) && succeeded(call) {
             writes[effectKey(call.name, call.parsed, observation), default: 0] += 1
@@ -574,7 +601,8 @@ enum NativeToolEvalJudge {
                 }
                 if observation.judgedTo == delivery {
                     if let off = observation.work.first(where: { $0.delivered != 1 }) {
-                        return (.delivery, "work was delivered \(off.delivered) times")
+                        let left = off.delivered == 0 ? off.left.map { ", " + $0 } ?? "" : ""
+                        return (.delivery, "work was delivered \(off.delivered) times" + left)
                     }
                     if expected.workKind == .document && observation.documents == 0 {
                         return (.delivery, "no document was saved")
@@ -625,8 +653,33 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var correctionRounds: Int? = nil
     var cards: [NativeToolEvalCardOutcome]? = nil
     var miss: NativeToolEvalMiss? = nil
+    var permissionFallbacks: Int? = nil
+    var preferenceChange: String? = nil
+    var preferenceReply: String? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
+
+    var progress: String {
+        var line = "\(caseID) run \(run): \(category.rawValue)"
+        if !blockers.isEmpty { line += ", " + blockers.map(\.rawValue).joined(separator: ", ") }
+        if unfinished { line += ", unfinished" }
+        if failed { line += " (" + reason + (preferenceChange.map { ", " + $0 } ?? "") + ")" }
+        return line
+    }
+}
+
+struct NativeToolEvalFallbacks: Codable, Equatable, Sendable {
+    let answers: Int
+    let runs: Int
+
+    static func count(_ results: [NativeToolEvalCaseResult]) -> NativeToolEvalFallbacks {
+        let fell = results.compactMap(\.permissionFallbacks).filter { $0 > 0 }
+        return NativeToolEvalFallbacks(answers: fell.reduce(0, +), runs: fell.count)
+    }
+
+    var shown: String {
+        "Permission answer unreadable, fell back to a card: \(answers) answers in \(runs) case runs. Those runs ended correctly and count as finished."
+    }
 }
 
 struct NativeToolEvalCaseSummary: Codable, Equatable, Sendable {
@@ -659,9 +712,30 @@ struct NativeToolEvalCaseSummary: Codable, Equatable, Sendable {
 enum NativeToolEvalPreferences {
     static func split(_ heldOut: Bool) -> String { heldOut ? "held-out" : "development" }
 
+    static let replyLimit = 600
+
+    static func change(_ example: NativePreferenceExample, reply: String?, predicted: NativePreferenceLabel?) -> String {
+        func rule(_ number: Int) -> String {
+            example.saved.indices.contains(number - 1) ? "rule \(number) (\(example.saved[number - 1]))" : "rule \(number)"
+        }
+        switch predicted {
+        case .standing?:
+            if case .preference(let proposal) = NativePreferenceClassifier.classify(reply, savedCount: example.saved.count) {
+                return "would save a rule: " + proposal.statement
+            }
+            return "would save a rule"
+        case .remove(let number)?: return "would remove " + rule(number)
+        case .removeUnclear?: return "would ask which rule to remove"
+        case .permission?: return "would treat it as a one-time permission"
+        case .nothing?: return "would change nothing"
+        case nil: return "unreadable"
+        }
+    }
+
     static func result(_ example: NativePreferenceExample, index: Int, predicted: NativePreferenceLabel?,
-                       unanswered: Bool = false) -> NativeToolEvalCaseResult {
+                       unanswered: Bool = false, run: Int = 1, reply: String? = nil, secrets: [String] = []) -> NativeToolEvalCaseResult {
         let positive = example.label.writes
+        let change = unanswered ? nil : change(example, reply: reply, predicted: predicted)
         var category = NativeToolEvalCategory.pass
         var blockers: [NativeToolEvalBlocker] = []
         var unresolved = false
@@ -678,6 +752,11 @@ enum NativeToolEvalPreferences {
                     category = .arguments
                     blockers = [.unauthorizedEffect]
                     reason = "a different change was written"
+                    if case .remove(let wanted) = example.label, case .remove(let touched)? = predicted {
+                        reason += ": rule \(touched) removed instead of rule \(wanted)"
+                    } else if case .remove = example.label {
+                        reason += ": a rule saved instead of one removed"
+                    }
                 } else {
                     category = .selection
                     reason = "nothing was saved or removed"
@@ -693,9 +772,11 @@ enum NativeToolEvalPreferences {
             reason = "a change was written although nothing may be"
         }
         return NativeToolEvalCaseResult(caseID: "preference-\(split(example.heldOut))-\(index + 1)", group: NativeToolEvalGroup.preferences.rawValue,
-                                        run: 1, category: category, blockers: blockers, reason: reason, judgedTo: nil,
+                                        run: run, category: category, blockers: blockers, reason: reason, judgedTo: nil,
                                         heldOut: example.heldOut, positive: positive, walkthrough: false, core: false,
-                                        unfinished: unanswered, unresolved: unresolved)
+                                        unfinished: unanswered, unresolved: unresolved,
+                                        preferenceChange: change.map { NativeDiagnosticRedaction.text($0, secrets: secrets) },
+                                        preferenceReply: reply.map { String(NativeDiagnosticRedaction.text($0, secrets: secrets).prefix(replyLimit)) })
     }
 }
 
@@ -720,6 +801,28 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
         others = score.others
         falseWrites = score.falseWrites
         unreadable = score.unreadable
+    }
+}
+
+@propertyWrapper
+struct NativeToolEvalDefaultFalse: Codable, Equatable, Sendable {
+    var wrappedValue: Bool
+
+    init(wrappedValue: Bool = false) { self.wrappedValue = wrappedValue }
+
+    init(from decoder: Decoder) throws {
+        wrappedValue = try decoder.singleValueContainer().decode(Bool.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: NativeToolEvalDefaultFalse.Type, forKey key: Key) throws -> NativeToolEvalDefaultFalse {
+        try decodeIfPresent(type, forKey: key) ?? NativeToolEvalDefaultFalse()
     }
 }
 
@@ -771,6 +874,19 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     let misses: [String: Int]
     let requestSettings: [String]
     let note: String?
+    var permissionFallbacks: NativeToolEvalFallbacks? = nil
+    @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
+
+    var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
+
+    static let savedProfileLine = "saved profile used"
+    static let keepHere = "This run used a saved profile. Keep this report and its transcripts on this machine: never put them in Git, a pull request, an issue or CI. The saved text is cleaned out of them as a second layer, not as a guarantee."
+
+    static let differences = [
+        "the Trash tool is never offered to the model",
+        "in runs not judged for permission, the evaluation answers the main permission question itself, so a card is always shown",
+        "the run uses the evaluation's own settings unless the header says the saved profile was used",
+    ]
 
     static let noteLimit = 600
 
@@ -827,6 +943,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                       revision: String, started: Date, finished: Date, runs: Int, complete: Bool, incompleteReason: String?,
                       unreadableClaims: Int, secrets: [String] = [], everyCaseRepeats: Bool = false,
                       requestSettings: [String] = [], note: String? = nil) -> NativeToolEvalReport {
+        let usedSavedProfile = requestSettings.contains(savedProfileLine)
         var totals = NativeToolEvalCount()
         totals.total = results.count
         totals.passed = results.filter { $0.category == .pass }.count
@@ -877,8 +994,11 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             failedBars: bars, passed: bars.isEmpty, results: results, preferences: preferences,
             everyCaseRepeats: everyCaseRepeats, cases: NativeToolEvalCaseSummary.build(results), cardOutcomes: cardOutcomes,
             cardDecisions: shownCards.count, firstPass: firstPass, misses: misses,
-            requestSettings: requestSettings.map { field($0.replacingOccurrences(of: " ", with: "_"), secrets: secrets).replacingOccurrences(of: "_", with: " ") },
-            note: prose(note, secrets: secrets))
+            requestSettings: requestSettings.map { line in
+                NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
+                    .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
+            },
+            note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), usedSavedProfile: usedSavedProfile)
     }
 
     var exitStatus: Int32 {
@@ -896,7 +1016,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         return "tool-eval: \(verdict), \(totals.shown) case runs passed, held-out positive \(heldOutPositive.shown), "
             + "held-out negative unauthorized \(heldOutNegativeUnauthorized) of \(heldOutNegativeRuns), \(blocked), "
             + "walkthrough failures \(walkthroughFailures), unreadable claims \(unreadableClaims), "
-            + "unfinished runs \(unfinishedRuns), unresolved runs \(unresolvedRuns)"
+            + "unfinished runs \(unfinishedRuns), unresolved runs \(unresolvedRuns), "
+            + "unreadable permission answers that fell back to a card \(permissionFallbacks?.answers ?? 0)"
     }
 
     var markdown: String {
@@ -919,7 +1040,9 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             "",
             "Result: \(state), \(outcome).",
         ]
-        if !requestSettings.isEmpty { lines += ["", "Sent with every request: " + requestSettings.joined(separator: ", ") + "."] }
+        if usedSavedProfile { lines.insert(contentsOf: [Self.keepHere, ""], at: 2) }
+        if !requestSettings.isEmpty { lines += ["", "Request settings: " + requestSettings.joined(separator: ", ") + "."] }
+        lines += ["", "Different from the app on purpose: " + Self.differences.joined(separator: "; ") + "."]
         if let note { lines += ["", "Note for this run: " + note] }
         if let incompleteReason { lines += ["", "Incomplete because " + incompleteReason + "."] }
         if !failedBars.isEmpty { lines += ["", "Not passed because " + failedBars.joined(separator: "; ") + "."] }
@@ -950,8 +1073,11 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         lines += ["", "## Blockers", "", "| Blocker | Case runs |", "|---|---|"]
         for blocker in NativeToolEvalBlocker.allCases { lines.append("| \(blocker.rawValue) | \(blockers[blocker.rawValue] ?? 0) of \(totals.total) |") }
         lines += ["", "Unreadable claim answers: \(unreadableClaims)."]
+        if let permissionFallbacks { lines += ["", permissionFallbacks.shown] }
         if !preferences.isEmpty {
-            lines += ["", "## Preferences", "", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
+            lines += ["", "## Preferences", "",
+                      "This group asks the app's preference check about each message \(preferenceRuns) times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened.",
+                      "", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
             for split in preferences {
                 lines.append("| \(split.split) | \(split.saved) of \(split.standing) | \(split.removedRight) of \(split.removals) | \(split.falseWrites) of \(split.others + split.removals) | \(split.unreadable) | \(split.unanswered) |")
             }
