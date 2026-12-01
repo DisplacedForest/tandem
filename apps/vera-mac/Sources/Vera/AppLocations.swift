@@ -173,10 +173,37 @@ struct AppLocations: Equatable, Sendable {
 
     static let linkHops = 32
 
-    static func canonicalPath(_ url: URL) -> String {
-        var existing = url.standardizedFileURL
-        var remainder: [String] = []
+    static func followingLinks(_ path: String) -> String {
+        var pending = Array((path as NSString).pathComponents.reversed())
+        var settled: [String] = []
         var hops = 0
+        while let component = pending.popLast() {
+            if component == "/" || component == "." || component.isEmpty { continue }
+            if component == ".." {
+                if !settled.isEmpty { settled.removeLast() }
+                continue
+            }
+            let candidate = "/" + (settled + [component]).joined(separator: "/")
+            if hops < linkHops, fileType(candidate) == S_IFLNK,
+               let target = try? FileManager.default.destinationOfSymbolicLink(atPath: candidate) {
+                hops += 1
+                if target.hasPrefix("/") { settled = [] }
+                pending.append(contentsOf: (target as NSString).pathComponents.reversed())
+                continue
+            }
+            settled.append(component)
+        }
+        return "/" + settled.joined(separator: "/")
+    }
+
+    static func canonicalPath(_ url: URL) -> String {
+        let plain = url.standardizedFileURL
+        if let whole = realpath(plain.path, nil) {
+            defer { free(whole) }
+            return String(cString: whole)
+        }
+        var existing = URL(fileURLWithPath: followingLinks(url.path.hasPrefix("/") ? url.path : plain.path))
+        var remainder: [String] = []
         while existing.path != "/" {
             if let resolved = realpath(existing.path, nil) {
                 defer { free(resolved) }
@@ -184,16 +211,9 @@ struct AppLocations: Equatable, Sendable {
                 for component in remainder.reversed() { path = (path as NSString).appendingPathComponent(component) }
                 return path
             }
-            if hops < linkHops, fileType(existing.path) == S_IFLNK,
-               let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existing.path) {
-                hops += 1
-                existing = URL(fileURLWithPath: target, relativeTo: existing.deletingLastPathComponent()).standardizedFileURL
-                continue
-            }
             remainder.append(existing.lastPathComponent)
-            existing = existing.deletingLastPathComponent().standardizedFileURL
+            existing = existing.deletingLastPathComponent()
         }
-        guard hops > 0 else { return url.standardizedFileURL.path }
         var path = "/"
         for component in remainder.reversed() { path = (path as NSString).appendingPathComponent(component) }
         return path

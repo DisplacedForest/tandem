@@ -372,6 +372,25 @@ enum OwnSettingsSelftest {
                     && AppLocations.touchesRealFiles(dangling, home: bare) && AppLocations.touchesRealFiles(chained, home: bare)
                     && AppLocations.touchesRealFiles(relative, home: bare),
                     "A link to a real settings file that has not been made yet stops, directly, through another link and by a relative path")
+        let kept = root.appendingPathComponent("kept-home", isDirectory: true)
+        let work = kept.appendingPathComponent("work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: AppLocations.realConfigFolder(home: kept), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: work.appendingPathComponent("probe.json").path, withDestinationPath: "../.vera/config.json")
+        let alias = root.appendingPathComponent("alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: work)
+        let detour = root.appendingPathComponent("detour.json")
+        try FileManager.default.createSymbolicLink(atPath: detour.path, withDestinationPath: "alias/../.vera/config.json")
+        try require(AppLocations.touchesRealFiles(alias.appendingPathComponent("probe.json"), home: kept)
+                    && AppLocations.touchesRealFiles(detour, home: kept)
+                    && !AppLocations.touchesRealFiles(alias.appendingPathComponent("other.json"), home: kept),
+                    "A link that climbs out of a linked folder to a settings file not made yet stops, because the climb is taken from where the link really is")
+        try require(AppLocations.canonicalPath(plain) == AppLocations.canonicalPath(link.deletingLastPathComponent().appendingPathComponent("plain.json"))
+                    && AppLocations.canonicalPath(link) == AppLocations.canonicalPath(settings)
+                    && AppLocations.canonicalPath(root.appendingPathComponent("absent/deeper/file.json"))
+                        == AppLocations.canonicalPath(root) + "/absent/deeper/file.json"
+                    && AppLocations.canonicalPath(URL(fileURLWithPath: "/")) == "/",
+                    "Paths that exist, links to files that exist and missing files under a real folder resolve as they did before")
         try require(!AppLocations.touchesRealFiles(nowhere, home: bare) && !AppLocations.touchesRealFiles(loopA, home: bare)
                     && !AppLocations.touchesRealFiles(plain, home: bare),
                     "A link to nowhere in particular, a loop of links and a plain file still pass")
