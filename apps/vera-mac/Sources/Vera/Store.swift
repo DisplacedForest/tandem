@@ -2478,7 +2478,7 @@ final class ChatStore: ObservableObject {
                 turnRegistry = NativeToolRegistry(definitions: sharedDefinitions + [
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
-                        general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions) : nil,
+                        general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }

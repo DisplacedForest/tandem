@@ -386,7 +386,7 @@ enum NativeHandedOffFixture {
         try require(longAsked?.refusals == NativeCarriedRefusals(items: refused) && longAsked?.said == long && longAnswers.calls == 1
                     && pairs(longAnswers.requests.first ?? []) == pairs(NativeRequestAuthorizer.restrictionMessages(long)),
                     "A long typed message is carried whole, and the list asked at hand-off from the whole message travels")
-        let huge = NativeWholeMessageFixture.message(NativeCompanionTaskPayload.assignmentBytes)
+        let huge = NativeWholeMessageFixture.message(NativeTaskStore.maximumJSONBytes)
         let hugeAnswers = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refused)))
         let hugeAsked = try await handed(huge, check(huge, known: nil, script: hugeAnswers))
         try require(hugeAsked?.refusals == NativeCarriedRefusals(items: refused) && (hugeAsked?.said ?? "").isEmpty && hugeAnswers.calls == 1,

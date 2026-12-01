@@ -115,6 +115,7 @@ enum NativeWholeMessageFixture {
         try await confirmationTooLarge()
         try await fittedReplacement()
         try await handOffCountsServices()
+        try await carriedWordsCountBinding()
         try changeMeasuresPayload()
         try savedBytesPin()
         try await exchangeSized()
@@ -442,7 +443,7 @@ enum NativeWholeMessageFixture {
     @MainActor
     static func handedOffHugeMessage() async throws {
         let require = NativeTaskFixture.require
-        let huge = message(NativeCompanionTaskPayload.assignmentBytes)
+        let huge = message(NativeTaskStore.maximumJSONBytes)
         let request = try await handedOffRequest(huge)
         try require((request.dot?.said ?? "").isEmpty && request.dot?.refusals == NativeCarriedRefusals(items: refused),
                     "A message the saved request can't hold is left out, and its list still travels")
@@ -930,6 +931,77 @@ enum NativeWholeMessageFixture {
                     && !rig.model.checkAsked.isEmpty
                     && rig.model.checkAsked.allSatisfy { ($0.messages.last?.content ?? "").contains(NativeActionDescription.literal(typed)) },
                     "The work reads the left out message from the conversation and its refusal holds")
+    }
+
+    @MainActor
+    static func carriedWordsCountBinding() async throws {
+        let require = NativeTaskFixture.require
+        let harness = try CompanionAskedWorkFixture.harness { _, _, _ in CompanionAskedWorkTransport.say("Hello.") }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let engine = NativeTaskLocalEngine.identity
+        harness.store.nativeTaskEngine.set(engine.base)
+        let work = "Check the garden"
+        let said = String(repeating: "a", count: 229_000)
+        let short = "https://provider.test/v1"
+        let long = short + "/" + String(repeating: "b", count: 40_000 - short.utf8.count - 1)
+        let whole = try ChatStore.companionRequest(work, connectedToolIDs: nil, said: said)
+        try require(long.utf8.count == 40_000 && ChatStore.savedBytes(whole) + NativeCompanionTaskPayload.carriedWordsReserveBytes <= NativeTaskStore.maximumJSONBytes,
+                    "The long address has 40,000 bytes and the old preflight carries all 229,000 typed bytes")
+        func saved(_ request: NativeResearchTaskRequest, _ profile: NativeTaskProfileBinding) throws -> Data {
+            let reference = try harness.repository.prepareTaskReference(origin: NativeTaskFixture.origin(harness.repository), engine: engine,
+                                                                         request: request, profile: profile)
+            try require(reference.createRequest.payload.nativeBinding?.admissionBase == profile.provider.base,
+                        "The saved binding contains the whole provider address")
+            let bytes = try NativeTaskStore.canonical(try nativeTaskEncoded(reference.createRequest.payload))
+            try require(ChatStore.savedBytes(request, profile: profile, engine: engine) == bytes.count,
+                        "The preflight size equals the canonical saved payload including its real binding")
+            return bytes
+        }
+        for base in [long, short] {
+            let profile = NativeTaskProfileBinding(id: UUID().uuidString, profileID: "sizing-profile",
+                provider: try NativeTaskEngineIdentity(URL(string: base)!), savedModel: "fixture-model", executionModel: "fixture-model",
+                limits: try NativeTaskGenerationLimits(), outputLimit: 2_048, contextTokens: 32_768)
+            let crowded = base == long
+            try require((ChatStore.savedBytes(whole, profile: profile, engine: engine) > NativeTaskStore.maximumJSONBytes) == crowded,
+                        "The whole message exceeds the saved limit only with the long address")
+            let request = try await harness.store.companionHandOff(said: said, profile: profile)(work)
+            try require(request.dot?.said == (crowded ? "" : said),
+                        "The hand-off leaves the typed words out for the long address and carries them whole for the short address")
+            try require(try saved(request, profile).count <= NativeTaskStore.maximumJSONBytes,
+                        "The hand-off with its real binding fits the store")
+            let carried = NativeCompanionCarried(request: "")
+            guard let changed = ChatStore.fittedChange(work, connectedToolIDs: nil, said: said, carried: carried, refusals: nil,
+                                                       profile: profile, engine: engine) else {
+                throw NativeTaskFixture.Failure.assertion("The changed work fits after leaving out the typed words if needed")
+            }
+            try require(changed.said == (crowded ? "" : said) && changed.request.dot?.said == changed.said,
+                        "Changed work leaves the typed words out for the long address and carries them whole for the short address")
+            try require(try saved(changed.request, profile).count <= NativeTaskStore.maximumJSONBytes,
+                        "The changed work with its real binding fits the store")
+            let empty = try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "")
+            let room = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(empty, profile: profile, engine: engine)
+            let edge = String(repeating: "a", count: room)
+            let atLimit = try await harness.store.companionHandOff(said: edge, profile: profile)(work)
+            try require(atLimit.dot?.said == edge && (try saved(atLimit, profile)).count == NativeTaskStore.maximumJSONBytes,
+                        "Typed words that exactly fill the saved payload are carried whole without a fixed reserve")
+            let overLimit = try await harness.store.companionHandOff(said: edge + "a", profile: profile)(work)
+            try require(overLimit.dot?.said == "" && (try saved(overLimit, profile)).count <= NativeTaskStore.maximumJSONBytes,
+                        "One byte over the saved limit leaves the typed words out")
+            let emptyChange = try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "", carried: carried)
+            let changeRoom = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(emptyChange, profile: profile, engine: engine)
+            let changeEdge = String(repeating: "a", count: changeRoom)
+            for text in [changeEdge, changeEdge + "a"] {
+                guard let fitted = ChatStore.fittedChange(work, connectedToolIDs: nil, said: text, carried: carried, refusals: nil,
+                                                          profile: profile, engine: engine) else {
+                    throw NativeTaskFixture.Failure.assertion("Changed work at the saved boundary can be fitted")
+                }
+                try require(fitted.said == (text == changeEdge ? text : "") && fitted.request.dot?.said == fitted.said,
+                            "Changed work carries the exact boundary whole and leaves out one byte more")
+                let bytes = try saved(fitted.request, profile).count
+                try require(text == changeEdge ? bytes == NativeTaskStore.maximumJSONBytes : bytes < NativeTaskStore.maximumJSONBytes,
+                            "Changed work is measured against the exact saved limit")
+            }
+        }
     }
 
     @MainActor

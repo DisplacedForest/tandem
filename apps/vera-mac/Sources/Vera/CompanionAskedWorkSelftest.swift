@@ -475,14 +475,14 @@ enum CompanionAskedWorkFixture {
                     "Resuming before the call lets the work start")
         let twenty = String(repeating: "a", count: 20_000)
         let wide = String(repeating: "b", count: 200_000)
-        let huge = String(repeating: "c", count: NativeCompanionTaskPayload.assignmentBytes)
+        let huge = String(repeating: "c", count: NativeTaskStore.maximumJSONBytes)
         let carriedTwenty = try await harness.store.companionHandOff(said: twenty)(seeds)
         let carriedWide = try await harness.store.companionHandOff(said: wide)(seeds)
         try require(carriedTwenty.dot?.said == twenty && carriedTwenty.dot?.typedRequest == twenty
                     && carriedWide.dot?.said == wide && carriedWide.dot?.typedRequest == wide,
                     "A long typed message is carried whole with the work it starts")
         let dropped = try await harness.store.companionHandOff(said: huge)(seeds)
-        try require(huge.utf8.count + NativeCompanionTaskPayload.carriedWordsReserveBytes > NativeTaskStore.maximumJSONBytes && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
+        try require(huge.utf8.count >= NativeTaskStore.maximumJSONBytes && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
                     "A typed message the saved request can't hold starts the work with nothing typed instead of failing")
     }
 

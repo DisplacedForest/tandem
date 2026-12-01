@@ -253,12 +253,14 @@ extension ChatStore {
         let origin = NativeTaskOrigin(conversationID: gate.turn.conversationID, userMessageID: gate.turn.userMessageID,
                                       assistantMessageID: gate.turn.assistantMessageID, index: CompanionHoldTools.changeIndex)
         let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
-        guard askedWorkProfile().usable, turnOwned(gate.turn),
-              let fitted = ChatStore.fittedChange(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: gate.said, carried: trial,
-                                                  refusals: refusals, spare: 2 * NativeCompanionTaskPayload.carriedWordsReserveBytes) else {
+        let (profile, usable) = askedWorkProfile()
+        let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
+        guard usable, turnOwned(gate.turn),
+              ChatStore.fittedChange(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: gate.said, carried: trial,
+                                    refusals: refusals, profile: profile, engine: engine) != nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
-        let change = NativeTaskPendingChange(work: work, said: fitted.said, origin: origin, refusals: refusals)
+        let change = NativeTaskPendingChange(work: work, said: gate.said, origin: origin, refusals: refusals)
         let stopped = await companionTalkStop(id)
         guard case .object(let stopFields) = stopped, stopFields["changed"] == .bool(true) else {
             let ended = companionTalkLive(id).map { !$0.phase.ongoing } ?? true
@@ -323,8 +325,9 @@ extension ChatStore {
             let (profile, usable) = askedWorkProfile()
             guard usable, !dotProfile.isPaused else { continue }
             let connected = dotProfile.connectedToolIDs?.sorted()
+            let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
             guard let request = ChatStore.fittedChange(change.work, connectedToolIDs: connected, said: change.said, carried: carried,
-                                                       refusals: change.refusals, spare: NativeCompanionTaskPayload.carriedWordsReserveBytes)?.request else {
+                                                       refusals: change.refusals, profile: profile, engine: engine)?.request else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart
                 reloadNativeTaskReferences()

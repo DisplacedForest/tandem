@@ -59,7 +59,8 @@ extension ChatStore {
         }
     }
 
-    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
+    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil, profile: NativeTaskProfileBinding? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
+        let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
         return { [weak self] assignment in
             let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
                 self.map { ($0.dotProfile.isPaused, $0.dotProfile.connectedToolIDs?.sorted()) }
@@ -73,8 +74,9 @@ extension ChatStore {
                 try Task.checkCancellation()
                 refusals = NativeCarriedRefusals.carrying(list)
             }
+            let profile = await NativeModelContext.reported(profile)
             if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: typed, refusals: refusals),
-               ChatStore.fitsStore(whole, spare: NativeCompanionTaskPayload.carriedWordsReserveBytes) {
+               ChatStore.fitsStore(whole, profile: profile, engine: engine) {
                 return whole
             }
             return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: "", refusals: refusals)
@@ -100,26 +102,30 @@ extension ChatStore {
                                                                       carried: carried, refusals: refusals))
     }
 
-    nonisolated static func savedBytes(_ request: NativeResearchTaskRequest) -> Int {
-        guard let encoded = try? nativeTaskEncoded(NativeResearchTaskPayload(request: request)),
+    nonisolated static func savedBytes(_ request: NativeResearchTaskRequest, profile: NativeTaskProfileBinding? = nil,
+                                       engine: NativeTaskEngineIdentity = NativeTaskLocalEngine.identity) -> Int {
+        guard let encoded = try? nativeTaskEncoded(NativeResearchTaskPayload(request: request,
+            nativeBinding: LocalChatRepository.admissionBinding(request, profile: profile, engine: engine))),
               let saved = try? NativeTaskStore.canonical(encoded, limit: .max) else { return .max }
         return saved.count
     }
 
-    nonisolated static func fitsStore(_ request: NativeResearchTaskRequest, spare: Int) -> Bool {
-        let bytes = savedBytes(request)
+    nonisolated static func fitsStore(_ request: NativeResearchTaskRequest, spare: Int = 0, profile: NativeTaskProfileBinding? = nil,
+                                      engine: NativeTaskEngineIdentity = NativeTaskLocalEngine.identity) -> Bool {
+        let bytes = savedBytes(request, profile: profile, engine: engine)
         return bytes != .max && bytes + spare <= NativeTaskStore.maximumJSONBytes
     }
 
     nonisolated static func fittedChange(_ work: String, connectedToolIDs: [String]?, said: String, carried: NativeCompanionCarried,
-                                         refusals: NativeCarriedRefusals?, spare: Int) -> (request: NativeResearchTaskRequest, said: String)? {
+                                         refusals: NativeCarriedRefusals?, spare: Int = 0, profile: NativeTaskProfileBinding? = nil,
+                                         engine: NativeTaskEngineIdentity = NativeTaskLocalEngine.identity) -> (request: NativeResearchTaskRequest, said: String)? {
         var said = said
         var carried = carried
         while true {
             guard let request = try? companionRequest(work, connectedToolIDs: connectedToolIDs, said: said, carried: carried, refusals: refusals) else {
                 return nil
             }
-            let bytes = savedBytes(request)
+            let bytes = savedBytes(request, profile: profile, engine: engine)
             guard bytes != .max else { return nil }
             let over = bytes + spare - NativeTaskStore.maximumJSONBytes
             if over <= 0 { return (request, said) }

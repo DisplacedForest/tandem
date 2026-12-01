@@ -25,6 +25,18 @@ extension LocalChatRepository: NativeTaskRepository {
             """)
     }
 
+    nonisolated static func admissionBinding(_ request: NativeResearchTaskRequest, profile: NativeTaskProfileBinding?,
+                                             engine: NativeTaskEngineIdentity) throws -> NativeTaskAdmissionBinding? {
+        guard let profile else { return nil }
+        let sized = engine == NativeTaskLocalEngine.identity && NativeResearchTaskRequest.chatWorkerTypes.contains(request.workerType)
+        let companion = engine == NativeTaskLocalEngine.identity && request.workerType == "companion" && profile.contextTokens != nil
+        return NativeTaskAdmissionBinding(id: profile.id, admissionBase: profile.provider.base,
+            enrollmentDigest: nativeTaskDigest(try nativeTaskEncoded(profile) + nativeTaskEncoded(request)),
+            outputTokens: sized || companion ? profile.outputLimit : nil,
+            reasoning: sized ? profile.reasoning ?? false : nil,
+            contextTokens: sized ? profile.contextTokens ?? NativeResourcePolicy.defaultContextTokens : companion ? profile.contextTokens : nil)
+    }
+
     func prepareTaskReference(origin: NativeTaskOrigin, engine: NativeTaskEngineIdentity,
                               request: NativeResearchTaskRequest,
                               profile: NativeTaskProfileBinding?,
@@ -85,18 +97,7 @@ extension LocalChatRepository: NativeTaskRepository {
                                origin.assistantMessageID.uuidString])
         guard count == 2 else { throw NativeTaskError.persistenceUnavailable }
         let id = UUID()
-        let binding: NativeTaskAdmissionBinding?
-        if let profile {
-            let sized = engine == NativeTaskLocalEngine.identity && NativeResearchTaskRequest.chatWorkerTypes.contains(request.workerType)
-            let companion = engine == NativeTaskLocalEngine.identity && request.workerType == "companion" && profile.contextTokens != nil
-            binding = NativeTaskAdmissionBinding(id: profile.id, admissionBase: profile.provider.base,
-                enrollmentDigest: nativeTaskDigest(try nativeTaskEncoded(profile) + nativeTaskEncoded(request)),
-                outputTokens: sized || companion ? profile.outputLimit : nil,
-                reasoning: sized ? profile.reasoning ?? false : nil,
-                contextTokens: sized ? profile.contextTokens ?? NativeResourcePolicy.defaultContextTokens : companion ? profile.contextTokens : nil)
-        } else {
-            binding = nil
-        }
+        let binding = try Self.admissionBinding(request, profile: profile, engine: engine)
         let create = NativeTaskCreateRequest(request: request, idempotencyKey: id, nativeBinding: binding, options: options)
         let reference = NativeTaskReference(
             id: id, origin: origin, engine: engine, request: request, createRequest: create,
