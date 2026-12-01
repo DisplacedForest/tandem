@@ -680,8 +680,7 @@ enum NativeToolEvalWait {
             sandbox.remove()
         }
         guard let threadID = store.veraThreadID, let engine = store.nativeTaskLocalEngine else {
-            try? repository.database.close()
-            sandbox.remove()
+            await shut()
             return nil
         }
         store.selectedID = threadID
