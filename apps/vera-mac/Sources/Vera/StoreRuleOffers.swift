@@ -132,7 +132,8 @@ extension ChatStore {
         }
         guard offer.open else { show(.closed); return }
         guard (try? store.state(conversationID: conversationID, key: subject.key).answered) == false else { show(.closed); return }
-        let wanted = RuleOffer.record(subject, conversationID: conversationID)
+        let binding = subject.toolID.flatMap { ruleServiceBindings()[$0] }
+        let wanted = RuleOffer.record(subject, conversationID: conversationID, binding: binding)
         let held = ruleRecords.first { RuleOffer.same($0, wanted) }
         func withdrawn() -> Bool {
             guard let held, !revokeRuleRecord(id: held.id) else { return true }
@@ -150,7 +151,7 @@ extension ChatStore {
         case .allowEverywhere:
             if let service = subject.service {
                 guard ServiceAllowConfirm.tool(service).accepts(confirmed) else { return }
-                let wide = RuleOffer.record(subject, conversationID: conversationID, everywhere: true)
+                let wide = RuleOffer.record(subject, conversationID: conversationID, everywhere: true, binding: binding)
                 let kept = ruleRecords.contains { RuleOffer.same($0, wide) }
                 guard kept || held != nil || ruleOfferStillAsks(subject, conversationID: conversationID) else { settle(.closed); return }
                 guard kept || addRuleRecord(wide) != nil else { show(.waiting, failed: true); return }

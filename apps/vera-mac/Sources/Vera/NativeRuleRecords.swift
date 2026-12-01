@@ -324,6 +324,21 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
 
     var stops: Bool { effect == .forbid || effect == .handOff }
 
+    var serviceTagged: Bool { action == .serviceChanges && target?.kind == .service }
+
+    var wholeTool: Bool { toolID != nil && (target == nil || serviceTagged) }
+
+    var plainTarget: NativeRuleTarget? { serviceTagged ? nil : target }
+
+    var serviceBinding: String? {
+        guard action == .serviceChanges, let target else { return nil }
+        switch target.kind {
+        case .service: return target.value
+        case .conditions: return NativeServiceConditions.rule(target.value)?.binding
+        case .recipient, .commandPrefix, .folder: return nil
+        }
+    }
+
     func isLive(at now: Date) -> Bool {
         guard status == .active else { return false }
         if let expiresAt, expiresAt <= now { return false }
@@ -713,6 +728,44 @@ struct NativeRuleRecordStore: Sendable {
             guard db.changesCount == 1 else { return false }
             _ = try Self.advanceVersion(db)
             return true
+        }
+    }
+
+    @discardableResult
+    func tagServiceRules(_ bindings: [String: String]) throws -> Int {
+        let pairs = bindings.sorted { $0.key < $1.key }.compactMap { pair in
+            NativeRuleTarget.make(.service, pair.value).map { (pair.key, $0.value) }
+        }
+        guard !pairs.isEmpty else { return 0 }
+        return try database.write { db in
+            var tagged = 0
+            for (tool, binding) in pairs {
+                try db.execute(sql: """
+                    UPDATE native_rule_records SET target_kind = 'service', target_value = ?
+                    WHERE action = 'service_changes' AND tool_id = ? AND target_kind IS NULL AND status IN ('active', 'disabled')
+                    """, arguments: [binding, tool])
+                tagged += db.changesCount
+            }
+            return tagged
+        }
+    }
+
+    @discardableResult
+    func revoke(ids: [String]) throws -> Int {
+        let unique = Array(Set(ids)).sorted()
+        guard !unique.isEmpty else { return 0 }
+        let stamp = now().timeIntervalSince1970
+        return try database.write { db in
+            var revoked = 0
+            for id in unique {
+                try db.execute(sql: """
+                    UPDATE native_rule_records SET status = 'revoked', updated_at = ?, revoked_at = ?
+                    WHERE id = ? AND status IN ('active', 'disabled')
+                    """, arguments: [stamp, stamp, id])
+                revoked += db.changesCount
+            }
+            if revoked > 0 { _ = try Self.advanceVersion(db) }
+            return revoked
         }
     }
 

@@ -582,7 +582,7 @@ enum ServiceRulesSelftest {
         try require(NativeCardChoices.offered(withTargets, place: place) == NativeCardChoices.offered(without, place: place),
                     "The subject doesn't change a card's choices")
         let saved = NativeCardChoices.records(.never, subject: withTargets, place: place, originMessageID: nil)
-        try require(saved.count == 1 && saved[0].target == nil && saved[0].toolID == clear.id, "A card's never is saved as before")
+        try require(saved.count == 1 && saved[0].target == liveTag && saved[0].toolID == clear.id, "A card's never carries the service's binding")
     }
 
     static func scheduled() async throws {

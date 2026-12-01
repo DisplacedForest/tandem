@@ -77,14 +77,52 @@ enum RuleRows {
     static let scheduledNote = "Scheduled runs only read."
 
     static func wholeServiceTool(_ record: NativeRuleRecord) -> Bool {
-        record.action == .serviceChanges && record.toolID != nil && record.target == nil
+        record.action == .serviceChanges && record.wholeTool
     }
 
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
         let lead = record.effect == .handOff ? "Always leave to you:" : lead(record.effect)
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
-        let name = live.isEmpty ? toolName(record) : live
-        return "\(lead) \(name)"
+        let saved = toolName(record)
+        let fallback = saved == fallbackTool && record.action == .serviceChanges ? goneService : saved
+        return "\(lead) \(live.isEmpty ? fallback : live)"
+    }
+
+    static let shownValueLimit = 80
+
+    static func argumentName(_ name: String) -> String {
+        let spaced = plain(name.replacingOccurrences(of: "_", with: " "))
+        return spaced.prefix(1).uppercased() + spaced.dropFirst()
+    }
+
+    static func shownValue(_ value: NativeJSONValue) -> String {
+        let text: String
+        switch value {
+        case .string(let string): text = plain(string)
+        case .number(let number):
+            text = number == number.rounded() && abs(number) < 1e15 ? String(Int64(number)) : String(number)
+        case .bool(let flag): text = flag ? "true" : "false"
+        case .null: text = emptyValue
+        case .array(let items) where items.count == 1: return shownValue(items[0])
+        case .array(let items): return items.map(shownValue).joined(separator: " and ")
+        case .object: text = plain(NativeEffectProposal.canonicalArguments(value))
+        }
+        return text.count > shownValueLimit ? String(text.prefix(shownValueLimit - 3)) + "..." : text
+    }
+
+    static func either(_ names: [String]) -> String {
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " or " + last
+    }
+
+    static func conditions(_ target: NativeRuleTarget) -> String {
+        guard target.kind == .conditions, let rule = NativeServiceConditions.rule(target.value) else { return "" }
+        let pinned = rule.pinned.keys.sorted().compactMap { name in
+            rule.pinned[name].map { "\(argumentName(name)) is \(shownValue($0))" }
+        }
+        let free = rule.free.sorted().map(argumentName)
+        let any = free.isEmpty ? "" : ", with any " + either(free)
+        return " when " + pinned.joined(separator: ", ") + any
     }
 
     static func toolName(_ record: NativeRuleRecord) -> String {
@@ -93,7 +131,8 @@ enum RuleRows {
         return name.isEmpty ? fallbackTool : name
     }
 
-    static let onlyPicked = ", only with the values you picked"
+    static let emptyValue = "empty"
+    static let goneService = "a service that's no longer here"
     static let goneTool = "a tool that's no longer here"
     static let lostChat = "in a chat that couldn't be loaded"
     static let lostProject = "in a project that couldn't be loaded"
@@ -149,7 +188,7 @@ enum RuleRows {
                 let covered = record.action == .trash ? "\(lead) moving things in \(name) to the Trash" : "\(lead) file edits in \(name)"
                 return covered + through(record, tools: tools)
             case .service where record.action == .serviceChanges: return serviceSentence(record, tools: tools)
-            case .conditions: return serviceSentence(record, tools: tools) + onlyPicked
+            case .conditions: return serviceSentence(record, tools: tools) + conditions(target)
             case .recipient, .service: return "\(lead) sending to \(plain(target.value))" + through(record, tools: tools)
             }
         }
@@ -363,7 +402,7 @@ enum RuleRows {
     }
 
     static func screenStrings(_ rows: [RuleRow], name: String?) -> [String] {
-        var strings = [sectionTitle, empty, remove, more, switchOff, switchOn, applyEverywhere, widenConfirm, cancel, goneTool, scheduledNote,
+        var strings = [sectionTitle, empty, remove, more, switchOff, switchOn, applyEverywhere, widenConfirm, cancel, goneTool, goneService, scheduledNote,
                        lostChat, lostProject, lostSchedule]
         for row in rows {
             strings.append(row.line.plain(name: name))

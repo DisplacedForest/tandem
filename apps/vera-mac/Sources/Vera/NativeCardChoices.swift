@@ -293,6 +293,11 @@ enum NativeCardChoices {
         }
     }
 
+    static func serviceTag(_ subject: NativeCardSubject) -> NativeRuleTarget? {
+        guard subject.action == .serviceChanges else { return nil }
+        return subject.targets.first { $0.kind == .service }
+    }
+
     static func lead(_ kind: NativeCardChoiceKind, place: NativeCardPlace) -> String {
         switch kind {
         case .allowAlways: return "Always allow"
@@ -325,7 +330,7 @@ enum NativeCardChoices {
             case .sendTargets(let targets):
                 return targets.map { record(subject.action, tool: nil, target: $0, statement: "Never allow sending to \($0.value)") }
             case .wholeTool:
-                return [record(subject.action, tool: subject.toolID, target: nil, statement: "Never allow: \(subject.service?.words ?? subject.toolTitle)")]
+                return [record(subject.action, tool: subject.toolID, target: serviceTag(subject), statement: "Never allow: \(subject.service?.words ?? subject.toolTitle)")]
             case .none:
                 return []
             }
@@ -339,7 +344,7 @@ enum NativeCardChoices {
         case .sendTargets(let targets):
             return targets.map { record(subject.action, tool: subject.toolID, target: $0, statement: statement) }
         case .wholeTool:
-            return [record(subject.action, tool: subject.toolID, target: nil, statement: statement)]
+            return [record(subject.action, tool: subject.toolID, target: serviceTag(subject), statement: statement)]
         case .commandsOnly, .none:
             return []
         }

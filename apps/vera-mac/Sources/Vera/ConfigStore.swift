@@ -40,6 +40,7 @@ final class ConfigStore: ObservableObject {
     @Published var companionShortcutProblem: String?
     @Published var companionActiveShortcut: CompanionShortcut?
     private var nativeMCPReplacement: Task<Void, Never>?
+    var nativeMCPServicesLeft: (@MainActor ([NativeMCPDeparture]) -> Void)?
     static let tokenLost = "The change couldn't be saved, and the service's token couldn't be put back in your keychain. The service needs its token again."
     @Published private var nativeAPIKeys: [String: String]
     @Published var visionBridgeAPIKey: String {
@@ -282,6 +283,7 @@ final class ConfigStore: ObservableObject {
         }
         let (servers, failure) = NativeMCPServerConfiguration.load(["native_mcp_servers": rows])
         if let failure { throw NativeToolError.failed(failure) }
+        let departing = nativeMCPDepartures(leaving: servers)
         var updated = raw
         if rows.isEmpty { updated.removeValue(forKey: "native_mcp_servers") } else { updated["native_mcp_servers"] = rows }
         if !stale.isEmpty, var nativeChat = updated["native_chat"] as? [String: Any],
@@ -311,6 +313,7 @@ final class ConfigStore: ObservableObject {
             throw NativeToolError.failed("The connected services could not be saved. Try again.")
         }
         raw = updated
+        if !departing.isEmpty { nativeMCPServicesLeft?(departing) }
         nativeMCPAddresses.prune(rows)
         nativeMCP.unmovedAddresses = nativeMCPAddresses.exposed(rows)
         nativeMCPConfigurationError = nil
@@ -331,6 +334,28 @@ final class ConfigStore: ObservableObject {
 
     func settleNativeMCP() async {
         await nativeMCPReplacement?.value
+    }
+
+    var nativeMCPBindings: Set<String>? {
+        guard nativeMCPConfigurationError == nil else { return nil }
+        return Self.nativeMCPBindings(nativeMCPServerRows)
+    }
+
+    static func nativeMCPBindings(_ rows: [[String: Any]]) -> Set<String>? {
+        guard !rows.contains(where: NativeMCPAddressBook.unresolved) else { return nil }
+        let (servers, failure) = NativeMCPServerConfiguration.load(["native_mcp_servers": rows])
+        guard failure == nil, servers.count == rows.count else { return nil }
+        return Set(servers.map(\.binding))
+    }
+
+    private func nativeMCPDepartures(leaving next: [NativeMCPServerConfiguration]) -> [NativeMCPDeparture] {
+        let known = Set(nativeMCPServerRows.filter { !NativeMCPAddressBook.unresolved($0) }.map(NativeMCPAddressBook.identity))
+        return NativeMCPServerConfiguration.load(raw).0.compactMap { old in
+            let identity = old.id.lowercased()
+            guard known.contains(identity) else { return nil }
+            if let kept = next.first(where: { $0.id.lowercased() == identity }), kept.endpoint == old.endpoint { return nil }
+            return NativeMCPDeparture(binding: old.binding, toolIDs: nativeMCPToolIDs(serverID: old.id))
+        }
     }
 
     private func nativeMCPToolIDs(serverID: String) -> Set<String> {
