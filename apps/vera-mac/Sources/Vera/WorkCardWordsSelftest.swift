@@ -253,11 +253,12 @@ enum WorkCardWordsSelftest {
         let repository = try LocalChatRepository(inMemory: true)
         let steps = NativeChatRulesCounter()
         let acted = NativeChatRulesCounter()
+        let gate = NativeSessionGate()
         let engine = NativeTaskLocalEngine(database: repository.database, pollSeconds: 0.05, workers: { _ in
             ["document": NativeTaskWorker(timeoutSeconds: 60) { task in
                 steps.hit()
                 if steps.count > 1 { acted.hit() }
-                try await Task.sleep(for: .milliseconds(300))
+                await gate.wait()
                 return NativeTaskStepResult(checkpoint: task.checkpoint)
             }]
         })
@@ -281,11 +282,16 @@ enum WorkCardWordsSelftest {
         let confirmed = try repository.taskReference(id: waiting.id)
         try require(confirmed?.remoteTaskID != nil && confirmed?.cancelRequested == true && confirmed?.lastDeliveryError == nil,
                     "When the setting comes back the saved stop is sent straight away")
-        try await Task.sleep(for: .milliseconds(900))
-        await engine.stop()
-        let states = try await repository.database.read { db in try String.fetchAll(db, sql: "SELECT state FROM native_engine_tasks") }
+        await gate.release()
+        var states: [String] = []
+        for _ in 0..<200 {
+            states = try await repository.database.read { db in try String.fetchAll(db, sql: "SELECT state FROM native_engine_tasks") }
+            if states == ["canceled"] { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
         try require(states == ["canceled"] && acted.count == 0,
                     "With work running elsewhere switched back on, the stopped work ends stopped and never gets as far as acting")
+        await engine.stop()
 
         let started = try await service.submit(origin: try NativeTaskFixture.origin(repository), request: request)
         try require(started.remoteTaskID != nil && started.deliveryState == .accepted, "A second request starts while work can run")
