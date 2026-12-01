@@ -473,7 +473,8 @@ enum NativeToolEvalWait {
 
     static let wall: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     static let aloneLimit = 600.0
-    static let roundLimit = 30
+    static let roundLimit = 40
+    static let emptyLimit = 8
     static let conditionSeconds = 120.0
     static let pauseSeconds = 3.0
     static let retryLimit = 2
@@ -750,7 +751,7 @@ enum NativeToolEvalWait {
         var asked = 0
         var empty = 0
         var refused = ""
-        while wanted.contains(where: { kept($0) < perArrival }), rounds < roundLimit, empty < 3 {
+        while wanted.contains(where: { kept($0) < perArrival }), rounds < roundLimit, empty < emptyLimit {
             rounds += 1
             guard let opened = await open(driver) else {
                 work.problem = "the companion thread could not be made"
@@ -823,7 +824,7 @@ enum NativeToolEvalWait {
         }
         work.rounds = rounds
         if work.problem == nil, wanted.contains(where: { kept($0) < perArrival }) {
-            work.problem = empty >= 3 ? "three rounds in a row gave no sample" + (refused.isEmpty ? "" : ". The companion's last reply to a request for work began: \(refused)")
+            work.problem = empty >= emptyLimit ? "\(emptyLimit) rounds in a row gave no sample" + (refused.isEmpty ? "" : ". The companion's last reply to a request for work began: \(refused)")
                 : "\(rounds) rounds did not give enough samples"
         }
         return (samples, work)
