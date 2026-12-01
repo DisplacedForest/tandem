@@ -180,6 +180,9 @@ jobs:
           for group in 1 2 3; do
             if ! wait "${pids[$((group - 1))]}"; then
               failed="$failed $group"
+            elif ! grep -Eq "^ *[0-9.]+s  selftest group $group of 3 finished$" "$logs/group-$group.log"; then
+              echo "::error::Selftest group $group exited without finishing its suites"
+              failed="$failed $group"
             fi
           done
           for group in 1 2 3; do

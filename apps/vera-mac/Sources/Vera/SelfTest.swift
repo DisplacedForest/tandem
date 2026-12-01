@@ -5219,27 +5219,24 @@ enum SelfTestGroup {
     }
 
     static func begin() {
-        if let raw = ProcessInfo.processInfo.environment[setting] {
-            guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
-                print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count)")
-                exit(2)
-            }
-            selected = value
-            if isatty(STDOUT_FILENO) == 0 { setlinebuf(stdout) }
+        guard let raw = ProcessInfo.processInfo.environment[setting] else { return }
+        guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
+            print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count)")
+            exit(2)
         }
+        selected = value
+        if isatty(STDOUT_FILENO) == 0 { setlinebuf(stdout) }
         let found: Layout
         do {
-            found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
             try checkReader()
+            found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
         } catch {
             print("SELFTEST ERROR: selftest groups \(error)")
             exit(1)
         }
         layout = found.blocks
-        if let selected {
-            let total = found.suites.values.reduce(0, +)
-            print("selftest group \(selected) of \(count): \(found.suites[selected] ?? 0) of \(total) suites")
-        }
+        let total = found.suites.values.reduce(0, +)
+        print("selftest group \(value) of \(count): \(found.suites[value] ?? 0) of \(total) suites")
     }
 
     static func runs(_ group: Int) -> Bool {
@@ -5253,26 +5250,37 @@ enum SelfTestGroup {
     }
 
     static func end() {
-        let expected = layout.filter { selected == nil || $0 == selected }
+        guard let selected else {
+            guard !entered.isEmpty, entered == completed else {
+                print("SELFTEST ERROR: selftest groups ran \(entered) and finished \(completed)")
+                exit(1)
+            }
+            return
+        }
+        let expected = layout.filter { $0 == selected }
         guard !expected.isEmpty, entered == expected, completed == expected else {
             print("SELFTEST ERROR: selftest groups ran \(entered) and finished \(completed), expected \(expected)")
             exit(1)
         }
+        print("selftest group \(selected) of \(count) finished")
     }
 
     static func read(_ source: String) throws -> Layout {
         let opener = "if SelfTestGroup.runs("
         let closer = "SelfTestGroup.finished("
+        let outside: Set<String> = ["SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
         let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let start = lines.firstIndex(where: { $0.hasPrefix(opener) }),
-              let stop = lines.firstIndex(where: { $0 == "SelfTestGroup.end()" }), start < stop else {
-            throw LayoutError(description: "the suite list has no groups")
+        guard let owner = lines.firstIndex(of: "enum SelfTest {"),
+              let header = lines[owner...].firstIndex(of: "static func run() async {") else {
+            throw LayoutError(description: "the selftest entry point was not found")
         }
         var open: Int?
         var blocks: [Int] = []
         var suites: [Int: Int] = [:]
         var setup = 0
-        for line in lines[start..<stop] {
+        var seen: Set<String> = []
+        var closed = false
+        for line in lines[(header + 1)...] {
             if setup > 0 {
                 setup += braces(line)
                 continue
@@ -5297,13 +5305,24 @@ enum SelfTestGroup {
                 if suite(line) { suites[group, default: 0] += 1 }
                 continue
             }
+            if line == "}" {
+                closed = true
+                break
+            }
+            if outside.contains(line) {
+                seen.insert(line)
+                continue
+            }
             if line.hasPrefix("if ") && line.contains("ProcessInfo.processInfo.environment") {
                 setup = braces(line)
                 continue
             }
             throw LayoutError(description: "this line runs outside every group: \(line)")
         }
-        guard open == nil else { throw LayoutError(description: "group \(open ?? 0) never closes") }
+        guard closed, open == nil else { throw LayoutError(description: "the suite list never closes") }
+        guard seen == outside else {
+            throw LayoutError(description: "the suite list is missing \(outside.subtracting(seen).sorted())")
+        }
         guard Set(blocks) == Set(1...count) else {
             throw LayoutError(description: "groups \(Set(blocks).sorted()) do not cover 1 to \(count)")
         }
@@ -5315,11 +5334,19 @@ enum SelfTestGroup {
 
     private static func checkReader() throws {
         let sample = """
+        enum SelfTest {
+            static func run() async {
+                if ProcessInfo.processInfo.environment["X"] == "1" {
+                    do { try only() }
+                    catch { exit(1) }
+                    exit(0)
+                }
+                SelfTestGroup.begin()
                 if SelfTestGroup.runs(1) {
                 do { try first() } catch { exit(1) }
                 SelfTestGroup.finished(1) }
-                if ProcessInfo.processInfo.environment["X"] == "1" {
-                    do { try only() }
+                if let raw = ProcessInfo.processInfo.environment["Y"] {
+                    do { try fixture(raw); exit(0) }
                     catch { exit(1) }
                 }
                 if SelfTestGroup.runs(2) {
@@ -5334,14 +5361,27 @@ enum SelfTestGroup {
                 runFifth()
                 SelfTestGroup.finished(3) }
                 SelfTestGroup.end()
+                print("SELFTEST OK")
+                exit(0)
+            }
+        }
         """
         guard try read(sample) == Layout(blocks: [1, 2, 3], suites: [1: 1, 2: 3, 3: 1]) else {
             throw LayoutError(description: "the group reader miscounts a known list")
         }
-        let stray = sample.replacingOccurrences(of: "SelfTestGroup.end()", with: "runStray()\n        SelfTestGroup.end()")
-        let missing = sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)")
-        for broken in [stray, missing] where (try? read(broken)) != nil {
-            throw LayoutError(description: "the group reader accepts a list with a suite outside every group")
+        let broken = [
+            sample.replacingOccurrences(of: "        SelfTestGroup.begin()\n", with: "        SelfTestGroup.begin()\n        runBefore()\n"),
+            sample.replacingOccurrences(of: "        SelfTestGroup.end()\n", with: "        SelfTestGroup.end()\n        runAfter()\n"),
+            sample.replacingOccurrences(of: "        print(\"SELFTEST OK\")\n", with: "        print(\"SELFTEST OK\")\n        await runLast()\n"),
+            sample.replacingOccurrences(of: "    static func run() async {\n", with: "    static func run() async {\n        runFirst()\n"),
+            sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)"),
+            sample.replacingOccurrences(of: "        SelfTestGroup.end()\n", with: ""),
+        ]
+        for (index, variant) in broken.enumerated() {
+            guard variant != sample else { throw LayoutError(description: "broken sample \(index + 1) is unchanged") }
+            if (try? read(variant)) != nil {
+                throw LayoutError(description: "the group reader accepts broken sample \(index + 1)")
+            }
         }
     }
 
