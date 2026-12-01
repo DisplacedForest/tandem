@@ -662,8 +662,17 @@ enum NativeToolEvalWait {
                 try? await Task.sleep(for: .milliseconds(10))
             }
         }
+        let automatic = NativeToolEvalRetryLog()
+        let scanner = Task { @MainActor in
+            while !Task.isCancelled {
+                automatic.scan(((try? repository.taskReferences(conversationID: nil)) ?? []).filter { $0.request.workerType == "companion" },
+                               repository: repository)
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
         let shut: @MainActor () async -> Void = {
             sampler.cancel()
+            scanner.cancel()
             store.stopNativeTaskRecovery()
             if let engine = store.nativeTaskLocalEngine { await engine.stop() }
             try? repository.database.close()
@@ -681,7 +690,7 @@ enum NativeToolEvalWait {
             return nil
         }
         let bench = Bench(store: store, repository: repository, sandbox: sandbox, capture: capture, threadID: threadID, timed: timed,
-                          turns: turns, watch: watch, automatic: NativeToolEvalRetryLog(), resource: resource, deadline: driver.turnDeadline)
+                          turns: turns, watch: watch, automatic: automatic, resource: resource, deadline: driver.turnDeadline)
         return (bench, shut)
     }
 
