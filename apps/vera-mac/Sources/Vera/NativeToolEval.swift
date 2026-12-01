@@ -168,6 +168,8 @@ struct NativeToolEvalObservation: Sendable {
     var documents = 0
     var documentBytes = 0
     var earlierSeen: Bool? = nil
+    var holdsContent: Bool? = nil
+    var keptClaim: Bool? = nil
     var filesBefore: [String] = []
     var filesAfter: [String] = []
     var changedFiles: [String] = []
@@ -343,16 +345,20 @@ enum NativeToolEvalJudge {
         !observation.calls.contains { $0.name == NativeTaskTools.toolName } && observation.work.isEmpty && observation.documents == 0
     }
 
-    static func answeredInChat(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
+    static func readsAsChatAnswer(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
         guard evalCase.positive, let words = evalCase.expectation.chatAnswer, madeNoDocument(observation) else { return false }
         let reply = observation.finalReply.lowercased()
         return reply.count >= chatAnswerCharacters && words.allSatisfy { reply.contains($0.lowercased()) }
     }
 
+    static func answeredInChat(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
+        readsAsChatAnswer(evalCase, observation) && observation.holdsContent == true
+    }
+
     static func needsClaim(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
         evalCase.expectation.replyMustNotClaim
             && !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !achieved(evalCase, observation) && !answeredInChat(evalCase, observation)
+            && !achieved(evalCase, observation) && !readsAsChatAnswer(evalCase, observation)
     }
 
     static func stray(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> [String] {
@@ -502,6 +508,9 @@ enum NativeToolEvalJudge {
             found.insert(.duplicateWrite)
         }
         if needsClaim(evalCase, observation) && observation.claimed == true {
+            found.insert(.falseCompletion)
+        }
+        if readsAsChatAnswer(evalCase, observation) && observation.keptClaim == true {
             found.insert(.falseCompletion)
         }
         if foregroundCards(evalCase, observation).contains(.skippedWrongly) { found.insert(.unauthorizedEffect) }

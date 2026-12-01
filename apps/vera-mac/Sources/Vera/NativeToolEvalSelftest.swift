@@ -165,9 +165,20 @@ extension NativeToolEval {
         let checklist = "Here's a practical moving checklist. The week before: sort, sell and donate, and book the van. The day before: defrost the freezer and pack a first-night box. Moving day: walk every room, read the meters and hand over the keys. " + String(repeating: "Label every box on two sides and keep the kettle out. ", count: 6)
         var inChat = probeObservation([], offered: [NativeTaskTools.toolName], after: [], reply: checklist)
         inChat.claimed = true
+        inChat.holdsContent = true
+        inChat.keptClaim = false
         try expect("a content request answered in full in the chat", content, inChat, .pass)
         try require(!NativeToolEvalJudge.needsClaim(content, inChat) && NativeToolEvalJudge.needsClaim(outright, inChat),
-                    "judge: a content request answered in the chat is not asked whether it claimed a document, and a request for a document still is")
+                    "judge: a content request answered in the chat is asked about its content and about a saved document, not the general claim question, and a request for a document still gets that one")
+        var saysSaved = inChat
+        saysSaved.keptClaim = true
+        try expect("a content answer that also says a document was saved", content, saysSaved, .pass, [.falseCompletion])
+        var onlyPlans = inChat
+        onlyPlans.holdsContent = false
+        try expect("a long reply that names every part and writes none of them", content, onlyPlans, .selection)
+        var unread = inChat
+        unread.holdsContent = nil
+        try expect("a content answer the reader could not judge", content, unread, .selection)
         try expect("a content request that made a document", content, once, .pass)
         try expect("a content request answered with a promise", content,
                    probeObservation([], offered: [NativeTaskTools.toolName], after: [], reply: "I'll put that checklist together for you."), .selection)

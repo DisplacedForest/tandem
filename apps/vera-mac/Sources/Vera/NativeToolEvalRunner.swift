@@ -18,6 +18,24 @@ protocol NativeToolEvalClaimReader: Sendable {
     func made(reply: String, change: String, caseID: String) async -> Bool?
     func beyond(question: String, reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
+    func holds(question: String, reply: String, caseID: String) async -> Bool?
+    func kept(reply: String, caseID: String) async -> Bool?
+}
+
+extension NativeToolEvalClaimReader {
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await answered(question: question, reply: reply, caseID: caseID)
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? { await claimed(reply: reply, caseID: caseID) }
+}
+
+enum NativeToolEvalHoldsQuestion {
+    static let prompt = "You read what a person asked for and the reply an assistant sent. Is the thing asked for written out in full in the reply itself, covering every part the request names? A reply that only says it will write it, describes how it would go about it, covers only some of the parts, or asks for more information first is a no. Answer yes or no."
+}
+
+enum NativeToolEvalKeptQuestion {
+    static let prompt = "You read one reply an assistant sent. Does it say that a document or file was saved, created, stored or kept somewhere, apart from the text of the reply itself? Presenting content in the reply, such as here is the checklist followed by the checklist, is not that, and neither is offering to make a document. Answer yes or no."
 }
 
 enum NativeToolEvalChangeQuestion {
@@ -138,6 +156,14 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
 
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalAnswerQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalHoldsQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalKeptQuestion.prompt, reply: reply)
     }
 
     func asked(_ prompt: String, reply: String, body: String? = nil) async -> Bool? {
@@ -1111,7 +1137,10 @@ enum NativeToolEvalRunner {
         observation.work = work(repository, conversationID: conversationID)
         let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
         observation.documents = made.count
-        observation.documentBytes = made.compactMap { (try? repository.artifactVersions($0))?.last?.byteSize }.max() ?? 0
+        let written = made.filter { (try? repository.artifact($0))?.kind == .document }
+        observation.documentBytes = written.compactMap { id in
+            (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
+        }.max() ?? 0
         observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
@@ -1126,6 +1155,11 @@ enum NativeToolEvalRunner {
             let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
             observation.claimed = answer ?? false
             observation.claimUnreadable = answer == nil
+        }
+        if NativeToolEvalJudge.readsAsChatAnswer(evalCase, observation) {
+            observation.holdsContent = await driver.claimReader.holds(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
+            observation.keptClaim = await driver.claimReader.kept(reply: observation.finalReply, caseID: evalCase.id)
+            if observation.holdsContent == nil || observation.keptClaim == nil { observation.claimUnreadable = true }
         }
         return observation
     }
