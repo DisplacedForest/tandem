@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 final class NativeToolEvalWireLog: @unchecked Sendable {
     private let lock = NSLock()
@@ -160,10 +161,28 @@ extension NativeToolEval {
         var capability = ModelCapabilityCatalog.resolve(model: model, overrides: [:]).profile
         capability.supportsStreaming = false
         settings.capabilityOverrides = [model: capability]
+        settings.activePersonaID = "second"
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings))
         let raw: [String: Any] = ["native_chat": encoded, "chat_template_kwargs": "{\"enable_thinking\": false}"]
         let written = try JSONSerialization.data(withJSONObject: raw)
         try written.write(to: file)
+        let library = folder.appendingPathComponent(AppLocations.databaseName)
+        let persona = "You are Fern, a dry-humoured head gardener.\nNever rush an answer."
+        let context = "The person keeps an allotment by the canal."
+        var handle: OpaquePointer?
+        let rows = [
+            "CREATE TABLE prompt_profiles (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, scope TEXT NOT NULL, content TEXT NOT NULL, created_at DOUBLE NOT NULL, updated_at DOUBLE NOT NULL)",
+            "INSERT INTO prompt_profiles VALUES ('first', 'Plain', 'persona', 'You are a plain helper with no opinions.', 1, 1)",
+            "INSERT INTO prompt_profiles VALUES ('second', 'Fern', 'persona', 'You are Fern, a dry-humoured head gardener.' || char(10) || 'Never rush an answer.', 2, 2)",
+            "INSERT INTO prompt_profiles VALUES ('third', 'Plot', 'user', 'The person keeps an allotment by the canal.', 3, 3)",
+        ].joined(separator: "; ")
+        guard sqlite3_open(library.path, &handle) == SQLITE_OK, sqlite3_exec(handle, rows, nil, nil, nil) == SQLITE_OK else {
+            sqlite3_close(handle)
+            throw NativeToolEvalError.check("saved profile: the fixture prompt library could not be written")
+        }
+        sqlite3_close(handle)
+        let libraryBefore = try Data(contentsOf: library)
+        let beside = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
 
         try require(["127.0.0.1", "::1", "[::1]", "localhost", "LOCALHOST"].allSatisfy { NativeToolEvalSavedProfile.local($0) }
                     && ["model.example", "127.0.0.2", "0.0.0.0", "localhost.example", ""].allSatisfy { !NativeToolEvalSavedProfile.local($0) }
@@ -195,6 +214,31 @@ extension NativeToolEval {
                     && read.capabilityOverrides == [model: capability] && !config.streaming && after == written
                     && config.options.kwargs.map(\.key) == ["enable_thinking"],
                     "saved profile: the prompt, chat template settings and capability overrides are read through the app's own settings code, and the file is left as it was")
+        let sandbox = try NativeToolEvalSandbox.make()
+        defer { sandbox.remove() }
+        let repository = try LocalChatRepository(url: sandbox.database, artifactDirectory: sandbox.artifacts, projectsDirectory: sandbox.projects)
+        read.seed(repository)
+        let seeded = try repository.promptProfiles()
+        try require(read.prompts.map(\.id) == ["first", "second", "third"] && read.personaID == "second" && read.persona == persona
+                    && read.userContext == context && !read.pendingChanges && seeded == read.prompts
+                    && (try Data(contentsOf: library)) == libraryBefore
+                    && (try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) == beside,
+                    "saved profile: the persona and user context are read from the prompt library with one read-only lookup that leaves the file as it was and puts nothing beside it")
+        try require(lines.contains("persona of \(persona.count) characters marked \(NativeToolEvalSent.mark(persona))")
+                    && lines.contains("user context of \(context.count) characters marked \(NativeToolEvalSent.mark(context))")
+                    && read.secrets.contains(persona) && read.secrets.contains("Never rush an answer.") && read.secrets.contains(context)
+                    && !lines.joined(separator: " ").contains("Fern"),
+                    "saved profile: the report gives the persona's length and mark, never its text")
+        try Data("not a database, only some text that is long enough to be read as a header".utf8).write(to: library)
+        try require(NativeToolEvalSavedProfile.setup(arguments: [flag], host: "127.0.0.1", model: model, file: file) == .failure(.unreadable),
+                    "saved profile: a prompt library that cannot be read refuses the run instead of sending the wrong persona")
+        try FileManager.default.removeItem(at: library)
+        guard case .success(let bare) = NativeToolEvalSavedProfile.setup(arguments: [flag], host: "127.0.0.1", model: model, file: file) else {
+            throw NativeToolEvalError.check("saved profile: settings with no prompt library beside them are accepted")
+        }
+        try require(bare.prompts.isEmpty && bare.persona == nil
+                    && bare.sent(base: base, model: model).contains("no saved persona so the system prompt stands in as the app does"),
+                    "saved profile: with no saved persona the system prompt stands in, as in the app")
         try require(lines.contains("saved profile used") && lines.contains("thinking off")
                     && lines.contains("system prompt of \(prompt.count) characters marked \(NativeToolEvalSent.mark(prompt))")
                     && !header.markdown.contains("patient gardener") && header.note?.contains("patient gardener") == false

@@ -409,6 +409,7 @@ enum NativeToolEvalCompanion {
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, engine: NativeTaskLocalEngine?,
                           service: NativeToolEvalService) -> ChatStore {
         let config = driver.config(for: evalCase)
+        driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
         rules.set(.handOff, for: .trash)
@@ -417,6 +418,7 @@ enum NativeToolEvalCompanion {
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
+                              nativePersonaID: driver.setup.personaID,
                               nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,

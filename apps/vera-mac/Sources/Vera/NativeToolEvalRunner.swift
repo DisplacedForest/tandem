@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SQLite3
 
 enum NativeToolEvalLimits {
     static let liveTurnSeconds = 300
@@ -199,6 +200,21 @@ struct NativeToolEvalSent: Equatable, Sendable {
     var capabilityOverrides: [String: ModelCapabilityProfile] = [:]
     var parameters: ModelParameterOverrides = .empty
     var savedProfile = false
+    var prompts: [PromptProfile] = []
+    var personaID: String? = nil
+    var pendingChanges = false
+
+    var persona: String? {
+        let personas = prompts.filter { $0.scope == .persona }
+        return (personas.first { $0.id == personaID } ?? personas.first)?.content
+    }
+
+    var userContext: String { prompts.filter { $0.scope == .user }.map(\.content).joined(separator: "\n\n") }
+
+    @MainActor
+    func seed(_ repository: LocalChatRepository) {
+        for prompt in prompts { try? repository.migratePromptProfile(prompt) }
+    }
 
     func settings(base: URL, model: String) -> NativeChatSettings {
         var settings = NativeChatSettings.fresh
@@ -261,6 +277,13 @@ struct NativeToolEvalSent: Equatable, Sendable {
             let prompt = systemPrompt ?? ""
             lines.append("saved profile used")
             lines.append("system prompt of \(prompt.count) characters marked \(Self.mark(prompt))")
+            if let persona {
+                lines.append("persona of \(persona.count) characters marked \(Self.mark(persona))")
+            } else {
+                lines.append("no saved persona so the system prompt stands in as the app does")
+            }
+            if !userContext.isEmpty { lines.append("user context of \(userContext.count) characters marked \(Self.mark(userContext))") }
+            if pendingChanges { lines.append("the app had changes not yet folded into its main file so a very recent persona edit may be missing") }
         } else {
             lines.append("saved profile not used")
         }
@@ -268,9 +291,11 @@ struct NativeToolEvalSent: Equatable, Sendable {
     }
 
     var secrets: [String] {
-        guard savedProfile, let systemPrompt, systemPrompt != NativeChatSettings.defaultSystemPrompt else { return [] }
-        let lines = systemPrompt.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        return [systemPrompt] + lines.filter { $0.count >= Self.secretLineLength }
+        guard savedProfile else { return [] }
+        let own = systemPrompt.map { $0 == NativeChatSettings.defaultSystemPrompt ? [] : [$0] } ?? []
+        let texts = own + prompts.map(\.content)
+        let lines = texts.flatMap { $0.components(separatedBy: .newlines) }.map { $0.trimmingCharacters(in: .whitespaces) }
+        return texts + lines.filter { $0.count >= Self.secretLineLength }
     }
 }
 
@@ -296,10 +321,47 @@ enum NativeToolEvalSavedProfile {
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], raw["native_chat"] != nil else { return nil }
         let settings = NativeChatSettings.load(from: raw)
         let template = (raw["chat_template_kwargs"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let library = file.deletingLastPathComponent().appendingPathComponent(AppLocations.databaseName)
+        guard let prompts = prompts(library) else { return nil }
+        let waiting = (try? FileManager.default.attributesOfItem(atPath: library.path + "-wal")[.size] as? NSNumber)?.intValue ?? 0
         return NativeToolEvalSent(template: template?.isEmpty == false ? template : nil, systemPrompt: settings.systemPrompt,
                                    capabilityOverrides: settings.capabilityOverrides,
                                    parameters: settings.parameterOverrides(profileID: settings.activeProfileID, model: model),
-                                   savedProfile: true)
+                                   savedProfile: true, prompts: prompts, personaID: settings.activePersonaID,
+                                   pendingChanges: waiting > 0)
+    }
+
+    static func prompts(_ library: URL) -> [PromptProfile]? {
+        guard FileManager.default.fileExists(atPath: library.path) else { return [] }
+        var components = URLComponents()
+        components.scheme = "file"
+        components.path = library.path
+        components.queryItems = [URLQueryItem(name: "immutable", value: "1")]
+        guard let address = components.string else { return nil }
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(address, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            return nil
+        }
+        defer { sqlite3_close(handle) }
+        var statement: OpaquePointer?
+        let query = "SELECT id, name, scope, content, created_at, updated_at FROM prompt_profiles ORDER BY created_at ASC, id ASC"
+        guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK, let statement else {
+            sqlite3_finalize(statement)
+            return String(cString: sqlite3_errmsg(handle)).contains("no such table") ? [] : nil
+        }
+        defer { sqlite3_finalize(statement) }
+        var found: [PromptProfile] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return found }
+            guard step == SQLITE_ROW else { return nil }
+            func text(_ column: Int32) -> String { sqlite3_column_text(statement, column).map { String(cString: $0) } ?? "" }
+            guard let scope = PromptScope(rawValue: text(2)) else { continue }
+            found.append(PromptProfile(id: text(0), name: text(1), scope: scope, content: text(3),
+                                       createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4)),
+                                       updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5))))
+        }
     }
 
     enum Refusal: Error, Equatable {
@@ -805,12 +867,14 @@ enum NativeToolEvalRunner {
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox) -> ChatStore {
         let config = driver.config(for: evalCase)
+        driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits, .trash] { rules.set(.ask, for: action) }
         let store = ChatStore(veraAPI: driver.live ? nil : fixtureWorkBase.map { VeraAPIClient(base: $0) },
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
+                              nativePersonaID: driver.setup.personaID,
                               nativeEnabledToolIDs: enabledToolIDs,
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,

@@ -660,6 +660,7 @@ enum NativeToolEvalWait {
             return nil
         }
         let config = driver.plain
+        driver.setup.seed(repository)
         let timed = NativeToolEvalTimedTransport(driver.client(config), now: wall, probe: { await busy(resource) })
         let capture = NativeToolEvalCapture(timed)
         let turns = NativeToolEvalTurnLog(now: wall)
@@ -671,6 +672,7 @@ enum NativeToolEvalWait {
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
+                              nativePersonaID: driver.setup.personaID,
                               nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
