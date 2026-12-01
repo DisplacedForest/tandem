@@ -67,6 +67,9 @@ extension SelfTest {
         let transport = NativeCompanionIntroductionTransport()
         let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
                               nativeEnabledToolIDs: ["apple-reminders"], artifactPersistenceEnabled: false)
+        store.requestAuthorization = { messages in
+            NativeRequestAuthorizer.asksRestrictions(messages) ? NativeRequestAuthorizer.noRestrictions : "{\"decision\": \"authorized\"}"
+        }
         var persistedName = ""
         store.companionNameWriter = { persistedName = $0 }
         let askDefaults = AppLocations.scratchPreferences()
@@ -111,7 +114,7 @@ extension SelfTest {
         let userLinks = try await reopening.database.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM native_conversation_turns WHERE companion_event IS NOT NULL AND user_message_id IS NOT NULL") ?? -1 }
         try require(userLinks == 0, "Assistant origin has no user foreign key")
         func send(_ text: String) async throws {
-            try require(store.sendText(text, conversationID: id), "Accept companion answer")
+            try require(store.sendText(text, conversationID: id, fromComposer: true), "Accept companion answer")
             try await NativeSessionFixture.eventually("Companion answer completes", settled)
         }
         try await send("Call yourself Moss")
@@ -121,14 +124,14 @@ extension SelfTest {
         try require(store.dotProfile == profileBeforeRetired, "A retired profile action changes nothing")
         try await send("Hand commands to me")
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff && store.turnConfirmations.isEmpty, "Tightening applies without widening card")
-        try require(store.sendText("Ask before commands", conversationID: id), "Accept widening request")
+        try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept widening request")
         try await NativeSessionFixture.eventually("Exact widening asks first") { !store.turnConfirmations.isEmpty }
         guard let (reply, request) = store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("Confirmation exists") }
         try require(NativeCompanionProfileTools.prompt(request)?.contains("ask first") == true, "Card names the exact proposed change")
         store.resolveTurnConfirmation(reply, approved: false, requestID: request.id)
         try await NativeSessionFixture.eventually("Decline completes", settled)
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff, "Decline preserves rule")
-        try require(store.sendText("Ask before commands", conversationID: id), "Accept stale widening request")
+        try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept stale widening request")
         try await NativeSessionFixture.eventually("Stale widening asks first") { !store.turnConfirmations.isEmpty }
         store.saveDotProfile { $0.connectedToolIDs = [] }
         if let (reply, request) = store.turnConfirmations.first { store.resolveTurnConfirmation(reply, approved: true, requestID: request.id) }
@@ -136,13 +139,13 @@ extension SelfTest {
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff,
                     "Approval cannot apply after the profile changes")
         store.saveDotProfile { $0.connectedToolIDs = nil }
-        try require(store.sendText("Ask before commands", conversationID: id), "Accept second widening request")
+        try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept second widening request")
         try await NativeSessionFixture.eventually("Widening still asks first") { !store.turnConfirmations.isEmpty }
         guard let (approvedReply, approvedRequest) = store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("Second confirmation exists") }
         store.resolveTurnConfirmation(approvedReply, approved: true, requestID: approvedRequest.id)
         try await NativeSessionFixture.eventually("Approval completes", settled)
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .ask, "Approval relaxes only companion restriction")
-        try require(store.sendText("Run commands without asking", conversationID: id), "Accept over-ceiling request")
+        try require(store.sendText("Run commands without asking", conversationID: id, fromComposer: true), "Accept over-ceiling request")
         try await NativeSessionFixture.eventually("Over-ceiling request settles", settled)
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .ask, "Approval cannot cross global ceiling")
         let profileBeforeProse = store.dotProfile
@@ -162,7 +165,7 @@ extension SelfTest {
         store.updateNativeMemory(settings: memorySettings, service: nil)
         try await send("Disconnect Apple Reminders")
         try require(!store.dotSelectedServices(store.dotServiceOptions()).contains("apple-reminders"), "Disconnect removes companion service scope")
-        try require(store.sendText("Connect Apple Reminders", conversationID: id), "Accept service proposal")
+        try require(store.sendText("Connect Apple Reminders", conversationID: id, fromComposer: true), "Accept service proposal")
         try await NativeSessionFixture.eventually("Service asks first") { !store.turnConfirmations.isEmpty }
         if let (reply, request) = store.turnConfirmations.first {
             try require(NativeCompanionProfileTools.prompt(request) == "Allow this companion to use Apple Reminders?", "Service card names exact service")
@@ -170,7 +173,7 @@ extension SelfTest {
         }
         try await NativeSessionFixture.eventually("Service decline settles", settled)
         try require(!store.dotSelectedServices(store.dotServiceOptions()).contains("apple-reminders"), "Declined service stays disconnected")
-        try require(store.sendText("Connect Apple Reminders", conversationID: id), "Accept service approval")
+        try require(store.sendText("Connect Apple Reminders", conversationID: id, fromComposer: true), "Accept service approval")
         try await NativeSessionFixture.eventually("Service approval asks") { !store.turnConfirmations.isEmpty }
         if let (reply, request) = store.turnConfirmations.first { store.resolveTurnConfirmation(reply, approved: true, requestID: request.id) }
         try await NativeSessionFixture.eventually("Service approval settles", settled)

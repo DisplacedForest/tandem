@@ -399,17 +399,19 @@ enum CompanionAskedWorkFixture {
             }
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
-        let refused = try await send(harness, lookupFirst)
-        try require((results(refused).first ?? "").contains(NativeTaskTools.laterRound)
-                    && refused.toolActivities.first?.state != .succeeded
-                    && (try harness.repository.taskReferences(conversationID: nil)).isEmpty,
-                    "A stale direct lookup cannot execute or initiate a later handoff")
+        let lookedFirst = try await send(harness, lookupFirst)
+        let lookupRan: Bool = lookedFirst.toolActivities.first?.state == .succeeded
+        let afterLookup: Int = try harness.repository.taskReferences(conversationID: nil).count
+        let lookupResults: [String] = results(lookedFirst)
+        let startedAfterLookup: Bool = lookupResults.contains { $0.contains("Saved.") }
+        try require(!lookupRan && startedAfterLookup && afterLookup == 1,
+                    "A stale direct lookup cannot execute, and work asked for in the same first round still starts")
         let started = try await send(harness, generalFirst)
-        try require((results(started).first ?? "").contains("Saved.") && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
+        try require((results(started).first ?? "").contains("Saved.") && (try harness.repository.taskReferences(conversationID: nil)).count == 2,
                     "Work asked for before any other tool runs starts")
         let both = try await send(harness, pair)
         try require(results(both).count == 2 && results(both).allSatisfy { $0.contains("Saved.") }
-                    && (try harness.repository.taskReferences(conversationID: nil)).count == 3, "Two pieces of work in one reply both start")
+                    && (try harness.repository.taskReferences(conversationID: nil)).count == 4, "Two pieces of work in one reply both start")
     }
 
     static func reordered() async throws {
