@@ -6,6 +6,7 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
     private weak var store: ChatStore?
     private var rules: NativeRuleSource?
     private var grants: NativeFolderGrantSource?
+    private var sink: NativePermissionCheckSink?
     private var extra: [NativeToolDefinition] = []
     private var observer: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)?
 
@@ -23,6 +24,7 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
     func attach(_ store: ChatStore) {
         lock.withLock {
             self.store = store
+            sink = store.permissionCheckSink
             rules = store.nativeRuleSource
             grants = store.nativeGrantSource
         }
@@ -54,8 +56,8 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             await store.notePermissionCheck(source)
         }
         environment.checkRecorded = { [weak self] record in
-            guard let store = self?.lock.withLock({ self?.store }) else { return }
-            await store.notePermissionCheckRecord(record)
+            let sink: NativePermissionCheckSink? = self?.lock.withLock { self?.sink }
+            sink?.note(record)
         }
         environment.typedMessage = { [weak self] conversation, message in
             guard let store = self?.lock.withLock({ self?.store }) else { return nil }

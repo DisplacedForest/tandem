@@ -145,7 +145,7 @@ func runNativePermissionCheckRecord() async throws {
         (.text(fixture.prose), .invalidReply, fixture.prose, true),
         (.text(""), .invalidReply, "", true),
         (.fails, .unavailable, nil, true),
-        (.toolCall, .toolCall, nil, true),
+        (.toolCall, .toolCall, "", true),
         (.slow, .timeout, nil, true),
         (.tooLarge, .tooLong, nil, false),
     ]
@@ -177,6 +177,71 @@ func runNativePermissionCheckRecord() async throws {
     let derived: Bool = restricted.all.count == 1 && restricted.all.first?.question == .refusalList && restricted.all.first?.reply == fixture.prose
     try require(derived, "A check with a shorter deadline still records: \(restricted.all)")
 
+    let expiring = NativePermissionRecordLog()
+    let patient = NativeRequestAuthorizer(transport: fixture.transport(.slow), deadline: .seconds(5), record: expiring.recorder)
+    let shortCheck = NativeRestrictionCheck(authorizer: patient, messageID: UUID(), text: fixture.said, cache: NativeRequestRestrictionCache())
+    let expired = try await shortCheck.within(.milliseconds(40)).refusals()
+    let expiredRecord = expiring.all.first
+    let timedOut: Bool = expiring.all.count == 1 && expiredRecord?.question == .refusalList && expiredRecord?.source == .failed(.timeout)
+    try require(timedOut && expired.source == .failed(.timeout) && expiredRecord?.reply == nil,
+                "A shorter deadline that runs out is recorded as a timeout for the list question: \(expiring.all)")
+
+    let chatLog = NativePermissionRecordLog()
+    let chatAdapter = NativeRequestAuthorizer.chat(transport: NativeAuthorizationChatTransport(.toolCall), model: "local-model")
+    let chatDecision = try await NativeRequestAuthorizer(transport: chatAdapter, record: chatLog.recorder).decide(try fixture.request(), fixture.action())
+    let chatRecord = chatLog.all.first
+    let chatKept: Bool = chatLog.all.count == 1 && chatRecord?.source == .failed(.toolCall) && chatRecord?.reply == NativeAuthorizationScript.yes
+    try require(chatKept && chatDecision.source == .failed(.toolCall) && chatDecision.verdict == .unclear,
+                "A chat answer that came back as a tool call keeps the text that came with it: \(chatLog.all)")
+
+    let handedText = "Let me look at the order first."
+    let handedModel: NativeCompanionWorker.Model = { _, _, _, _, _, _ in
+        NativeTaskGenerationCompletion(content: handedText, toolCalls: [NativeTaskGenerationToolCall(id: "look", name: "garden_status", arguments: "{}")],
+                                       finishReason: "tool_calls")
+    }
+    let handedAdapter = NativeRequestAuthorizer.handedOff(model: handedModel, phase: "work-1", attempt: "probe", seconds: 2, stopped: { false })
+    let handedLog = NativePermissionRecordLog()
+    let handedConfirmed = try await NativeRequestAuthorizer(transport: handedAdapter, record: handedLog.recorder)
+        .confirms(said: fixture.said, action: fixture.actionText, earlier: nil)
+    let handedRecord = handedLog.all.first
+    let handedKept: Bool = handedLog.all.count == 1 && handedRecord?.question == .confirmed && handedRecord?.source == .failed(.toolCall)
+    try require(handedKept && handedRecord?.reply == handedText && !handedConfirmed,
+                "A handed-off answer that came back as a tool call keeps the text that came with it: \(handedLog.all)")
+
+    for question in questions {
+        let sink = NativePermissionCheckSink()
+        let reentered = NativePermissionRecordLog()
+        sink.handler = { record in
+            Thread.sleep(forTimeInterval: 0.02)
+            sink.handler = nil
+            sink.note(record)
+            reentered.hook(record)
+        }
+        let plain = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2))
+        let sunk = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { sink.note($0) })
+        let without = try await fixture.ask(plain, question)
+        let with = try await fixture.ask(sunk, question)
+        try require(without == with && reentered.all.count == 1 && sink.handler == nil,
+                    "A slow handler that clears itself and notes again changes nothing for \(question.rawValue): \(without) and \(with)")
+    }
+
+    let racing = NativePermissionCheckSink()
+    let flips = NativePermissionRecordLog()
+    let raced = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { racing.note($0) })
+    let answers: [String] = try await withThrowingTaskGroup(of: String?.self) { group in
+        group.addTask {
+            for index in 0..<4_000 { racing.handler = index % 2 == 0 ? flips.hook : nil }
+            return nil
+        }
+        for _ in 0..<40 { group.addTask { try await fixture.ask(raced, .asked) } }
+        var out: [String] = []
+        for try await value in group { if let value { out.append(value) } }
+        return out
+    }
+    let expected = try await fixture.ask(NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2)), .asked)
+    try require(answers.count == 40 && answers.allSatisfy { $0 == expected } && flips.all.count <= 40,
+                "Decisions come back unchanged while the handler is set and cleared at the same time: \(Set(answers))")
+
     var scripts: [NativePermissionScripted] = [.fails, .toolCall, .slow, .tooLarge, .text(""), .text(fixture.prose), .text(fixture.fenced)]
     scripts += [.text(fixture.thinking), .text(fixture.longList), .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))]
     for question in questions {
@@ -196,7 +261,7 @@ func runNativePermissionCheckRecord() async throws {
     try await foregroundReachesStore()
     try await handedOffReachesStore()
     try await dshReachesStore()
-    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline, nothing else changes, store hook from a chat reply, handed-off work and the DSH path)")
+    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline forwarded and running out, tool call text from both adapters, slow and re-entering and racing handlers, nothing else changes, store hook from a chat reply, handed-off work and the DSH path)")
 }
 
 @MainActor
