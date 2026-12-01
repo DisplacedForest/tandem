@@ -215,6 +215,7 @@ struct NativeToolDefinition: Sendable {
     var execute: @Sendable ([String: NativeJSONValue]) async throws -> NativeJSONValue
 
     var argumentValidator: (@Sendable ([String: NativeJSONValue]) throws -> Void)? = nil
+    var admission: (@Sendable ([String: NativeJSONValue], Int) async throws -> Void)? = nil
     var classify: (@Sendable ([String: NativeJSONValue]) -> NativeActionClass)? = nil
     var executeWithKey: (@Sendable ([String: NativeJSONValue], String) async throws -> NativeJSONValue)? = nil
     var reconcile: (@Sendable ([String: NativeJSONValue], String) async throws -> NativeEffectObservation)? = nil
@@ -956,6 +957,11 @@ struct NativeToolLoop: Sendable {
                                     if isSearch && webSearchCount >= maximumWebSearchCalls {
                                         stopped = true
                                         throw NativeToolError.failed("The lookup limit was reached. This call was not run.")
+                                    }
+                                    if let admission = definition.admission {
+                                        try await checkAuthorization()
+                                        try await admission(arguments, round)
+                                        try await checkAuthorization()
                                     }
                                     var refusalCard = false
                                     var evaluated: String?

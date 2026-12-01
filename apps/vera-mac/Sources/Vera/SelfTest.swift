@@ -349,6 +349,11 @@ enum SelfTest {
             catch { print("COMPANION TALK CONTROL SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
+            do { try await runNativeCompanionRuleAsk(); print("COMPANION RULE ASK SELFTEST OK") }
+            catch { print("COMPANION RULE ASK SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_WORK_ASIDE_SELFTEST"] == "1" {
             do { try await runCompanionWorkAside(); print("COMPANION WORK ASIDE SELFTEST OK") }
             catch { print("COMPANION WORK ASIDE SELFTEST FAILED: \(error)"); exit(1) }
@@ -505,6 +510,7 @@ enum SelfTest {
         do { try await runToolSystemAccess() } catch { print("SELFTEST ERROR: tool system access \(error)"); exit(1) }
         do { try await runNativeDot() } catch { print("SELFTEST ERROR: dot \(error)"); exit(1) }
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
+        do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await runNativeCompanionFinish() } catch { print("SELFTEST ERROR: companion finish \(error)"); exit(1) }
