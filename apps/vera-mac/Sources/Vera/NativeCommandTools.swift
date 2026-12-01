@@ -78,6 +78,7 @@ enum NativeCommandTools {
         var decision: NativeRuleDecision
         var confirm: (@Sendable () -> Bool)?
         var why: NativeRuleWhy?
+        var uncleared: NativeUnclearedMark? = nil
     }
 
     static func evaluate(command: String, directory: String?, grants: [FolderGrant], fallback: NativeRuleDecision,
@@ -118,7 +119,9 @@ enum NativeCommandTools {
         let unplain = NativeCommandClassifier.unplain(command, grants: grants, directory: directory)
         let outcome = decided(command, action: action, plain: unplain == nil, fallback: fallback, live: live, liveTargets: liveTargets)
         let final = outcome.decision
-        if case .act = final { return Assessment(action: action, decision: final, confirm: outcome.verdict?.confirm, why: nil) }
+        if case .act = final {
+            return Assessment(action: action, decision: final, confirm: outcome.verdict?.confirm, why: nil, uncleared: outcome.verdict?.uncleared)
+        }
         var why: NativeRuleWhy
         if case .act = outcome.current {
             why = NativeRuleWhy(kind: .unsaved, action: action, handsOff: false, trigger: unplain)
@@ -250,13 +253,16 @@ enum NativeCommandTools {
                 let directory = try NativeFolderIO.walk(location, components: location.components)
                 let requestedTimeout = arguments.folderInt("timeout_seconds").map { Duration.seconds(max(1, $0)) } ?? NativeCommandLimits.defaultTimeout
                 let limit = min(requestedTimeout, NativeCommandLimits.maximumTimeout)
-                if !admitted, let confirm, !confirm() { throw NativeToolError.failed(NativeRuleResolver.changedMessage) }
+                if !admitted, let confirm, !confirm() {
+                    throw NativeToolError.failed(assessed.uncleared?.isSet == true ? NativeRuleResolver.unclearedMessage : NativeRuleResolver.changedMessage)
+                }
+                let approvedOnCard = NativeToolCallContext.confirmed == true && current == .act(.instruction)
                 NativeToolCallContext.effectStarts()
                 let outcome = try await NativeCommandRunner.run(command: command, directory: directory, timeout: limit, environment: environment())
                 let run = NativeCommandRun(
                     id: activityID, command: command, directory: location.path,
                     outcome: outcome.timedOut ? .timedOut : (outcome.canceled ? .canceled : .ran),
-                    reason: approvedNow ?? (admitted ? remembered : nil) ?? { if case .act(let value) = current { value } else { staticReason } }(),
+                    reason: approvedNow ?? (admitted ? remembered : nil) ?? { if case .act(let value) = current, !approvedOnCard { value } else { staticReason } }(),
                     exitCode: outcome.exitCode.map(Int.init), signal: outcome.signal.map(Int.init),
                     stdout: outcome.stdout, stderr: outcome.stderr,
                     stdoutTruncated: outcome.stdoutTruncated, stderrTruncated: outcome.stderrTruncated,

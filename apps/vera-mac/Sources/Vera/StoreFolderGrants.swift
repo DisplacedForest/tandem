@@ -311,12 +311,17 @@ extension ChatStore {
             guard let spending, let uses = resolver.uses else { return NativeRuleVerdict(.ask, why: why) }
             let revision = resolver.revision
             let durable = resolver.durable ? store : nil
+            let uncleared = NativeUnclearedMark()
             return NativeRuleVerdict(decision, why: why, confirm: {
-                guard let cleared = NativeRequestAuthorizer.cleared, cleared.authorizes, cleared.signature == spending,
-                      let messageID = uses.messageID, cleared.messageID == messageID else { return false }
                 if let durable, (try? durable.confirm(revision: revision, authorizing: [])) != .authorized { return false }
-                return uses.take(spending)
-            })
+                if NativeToolCallContext.confirmed == true { return true }
+                guard let cleared = NativeRequestAuthorizer.cleared, cleared.authorizes, cleared.signature == spending,
+                      let messageID = uses.messageID, cleared.messageID == messageID, uses.take(spending) else {
+                    uncleared.set()
+                    return false
+                }
+                return true
+            }, uncleared: uncleared)
         }
         guard case .act = decision, resolver.durable, let store else { return NativeRuleVerdict(decision, why: why) }
         let revision = resolver.revision

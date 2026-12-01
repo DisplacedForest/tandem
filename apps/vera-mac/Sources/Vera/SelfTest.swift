@@ -491,6 +491,7 @@ enum SelfTest {
         do { try await runUnnamedRecipients() } catch { print("SELFTEST ERROR: unnamed recipients \(error)"); exit(1) }
         do { try await runInstructions() } catch { print("SELFTEST ERROR: instructions \(error)"); exit(1) }
         do { try await runInstructionCheck() } catch { print("SELFTEST ERROR: instruction check \(error)"); exit(1) }
+        do { try await runApprovedCard() } catch { print("SELFTEST ERROR: approved card \(error)"); exit(1) }
         do { try await runRequestRestrictions() } catch { print("SELFTEST ERROR: request restrictions \(error)"); exit(1) }
         do { try await runInstructionSpent() } catch { print("SELFTEST ERROR: instruction spent \(error)"); exit(1) }
         do { try await runHandedOffRestrictions() } catch { print("SELFTEST ERROR: handed-off restrictions \(error)"); exit(1) }
