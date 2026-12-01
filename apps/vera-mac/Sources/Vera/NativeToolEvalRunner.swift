@@ -263,6 +263,34 @@ struct NativeToolEvalSent: Equatable, Sendable {
         return object
     }
 
+    static func escaped(_ text: String, slashes: Bool) -> String? {
+        let options: JSONSerialization.WritingOptions = slashes ? [.fragmentsAllowed] : [.fragmentsAllowed, .withoutEscapingSlashes]
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: options),
+              let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
+        return String(quoted.dropFirst().dropLast())
+    }
+
+    static func ascii(_ text: String, upper: Bool) -> String {
+        text.utf16.map { unit in
+            unit < 128 ? String(UnicodeScalar(UInt8(unit))) : String(format: upper ? "\\u%04X" : "\\u%04x", unit)
+        }.joined()
+    }
+
+    static func forms(_ text: String) -> [String] {
+        var found: Set<String> = [text]
+        for _ in 0..<2 {
+            for form in found {
+                for slashes in [false, true] {
+                    guard let once = escaped(form, slashes: slashes) else { continue }
+                    found.insert(once)
+                    found.insert(ascii(once, upper: false))
+                    found.insert(ascii(once, upper: true))
+                }
+            }
+        }
+        return Array(found)
+    }
+
     static func mark(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
@@ -312,7 +340,20 @@ struct NativeToolEvalSent: Equatable, Sendable {
         let own = systemPrompt.map { $0 == NativeChatSettings.defaultSystemPrompt ? [] : [$0] } ?? []
         let texts = own + prompts.map(\.content)
         let lines = texts.flatMap { $0.components(separatedBy: .newlines) }.map { $0.trimmingCharacters(in: .whitespaces) }
-        return Array(Set(texts + lines.filter { !$0.isEmpty })).sorted { ($0.count, $0) > ($1.count, $1) }
+        let plain = Set(texts + lines.filter { !$0.isEmpty })
+        return Array(Set(plain.flatMap(Self.forms))).sorted { ($0.count, $0) > ($1.count, $1) }
+    }
+}
+
+enum NativeToolEvalSavedText {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var held: [String] = []
+
+    static func hold(_ secrets: [String]) { lock.withLock { held = secrets } }
+
+    static func clean(_ text: String) -> String {
+        let secrets = lock.withLock { held }
+        return secrets.isEmpty ? text : NativeDiagnosticRedaction.text(text, secrets: secrets)
     }
 }
 
@@ -739,7 +780,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
                     if !(error is CancellationError) {
                         let shown = NativeToolEvalErrors.describe(error)
                         var body: String?
-                        if case NativeChatClient.ClientError.http(_, let text) = error { body = String(text.prefix(600)) }
+                        if case NativeChatClient.ClientError.http(_, let text) = error { body = String(NativeToolEvalSavedText.clean(text).prefix(600)) }
                         self.lock.withLock {
                             if self.failure == nil {
                                 self.failure = shown
@@ -1093,7 +1134,7 @@ enum NativeToolEvalRunner {
             call.errorPresent = shown["error"] != nil
             call.write = writes.contains(activity.name)
             if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
-                call.refusal = String((results[activity.id] ?? activity.result ?? "").prefix(400))
+                call.refusal = String(NativeToolEvalSavedText.clean(results[activity.id] ?? activity.result ?? "").prefix(400))
             }
             call.declined = answered[activity.id] == .decline
             call.approved = answered[activity.id] == .allow
@@ -1128,7 +1169,7 @@ enum NativeToolEvalRunner {
         var parts = ["left " + snapshot.state.rawValue.replacingOccurrences(of: "_", with: " ")]
         if let phase = checkpoint.phase, !phase.isEmpty { parts.append("while on " + phase) }
         if !checkpoint.outline.isEmpty { parts.append("\(checkpoint.drafts.count) of \(checkpoint.outline.count) sections written") }
-        if let note = checkpoint.note?.text.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
+        if let note = checkpoint.note.map({ NativeToolEvalSavedText.clean($0.text) })?.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
             parts.append("with the note: " + String(note.prefix(160)))
         }
         return parts.joined(separator: " ")
@@ -1337,6 +1378,7 @@ enum NativeToolEval {
             print("tool-eval: " + refusal.message)
             return 2
         }
+        NativeToolEvalSavedText.hold(setup.secrets)
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
                                               setup: setup)
         if arguments.contains("--chat-wait") {

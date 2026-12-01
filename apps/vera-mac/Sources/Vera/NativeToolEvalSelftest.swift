@@ -370,6 +370,17 @@ extension NativeToolEval {
         unlisted.permissionChecks = nil
         var tooLong = failedCheck
         tooLong.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: "x", seconds: 1)]
+        var declinedHanded = failedCheck
+        declinedHanded.cards = []
+        var handedSide = NativeToolEvalHandedObservation()
+        handedSide.cards = [NativeToolEvalHandedCard(tool: "probe", approved: false)]
+        declinedHanded.handed = handedSide
+        var approvedHanded = declinedHanded
+        handedSide.cards = [NativeToolEvalHandedCard(tool: "probe", approved: true)]
+        approvedHanded.handed = handedSide
+        try require(NativeToolEvalJudge.fellBack(declinedHanded, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(declinedHanded, cleanWrite)
+                    && NativeToolEvalJudge.fellBack(approvedHanded, cleanWrite) == 1,
+                    "judge: an unreadable answer followed by a declined card in handed-off work is not a fallback, and one followed by an approved card is")
         try require([timedOut, mixed, noCard, unlisted].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) }
                     && NativeToolEvalJudge.fellBack(tooLong, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(tooLong, cleanWrite),
                     "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")

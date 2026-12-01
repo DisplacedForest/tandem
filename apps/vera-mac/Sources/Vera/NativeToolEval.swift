@@ -245,7 +245,7 @@ enum NativeToolEvalJudge {
         guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailures > 0,
               let checks = observation.permissionChecks else { return 0 }
         let failed = checks.filter { !settledOutcomes.contains($0.outcome) }
-        let carded = observation.cards.contains(.allow) || observation.handed.map { !$0.cards.isEmpty } == true
+        let carded = observation.cards.contains(.allow) || observation.handed.map { $0.cards.contains(where: \.approved) } == true
         guard carded, !failed.isEmpty, failed.count >= observation.checkFailures,
               failed.allSatisfy({ unreadableOutcomes.contains($0.outcome) }) else { return 0 }
         return failed.count

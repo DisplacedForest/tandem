@@ -242,6 +242,21 @@ extension NativeToolEval {
         try require(bare.prompts.isEmpty && bare.persona == nil
                     && bare.sent(base: base, model: model).contains("no saved persona so the system prompt stands in as the app does"),
                     "saved profile: with no saved persona the system prompt stands in, as in the app")
+        let quoting = NativeToolEvalSent(systemPrompt: "Call me \"Jo\".\nUse the caf\u{e9} voice and path a/b\\c.", savedProfile: true)
+        let serialized = NativeToolEvalCases.encoded(["content": .string("Call me \"Jo\". Use the caf\u{e9} voice and path a/b\\c.")])
+        let nested = NativeToolEvalCases.encoded(["result": .string(serialized)])
+        let asciiForm = "{\"content\":\"Use the caf\\u00e9 voice and path a\\/b\\\\c.\"}"
+        for shownText in [serialized, nested, asciiForm] {
+            let cleaned = NativeDiagnosticRedaction.text(shownText, secrets: quoting.secrets)
+            try require(!cleaned.contains("Jo") && !cleaned.contains("voice"),
+                        "saved profile: saved text is cleaned from serialized values too, with its quotes, slashes and non-ASCII letters escaped: \(cleaned)")
+        }
+        let long = String(repeating: "a private sentence that runs on ", count: 8)
+        NativeToolEvalSavedText.hold(NativeToolEvalSent(systemPrompt: long, savedProfile: true).secrets)
+        let clipped = String(NativeToolEvalSavedText.clean("note: " + long).prefix(40))
+        NativeToolEvalSavedText.hold([])
+        try require(!clipped.contains("private sentence") && NativeToolEvalSavedText.clean(long) == long,
+                    "saved profile: text is cleaned before it is cut short, and nothing is held once the run's text is let go")
         try require(lines.contains("saved profile used") && lines.contains("thinking off")
                     && lines.contains("system prompt of \(prompt.count) characters marked \(NativeToolEvalSent.mark(prompt))")
                     && !header.markdown.contains("patient gardener") && header.note?.contains("patient gardener") == false
