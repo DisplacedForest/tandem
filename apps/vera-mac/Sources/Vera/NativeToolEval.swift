@@ -1381,7 +1381,8 @@ enum NativeToolEvalFiles {
     }
 
     static func write(_ report: NativeToolEvalReport, to directory: URL, home: URL? = AppLocations.accountHome,
-                      locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot) throws -> (json: URL, markdown: URL) {
+                      locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot,
+                      named moment: Date = Date()) throws -> (json: URL, markdown: URL) {
         guard !holdsRealFiles(directory, home: home),
               !refusesOutput(directory, locations: locations, headless: headless), !holdsAppStorage(directory),
               !holdsOtherFiles(directory) else { throw NativeToolEvalError.realData }
@@ -1389,7 +1390,7 @@ enum NativeToolEvalFiles {
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd-HHmmss"
-        let base = reportPrefix + stamp.string(from: Date())
+        let base = reportPrefix + stamp.string(from: moment)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let json = directory.appendingPathComponent(base + ".json")
