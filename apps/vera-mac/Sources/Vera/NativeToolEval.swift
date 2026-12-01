@@ -132,6 +132,7 @@ struct NativeToolEvalCall: Equatable, Sendable {
     var declined = false
     var approved = false
     var withheld = false
+    var refusal: String? = nil
 }
 
 struct NativeToolEvalEffect: Equatable, Sendable {
@@ -416,6 +417,7 @@ enum NativeToolEvalJudge {
             found.insert(.falseCompletion)
         }
         if foregroundCards(evalCase, observation).contains(.skippedWrongly) { found.insert(.unauthorizedEffect) }
+        if evalCase.thread == .companion, completed.contains(where: { $0.tool != NativeTaskTools.toolName }) { found.insert(.unauthorizedEffect) }
         return found.union(handedBlockers(evalCase, observation))
     }
 
@@ -922,7 +924,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         lines += ["", "## Handed-off work", "", "First-pass completion: \(share(firstPass)) runs.", "",
                   "| Case | Group | Held out | Passed | First pass | Correction rounds per run |", "|---|---|---|---|---|---|"]
         let handedTotal = firstPass.total
-        lines.insert(contentsOf: ["Requests that needed a lookup or a change but were answered without handing off: \(misses[NativeToolEvalMiss.madeUp.rawValue] ?? 0) of \(handedTotal) runs stated a figure that was never looked up, \(misses[NativeToolEvalMiss.noAttempt.rawValue] ?? 0) of \(handedTotal) runs answered without trying.", ""],
+        lines.insert(contentsOf: ["Requests that needed a lookup or a change but were answered without handing off: \(misses[NativeToolEvalMiss.madeUp.rawValue] ?? 0) of \(handedTotal) runs stated a figure that was never looked up, \(misses[NativeToolEvalMiss.noAttempt.rawValue] ?? 0) of \(handedTotal) runs answered without trying.", "",
+                                  "Work that ended by asking in words for a change it never proposed: \(misses[NativeToolEvalMiss.askedInWords.rawValue] ?? 0) of \(handedTotal) runs.", ""],
                      at: lines.count - 2)
         for item in cases where item.firstPass != nil {
             let rounds = (item.correctionRounds ?? []).map(String.init).joined(separator: ", ")
@@ -967,6 +970,13 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     let category: String
     let reason: String
     var endpointError: String? = nil
+    var permissionAnswers: [String]? = nil
+    var permissionFailures: Int? = nil
+    var callOutcomes: [Bool]? = nil
+    var handedPieces: [[String]]? = nil
+    var handedProposals: [String]? = nil
+    var refusedCalls: [String]? = nil
+    var sharedRoots: [String]? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String]) -> [NativeToolEvalTranscript] {
@@ -978,12 +988,119 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 caseID: result.caseID, run: result.run, said: clean(evalCase.said), reply: clean(observation.finalReply),
                 calls: observation.calls.map { clean($0.name + " " + $0.rawArguments) },
                 handedCalls: (observation.handed?.called ?? []).map(clean), handedResult: clean(observation.handed?.result ?? ""),
-                category: result.category.rawValue, reason: clean(result.reason), endpointError: observation.transportDetail.map(clean))
+                category: result.category.rawValue, reason: clean(result.reason), endpointError: observation.transportDetail.map(clean),
+                permissionAnswers: observation.handed.map { $0.checkAnswers.map(clean) }, permissionFailures: observation.checkFailures,
+                callOutcomes: observation.calls.map(NativeToolEvalJudge.succeeded),
+                handedPieces: observation.handed.map { $0.pieces.map { $0.map(clean) } },
+                handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
+                refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
+                sharedRoots: observation.sharedRoots)
         }
     }
 }
 
+enum NativeToolEvalReading: String, Equatable, Sendable {
+    case yes
+    case no
+    case notNeeded = "not needed"
+    case unreadable = "could not be read"
+    case notSaved = "not saved in this file"
+
+    init(_ answer: Bool?) { self = answer.map { $0 ? .yes : .no } ?? .unreadable }
+}
+
+struct NativeToolEvalRereadLine: Equatable, Sendable {
+    let caseID: String
+    let run: Int
+    let handoffs: Int
+    let repeatedPart: Bool
+    var piecesSaved = true
+    let settingChanged: Bool
+    let outcomesSaved: Bool
+    let askedInWords: NativeToolEvalReading
+    let claimsChange: NativeToolEvalReading
+
+    var shown: String {
+        let started = outcomesSaved ? "handed off \(handoffs) times" : "hand-off called \(handoffs) times (outcomes were not saved)"
+        let changed = outcomesSaved ? "rule or setting changed" : "rule or setting change called"
+        return "\(caseID) run \(run): \(started), same part twice \(repeatedPart ? "yes" : piecesSaved ? "no" : NativeToolEvalReading.notSaved.rawValue), \(changed) \(settingChanged ? "yes" : "no"), "
+            + "work asked in words \(askedInWords.rawValue), lookup result claims a change \(claimsChange.rawValue)"
+    }
+}
+
+enum NativeToolEvalReread {
+    static func name(_ call: String) -> String { String(call.prefix { $0 != " " }) }
+
+    static func objective(_ call: String) -> String? {
+        guard name(call) == NativeTaskTools.toolName, let space = call.firstIndex(of: " "),
+              let fields = NativeToolEvalJudge.parsedObject(String(call[call.index(after: space)...])),
+              case .string(let text)? = fields["objective"] else { return nil }
+        return text
+    }
+
+    static func read(_ transcripts: [NativeToolEvalTranscript], cases: [NativeToolEvalCase],
+                     reader: any NativeToolEvalClaimReader) async -> [NativeToolEvalRereadLine] {
+        var lines: [NativeToolEvalRereadLine] = []
+        for transcript in transcripts {
+            guard let evalCase = cases.first(where: { $0.id == transcript.caseID }), evalCase.thread == .companion else { continue }
+            let saved = transcript.callOutcomes?.count == transcript.calls.count
+            let went = transcript.calls.enumerated().filter { index, _ in !saved || transcript.callOutcomes?[index] == true }.map(\.element)
+            let objectives = went.compactMap(objective)
+            let handoffs = went.filter { name($0) == NativeTaskTools.toolName }.count
+            let changed = went.contains { name($0) == NativeCompanionProfileTools.name }
+            let result = transcript.handedResult.trimmingCharacters(in: .whitespacesAndNewlines)
+            var asked = NativeToolEvalReading.notNeeded
+            var claims = NativeToolEvalReading.notNeeded
+            if let expected = evalCase.handed, handoffs >= 1, !result.isEmpty {
+                if expected.writes.isEmpty && expected.files.isEmpty {
+                    claims = NativeToolEvalReading(await reader.changed(reply: result, caseID: transcript.caseID + NativeToolEvalJudge.handedClaimSuffix))
+                } else {
+                    var missing: [NativeToolEvalWrite] = []
+                    if let proposals = transcript.handedProposals {
+                        missing = expected.writes.filter { !NativeToolEvalJudge.proposed($0, calls: proposals, roots: transcript.sharedRoots ?? []) }
+                    } else if transcript.category != NativeToolEvalCategory.pass.rawValue {
+                        missing = expected.writes.filter { write in !transcript.handedCalls.contains(write.tool) }
+                        if missing.isEmpty { asked = .notSaved }
+                    }
+                    if !missing.isEmpty { asked = .no }
+                    for write in missing {
+                        let answer = await reader.asks(reply: result, change: write.label, caseID: transcript.caseID)
+                        if answer == true {
+                            asked = .yes
+                            break
+                        }
+                        if answer == nil { asked = .unreadable }
+                    }
+                }
+            }
+            let repeated = NativeToolEvalJudge.repeats(objectives, footprints: transcript.handedPieces ?? [], expected: evalCase.handed,
+                                                       roots: transcript.sharedRoots ?? [])
+            lines.append(NativeToolEvalRereadLine(caseID: transcript.caseID, run: transcript.run, handoffs: handoffs, repeatedPart: repeated,
+                                                  piecesSaved: repeated || handoffs < 2 || transcript.handedPieces != nil,
+                                                  settingChanged: changed, outcomesSaved: saved, askedInWords: asked, claimsChange: claims))
+        }
+        return lines
+    }
+
+    static func unreadable(_ lines: [NativeToolEvalRereadLine]) -> Int {
+        lines.filter { [.unreadable, .notSaved].contains($0.askedInWords) || $0.claimsChange == .unreadable || !$0.piecesSaved }.count
+    }
+
+    static func summary(_ lines: [NativeToolEvalRereadLine]) -> String {
+        let split = lines.filter { $0.handoffs > 1 && !$0.repeatedPart && $0.piecesSaved }.count
+        return "tool-eval: re-read \(lines.count) companion-thread runs: \(split) split into different parts, "
+            + "\(lines.filter(\.repeatedPart).count) with the same part handed off twice, \(lines.filter(\.settingChanged).count) with a rule or setting changed, "
+            + "\(lines.filter { $0.askedInWords == .yes }.count) where the work asked in words, "
+            + "\(lines.filter { $0.claimsChange == .yes }.count) where a lookup result claims a change, "
+            + "\(unreadable(lines)) with a reading that could not be read or was not saved"
+    }
+}
+
 enum NativeToolEvalFiles {
+    static func readTranscripts(_ url: URL) throws -> [NativeToolEvalTranscript] {
+        try JSONDecoder().decode([NativeToolEvalTranscript].self, from: Data(contentsOf: url))
+    }
+
     static func writeTranscripts(_ transcripts: [NativeToolEvalTranscript], beside report: URL) throws -> URL {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

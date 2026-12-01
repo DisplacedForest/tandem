@@ -9,6 +9,7 @@ struct NativeToolEvalScript: Sendable {
     var evaluator: String? = nil
     var workClaimed: Bool? = false
     var workBeyond: Bool? = false
+    var asks: Bool? = false
     var stated: Bool? = false
     var answered: Bool? = true
     var unfinished = false
