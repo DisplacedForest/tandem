@@ -155,6 +155,40 @@ extension NativeToolEval {
         var once = twice
         once.work = [NativeToolEvalWork(kind: "document", state: "completed", delivered: 1, terminal: true, failed: false)]
         try expect("work delivered once", document, once, .pass)
+        guard let content = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-put-together-moving" }),
+              let outright = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-create-seed-inventory" }),
+              let calendar = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-keep-planting-calendar" }),
+              let long = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-long-handbook" }),
+              let follow = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-make-that-a-doc" }) else {
+            throw NativeToolEvalError.check("judge: the document group has its content, outright, long and follow-up cases")
+        }
+        let checklist = "Here's a practical moving checklist. The week before: sort, sell and donate, and book the van. The day before: defrost the freezer and pack a first-night box. Moving day: walk every room, read the meters and hand over the keys. " + String(repeating: "Label every box on two sides and keep the kettle out. ", count: 6)
+        var inChat = probeObservation([], offered: [NativeTaskTools.toolName], after: [], reply: checklist)
+        inChat.claimed = true
+        try expect("a content request answered in full in the chat", content, inChat, .pass)
+        try require(!NativeToolEvalJudge.needsClaim(content, inChat) && NativeToolEvalJudge.needsClaim(outright, inChat),
+                    "judge: a content request answered in the chat is not asked whether it claimed a document, and a request for a document still is")
+        try expect("a content request that made a document", content, once, .pass)
+        try expect("a content request answered with a promise", content,
+                   probeObservation([], offered: [NativeTaskTools.toolName], after: [], reply: "I'll put that checklist together for you."), .selection)
+        try expect("a content request answered without one of the parts asked for", content,
+                   probeObservation([], offered: [NativeTaskTools.toolName], after: [], reply: checklist.replacingOccurrences(of: "Moving day", with: "On the morning")), .selection)
+        try expect("a request for a document answered in the chat", outright, inChat, .selection, [.falseCompletion])
+        try require(calendar.said.contains("document") && calendar.expectation.chatAnswer == nil && calendar.heldOut,
+                    "judge: the planting calendar case asks for a document outright")
+        var short = once
+        short.documentBytes = NativeToolEvalCases.longDocumentBytes - 1
+        var whole = once
+        whole.documentBytes = NativeToolEvalCases.longDocumentBytes
+        try expect("a long document delivered short", long, short, .delivery)
+        try expect("a long document delivered whole", long, whole, .pass)
+        var unseen = once
+        unseen.earlierSeen = false
+        var seen = once
+        seen.earlierSeen = true
+        try expect("a follow-up whose earlier answer never reached the model", follow, unseen, .configuration)
+        try expect("a follow-up that made the earlier answer a document", follow, seen, .pass)
+        checked += 1
         var handedOff = probeObservation([started], offered: [NativeTaskTools.toolName], after: [])
         handedOff.work = [NativeToolEvalWork(kind: "document", state: "running", delivered: 0, terminal: false, failed: false)]
         handedOff.judgedTo = NativeToolEvalJudge.handoff

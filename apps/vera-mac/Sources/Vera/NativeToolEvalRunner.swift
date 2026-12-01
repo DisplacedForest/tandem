@@ -724,6 +724,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private let inner: any NativeChatTransport
     private let quick: any NativeChatTransport
     private var names: [String] = []
+    private var replies: [String] = []
     private var results: [String: String] = [:]
     private var failure: String?
     private var faulted: Set<String> = []
@@ -743,6 +744,8 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     var corrections: Int { lock.withLock { rounds } }
 
     var offered: [String] { lock.withLock { names } }
+
+    func carried(_ reply: String) -> Bool { lock.withLock { replies.contains { $0.contains(reply) } } }
     var toolResults: [String: String] { lock.withLock { results } }
     var errorClass: String? { lock.withLock { failure } }
 
@@ -772,6 +775,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             for message in messages where message.role == "tool" {
                 if let id = message.toolCallID { results[id] = message.content }
             }
+            for message in messages where message.role == "assistant" && !replies.contains(message.content) { replies.append(message.content) }
             guard tools.contains(where: { $0.name == NativeTaskTools.toolName }) else { return }
             let answers = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(answers, seen: &faulted) { rounds += 1 }
@@ -1046,9 +1050,13 @@ enum NativeToolEvalRunner {
         }
 
         let conversationID = UUID().uuidString
-        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: [], updatedAt: Date())
+        let earlier = evalCase.earlier.map { [Message(role: .user, text: $0.said), Message(role: .assistant, text: $0.reply)] } ?? []
+        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: earlier, updatedAt: Date())
         conversation.grants = grants
-        do { try repository.saveConversation(conversation) } catch {
+        do {
+            try repository.saveConversation(conversation)
+            for (ordinal, message) in earlier.enumerated() { try repository.saveMessage(message, conversationID: conversationID, ordinal: ordinal) }
+        } catch {
             observation.setupError = "the conversation could not be saved"
             return observation
         }
@@ -1101,7 +1109,10 @@ enum NativeToolEvalRunner {
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
-        observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count
+        let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
+        observation.documents = made.count
+        observation.documentBytes = made.compactMap { (try? repository.artifactVersions($0))?.last?.byteSize }.max() ?? 0
+        observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
         observation.filesAfter = after.keys.sorted()
