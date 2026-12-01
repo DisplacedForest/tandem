@@ -323,12 +323,15 @@ final class SelfTestMemoryService: NativeMemoryServing, @unchecked Sendable {
 @MainActor
 enum SelfTest {
     static func run() async {
+        SelfTestGroup.refuseMixedModes()
         if ProcessInfo.processInfo.environment["TANDEM_DSH_SELFTEST"] == "1" {
             do { try await NativeDSHSelftest.run() }
             catch { print("DSH SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
-        if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] { OwnSettingsSelftest.probe(probe) }
+        if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] {
+            OwnSettingsSelftest.probe(probe)
+        }
         if ProcessInfo.processInfo.environment["VERA_OWN_SETTINGS_SELFTEST"] == "1" {
             do { try AppLocationsSelftest.run(); try await OwnSettingsSelftest.run(); print("OWN SETTINGS SELFTEST OK") }
             catch { print("OWN SETTINGS SELFTEST FAILED: \(error)"); exit(1) }
@@ -5218,14 +5221,18 @@ enum SelfTestGroup {
         let description: String
     }
 
+    static func refuseMixedModes() {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment[setting] != nil,
+              let mode = dispatchSettings.first(where: { $0 != OwnSettingsSelftest.probeSetting && environment[$0] != nil }) else { return }
+        print("SELFTEST ERROR: \(setting) runs part of the full selftest and can't be combined with \(mode)")
+        exit(2)
+    }
+
     static func begin() {
         guard let raw = ProcessInfo.processInfo.environment[setting] else { return }
         guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
             print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count)")
-            exit(2)
-        }
-        if let mode = dispatchSettings.first(where: { ProcessInfo.processInfo.environment[$0] != nil }) {
-            print("SELFTEST ERROR: \(setting) runs part of the full selftest and can't be combined with \(mode)")
             exit(2)
         }
         selected = value
@@ -5286,7 +5293,7 @@ enum SelfTestGroup {
     static func read(_ source: String) throws -> Layout {
         let opener = "if SelfTestGroup.runs("
         let closer = "SelfTestGroup.finished("
-        let outside: Set<String> = ["SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
+        let outside: Set<String> = ["SelfTestGroup.refuseMixedModes()", "SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
         let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let owner = lines.firstIndex(of: "enum SelfTest {"),
               let header = lines[owner...].firstIndex(of: "static func run() async {") else {
@@ -5364,6 +5371,7 @@ enum SelfTestGroup {
     static func checkDispatch(_ block: [String]) throws {
         let first = block[0]
         let unknown = LayoutError(description: "only a registered single-suite mode that ends the run may sit outside the groups; put this in a group or add its setting to SelfTestGroup.dispatchKeys: \(first)")
+        guard block.count >= 3, block.last == "}", !block.contains(where: mentionsElse) else { throw unknown }
         let environment = "ProcessInfo.processInfo.environment["
         var rest: Substring
         let bound: Bool
@@ -5384,34 +5392,36 @@ enum SelfTestGroup {
             guard rest.hasPrefix(" == \""), let quote = rest.dropFirst(5).firstIndex(of: "\"") else { throw unknown }
             rest = rest[rest.index(after: quote)...]
         }
-        guard rest.hasPrefix(" {") else { throw unknown }
-        var body: [String]
-        if block.count == 1 {
-            guard rest.hasSuffix("}") else { throw unknown }
-            body = [String(rest.dropFirst(2).dropLast()).trimmingCharacters(in: .whitespaces)]
-        } else {
-            guard rest == " {", block.last == "}" else { throw unknown }
-            body = Array(block.dropFirst().dropLast())
-        }
+        guard rest == " {" else { throw unknown }
         var statements: [String] = []
         var level = 0
-        for line in body where !line.isEmpty {
-            if level == 0 && (line.hasPrefix("catch") || statements.isEmpty) {
-                if line.hasPrefix("catch"), !statements.isEmpty {
-                    statements[statements.count - 1] += "\n" + line
-                } else {
-                    statements.append(line)
-                }
+        for line in block.dropFirst().dropLast() where !line.isEmpty {
+            if level == 0 && line.hasPrefix("catch") && !statements.isEmpty {
+                statements[statements.count - 1] += "\n" + line
             } else if level == 0 {
                 statements.append(line)
             } else {
                 statements[statements.count - 1] += "\n" + line
             }
             level += braces(line)
+            guard level >= 0 else { throw unknown }
         }
         guard level == 0, let last = statements.last, ends(last) else {
             throw LayoutError(description: "a single-suite mode can fall through into the suite list: \(first)")
         }
+    }
+
+    private static func mentionsElse(_ line: String) -> Bool {
+        var code = ""
+        var quoted = false
+        var escaped = false
+        for character in line {
+            if escaped { escaped = false; continue }
+            if character == "\\" { escaped = true; continue }
+            if character == "\"" { quoted.toggle(); code.append(" "); continue }
+            code.append(quoted ? " " : character)
+        }
+        return code.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") }).contains("else")
     }
 
     private static func ends(_ statement: String) -> Bool {
@@ -5432,12 +5442,15 @@ enum SelfTestGroup {
         let sample = """
         enum SelfTest {
             static func run() async {
+                SelfTestGroup.refuseMixedModes()
                 if ProcessInfo.processInfo.environment["VERA_SHELL_SELFTEST"] == "1" {
                     do { try only() }
                     catch { exit(1) }
                     exit(0)
                 }
-                if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] { OwnSettingsSelftest.probe(probe) }
+                if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] {
+                    OwnSettingsSelftest.probe(probe)
+                }
                 SelfTestGroup.begin()
                 if SelfTestGroup.runs(1) {
                 do { try first() } catch { exit(1) }
@@ -5485,6 +5498,12 @@ enum SelfTestGroup {
             sample.replacingOccurrences(of: end, with: end + "        runAfter()\n"),
             sample.replacingOccurrences(of: "        print(\"SELFTEST OK\")\n", with: "        print(\"SELFTEST OK\")\n        await runLast()\n"),
             sample.replacingOccurrences(of: "    static func run() async {\n", with: "    static func run() async {\n        runFirst()\n"),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" { exit(0) } else { runPure() }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if let raw = ProcessInfo.processInfo.environment[\"VERA_SESSION_HTTP_FIXTURE\"] { exit(0) } else { runPure() }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        }\n        else {\n            runPure()\n        }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        } else {\n            runPure()\n        }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" { exit(0) }\n" + end),
+            sample.replacingOccurrences(of: "SelfTestGroup.refuseMixedModes()\n", with: ""),
             sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)"),
             sample.replacingOccurrences(of: end, with: ""),
             sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"TANDEM_SELFTEST_GROUP\"] != nil {\n            runPure()\n        }\n" + end),
