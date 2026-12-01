@@ -259,11 +259,15 @@ enum WordsShot {
 
     static func connectionCards(_ store: ChatStore) -> [NativeTaskCardPresentation] {
         let threadID = store.veraThreadID ?? "words-thread"
-        return connectionMessages.compactMap { message in
+        let waiting = connectionMessages.compactMap { message -> NativeTaskCardPresentation? in
             guard var reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: "Lumber prices this month", state: nil) else { return nil }
             reference.lastDeliveryError = message
             return (try? NativeTaskProjection.display(reference: reference, snapshot: nil))?.card
         }
+        guard var stopping = try? OngoingWorkFixture.reference(conversationID: threadID, title: "Lumber prices this month", state: nil) else { return waiting }
+        stopping.lastDeliveryError = NativeTaskError.invalidEngine.localizedDescription
+        stopping.cancelRequested = true
+        return waiting + [(try? NativeTaskProjection.display(reference: stopping, snapshot: nil))?.card].compactMap { $0 }
     }
 
     static func seedScheduled(_ store: ChatStore) {

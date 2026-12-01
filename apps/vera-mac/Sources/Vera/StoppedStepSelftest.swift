@@ -261,7 +261,7 @@ extension SelfTest {
                                                                             maximumBytes: 20000))
         try require(incomplete == "The request was incomplete, so nothing ran.", "An incomplete request says nothing ran: \(incomplete)")
         let unset = result(try NativeToolResultBudget.serializedError(NativeTaskError.invalidEngine.localizedDescription, maximumBytes: 20000))
-        try require(unset == "This can't start until Tandem is set up for it.", "Another failure shows its sentence only: \(unset)")
+        try require(unset == "Nothing is set to run this. Choose where work runs in Settings, Services.", "Another failure shows its sentence only: \(unset)")
         let missing = result(try NativeToolResultBudget.serializedError(NativeToolError.unavailable.localizedDescription, maximumBytes: 20000))
         try require(missing == "This isn't available in this chat.", "A step that isn't available says so plainly: \(missing)")
         let long = String(repeating: "The folder could not be read. ", count: 30)

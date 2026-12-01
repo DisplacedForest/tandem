@@ -12,17 +12,30 @@ enum SavedWording {
         ("The task engine couldn't accept this request.", "This request couldn't be accepted."),
         ("The task engine is unavailable right now.", "This couldn't start right now."),
         ("The task engine returned an unreadable response.", "The reply couldn't be read."),
-        ("Configure a valid task engine address first.", "This can't start until Tandem is set up for it."),
-        ("This research request belongs to a different engine.", "This research request was started somewhere else and can't continue here."),
+        ("Configure a valid task engine address first.", NativeTaskError.invalidEngine.localizedDescription),
+        ("This can't start until Tandem is set up for it.", NativeTaskError.invalidEngine.localizedDescription),
+        ("This research request belongs to a different engine.", NativeTaskError.engineChanged.localizedDescription),
+        ("This research request was started somewhere else and can't continue here.", NativeTaskError.engineChanged.localizedDescription),
         ("Background work must be research or a document.", "This must be research or a document."),
         ("Background generation limits must be finite and bounded.", "Those generation settings are out of range."),
         ("Provide a title, a worker type, an instruction and a repeat.", NativeScheduleTools.missingArguments),
         ("Provide a title, the kind of work, an instruction and a repeat.", NativeScheduleTools.missingArguments),
         ("Scheduled work must be research or a document.", NativeSchedule.unreadableKind),
         ("Provide a worker type, an objective and deliverables.", NativeTaskTools.missingArguments),
-        ("Tandem can't coordinate the model request right now. Check the engine connection and try again.",
-         "Tandem can't line up the model request right now. Try again in a moment."),
-        ("The engine returned an invalid model reservation.", "The model reservation came back unreadable. Try again."),
+        ("Tandem can't coordinate the model request right now. Check the engine connection and try again.", NativeTaskWorkerFailures.noAnswerTryLater),
+        ("The engine returned an invalid model reservation.", NativeTaskWorkerFailures.noAnswerTryLater),
+        ("Tandem can't line up the model request right now. Try again in a moment.", NativeTaskWorkerFailures.noAnswerTryLater),
+        ("The model reservation came back unreadable. Try again.", NativeTaskWorkerFailures.noAnswerTryLater),
+        ("The model reservation expired. Please try again.", NativeTaskWorkerFailures.noAnswerTryLater),
+        ("The model request did not complete. Retry this step?", NativeTaskWorkerFailures.noAnswerRetryStep),
+        ("The model request did not complete.", NativeTaskWorkerFailures.noAnswerRetryStep),
+        ("The model request did not complete. Trying once more.", NativeTaskWorkerFailures.automaticRetryNote),
+        ("The model request took too long. Retry this step?", NativeTaskWorkerFailures.tookTooLongMessage),
+        ("The model request took too long.", NativeTaskWorkerFailures.tookTooLongMessage),
+        ("The previous model request ended without a saved response. Retry this step?", NativeTaskWorkerFailures.lastTryUnsavedMessage),
+        ("The previous model request ended without a saved response.", NativeTaskWorkerFailures.lastTryUnsavedMessage),
+        ("The saved model request conflicts with an earlier attempt.", NativeTaskWorkerFailures.conflictMessage),
+        ("Saved here. This continues once it reconnects.", NativeTaskCardPresentation.waitingLine),
         ("The assignment and its notes are too large for this task.", "The assignment and its notes are too large."),
         ("The brief, inputs or outline are too large for this task.", "The brief, inputs or outline are too large."),
         ("The research input is too large for this task.", "The research input is too large."),
@@ -81,6 +94,11 @@ enum SavedWording {
     static func question(_ saved: String, scheduled: Bool = false) -> String {
         let shown = earlier.first(where: { $0.0 == saved })?.1 ?? saved
         return scheduled ? Self.scheduled(shown) : shown
+    }
+
+    static func spoken(_ shown: String) -> String {
+        guard shown.hasPrefix(NativeTaskWorkerFailures.noAnswerLead) else { return shown }
+        return NativeTaskWorkerFailures.companionNoAnswerLead + shown.dropFirst(NativeTaskWorkerFailures.noAnswerLead.count)
     }
 
     static func current(_ saved: String) -> String {

@@ -201,7 +201,9 @@ enum NativeTaskDelivery {
     static func failureText(snapshot: NativeTaskSnapshot, workerType: String, subject: String? = nil, scheduled: Bool = false) -> String {
         if let report = snapshot.result?.report.trimmingCharacters(in: .whitespacesAndNewlines), !report.isEmpty {
             let sources = (try? NativeTaskProjection.displaySources(snapshot.result?.sources ?? [])) ?? []
-            return linked(report, sources: sources)
+            let lead = NativeCompanionWorker.stoppedShortFallback
+            let unfinished = snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason && !report.hasPrefix(lead)
+            return linked(unfinished ? lead + "\n\n" + report : report, sources: sources)
         }
         let opening: String
         if let subject, scheduled {
