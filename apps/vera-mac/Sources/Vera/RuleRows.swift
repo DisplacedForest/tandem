@@ -69,7 +69,7 @@ enum RuleRows {
         switch effect {
         case .allow: return "Always allow"
         case .ask: return "Always ask before"
-        case .handOff: return "Always leave to you"
+        case .handOff: return "Not allowed:"
         case .forbid: return "Never allow"
         }
     }
@@ -81,7 +81,7 @@ enum RuleRows {
     }
 
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
-        let lead = record.effect == .handOff ? "Always leave to you:" : lead(record.effect)
+        let lead = lead(record.effect)
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
         let name = live.isEmpty ? toolName(record) : live
         return "\(lead) \(name)"
@@ -154,18 +154,20 @@ enum RuleRows {
             switch record.effect {
             case .forbid: return "Never run commands"
             case .ask: return "Always ask before running commands"
-            case .handOff: return "Always leave commands to you"
+            case .handOff: return "Not allowed: commands"
             case .allow: return "Always allow commands"
             }
         }
         if wholeServiceTool(record) { return serviceSentence(record, tools: tools) }
-        if record.toolID != nil { return "\(lead): \(toolName(record))" }
+        if record.toolID != nil { return "\(colon(lead)) \(toolName(record))" }
         if let action = record.action, RuleOffer.offerable(action) { return "\(lead) \(RuleOfferCopy.words(action))" }
-        if let action = record.action { return "\(lead): \(lowered(action.title))" }
-        return "\(lead): \(fallbackTool)"
+        if let action = record.action { return "\(colon(lead)) \(lowered(action.title))" }
+        return "\(colon(lead)) \(fallbackTool)"
     }
 
     static func lowered(_ text: String) -> String { text.prefix(1).lowercased() + text.dropFirst() }
+
+    static func colon(_ lead: String) -> String { lead.hasSuffix(":") ? lead : lead + ":" }
 
     static func place(_ scope: NativeRuleScope, places: RulePlaces) -> CompanionLine {
         switch scope {
@@ -316,7 +318,7 @@ enum RuleRows {
         switch choice {
         case .act: return "Always allow \(doing(action))"
         case .ask: return "Always ask before \(doing(action))"
-        case .handOff: return "Always leave \(thing(action)) to me"
+        case .handOff: return "Not allowed: \(thing(action))"
         }
     }
 

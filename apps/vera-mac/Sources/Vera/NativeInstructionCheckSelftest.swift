@@ -538,7 +538,7 @@ extension SelfTest {
                     "A send the rules already allow runs with no check")
         sent.reset()
         let handed = try await run(authorizationSender(sent), source: authorizationSource(.handOff, for: .networkSends))
-        try require(handed.calls == 0 && sent.count == 0 && handed.steps.first?.state == .failed, "Leave it to me is never checked")
+        try require(handed.calls == 0 && sent.count == 0 && handed.steps.first?.state == .failed, "Not allowed is never checked")
         var read = authorizationSender(sent)
         read.effect = .read
         let reads = try await run(read)

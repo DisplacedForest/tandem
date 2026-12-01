@@ -17,6 +17,21 @@ INTERPOLATION = name_ratchet.INTERPOLATION
 WORDS = ("task", "tasks", "background", "backgrounds", "worker", "workers", "agent", "agents", "engine", "engines")
 WORD = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(WORDS) + r")(?![A-Za-z0-9_])", re.IGNORECASE)
 WINDOW = 160
+PHRASE_ROOT = "apps/vera-mac/Sources"
+PHRASE_DOCS = ["README.md", "docs"]
+PHRASES = ("leave it to me", "leave to you", "leave it to you", "do it without asking")
+PHRASE = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(re.escape(phrase) for phrase in PHRASES) + r")(?![A-Za-z0-9_])", re.IGNORECASE)
+EMPHASIS = re.compile(r"[*_`]")
+PHRASE_ALLOWED = {
+    ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "Set file edits to leave it to me, then carry on."),
+    ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "leave it to me, then carry on"),
+    ("apps/vera-mac/Sources/Vera/NativeCompanionProfileTools.swift", ", which means do it without asking"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave it to me"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave to you"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave it to you"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "do it without asking"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "\"Allowed\", which means do it without asking."),
+}
 
 
 def flatten(body):
@@ -86,6 +101,185 @@ def scan(root):
     return found
 
 
+def phrase_excerpt(body):
+    text = flatten(body)
+    match = PHRASE.search(text)
+    if len(text) <= WINDOW or not match:
+        return text[:WINDOW]
+    start = max(0, match.start() - WINDOW // 2)
+    end = min(len(text), start + WINDOW)
+    return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+CONTINUATION = "\x02"
+JOINER = re.compile(r"[\s+()]*")
+MARGIN = re.compile(r"[ \t]*")
+
+
+def normalized(value):
+    if value.startswith("\n"):
+        value = value[1:]
+    lines = value.split("\n")
+    indent = lines.pop() if MARGIN.fullmatch(lines[-1]) else ""
+    kept = []
+    for line in lines:
+        if line.startswith(indent):
+            kept.append(line[len(indent):])
+        elif MARGIN.fullmatch(line):
+            kept.append("")
+        else:
+            kept.append(line.lstrip(" \t"))
+    return "\n".join(kept).replace(CONTINUATION + "\n", "")
+
+
+class SpanTokenizer(name_ratchet.Tokenizer):
+    def __init__(self, text):
+        super().__init__(text)
+        self.spans = []
+        self.groups = [0]
+        self.counter = 0
+
+    def code(self, i, nested):
+        if not nested:
+            return super().code(i, nested)
+        self.counter += 1
+        self.groups.append(self.counter)
+        try:
+            return super().code(i, nested)
+        finally:
+            self.groups.pop()
+
+    def string(self, i, pounds):
+        text = self.text
+        start = i - pounds
+        start_line = self.line
+        group = self.groups[-1]
+        multiline = text.startswith('"""', i)
+        quotes = '"""' if multiline else '"'
+        closing = quotes + "#" * pounds
+        escape = "\\" + "#" * pounds
+        i += len(quotes)
+        body = []
+        while i < self.size:
+            if text.startswith(closing, i):
+                i += len(closing)
+                break
+            char = text[i]
+            if text.startswith(escape, i):
+                after = i + len(escape)
+                if after < self.size and text[after] == "(":
+                    body.append(INTERPOLATION)
+                    i = self.code(after + 1, True)
+                    continue
+                rest = after
+                while rest < self.size and text[rest] in " \t":
+                    rest += 1
+                if multiline and rest < self.size and text[rest] == "\n":
+                    body.append(CONTINUATION + "\n")
+                    self.line += 1
+                    i = rest + 1
+                    continue
+                decoded, end = name_ratchet.decode_escape(text, after)
+                self.newline_count(after, end)
+                i = end
+                body.append(decoded)
+                continue
+            if char == "\n":
+                if not multiline:
+                    break
+                self.line += 1
+            body.append(char)
+            i += 1
+        value = "".join(body)
+        self.spans.append((start, i, start_line, normalized(value) if multiline else value, group))
+        return i
+
+
+def joins(text, before, after):
+    between = text[before:after]
+    return "+" in between and JOINER.fullmatch(between) is not None
+
+
+def phrase_literals(text):
+    tokenizer = SpanTokenizer(text)
+    tokenizer.code(0, False)
+    found = [(span[2], span[3]) for span in tokenizer.spans]
+    groups = {}
+    for span in sorted(tokenizer.spans):
+        groups.setdefault(span[4], []).append(span)
+    for spans in groups.values():
+        chain = []
+        for span in spans + [None]:
+            if span is not None and chain and joins(text, chain[-1][1], span[0]):
+                chain.append(span)
+                continue
+            if len(chain) > 1:
+                found.append((chain[0][2], "".join(part[3] for part in chain)))
+            chain = [span]
+    return found
+
+
+def phrase_match(relative, body):
+    if (relative, body) in PHRASE_ALLOWED:
+        return False
+    return PHRASE.search(re.sub(r"\s+", " ", body)) is not None
+
+
+STANDALONE = re.compile(r"\s*(?:#{1,6}\s|\|)")
+ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+QUOTE = re.compile(r"^(?:[ \t]*>[ \t]?)+")
+
+
+def paragraphs(lines):
+    block = []
+    start = 0
+    for number, line in enumerate(lines + [""], 1):
+        line = QUOTE.sub("", line)
+        alone = STANDALONE.match(line) is not None
+        if block and (not line.strip() or alone or ITEM.match(line)):
+            yield start, " ".join(block)
+            block = []
+        if not line.strip():
+            continue
+        if alone:
+            yield number, line
+            continue
+        if not block:
+            start = number
+        block.append(line)
+
+
+def phrase_hits(root):
+    found = []
+    base = os.path.join(root, PHRASE_ROOT)
+    for folder, _, names in os.walk(base):
+        for name in sorted(names):
+            if not name.endswith(".swift"):
+                continue
+            path = os.path.join(folder, name)
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+            hits = {(number, body) for number, body in phrase_literals(text) if phrase_match(relative, body)}
+            found += [(relative, number, body) for number, body in sorted(hits)]
+    documents = []
+    for entry in PHRASE_DOCS:
+        path = os.path.join(root, entry)
+        if os.path.isfile(path):
+            documents.append(path)
+        elif os.path.isdir(path):
+            documents += [os.path.join(path, name) for name in sorted(os.listdir(path)) if name.endswith(".md")]
+    for path in documents:
+        relative = os.path.relpath(path, root).replace(os.sep, "/")
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().split("\n")
+        for number, paragraph in paragraphs(lines):
+            prose = re.sub(r"\s+", " ", EMPHASIS.sub("", paragraph)).strip()
+            if PHRASE.search(prose):
+                found.append((relative, number, prose))
+    return sorted(found)
+
+
 def report(key, hits, allowed, verb):
     print("%s: %d string literals use a listed word, baseline %s %d" % (key, len(hits), verb, allowed))
     for number, body in hits:
@@ -120,6 +314,13 @@ def main():
         for number in unreadable:
             print("%s:%d: a local package path that is not a plain string can't be checked" % (name_ratchet.PACKAGE_MANIFEST, number))
         print("words-ratchet: add the package's source folder to ROOTS in scripts/name-ratchet.py and spell its path as a string.")
+        return 1
+
+    phrases = phrase_hits(root)
+    if phrases:
+        for key, number, body in phrases:
+            print("%s:%d: \"%s\"" % (key, number, phrase_excerpt(body)))
+        print("words-ratchet: the rule choices are Allowed, Ask first and Not allowed. Use those words, not the old ones.")
         return 1
 
     baseline = name_ratchet.read_baseline(baseline_path)

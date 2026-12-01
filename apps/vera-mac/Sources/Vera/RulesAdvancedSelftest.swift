@@ -36,19 +36,19 @@ extension SelfTest {
         let liftable: [NativeFloorItem] = [.credentialEntry, .payments, .permanentDeletion]
         try require(RulesAdvancedCopy.allowed(defaults).isEmpty, "Nothing is allowed by default")
         try require(RulesAdvancedCopy.offered(defaults) == liftable, "The three liftable items are offered in order")
-        try require(RulesAdvancedCopy.leftToYou(defaults) == NativeFloorItem.allCases, "Everything is left to you by default")
+        try require(RulesAdvancedCopy.leftToYou(defaults) == NativeFloorItem.allCases, "Everything is not allowed by default")
         var rules = defaults
         rules.lift(.payments)
         try require(RulesAdvancedCopy.allowed(rules) == [.payments], "A lifted item is listed as allowed")
         try require(!RulesAdvancedCopy.offered(rules).contains(.payments), "A lifted item is no longer offered")
         try require(!RulesAdvancedCopy.leftToYou(rules).contains(.payments) && RulesAdvancedCopy.leftToYou(rules).contains(.ruleChanges),
-                    "A lifted item leaves the left-to-you list but rule changes stay")
+                    "A lifted item leaves the not allowed list but rule changes stay")
         try require(RulesAdvancedCopy.follows(.payments, rules: rules) == "Ask first", "A default lift asks first")
         var everything = defaults
         for item in liftable { everything.lift(item) }
         try require(RulesAdvancedCopy.leftToYou(everything) == [.ruleChanges], "Only rule changes stay with you when everything is lifted")
         rules.lift(.payments, choice: .act)
-        try require(RulesAdvancedCopy.follows(.payments, rules: rules) == "Do it without asking", "A stored wider choice is shown truthfully")
+        try require(RulesAdvancedCopy.follows(.payments, rules: rules) == "Allowed", "A stored wider choice is shown truthfully")
 
         let disk = CompanionAppearanceFixtureDisk()
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { disk.contents },
@@ -74,7 +74,7 @@ extension SelfTest {
         let beforeLeave = store.rulesRevision
         config.leaveToMe(.payments, store: store)
         try require(config.nativeSettings.rules.holds(.payments) && store.nativeRules.holds(.payments), "Leaving it to you holds payments again everywhere")
-        try require(store.rulesRevision != beforeLeave, "The rule source revision changes after leaving it to you")
+        try require(store.rulesRevision != beforeLeave, "The rule source revision changes after setting it back to Not allowed")
         let relocked = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { disk.contents },
                                    nativeMCP: NativeMCPManager(servers: []), writeConfiguration: { _ in })
         try require(relocked.nativeSettings.rules.holds(.payments), "Leaving it to you survives a relaunch")
@@ -119,7 +119,7 @@ extension SelfTest {
 
         var closed = RulesAdvancedState()
         try require(!closed.choose(.ask, for: .payments) && closed.question == nil, "Choosing while Advanced is closed does nothing")
-        try require(!closed.choose(.act, for: .payments) && closed.question == nil, "Choosing without asking while closed sets no question")
+        try require(!closed.choose(.act, for: .payments) && closed.question == nil, "Choosing Allowed while closed sets no question")
         var state = RulesAdvancedState()
         state.askToOpen()
         _ = state.confirm()
@@ -127,11 +127,11 @@ extension SelfTest {
         for choice in [NativeRuleChoice.ask, .handOff] {
             try require(state.choose(choice, for: .payments) && state.question == nil, "Choosing \(choice.rawValue) applies at once with no question")
         }
-        try require(!state.choose(.act, for: .payments) && state.question == .withoutAsking(.payments), "Choosing to do it without asking asks once more")
+        try require(!state.choose(.act, for: .payments) && state.question == .withoutAsking(.payments), "Choosing Allowed asks once more")
         state.cancel()
         try require(state.question == nil && state.isOpen, "Cancelling the second question leaves none and Advanced open")
         _ = state.choose(.act, for: .payments)
-        try require(state.confirm() == .withoutAsking(.payments) && state.question == nil, "Confirming returns the choice to do it without asking")
+        try require(state.confirm() == .withoutAsking(.payments) && state.question == nil, "Confirming returns the choice to allow it")
         try require(!state.choose(.act, for: .ruleChanges) && state.question == nil, "Rule changes can never be set to act")
         _ = state.choose(.act, for: .payments)
         state.leave()
@@ -140,13 +140,13 @@ extension SelfTest {
         for name in [Optional("Ada"), nil] {
             let prefix = name.map { "Let \($0) " } ?? "Let your companion "
             try require(RulesAdvancedCopy.question(.withoutAsking(.payments), name: name).hasPrefix(prefix), "The second question starts with the companion")
-            try require(RulesAdvancedCopy.confirm(.withoutAsking(.payments), name: name) == "Do it without asking", "The second confirm title")
+            try require(RulesAdvancedCopy.confirm(.withoutAsking(.payments), name: name) == "Allow", "The second confirm title")
             for item in liftable {
                 try require(RulesAdvancedCopy.detail(.withoutAsking(item), name: name) == item.reason, "The second question's detail is the item's reason")
             }
         }
         try require(RulesAdvancedCopy.question(.withoutAsking(.payments), name: "Ada") == "Let Ada pay or transfer money without asking?", "The second payments question")
-        try require(RulesAdvancedCopy.screenStrings(name: "Ada").contains("Do it without asking"), "The copy audit covers the second question")
+        try require(RulesAdvancedCopy.screenStrings(name: "Ada").contains("Allow"), "The copy audit covers the second question")
 
         func configured() -> (ConfigStore, ChatStore, CompanionAppearanceFixtureDisk) {
             let disk = CompanionAppearanceFixtureDisk()
@@ -179,7 +179,7 @@ extension SelfTest {
         let beforeBack = store.rulesRevision
         config.setChoice(.handOff, for: .payments, store: store)
         try require(config.nativeSettings.rules.holds(.payments) && !config.nativeSettings.rules.isLifted(.payments) && store.nativeRules.holds(.payments)
-                    && store.rulesRevision != beforeBack, "Choosing to leave it to you puts the item back")
+                    && store.rulesRevision != beforeBack, "Choosing Not allowed puts the item back")
         try require(reopened(disk).nativeSettings.rules.holds(.payments), "Putting it back survives a relaunch")
         config.letThrough(.payments, store: store)
         try require(config.nativeSettings.rules.choice(for: .payments) == .ask, "Turning it on again starts at ask first")
