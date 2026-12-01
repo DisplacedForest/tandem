@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import SwiftUI
+import os
 
 struct SettingsView: View {
     @EnvironmentObject var store: ChatStore
@@ -870,7 +871,7 @@ struct ImageTab: View {
             config.setNativeTool(NativeImageTools.toolID, enabled: true)
         }
         do { try config.save() } catch {
-            status = "Save failed: \(error.localizedDescription)"
+            status = ServicesSettingsCopy.saveFailure(error)
             return
         }
         store.updateNativeToolConsent(config.nativeSettings.enabledToolIDs)
@@ -923,7 +924,7 @@ struct SearchTab: View {
             }
         }
         do { try config.save() } catch {
-            status = "Save failed: \(error.localizedDescription)"
+            status = ServicesSettingsCopy.saveFailure(error)
             return
         }
         store.updateNativeToolConsent(config.nativeSettings.enabledToolIDs)
@@ -977,17 +978,22 @@ enum ServicesSettingsCopy {
     static let deleteQuestion = "Delete the engine's data directory?"
     static let deleteWarning = "This permanently removes Tandem's data on this Mac (Pulse history, memory, veins). This can't be undone."
     static let cancel = "Cancel"
-    static let startFailed = "Tandem couldn't start the local server on this Mac."
-    static let stopFailed = "Tandem couldn't stop the local server."
-    static let logHasDetails = "The log has the details."
-    static let removeFailed = "Tandem couldn't remove the local server's files. They may be in use."
-    static let deleteFailed = "Tandem couldn't delete the data folder. It may be in use."
+    static let startFailed = EngineFailure.startFailed
+    static let stopFailed = EngineFailure.stopFailed
+    static let removeFailed = EngineFailure.removeFailed
+    static let deleteFailed = EngineFailure.deleteFailed
+    static let saveFailed = "Tandem couldn't save your settings. Check that its settings folder can be changed."
+
+    static func saveFailure(_ error: Error) -> String {
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "settings").error("\(error.localizedDescription, privacy: .public)")
+        return saveFailed
+    }
 
     static var fixed: [String] {
         [section, runs, remote, onThisMac, offMode, baseURL, baseURLExample, server, test, off, version, notInstalled, status, running, stopped,
          data, log, showInFinder, port, portExample, portTip, start, starting, stop, address, finding, downloading, verifying, installing,
-         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel, startFailed, stopFailed, logHasDetails, removeFailed,
-         deleteFailed, startFailed + " " + logHasDetails, stopFailed + " " + logHasDetails]
+         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel, startFailed, stopFailed, removeFailed,
+         deleteFailed, saveFailed]
     }
 }
 
@@ -1486,7 +1492,7 @@ private struct SaveSection: View {
 
     private func save() {
         do { try config.save() } catch {
-            status = "Save failed: \(error.localizedDescription)"
+            status = ServicesSettingsCopy.saveFailure(error)
             return
         }
         guard let resolved = config.nativeResolved else {

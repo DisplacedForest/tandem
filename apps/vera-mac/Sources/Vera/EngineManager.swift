@@ -1,16 +1,31 @@
 import SwiftUI
 import AppKit
 import CryptoKit
+import os
 
 enum EngineMode: String, CaseIterable {
     case remote, local, off
 }
 
 enum EngineFailure: String, Sendable {
-    case start = "start the local server"
-    case stop = "stop the local server"
-    case removeFiles = "remove the local server's files"
-    case deleteData = "delete the data folder"
+    case start
+    case stop
+    case removeFiles
+    case deleteData
+
+    static let startFailed = "Tandem couldn't start the local server on this Mac."
+    static let stopFailed = "Tandem couldn't stop the local server."
+    static let removeFailed = "Tandem couldn't remove the local server's files. They may be in use."
+    static let deleteFailed = "Tandem couldn't delete the data folder. It may be in use."
+
+    var shown: String {
+        switch self {
+        case .start: Self.startFailed
+        case .stop: Self.stopFailed
+        case .removeFiles: Self.removeFailed
+        case .deleteData: Self.deleteFailed
+        }
+    }
 }
 
 @MainActor
@@ -187,37 +202,21 @@ final class EngineManager: ObservableObject {
     }
 
     private func fail(_ error: Error, _ operation: EngineFailure) {
-        let logged = Self.record(error, operation: operation, to: logURL)
-        phase = .failed(Self.shownFailure(error, operation: operation, logged: logged))
+        Self.record(error, operation: operation)
+        phase = .failed(Self.shownFailure(error, operation: operation))
     }
 
-    nonisolated static func shownFailure(_ error: Error, operation: EngineFailure, logged: Bool) -> String {
-        let more = logged ? " " + ServicesSettingsCopy.logHasDetails : ""
+    nonisolated static func shownFailure(_ error: Error, operation: EngineFailure) -> String {
         if let own = error as? EngineError { return own.message }
-        if let own = error as? EngineLifecycleError { return own.message + (own.detail == nil ? "" : more) }
-        switch operation {
-        case .start: return ServicesSettingsCopy.startFailed + more
-        case .stop: return ServicesSettingsCopy.stopFailed + more
-        case .removeFiles: return ServicesSettingsCopy.removeFailed
-        case .deleteData: return ServicesSettingsCopy.deleteFailed
-        }
+        if let own = error as? EngineLifecycleError { return own.message }
+        return operation.shown
     }
 
-    nonisolated static func record(_ error: Error, operation: EngineFailure, to log: URL, at date: Date = Date()) -> Bool {
+    nonisolated static func record(_ error: Error, operation: EngineFailure) {
         var text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         if let detail = (error as? EngineLifecycleError)?.detail { text += " " + detail }
-        let line = Data("\(date.ISO8601Format()) Tandem couldn't \(operation.rawValue): \(text)\n".utf8)
-        do {
-            try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }
-            let handle = try FileHandle(forWritingTo: log)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: line)
-            return true
-        } catch {
-            return false
-        }
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "local-server")
+            .error("\(operation.rawValue, privacy: .public): \(text, privacy: .public)")
     }
 
     private func synchronize() {

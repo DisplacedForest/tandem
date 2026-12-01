@@ -95,34 +95,25 @@ enum SettingsPlainWordsSelftest {
         let plistName = EngineManager.label + ".plist"
         let systemError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [
             NSLocalizedDescriptionKey: "You don't have permission to save the file \u{201C}\(plistName)\u{201D} in the folder \u{201C}LaunchAgents\u{201D}.",
-            NSFilePathErrorKey: NSHomeDirectory() + "/Library/LaunchAgents/" + plistName,
+            NSFilePathErrorKey: "/private/tmp/example/LaunchAgents/" + plistName,
         ])
         let failures: [Error] = [systemError, EngineCommandFailure(tool: "launchctl", status: 5), URLError(.notConnectedToInternet)]
         for error in failures {
             for operation in [EngineFailure.start, .stop, .removeFiles, .deleteData] {
-                for logged in [true, false] {
-                    let shown = EngineManager.shownFailure(error, operation: operation, logged: logged)
-                    let lowered = shown.lowercased()
-                    try check(!banned.contains(where: lowered.contains) && !shown.contains("/") && !lowered.contains("launch") && !lowered.contains("plist"),
-                              "The Services tab hides the system's wording: \(shown)")
-                    try check(ServicesSettingsCopy.fixed.contains(shown), "A failure shows one of the plain sentences: \(shown)")
-                    try check(logged || !shown.contains(ServicesSettingsCopy.logHasDetails), "The log is only mentioned when the details were written")
-                }
+                let shown = EngineManager.shownFailure(error, operation: operation)
+                let lowered = shown.lowercased()
+                try check(!banned.contains(where: lowered.contains) && !shown.contains("/") && !lowered.contains("launch") && !lowered.contains("plist"),
+                          "The Services tab hides the system's wording: \(shown)")
+                try check(ServicesSettingsCopy.fixed.contains(shown), "A failure shows one of the plain sentences: \(shown)")
             }
         }
-        try check(EngineManager.shownFailure(EngineError("Checksum did not match. Nothing was installed."), operation: .start, logged: true)
+        try check(EngineManager.shownFailure(EngineError("Checksum did not match. Nothing was installed."), operation: .start)
                   == "Checksum did not match. Nothing was installed.", "The app's own wording is kept")
         let recovery = EngineLifecycleError(message: "Recovery needs attention.", detail: systemError.localizedDescription)
-        try check(EngineManager.shownFailure(recovery, operation: .start, logged: true) == "Recovery needs attention. " + ServicesSettingsCopy.logHasDetails
-                  && EngineManager.shownFailure(recovery, operation: .start, logged: false) == "Recovery needs attention.",
-                  "A wrapped system error stays out of the message")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("settings-plain-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let log = folder.appendingPathComponent("nested/run.log")
-        try check(EngineManager.record(systemError, operation: .start, to: log) && EngineManager.record(recovery, operation: .stop, to: log), "The details are written")
-        let written = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-        try check(written.contains(plistName) && written.contains(EngineFailure.start.rawValue) && written.contains(EngineFailure.stop.rawValue)
-                  && written.split(separator: "\n").count == 2, "The log keeps the original errors, one line each")
+        try check(EngineManager.shownFailure(recovery, operation: .start) == "Recovery needs attention.", "A wrapped system error stays out of the message")
+        let saveLine = ServicesSettingsCopy.saveFailure(systemError)
+        try check(saveLine == ServicesSettingsCopy.saveFailed && !saveLine.lowercased().contains("plist") && !saveLine.contains("/"),
+                  "A failed save shows a plain sentence: \(saveLine)")
 
         let range = NativeMCPServerConfiguration.timeoutRange
         let note = IntegrationsText.timeoutUnreadable
