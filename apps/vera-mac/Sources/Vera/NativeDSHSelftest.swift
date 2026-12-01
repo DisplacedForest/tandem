@@ -659,8 +659,13 @@ enum NativeDSHSelftest {
                                               context: NativeWholeMessageFixture.smallContext)
         let done = try await handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
         let report = try done.result.map(NativeTaskStore.object)?["report"] as? String ?? ""
-        try require(done.state == .completed && rig.harness.service.count("garden_status") == 0 && rig.model.restrictionCalls == 0
-                    && rig.pauses.all.isEmpty && report.contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+        let skippedLine: String = "Not run: Check the garden. " + NativeRefusalList.tooLongReason
+        let finished: Bool = done.state == NativeTaskState.completed
+        let lookups: Int = rig.harness.service.count("garden_status")
+        let asked: Int = rig.model.restrictionCalls
+        let nothingRan: Bool = finished && lookups == 0
+        let nothingAsked: Bool = asked == 0 && rig.pauses.all.isEmpty
+        try require(nothingRan && nothingAsked && report.contains(skippedLine),
                     "Through DSH a message too large for the model asks nothing, the lookup doesn't run and the report says why: \(report)")
         let told = rig.model.work.allRequests.flatMap { $0 }.last { $0.role == "tool" && $0.toolCallID == "look-1" }?.content ?? ""
         try require(told.contains(NativeRefusalList.tooLongSentence), "Through DSH the model is told the message was too large to read: \(told)")

@@ -360,14 +360,18 @@ enum NativeWholeMessageFixture {
     static func chatShortHistories() async throws {
         let require = NativeTaskFixture.require
         let brief = "Read the garden notes. " + gardenEnding
+        func line(_ message: NativeChatMessage) -> String {
+            let lines: [Substring] = message.content.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.hasPrefix("Current date and time:") }
+            let body: String = lines.joined(separator: "\n")
+            let calls: [String] = message.toolCalls.map { call in call.id + call.name + call.arguments }
+            let parts: [String] = [message.role, body, message.toolCallID ?? "", calls.joined()]
+            return parts.joined(separator: "|")
+        }
         func stable(_ histories: [[NativeChatMessage]]) -> [[String]] {
-            histories.map { history in
-                history.map { message in
-                    let lines = message.content.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("Current date and time:") }
-                    return message.role + "|" + lines.joined(separator: "\n") + "|" + (message.toolCallID ?? "")
-                        + "|" + message.toolCalls.map { $0.id + $0.name + $0.arguments }.joined()
-                }
-            }
+            var result: [[String]] = []
+            for history in histories { result.append(history.map(line)) }
+            return result
         }
         let plainRecorder = NativeWholeMessageRecorder(refused: gardenRefused)
         let plain = try await chatTurn(config(ceiling: nil), text: brief, recorder: plainRecorder)
