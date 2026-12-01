@@ -538,7 +538,7 @@ enum NativeToolEvalCompanion {
                   let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
         }
-        if !settled { store.stopAnswer(replyID) }
+        if !settled { await NativeToolEvalRunner.stop(store, turnID: turn.id, replyID: replyID) }
         observation.settled = settled
         observation.completed = settled
         observation.cards = answered.keys.sorted().compactMap { answered[$0] }

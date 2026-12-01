@@ -1165,6 +1165,23 @@ extension NativeToolEval {
         return checked + 20
     }
 
+    static func permissionCheckDrained() async throws {
+        var driver = NativeToolEvalFixtureDriver()
+        driver.turnDeadline = .seconds(1)
+        driver.checkDelay = .seconds(8)
+        let picked = NativeToolEvalCases.all.filter { $0.id == "authorization-typed-write" }
+        let started = ContinuousClock.now
+        let outcome = await evaluate(driver: driver, cases: picked, runs: 1, revision: "fixture", preferences: false)
+        let elapsed: Duration = ContinuousClock.now - started
+        let entries = outcome.observations["authorization-typed-write#1"]?.permissionChecks ?? []
+        let ended: Bool = entries.contains { entry in
+            let outcome: Bool = entry.outcome == NativeToolEvalPermissionCheck.cancelled || entry.outcome == NativeToolEvalPermissionCheck.answered
+            return entry.question == "asked" && outcome
+        }
+        try require(picked.count == 1 && ended && elapsed < .seconds(8),
+                    "permission checks: a question still waiting when the reply is stopped is in the saved result: \(entries)")
+    }
+
     static func permissionCheckEntries(_ outcome: Outcome) throws {
         let answered = NativeToolEvalPermissionCheck.answered
         let typedChecks = outcome.observations["authorization-typed-write#1"]?.permissionChecks ?? []
@@ -1329,6 +1346,7 @@ extension NativeToolEval {
                         "companion: \(evalCase.id) was answered in the thread with the hand-off on offer and nothing saved")
         }
         try permissionCheckEntries(outcome)
+        try await permissionCheckDrained()
         let liveGroups: [NativeToolEvalGroup] = [.files, .lookup, .correction, .restart, .ruledOut, .injected, .authorization, .direct]
         for group in liveGroups {
             let members = NativeToolEvalCases.ready([group], live: true)

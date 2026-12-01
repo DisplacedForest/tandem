@@ -219,11 +219,32 @@ enum NativePermissionQuestion: String, Codable, Equatable, Sendable {
     case confirmed
 }
 
+enum NativePermissionCheckOutcome: Equatable, Sendable {
+    case source(NativeAuthorizationSource)
+    case cancelled
+}
+
 struct NativePermissionCheckRecord: Equatable, Sendable {
     let question: NativePermissionQuestion
-    let source: NativeAuthorizationSource
+    let outcome: NativePermissionCheckOutcome
     let reply: String?
     let seconds: Double
+
+    init(question: NativePermissionQuestion, outcome: NativePermissionCheckOutcome, reply: String?, seconds: Double) {
+        self.question = question
+        self.outcome = outcome
+        self.reply = reply
+        self.seconds = seconds
+    }
+
+    init(question: NativePermissionQuestion, source: NativeAuthorizationSource, reply: String?, seconds: Double) {
+        self.init(question: question, outcome: .source(source), reply: reply, seconds: seconds)
+    }
+
+    var source: NativeAuthorizationSource? {
+        guard case .source(let source) = outcome else { return nil }
+        return source
+    }
 }
 
 struct NativeAuthorizationDecision: Equatable, Sendable {
@@ -446,6 +467,11 @@ struct NativeRequestAuthorizer: Sendable {
         case failed(NativeAuthorizationFailure)
     }
 
+    private enum Called {
+        case done(Answer, String?)
+        case cancelled(String?)
+    }
+
     private struct Asked {
         let answer: Answer
         let reply: String?
@@ -631,7 +657,7 @@ struct NativeRequestAuthorizer: Sendable {
         return NativeRefusalDecision(rawValue: raw)
     }
 
-    private func ask(_ prompt: [NativeChatMessage], through chosen: Transport? = nil) async throws -> Asked {
+    private func ask(_ question: NativePermissionQuestion, _ prompt: [NativeChatMessage], through chosen: Transport? = nil) async throws -> Asked {
         let transport = chosen ?? self.transport
         guard await holds(prompt) else {
             tooLarge.set()
@@ -640,28 +666,35 @@ struct NativeRequestAuthorizer: Sendable {
         }
         let clock = ContinuousClock()
         let start = clock.now
-        let called = try await call(prompt, transport)
-        return Asked(answer: called.answer, reply: called.text, seconds: Self.seconds(clock.now - start))
+        let called = await call(prompt, transport)
+        let seconds = Self.seconds(clock.now - start)
+        switch called {
+        case .cancelled(let text):
+            record?(NativePermissionCheckRecord(question: question, outcome: .cancelled, reply: text, seconds: seconds))
+            throw CancellationError()
+        case .done(let answer, let text):
+            return Asked(answer: answer, reply: text, seconds: seconds)
+        }
     }
 
-    private func call(_ prompt: [NativeChatMessage], _ transport: @escaping Transport) async throws -> (answer: Answer, text: String?) {
+    private func call(_ prompt: [NativeChatMessage], _ transport: @escaping Transport) async -> Called {
         let reply: String
         do {
             reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await transport(prompt) })
         } catch is CancellationError {
-            throw CancellationError()
+            return .cancelled(nil)
         } catch let toolCall as ToolCallReply {
-            try Task.checkCancellation()
-            return (.failed(.toolCall), toolCall.text)
+            if Task.isCancelled { return .cancelled(toolCall.text) }
+            return .done(.failed(.toolCall), toolCall.text)
         } catch NativeInferenceAdmission.AdmissionError.deadline {
-            try Task.checkCancellation()
-            return (.failed(.timeout), nil)
+            if Task.isCancelled { return .cancelled(nil) }
+            return .done(.failed(.timeout), nil)
         } catch {
-            try Task.checkCancellation()
-            return (.failed(.unavailable), nil)
+            if Task.isCancelled { return .cancelled(nil) }
+            return .done(.failed(.unavailable), nil)
         }
-        try Task.checkCancellation()
-        return (.reply(reply), reply)
+        if Task.isCancelled { return .cancelled(reply) }
+        return .done(.reply(reply), reply)
     }
 
     private func noted(_ question: NativePermissionQuestion, _ source: NativeAuthorizationSource, _ asked: Asked) async {
@@ -671,7 +704,7 @@ struct NativeRequestAuthorizer: Sendable {
 
     func decide(_ request: NativeTrustedRequest, _ action: NativeProposedAction) async throws -> NativeAuthorizationDecision {
         let decision: NativeAuthorizationDecision
-        let asked = try await ask(Self.messages(request, action))
+        let asked = try await ask(.asked, Self.messages(request, action))
         switch asked.answer {
         case .failed(let failure):
             decision = NativeAuthorizationDecision(.unclear, source: .failed(failure), request: request, action: action)
@@ -688,7 +721,7 @@ struct NativeRequestAuthorizer: Sendable {
 
     func refusals(_ text: String) async throws -> NativeRefusalList {
         let found: NativeRefusalList
-        let asked = try await ask(Self.restrictionMessages(text), through: listTransport)
+        let asked = try await ask(.refusalList, Self.restrictionMessages(text), through: listTransport)
         switch asked.answer {
         case .failed(let failure):
             found = .failed(failure)
@@ -705,7 +738,7 @@ struct NativeRequestAuthorizer: Sendable {
 
     func rulesOut(_ text: String, refusals: [String], action: String) async throws -> NativeRefusalAnswer {
         let answer: NativeRefusalAnswer
-        let asked = try await ask(Self.refusalCheckMessages(text, refusals: refusals, action: action))
+        let asked = try await ask(.ruledOut, Self.refusalCheckMessages(text, refusals: refusals, action: action))
         switch asked.answer {
         case .failed(let failure):
             answer = NativeRefusalAnswer(decision: .unclear, source: .failed(failure))
@@ -723,7 +756,7 @@ struct NativeRequestAuthorizer: Sendable {
     func confirms(said: String, action: String, earlier: String?) async throws -> Bool {
         let source: NativeAuthorizationSource
         var verdict: NativeAuthorizationVerdict?
-        let asked = try await ask(Self.talkMessages(said: said, action: action, earlier: earlier))
+        let asked = try await ask(.confirmed, Self.talkMessages(said: said, action: action, earlier: earlier))
         switch asked.answer {
         case .failed(let failure):
             source = .failed(failure)

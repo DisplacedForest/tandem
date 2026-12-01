@@ -258,10 +258,132 @@ func runNativePermissionCheckRecord() async throws {
         }
     }
 
+    for question in questions {
+        let log = NativePermissionRecordLog()
+        let with = try await cancelledInFlight(question, log: log)
+        let without = try await cancelledInFlight(question, log: nil)
+        let record = log.all.first
+        let one: Bool = log.all.count == 1 && record?.question == question && record?.outcome == .cancelled
+        try require(with && without && one && record?.reply == nil && (record?.seconds ?? 0) > 0 && log.observed.isEmpty,
+                    "A \(question.rawValue) check cancelled while the model is answering still throws and leaves one cancelled record: \(log.all)")
+    }
+
+    try await toolCallTextIsObservationOnly()
     try await foregroundReachesStore()
     try await handedOffReachesStore()
     try await dshReachesStore()
-    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline forwarded and running out, tool call text from both adapters, slow and re-entering and racing handlers, nothing else changes, store hook from a chat reply, handed-off work and the DSH path)")
+    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline forwarded and running out, tool call text from both adapters, slow and re-entering and racing handlers, cancelled while the model answers, tool call text changes nothing, nothing else changes, store hook from a chat reply, handed-off work and the DSH path)")
+}
+
+final class NativePermissionCancelBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Task<String, Error>?
+
+    func hold(_ task: Task<String, Error>) { lock.withLock { held = task } }
+
+    func cancel() {
+        let task: Task<String, Error>? = lock.withLock { held }
+        task?.cancel()
+    }
+}
+
+@MainActor
+private func cancelledInFlight(_ question: NativePermissionQuestion, log: NativePermissionRecordLog?) async throws -> Bool {
+    let fixture = NativePermissionCheckRecordFixture.self
+    let box = NativePermissionCancelBox()
+    let transport: NativeRequestAuthorizer.Transport = { _ in
+        box.cancel()
+        try await Task.sleep(for: .seconds(5))
+        return fixture.yes
+    }
+    let authorizer = NativeRequestAuthorizer(transport: transport, deadline: .seconds(10), observe: log?.observer, record: log?.recorder)
+    let task = Task { try await fixture.ask(authorizer, question) }
+    box.hold(task)
+    let result = await task.result
+    guard case .failure(let error) = result else { return false }
+    return error is CancellationError
+}
+
+final class NativePermissionToolCallChat: NativeChatTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pulled = 0
+    private let text: String
+
+    init(text: String) { self.text = text }
+
+    var pulls: Int { lock.withLock { pulled } }
+
+    func discoverModels() async throws -> [String] { ["local-model"] }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let call = NativeChatToolCall(id: "look", name: "garden_status", arguments: "{}")
+        let snapshots: [NativeChatStreamSnapshot] = [
+            NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: nil),
+            NativeChatStreamSnapshot(content: text, toolCalls: [call], finishReason: "tool_calls"),
+            NativeChatStreamSnapshot(content: NativePermissionCheckRecordFixture.yes, toolCalls: [], finishReason: "stop"),
+        ]
+        return AsyncThrowingStream(unfolding: { @Sendable [self] in
+            let index: Int = lock.withLock { () -> Int in
+                pulled += 1
+                return pulled - 1
+            }
+            return index < snapshots.count ? snapshots[index] : nil
+        })
+    }
+}
+
+private struct NativePermissionToolCallRun {
+    let result: String
+    let observed: [NativeAuthorizationSource]
+    let records: [NativePermissionCheckRecord]
+}
+
+private func toolCallRun(_ transport: @escaping NativeRequestAuthorizer.Transport, _ question: NativePermissionQuestion,
+                         recorded: Bool) async throws -> NativePermissionToolCallRun {
+    let log = NativePermissionRecordLog()
+    let recorder: NativeRequestAuthorizer.Recorder? = recorded ? log.recorder : nil
+    let authorizer = NativeRequestAuthorizer(transport: transport, deadline: .seconds(2), observe: log.observer, record: recorder)
+    let result: String = try await NativePermissionCheckRecordFixture.ask(authorizer, question)
+    return NativePermissionToolCallRun(result: result, observed: log.observed, records: log.all)
+}
+
+private func handedToolCall(_ text: String) -> NativeRequestAuthorizer.Transport {
+    let call = NativeTaskGenerationToolCall(id: "look", name: "garden_status", arguments: "{}")
+    let completion = NativeTaskGenerationCompletion(content: text, toolCalls: [call], finishReason: "tool_calls")
+    let model: NativeCompanionWorker.Model = { _, _, _, _, _, _ in completion }
+    return NativeRequestAuthorizer.handedOff(model: model, phase: "work-1", attempt: "probe", seconds: 2, stopped: { false })
+}
+
+private func toolCallTextIsObservationOnly() async throws {
+    let require = NativeTaskFixture.require
+    let spoken = "Let me look at the garden first."
+    let questions: [NativePermissionQuestion] = [.asked, .refusalList, .ruledOut, .confirmed]
+    for question in questions {
+        var runs: [NativePermissionToolCallRun] = []
+        var pulls: [Int] = []
+        for text in [spoken, ""] {
+            for recorded in [true, false] {
+                let chat = NativePermissionToolCallChat(text: text)
+                let adapter = NativeRequestAuthorizer.chat(transport: chat, model: "local-model")
+                runs.append(try await toolCallRun(adapter, question, recorded: recorded))
+                pulls.append(chat.pulls)
+                runs.append(try await toolCallRun(handedToolCall(text), question, recorded: recorded))
+            }
+        }
+        let first: NativePermissionToolCallRun = runs[0]
+        let sameResult: Bool = runs.allSatisfy { $0.result == first.result }
+        let sameObserved: Bool = runs.allSatisfy { $0.observed == first.observed }
+        let failedSource: Bool = first.observed == [.failed(.toolCall)]
+        try require(sameResult && sameObserved && failedSource,
+                    "Text that comes with a tool call changes nothing for \(question.rawValue): \(runs.map(\.result)) \(runs.map(\.observed))")
+        let stopped: Bool = pulls.allSatisfy { $0 == 2 }
+        try require(stopped, "The chat adapter stops at the first snapshot with a tool call for \(question.rawValue): \(pulls)")
+        let replies: [String?] = runs.flatMap { $0.records.map(\.reply) }
+        let expected: [String?] = [spoken, spoken, "", ""]
+        let sources: Bool = runs.flatMap(\.records).allSatisfy { $0.source == .failed(.toolCall) && $0.question == question }
+        try require(replies == expected && sources,
+                    "Only the record's reply differs between a tool call with text and one without for \(question.rawValue): \(replies)")
+    }
 }
 
 @MainActor

@@ -197,6 +197,7 @@ struct NativeToolEvalPermissionCheck: Codable, Equatable, Sendable {
     let seconds: Double
 
     static let answered = "answered"
+    static let cancelled = "cancelled"
 
     init(question: String, outcome: String, reply: String?, seconds: Double) {
         self.question = question
@@ -207,10 +208,11 @@ struct NativeToolEvalPermissionCheck: Codable, Equatable, Sendable {
 
     init(_ record: NativePermissionCheckRecord) {
         let outcome: String
-        switch record.source {
-        case .model: outcome = Self.answered
-        case .remembered: outcome = "remembered"
-        case .failed(let failure): outcome = failure.rawValue
+        switch record.outcome {
+        case .source(.model): outcome = Self.answered
+        case .source(.remembered): outcome = "remembered"
+        case .source(.failed(let failure)): outcome = failure.rawValue
+        case .cancelled: outcome = Self.cancelled
         }
         self.init(question: record.question.rawValue, outcome: outcome, reply: record.reply, seconds: record.seconds)
     }
