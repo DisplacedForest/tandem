@@ -20,7 +20,8 @@ WINDOW = 160
 PHRASE_ROOT = "apps/vera-mac/Sources"
 PHRASE_DOCS = ["README.md", "docs"]
 PHRASES = ("leave it to me", "leave to you", "leave it to you", "do it without asking")
-PHRASE = re.compile("|".join(re.escape(phrase) for phrase in PHRASES), re.IGNORECASE)
+PHRASE = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(re.escape(phrase) for phrase in PHRASES) + r")(?![A-Za-z0-9_])", re.IGNORECASE)
+EMPHASIS = re.compile(r"[*_`]")
 PHRASE_ALLOWED = {
     ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "Set file edits to leave it to me, then carry on."),
     ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "leave it to me, then carry on"),
@@ -119,10 +120,15 @@ def normalized(value):
     if value.startswith("\n"):
         value = value[1:]
     lines = value.split("\n")
-    indent = ""
-    if len(lines) > 1 and MARGIN.fullmatch(lines[-1]):
-        indent = lines.pop()
-    kept = [line[len(indent):] if line.startswith(indent) else line for line in lines]
+    indent = lines.pop() if MARGIN.fullmatch(lines[-1]) else ""
+    kept = []
+    for line in lines:
+        if line.startswith(indent):
+            kept.append(line[len(indent):])
+        elif MARGIN.fullmatch(line):
+            kept.append("")
+        else:
+            kept.append(line.lstrip(" \t"))
     return "\n".join(kept).replace(CONTINUATION + "\n", "")
 
 
@@ -219,6 +225,28 @@ def phrase_match(relative, body):
     return PHRASE.search(re.sub(r"\s+", " ", body)) is not None
 
 
+STANDALONE = re.compile(r"\s*(?:#{1,6}\s|\|)")
+ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+
+
+def paragraphs(lines):
+    block = []
+    start = 0
+    for number, line in enumerate(lines + [""], 1):
+        alone = STANDALONE.match(line) is not None
+        if block and (not line.strip() or alone or ITEM.match(line)):
+            yield start, " ".join(block)
+            block = []
+        if not line.strip():
+            continue
+        if alone:
+            yield number, line
+            continue
+        if not block:
+            start = number
+        block.append(line)
+
+
 def phrase_hits(root):
     found = []
     base = os.path.join(root, PHRASE_ROOT)
@@ -242,9 +270,11 @@ def phrase_hits(root):
     for path in documents:
         relative = os.path.relpath(path, root).replace(os.sep, "/")
         with open(path, encoding="utf-8", errors="replace") as handle:
-            for number, line in enumerate(handle, 1):
-                if PHRASE.search(line):
-                    found.append((relative, number, line.rstrip("\n")))
+            lines = handle.read().split("\n")
+        for number, paragraph in paragraphs(lines):
+            prose = re.sub(r"\s+", " ", EMPHASIS.sub("", paragraph)).strip()
+            if PHRASE.search(prose):
+                found.append((relative, number, prose))
     return sorted(found)
 
 

@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import subprocess
 import sys
@@ -5,6 +6,9 @@ import tempfile
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "words-ratchet.py")
+LOADER = importlib.util.spec_from_file_location("words_ratchet", SCRIPT)
+words_ratchet = importlib.util.module_from_spec(LOADER)
+LOADER.loader.exec_module(words_ratchet)
 SOURCES = os.path.join("apps", "vera-mac", "Sources", "Vera")
 SECOND = os.path.join("prototypes", "assistant-ui", "Sources", "VeraAssistantUI")
 
@@ -265,6 +269,53 @@ class WordsRatchetTests(unittest.TestCase):
 
     def test_interpolation_is_a_boundary(self):
         self.write("A.swift", ['let a = "Leave it\\(" with you, not ")to me"', 'let b = "Leave it \\(name) to me"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_empty_multiline_literal_contributes_nothing(self):
+        self.write("A.swift", ['let a = "Lea" + """', '    """ + "ve it to me"'])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Leave it to me", result.stdout)
+
+    def test_multiline_values_match_swift(self):
+        cont = words_ratchet.CONTINUATION
+        self.assertEqual(words_ratchet.normalized("\n    "), "")
+        self.assertEqual(words_ratchet.normalized("\n"), "")
+        self.assertEqual(words_ratchet.normalized("\n    abc\n    "), "abc")
+        self.assertEqual(words_ratchet.normalized("\nabc\n"), "abc")
+        self.assertEqual(words_ratchet.normalized("\n    a\n\n  \n    b\n    "), "a\n\n\nb")
+        self.assertEqual(words_ratchet.normalized("\n    a\n  b\n    "), "a\nb")
+        self.assertEqual(words_ratchet.normalized("\n    a " + cont + "\n    b\n    "), "a b")
+
+    def test_blank_and_short_lines_inside_a_multiline_literal_fail(self):
+        self.write("A.swift", ["let a = \"\"\"", "    Leave it", "  ", "      to me", "    \"\"\""])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_longer_words_do_not_match_in_swift(self):
+        self.write("A.swift", ['let a = "Leave it to memory management."', 'let b = "Please redo it without asking twice"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_longer_words_do_not_match_in_markdown(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("README.md", ["Leave it to memory management.", "", "Undo it without asking."])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_markdown_phrase_across_lines_fails_at_the_paragraph_start(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc(os.path.join("docs", "SETUP.md"), ["# Rules", "", "Some text first.", "Choose **Do it without", "asking**."])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("docs/SETUP.md:3", result.stdout)
+
+    def test_markdown_emphasis_inside_a_phrase_fails(self):
+        self.write("A.swift", ["let a = 1"])
+        for text in ["Do it **without** asking", "Leave `it` to _me_", "Always *leave to* you"]:
+            self.write_doc("README.md", [text])
+            self.assertNotEqual(self.run_script().returncode, 0, text)
+
+    def test_markdown_blocks_stay_separate(self):
+        self.write("A.swift", ["let a = 1"])
+        self.write_doc("README.md", ["Do it", "", "without asking", "# Leave it", "to me", "- Do it", "- without asking"])
         self.assertEqual(self.run_script().returncode, 0)
 
     def test_allowance_covers_only_the_exact_literal(self):
