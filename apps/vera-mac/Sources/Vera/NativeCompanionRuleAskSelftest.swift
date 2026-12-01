@@ -71,6 +71,7 @@ enum NativeCompanionRuleAskFixture {
             ("1 file work only", fileWorkOnly), ("2 asked once", askedOnce), ("3 stricter and looser", stricterAndLooser),
             ("4 later round", laterRound), ("5 not typed", notTyped), ("6 unclear check", unclearCheck), ("7 services", services),
             ("8 unguarded", unguarded), ("9 ordinary chat", ordinaryChat), ("10 execute alone", executeAlone),
+            ("11 bound to the change", boundToChange), ("12 rule then hand-off", ruleThenHandOff),
         ]
         var failures: [String] = []
         for (label, body) in cases {
@@ -79,7 +80,7 @@ enum NativeCompanionRuleAskFixture {
         if !failures.isEmpty {
             throw NativeTaskFixture.Failure.assertion(failures.joined(separator: "\n"))
         }
-        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, copy)")
+        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, bound to the change, rule then hand-off, copy)")
     }
 
     static func harness(reply: @escaping CompanionTalkTransport.Reply) throws -> Harness {
@@ -98,7 +99,7 @@ enum NativeCompanionRuleAskFixture {
         let enabled: Set<String> = [NativeWebTools.researchToolID, "apple-reminders"]
         let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://example.test")!),
             nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
-            nativeAssistantName: "Ada", nativeEnabledToolIDs: enabled,
+            nativeEnabledToolIDs: enabled,
             nativeTaskClient: client, nativeSearchAvailable: { true }, artifactPersistenceEnabled: false)
         let check = RuleAskCheck()
         store.requestAuthorization = check.transport
@@ -376,6 +377,68 @@ enum NativeCompanionRuleAskFixture {
         }
     }
 
+    static func boundToChange() async throws {
+        let require = NativeTaskFixture.require
+        let hold = "Ask me before you edit files from now on."
+        let gate = NativeSessionGate()
+        let harness = try harness { user, messages, _ in
+            if user == hold && !Talk.answered(messages) {
+                await gate.wait()
+                return Talk.say("Okay.")
+            }
+            return Talk.say(hello)
+        }
+        harness.check.mode = .yes
+        let accepted: Bool = harness.store.sendText(hold, conversationID: harness.threadID, fromComposer: true)
+        try require(accepted, "The held message is accepted")
+        try await CompanionTalkControlFixture.eventually("The held reply is running") {
+            harness.store.conversationTurns.contains { $0.state == .running && $0.history.contains { $0.text == hold } }
+        }
+        guard let held = harness.store.conversationTurns.first(where: { $0.state == .running && $0.history.contains { $0.text == hold } }) else {
+            throw NativeTaskFixture.Failure.assertion("The held turn exists")
+        }
+        let gateValue = NativeCompanionProfileGate(typedHere: true, said: hold, earlier: nil, authorizer: harness.check.authorizer)
+        guard let tool = harness.store.companionProfileTool(for: held, gate: gateValue), let admission = tool.admission else {
+            throw NativeTaskFixture.Failure.assertion("The profile tool has an admission step")
+        }
+        let asked = rule(.fileEdits, .ask)
+        let admitted = await refused { try await admission(asked, 1) }
+        try require(admitted == nil && harness.check.calls.count == 1, "The asked change passes the check: \(admitted ?? "none")")
+        let profileBefore = harness.store.dotProfile
+        let rulesBefore = try savedRules(harness)
+        let other = await refused { _ = try await tool.execute(rule(.commands, .handOff)) }
+        try require(other == NativeCompanionProfileTools.notAsked, "A pass for one rule never covers another: \(other ?? "none")")
+        let drop = await refused { _ = try await tool.execute(service("disconnect")) }
+        try require(drop == NativeCompanionProfileTools.notAsked, "A pass for a rule never covers a disconnect: \(drop ?? "none")")
+        let sameRules: Bool = try savedRules(harness) == rulesBefore
+        try require(sameRules && choice(harness, .commands) == nil && connected(harness) && harness.store.dotProfile == profileBefore,
+                    "Nothing was saved for the changes that were not asked")
+        let ran = try await tool.execute(asked)
+        let ranText: String = (try? NativeToolLoop.serializedResult(ran)) ?? ""
+        try require(ranText.contains("Rule updated.") && choice(harness, .fileEdits) == .ask, "The asked change itself still runs: \(ranText)")
+        await gate.release()
+        try await CompanionTalkControlFixture.eventually("The held reply finishes") {
+            !harness.store.conversationTurns.contains { $0.state == .pending || $0.state == .running }
+        }
+    }
+
+    static func ruleThenHandOff() async throws {
+        let require = NativeTaskFixture.require
+        let ask = "Count the seed trays in the shed for me."
+        let sneak = rule(.fileEdits, .handOff)
+        let harness = try harness(reply: scripted([ask: [profile(sneak), Talk.general("Count the seed trays in the shed")]]))
+        harness.check.mode = .no
+        let before = try savedRules(harness)
+        let reply = try await send(harness, ask)
+        let sentence = refusal(activities(reply).first)
+        try require(sentence == NativeCompanionProfileTools.notAsked, "The rule call written first is refused as not asked: \(sentence ?? "none")")
+        try require(choice(harness, .fileEdits) == nil && (try savedRules(harness)) == before, "The rule is unchanged")
+        let handed: [NativeToolActivity] = reply.toolActivities.filter { $0.name == NativeTaskTools.toolName }
+        let started: [NativeToolActivity] = handed.filter { ($0.result ?? "").contains("\"started\":true") }
+        try require(handed.count == 1 && started.count == 1 && harness.posts.count == 1,
+                    "The handed-off work written after it in the same first round still starts, once: \(handed.map { $0.result ?? "none" })")
+    }
+
     static func loop(_ rounds: [[NativeChatStreamSnapshot]], tools: [NativeToolDefinition], said: String) async throws -> [NativeToolActivity] {
         let registry = NativeToolRegistry(definitions: tools)
         let driver = NativeToolLoop(transport: ScriptedNativeToolTransport(rounds: rounds), registry: registry, executionTimeout: .seconds(5))
@@ -479,11 +542,11 @@ enum NativeCompanionRuleAskFixture {
 
     static func unguarded() async throws {
         let require = NativeTaskFixture.require
-        let rename = "Call yourself Moss."
+        let rename = "Call yourself Pebble."
         let remember = "Remember I prefer brief replies."
         let finish = "Setup is done."
         let harness = try harness(reply: scripted([
-            rename: [profile(["action": .string("name"), "value": .string("Moss")])],
+            rename: [profile(["action": .string("name"), "value": .string("Pebble")])],
             remember: [profile(["action": .string("note"), "value": .string("Brief replies")])],
             finish: [profile(["action": .string("finish_setup"), "value": .string("")])],
         ]))
@@ -493,7 +556,7 @@ enum NativeCompanionRuleAskFixture {
         harness.store.updateNativeMemory(settings: memory, service: nil)
         harness.store.saveDotProfile { $0.setupCompleted = false }
         let named = activities(try await send(harness, rename)).first
-        try require(outcome(named) == "Name updated." && harness.named.value == "Moss", "A rename works without the check: \(named?.result ?? "none")")
+        try require(outcome(named) == "Name updated." && harness.named.value == "Pebble", "A rename works without the check: \(named?.result ?? "none")")
         let noted = activities(try await send(harness, remember)).first
         let pending: Bool = try harness.repository.pendingProposals().contains { $0.summary == "Brief replies" }
         try require(pending, "A preference is saved without the check: \(noted?.result ?? "none")")

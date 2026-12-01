@@ -889,7 +889,7 @@ struct NativeToolLoop: Sendable {
                         for call in last.toolCalls {
                             let replyOrdinal = replyCallCount
                             replyCallCount += 1
-                            let ranOther = otherToolRan
+                            let ranOther = round == 1 ? false : otherToolRan
                             if definitions[call.name]?.id != NativeTaskTools.toolID { otherToolRan = true }
                             let toolKey = definitions[call.name]?.id ?? "\u{0}" + call.name
                             let ordinal = toolOrdinals[toolKey, default: 0]
