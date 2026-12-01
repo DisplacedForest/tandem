@@ -320,7 +320,7 @@ struct NativeToolEvalSent: Equatable, Sendable {
         if !changed.isEmpty { lines.append("permission questions instead sent with " + changed.joined(separator: " and ") + " as the app sends them") }
         if savedProfile {
             let prompt = systemPrompt ?? ""
-            lines.append("saved profile used")
+            lines.append(NativeToolEvalReport.savedProfileLine)
             lines.append("system prompt of \(prompt.count) characters marked \(Self.mark(prompt))")
             if let persona {
                 lines.append("persona of \(persona.count) characters marked \(Self.mark(persona))")

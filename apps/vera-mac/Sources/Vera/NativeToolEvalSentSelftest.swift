@@ -213,6 +213,9 @@ extension NativeToolEval {
         let header = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
                                                 finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
                                                 secrets: read.secrets, requestSettings: lines, note: "The prompt was: " + prompt + " Then only: Call me Jo.")
+        let echoedPlain = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
+                                                     finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
+                                                     requestSettings: NativeToolEvalSent.plain.sent(base: base, model: model))
         try require(read.savedProfile && read.systemPrompt == prompt && read.template == "{\"enable_thinking\": false}"
                     && read.capabilityOverrides == [model: capability] && !config.streaming && after == written
                     && config.options.kwargs.map(\.key) == ["enable_thinking"],
@@ -273,6 +276,8 @@ extension NativeToolEval {
                     && !header.markdown.contains("patient gardener") && header.note?.contains("patient gardener") == false
                     && header.note?.contains("Call me Jo.") == false && read.secrets.contains("Call me Jo.")
                     && header.markdown.contains("saved profile used") && read.secrets.contains(prompt)
+                    && header.usedSavedProfile && header.markdown.components(separatedBy: "\n")[2] == NativeToolEvalReport.keepHere
+                    && !echoedPlain.usedSavedProfile && !echoedPlain.markdown.contains(NativeToolEvalReport.keepHere)
                     && read.secrets.contains("Answer like a patient gardener who has seen every season."),
                     "saved profile: the report says the profile was used and gives the prompt's length and mark, never its text")
     }

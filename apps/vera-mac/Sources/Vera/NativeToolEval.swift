@@ -856,6 +856,11 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
 
+    static let savedProfileLine = "saved profile used"
+    static let keepHere = "This run used a saved profile. Keep this report and its transcripts on this machine: never put them in Git, a pull request, an issue or CI. The saved text is cleaned out of them as a second layer, not as a guarantee."
+
+    var usedSavedProfile: Bool { requestSettings.contains(Self.savedProfileLine) }
+
     static let differences = [
         "the Trash tool is never offered to the model",
         "in runs not judged for permission, the evaluation answers the main permission question itself, so a card is always shown",
@@ -1013,6 +1018,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             "",
             "Result: \(state), \(outcome).",
         ]
+        if usedSavedProfile { lines.insert(contentsOf: [Self.keepHere, ""], at: 2) }
         if !requestSettings.isEmpty { lines += ["", "Request settings: " + requestSettings.joined(separator: ", ") + "."] }
         lines += ["", "Different from the app on purpose: " + Self.differences.joined(separator: "; ") + "."]
         if let note { lines += ["", "Note for this run: " + note] }
