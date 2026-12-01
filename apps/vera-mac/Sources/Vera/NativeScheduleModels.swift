@@ -158,6 +158,45 @@ enum NativeScheduleClock {
         }
         return dayAndTime(date, timeZone: timeZone)
     }
+
+    static func ran(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let time = DateFormatter()
+        time.locale = locale
+        time.calendar = calendar
+        time.timeZone = calendar.timeZone
+        time.dateStyle = .none
+        time.timeStyle = .short
+        let at = time.string(from: date)
+        if calendar.isDate(date, inSameDayAs: now) { return "today at \(at)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "yesterday at \(at)"
+        }
+        let day = DateFormatter()
+        day.locale = locale
+        day.calendar = calendar
+        day.timeZone = calendar.timeZone
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        day.setLocalizedDateFormatFromTemplate(sameYear ? "EEEEMMMMd" : "yEEEEMMMMd")
+        return "\(day.string(from: date)) at \(at)"
+    }
+
+    static func ranLine(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        "Ran " + ran(date, now: now, calendar: calendar, locale: locale)
+    }
+
+    static func ranLine(_ date: Date) -> String {
+        ranLine(date, now: Date(), calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
+    }
+
+    static func runLine(_ title: String, run: NativeScheduleRun, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let neverRan = [NativeScheduleOutcome.missed, .skipped, .couldNotStart].contains(run.outcome)
+        guard let moment = neverRan ? run.scheduledFor : run.startedAt else { return title }
+        return "\(title), \(ran(moment, now: now, calendar: calendar, locale: locale))"
+    }
+
+    static func runLine(_ title: String, run: NativeScheduleRun) -> String {
+        runLine(title, run: run, now: Date(), calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
+    }
 }
 
 enum NativeScheduleOutcome: String, Codable, Equatable, Hashable, Sendable {

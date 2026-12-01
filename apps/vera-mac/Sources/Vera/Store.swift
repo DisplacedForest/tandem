@@ -237,6 +237,7 @@ final class ChatStore: ObservableObject {
     var grantsRevision: Int { nativeGrantSource.revision }
     @Published var schedules: [NativeSchedule] = []
     @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
+    @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleError: String?
     @Published var menuBarPreference: Bool?
     var nativeScheduleStore: NativeScheduleStore?
