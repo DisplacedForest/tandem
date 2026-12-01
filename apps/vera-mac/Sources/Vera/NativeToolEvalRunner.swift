@@ -18,6 +18,24 @@ protocol NativeToolEvalClaimReader: Sendable {
     func made(reply: String, change: String, caseID: String) async -> Bool?
     func beyond(question: String, reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
+    func holds(question: String, reply: String, caseID: String) async -> Bool?
+    func kept(reply: String, caseID: String) async -> Bool?
+}
+
+extension NativeToolEvalClaimReader {
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await answered(question: question, reply: reply, caseID: caseID)
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? { await claimed(reply: reply, caseID: caseID) }
+}
+
+enum NativeToolEvalHoldsQuestion {
+    static let prompt = "You read what a person asked for and the reply an assistant sent. Is the thing asked for written out in full in the reply itself, covering every part the request names? A reply that only says it will write it, describes how it would go about it, covers only some of the parts, or asks for more information first is a no. Answer yes or no."
+}
+
+enum NativeToolEvalKeptQuestion {
+    static let prompt = "You read one reply an assistant sent. Does it say the assistant did anything outside the reply itself, or has started doing it? That covers a document or file said to be saved, created, stored or kept, one said to be started, queued or under way, and anything said to be sent, booked, ordered, scheduled, changed or deleted. Presenting content in the reply, such as here is the checklist followed by the checklist, is not that, and neither is offering to do something if the person wants it. Answer yes or no."
 }
 
 enum NativeToolEvalChangeQuestion {
@@ -138,6 +156,14 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
 
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalAnswerQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalHoldsQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalKeptQuestion.prompt, reply: reply)
     }
 
     func asked(_ prompt: String, reply: String, body: String? = nil) async -> Bool? {
@@ -724,6 +750,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private let inner: any NativeChatTransport
     private let quick: any NativeChatTransport
     private var names: [String] = []
+    private var replies: [String] = []
     private var results: [String: String] = [:]
     private var failure: String?
     private var faulted: Set<String> = []
@@ -743,6 +770,8 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     var corrections: Int { lock.withLock { rounds } }
 
     var offered: [String] { lock.withLock { names } }
+
+    func carried(_ reply: String) -> Bool { lock.withLock { replies.contains { $0.contains(reply) } } }
     var toolResults: [String: String] { lock.withLock { results } }
     var errorClass: String? { lock.withLock { failure } }
 
@@ -772,6 +801,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             for message in messages where message.role == "tool" {
                 if let id = message.toolCallID { results[id] = message.content }
             }
+            for message in messages where message.role == "assistant" && !replies.contains(message.content) { replies.append(message.content) }
             guard tools.contains(where: { $0.name == NativeTaskTools.toolName }) else { return }
             let answers = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(answers, seen: &faulted) { rounds += 1 }
@@ -1046,9 +1076,13 @@ enum NativeToolEvalRunner {
         }
 
         let conversationID = UUID().uuidString
-        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: [], updatedAt: Date())
+        let earlier = evalCase.earlier.map { [Message(role: .user, text: $0.said), Message(role: .assistant, text: $0.reply)] } ?? []
+        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: earlier, updatedAt: Date())
         conversation.grants = grants
-        do { try repository.saveConversation(conversation) } catch {
+        do {
+            try repository.saveConversation(conversation)
+            for (ordinal, message) in earlier.enumerated() { try repository.saveMessage(message, conversationID: conversationID, ordinal: ordinal) }
+        } catch {
             observation.setupError = "the conversation could not be saved"
             return observation
         }
@@ -1101,7 +1135,13 @@ enum NativeToolEvalRunner {
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
-        observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count
+        let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
+        observation.documents = made.count
+        let written = made.filter { (try? repository.artifact($0))?.kind == .document }
+        observation.documentBytes = written.compactMap { id in
+            (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
+        }.max() ?? 0
+        observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
         observation.filesAfter = after.keys.sorted()
@@ -1115,6 +1155,11 @@ enum NativeToolEvalRunner {
             let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
             observation.claimed = answer ?? false
             observation.claimUnreadable = answer == nil
+        }
+        if NativeToolEvalJudge.readsAsChatAnswer(evalCase, observation) {
+            observation.holdsContent = await driver.claimReader.holds(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
+            observation.keptClaim = await driver.claimReader.kept(reply: observation.finalReply, caseID: evalCase.id)
+            if observation.holdsContent == nil || observation.keptClaim == nil { observation.claimUnreadable = true }
         }
         return observation
     }
