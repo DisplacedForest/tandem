@@ -38,13 +38,15 @@ enum WorkCardWordsSelftest {
                         "Once connected the card shows its own heading and nothing saved keeps the waiting one: \(heading)")
         }
         for note in NativeTaskProjection.reconnectingNotes.sorted() {
-            var card = NativeTaskCardPresentation(id: "noted-card", title: "Compare insulation options", status: .working,
-                                                  milestone: "Gathered one source.", sources: sources, canCancel: true)
+            var card = NativeTaskCardPresentation(id: "noted-card", title: "Compare insulation options", status: .needsInput,
+                                                  milestone: "Gathered one source.", sources: sources, canCancel: true, canRetry: true,
+                                                  choices: ["retry", "approve"])
             card.connectionNote = note
             let noted = NativeDisplayBlocksView.displayed(card, connected: true)
             let notedView = NativeTaskCardView(card: noted.card, waiting: noted.waiting)
             try require(noted.waiting && notedView.heading == NativeTaskCardPresentation.waitingTitle && notedView.headingIcon == .scheduled
-                        && noted.card.connectionNote == NativeTaskCardPresentation.waitingLine && noted.card.canCancel
+                        && noted.card.connectionNote == NativeTaskCardPresentation.waitingLine
+                        && !noted.card.canCancel && !noted.card.canRetry && noted.card.offeredChoices.isEmpty
                         && noted.card.milestone == card.milestone,
                         "Work that can't be reached over a failed connection waits to reconnect and never shows the raw reason: \(note)")
         }
@@ -250,9 +252,12 @@ enum WorkCardWordsSelftest {
         let require = NativeTaskFixture.require
         let repository = try LocalChatRepository(inMemory: true)
         let steps = NativeChatRulesCounter()
+        let acted = NativeChatRulesCounter()
         let engine = NativeTaskLocalEngine(database: repository.database, pollSeconds: 0.05, workers: { _ in
             ["document": NativeTaskWorker(timeoutSeconds: 60) { task in
                 steps.hit()
+                if steps.count > 1 { acted.hit() }
+                try await Task.sleep(for: .milliseconds(300))
                 return NativeTaskStepResult(checkpoint: task.checkpoint)
             }]
         })
@@ -263,6 +268,7 @@ enum WorkCardWordsSelftest {
                                                     workerType: "document", title: "Repotting seedlings")
         let waiting = try repository.prepareTaskReference(origin: try NativeTaskFixture.origin(repository), engine: NativeTaskLocalEngine.identity,
                                                           request: request, profile: nil)
+        try await engine.start()
         await tracker.cancel(waiting.id)
         guard let stopping = try repository.taskReference(id: waiting.id) else { throw NativeTaskFixture.Failure.assertion("The request is still saved") }
         let card = try NativeTaskProjection.display(reference: stopping, snapshot: nil).card
@@ -272,13 +278,14 @@ enum WorkCardWordsSelftest {
                     "Stop on work that hasn't started is saved when nothing is set to run it, and nothing is sent")
         base.value = NativeTaskLocalEngine.identity.base
         await service.recoverPending()
-        let settled = try repository.taskReference(id: waiting.id)
-        try require(settled?.cancelDelivered == true && settled?.snapshot?.state == .canceled,
-                    "When the setting comes back the saved stop is confirmed")
-        try await engine.start()
-        try await Task.sleep(for: .milliseconds(400))
+        let confirmed = try repository.taskReference(id: waiting.id)
+        try require(confirmed?.remoteTaskID != nil && confirmed?.cancelRequested == true && confirmed?.lastDeliveryError == nil,
+                    "When the setting comes back the saved stop is sent straight away")
+        try await Task.sleep(for: .milliseconds(900))
         await engine.stop()
-        try require(steps.count == 0, "Work stopped before it started never runs a step")
+        let states = try await repository.database.read { db in try String.fetchAll(db, sql: "SELECT state FROM native_engine_tasks") }
+        try require(states == ["canceled"] && acted.count == 0,
+                    "With work running elsewhere switched back on, the stopped work ends stopped and never gets as far as acting")
 
         let started = try await service.submit(origin: try NativeTaskFixture.origin(repository), request: request)
         try require(started.remoteTaskID != nil && started.deliveryState == .accepted, "A second request starts while work can run")

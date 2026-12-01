@@ -219,6 +219,9 @@ struct NativeDisplayBlocksView: View {
             guard underWay, let note = card.connectionNote.map(SavedWording.current),
                   NativeTaskProjection.reconnectingNotes.contains(note) else { return (card, false) }
             var noted = card
+            noted.canCancel = false
+            noted.canRetry = false
+            noted.choices = []
             noted.connectionNote = NativeTaskCardPresentation.waitingLine
             return (noted, true)
         }
