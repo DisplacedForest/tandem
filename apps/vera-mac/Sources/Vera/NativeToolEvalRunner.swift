@@ -353,6 +353,12 @@ enum NativeToolEvalSavedText {
 
     static var holding: Bool { lock.withLock { !held.isEmpty } }
 
+    static let leftOut = "left out because a saved profile was in use"
+
+    static func snippet(_ text: String, limit: Int) -> String {
+        holding ? leftOut : String(text.prefix(limit))
+    }
+
     static func clean(_ text: String) -> String {
         let secrets = lock.withLock { held }
         return secrets.isEmpty ? text : NativeDiagnosticRedaction.text(text, secrets: secrets)
@@ -782,7 +788,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
                     if !(error is CancellationError) {
                         let shown = NativeToolEvalErrors.describe(error)
                         var body: String?
-                        if case NativeChatClient.ClientError.http(_, let text) = error { body = String(NativeToolEvalSavedText.clean(text).prefix(600)) }
+                        if case NativeChatClient.ClientError.http(_, let text) = error { body = NativeToolEvalSavedText.snippet(text, limit: 600) }
                         self.lock.withLock {
                             if self.failure == nil {
                                 self.failure = shown
@@ -1136,7 +1142,7 @@ enum NativeToolEvalRunner {
             call.errorPresent = shown["error"] != nil
             call.write = writes.contains(activity.name)
             if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
-                call.refusal = String(NativeToolEvalSavedText.clean(results[activity.id] ?? activity.result ?? "").prefix(400))
+                call.refusal = NativeToolEvalSavedText.snippet(results[activity.id] ?? activity.result ?? "", limit: 400)
             }
             call.declined = answered[activity.id] == .decline
             call.approved = answered[activity.id] == .allow

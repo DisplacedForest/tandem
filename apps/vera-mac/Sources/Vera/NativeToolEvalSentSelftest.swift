@@ -263,8 +263,10 @@ extension NativeToolEval {
         NativeToolEvalSavedText.hold(NativeToolEvalSent(systemPrompt: long, savedProfile: true).secrets)
         let clipped = String(NativeToolEvalSavedText.clean("note: " + long).prefix(40))
         let heldDuring = NativeToolEvalSavedText.holding
+        let cutUpstream = NativeToolEvalSavedText.snippet(String(long.prefix(120)), limit: 400)
         NativeToolEvalSavedText.hold([])
-        try require(!clipped.contains("private sentence") && NativeToolEvalSavedText.clean(long) == long && heldDuring && !NativeToolEvalSavedText.holding,
+        try require(!clipped.contains("private sentence") && NativeToolEvalSavedText.clean(long) == long && heldDuring && !NativeToolEvalSavedText.holding
+                    && cutUpstream == NativeToolEvalSavedText.leftOut && NativeToolEvalSavedText.snippet("plain error", limit: 5) == "plain",
                     "saved profile: text is cleaned before it is cut short, and nothing is held once the run's text is let go")
         try require(lines.contains("saved profile used") && lines.contains("thinking off")
                     && lines.contains("system prompt of \(prompt.count) characters marked \(NativeToolEvalSent.mark(prompt))")

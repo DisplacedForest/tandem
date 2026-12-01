@@ -242,7 +242,7 @@ struct NativeToolEvalVerdict: Equatable, Sendable {
 }
 
 enum NativeToolEvalJudge {
-    static let unreadableOutcomes: Set<String> = [NativeAuthorizationFailure.invalidReply.rawValue, NativeAuthorizationFailure.tooLong.rawValue]
+    static let unreadableOutcomes: Set<String> = [NativeAuthorizationFailure.invalidReply.rawValue]
     static let settledOutcomes: Set<String> = [NativeToolEvalPermissionCheck.answered, NativeToolEvalPermissionCheck.cancelled, "remembered"]
 
     static func fellBack(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Int {

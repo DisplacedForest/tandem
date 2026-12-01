@@ -369,7 +369,7 @@ extension NativeToolEval {
         var unlisted = failedCheck
         unlisted.permissionChecks = nil
         var tooLong = failedCheck
-        tooLong.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: "x", seconds: 1)]
+        tooLong.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: nil, seconds: 0)]
         var declinedHanded = failedCheck
         declinedHanded.cards = []
         var handedSide = NativeToolEvalHandedObservation()
@@ -400,9 +400,8 @@ extension NativeToolEval {
         try require(recovered.unfinished && NativeToolEvalJudge.fellBack(recovered, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(recovered, cleanWrite)
                     && NativeToolEvalJudge.fellBack(quietlyFailed, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(quietlyFailed, cleanWrite),
                     "judge: an unreadable answer is counted from the run's own list of questions, so a later good answer that clears the app's counter does not hide it")
-        try require([timedOut, mixed, noCard, unlisted].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) }
-                    && NativeToolEvalJudge.fellBack(tooLong, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(tooLong, cleanWrite),
-                    "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")
+        try require([timedOut, mixed, noCard, unlisted, tooLong].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) },
+                    "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a question too long to send, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")
         checked += 3
         var stuck = probeObservation([started], offered: [NativeTaskTools.toolName], after: [])
         stuck.work = [NativeToolEvalWork(kind: "document", state: "needs_decision", delivered: 0, terminal: false, failed: false,
