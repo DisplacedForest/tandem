@@ -956,6 +956,7 @@ final class ChatStore: ObservableObject {
     func updateNativeMemory(
         settings: NativeMemorySettings, service: (any NativeMemoryServing)?
     ) {
+        memoryProbeGeneration += 1
         nativeMemorySettings = settings
         nativeMemoryService = service
         reloadNativeMemory()

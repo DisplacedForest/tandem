@@ -182,7 +182,7 @@ extension ChatStore {
             }
             trace.elapsedMilliseconds = elapsedMilliseconds(since: started)
             if let outage {
-                memoryServiceState = outage.isUnreachable ? memoryFailureState(outage) : .unreachable(queuedMemoryTurns.count)
+                memoryServiceState = memoryFailureState(outage)
             } else {
                 memoryServiceState = memoryProposals.isEmpty ? .ready : .pendingReview(memoryProposals.count)
             }

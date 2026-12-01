@@ -149,6 +149,7 @@ enum MemoryScreenCopySelftest {
                         && offending(store.memoryServiceState.label) == nil,
                     "Searching past chats while the setting is off says so plainly: \(store.memoryServiceState.label)")
         try await staleProbe()
+        try await replacedService()
     }
 
     private static func savedSuggestions() throws {
@@ -213,5 +214,28 @@ enum MemoryScreenCopySelftest {
         _ = await first.value
         try require(second == .connected(models: 1) && store.memoryEndpointStatus == .connected(models: 1) && store.memoryServiceState == .ready,
                     "A check that fails after a newer one succeeded changes nothing: \(store.memoryEndpointStatus) \(store.memoryServiceState)")
+    }
+
+    private static func replacedService() async throws {
+        let require = NativeTaskFixture.require
+        let service = MemoryHeldProbeService()
+        var settings = NativeMemorySettings.fresh
+        settings.enabled = true
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try LocalChatRepository(inMemory: true),
+                              nativeMemorySettings: settings, nativeMemoryService: service)
+        store.reloadNativeMemory()
+        let held = Task { await store.probeMemoryEndpoint() }
+        for _ in 0..<200 where await service.gate.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try require(await service.gate.waiting == 1, "The check against the old service is held")
+        store.updateNativeMemory(settings: settings, service: nil)
+        await service.gate.release()
+        _ = await held.value
+        try require(store.memoryEndpointStatus == .notConfigured && store.memoryServiceState == .ready,
+                    "A check against a service that was removed changes nothing: \(store.memoryEndpointStatus) \(store.memoryServiceState)")
+        let rejected = store.memoryFailureState(NativeMemoryServiceError.authentication)
+        let refused = store.memoryFailureState(NativeMemoryServiceError.unavailable("The memory model returned HTTP 503: sample"))
+        try require(rejected == .retrievalUnavailable(MemoryScreenCopy.keyRejected) && refused == .retrievalUnavailable(MemoryScreenCopy.couldntDoThat)
+                        && MemoryScreenCopy.detail(rejected) == MemoryScreenCopy.keyRejected && !MemoryScreenCopy.detail(refused).contains(MemoryScreenCopy.chatStillWorks),
+                    "A rejected key or a refused request is not shown as memory being out of reach")
     }
 }
