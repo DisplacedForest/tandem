@@ -20,6 +20,7 @@ struct NativeToolEvalWaitSample: Codable, Equatable, Sendable {
     var complete: Double? = nil
     var requests = 0
     var sideRequests = 0
+    var preferenceChecks = 0
     var running = 0
     var busyAtSend = false
     var handedOff = false
@@ -49,6 +50,8 @@ struct NativeToolEvalWaitWork: Codable, Equatable, Sendable {
     var failed = 0
     var unfinished = 0
     var retries = 0
+    var automaticRetries = 0
+    var gaveUp = 0
     var declined = 0
     var turnsAlone = 0
     var aloneSeconds = 0.0
@@ -166,10 +169,10 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
                 + "\(Self.seconds(row.firstWord?.worst)) | \(Self.seconds(row.complete?.median)) | \(Self.seconds(row.complete?.worst)) |")
         }
         lines += ["", "## What the work lost", "",
-                  "| Load | Pieces started | Finished | Failed | Still running at the end | Retries | Model turns with no chat | Model turns while chat was sampled | Longest gap between turns |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+                  "| Load | Pieces started | Finished | Failed | Still running at the end | Retries asked for | Retries the work made itself | Left stopped after too many retries | Model turns with no chat | Model turns while chat was sampled | Longest gap between turns |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
         for entry in work where entry.level > 0 {
-            lines.append("| \(Self.load(entry.level)) | \(entry.started) | \(entry.finished) | \(entry.failed) | \(entry.unfinished) | \(entry.retries) | "
+            lines.append("| \(Self.load(entry.level)) | \(entry.started) | \(entry.finished) | \(entry.failed) | \(entry.unfinished) | \(entry.retries) | \(entry.automaticRetries) | \(entry.gaveUp) | "
                 + "\(NativeToolEvalWaitWork.rate(entry.turnsAlone, entry.aloneSeconds)) | \(NativeToolEvalWaitWork.rate(entry.turnsSampled, entry.sampledSeconds)) | "
                 + "\(Self.seconds(entry.longestGap)) |")
         }
@@ -194,7 +197,9 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
         var complete: Double?
         var requests = 0
         var sideRequests = 0
+        var preferenceChecks = 0
         var busyAtRequest: Bool? = nil
+        var requestStart: Double? = nil
     }
 
     private let inner: any NativeChatTransport
@@ -206,6 +211,8 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
     private var count = 0
     private var sideCount = 0
     private var loaded: Bool?
+    private var opened: Double?
+    private var preferenceCount = 0
     private let probe: (@Sendable () async -> Bool)?
 
     init(_ inner: any NativeChatTransport, now: @escaping @Sendable () -> Double, probe: (@Sendable () async -> Bool)? = nil) {
@@ -214,9 +221,13 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
         self.probe = probe
     }
 
+    static func preference(_ messages: [NativeChatMessage]) -> Bool {
+        messages.first?.content == NativePreferenceClassifier.instructions
+    }
+
     static func side(_ messages: [NativeChatMessage]) -> Bool {
         let lead = messages.first?.content
-        return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
+        return preference(messages) || lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
             || lead == NativeRequestAuthorizer.refusalCheckPrompt
     }
 
@@ -229,6 +240,8 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
             count = 0
             sideCount = 0
             loaded = nil
+            opened = nil
+            preferenceCount = 0
         }
     }
 
@@ -236,7 +249,7 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
         lock.withLock {
             guard let started else { return Reading() }
             return Reading(firstWord: first.map { $0 - started }, complete: last.map { $0 - started }, requests: count, sideRequests: sideCount,
-                           busyAtRequest: loaded)
+                           preferenceChecks: preferenceCount, busyAtRequest: loaded, requestStart: opened)
         }
     }
 
@@ -244,26 +257,34 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         let inner = inner
-        return timed({ inner.stream(messages: messages, model: model, tools: tools) }, side: Self.side(messages))
+        return timed({ inner.stream(messages: messages, model: model, tools: tools) }, side: Self.side(messages), preference: Self.preference(messages))
     }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
                 validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         let inner = inner
-        return timed({ inner.stream(messages: messages, model: model, tools: tools, validateRequest: validateRequest) }, side: Self.side(messages))
+        return timed({ inner.stream(messages: messages, model: model, tools: tools, validateRequest: validateRequest) }, side: Self.side(messages),
+                     preference: Self.preference(messages))
     }
 
     private func timed(_ source: @escaping @Sendable () -> AsyncThrowingStream<NativeChatStreamSnapshot, Error>,
-                       side: Bool) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+                       side: Bool, preference: Bool) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         let leads = lock.withLock { () -> Bool in
             if side { sideCount += 1 } else { count += 1 }
-            return !side && count == 1
+            if preference { preferenceCount += 1 }
+            return count + sideCount == 1
         }
         return AsyncThrowingStream { continuation in
             let task = Task {
                 if leads, let probe = self.probe {
                     let active = await probe()
-                    self.lock.withLock { if self.loaded == nil { self.loaded = active } }
+                    let moment = self.now()
+                    self.lock.withLock {
+                        if self.loaded == nil {
+                            self.loaded = active
+                            self.opened = moment
+                        }
+                    }
                 }
                 do {
                     for try await snapshot in source() {
@@ -347,6 +368,58 @@ final class NativeToolEvalDelayedScript: @unchecked Sendable {
     }
 }
 
+final class NativeToolEvalWorkWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var starts: [Double] = []
+    private var ends: [Double] = []
+    private let now: @Sendable () -> Double
+
+    init(now: @escaping @Sendable () -> Double) { self.now = now }
+
+    func began() {
+        let moment = now()
+        lock.withLock { starts.append(moment) }
+    }
+
+    func ended() {
+        let moment = now()
+        lock.withLock { ends.append(moment) }
+    }
+
+    func atModel(_ moment: Double) -> Bool {
+        lock.withLock {
+            guard let start = starts.last(where: { $0 <= moment }) else { return false }
+            guard let end = ends.last(where: { $0 <= moment }) else { return true }
+            return start > end
+        }
+    }
+
+    static let overlap = 0.5
+
+    func arrival(leaseHeld: Bool?, requestStart: Double?) -> NativeToolEvalArrival? {
+        guard let leaseHeld, let requestStart else { return nil }
+        if !leaseHeld { return .between }
+        return atModel(requestStart) && atModel(requestStart + Self.overlap) ? .during : nil
+    }
+}
+
+@MainActor
+final class NativeToolEvalRetryLog {
+    private var seen: Set<String> = []
+
+    var count: Int { seen.count }
+
+    func scan(_ pieces: [NativeTaskReference], repository: LocalChatRepository) {
+        let tasks = NativeTaskStore(database: repository.database)
+        for reference in pieces {
+            guard let id = NativeToolEvalCompanion.taskID(reference, repository), let record = try? tasks.get(id),
+                  let fields = try? JSONSerialization.jsonObject(with: record.checkpoint) as? [String: Any],
+                  let round = fields["automatic_retry_round"] as? Int else { continue }
+            seen.insert(id + ":\(round)")
+        }
+    }
+}
+
 final class NativeToolEvalTurnLog: @unchecked Sendable {
     private let lock = NSLock()
     private var moments: [Double] = []
@@ -400,11 +473,14 @@ enum NativeToolEvalWait {
         let threadID: String
         let timed: NativeToolEvalTimedTransport
         let turns: NativeToolEvalTurnLog
+        let watch: NativeToolEvalWorkWatch
+        let automatic: NativeToolEvalRetryLog
         let resource: String
         let deadline: Duration
         var decided: Set<String> = []
         var retried: [UUID: Int] = [:]
         var retries = 0
+        var gaveUp = 0
         var declined = 0
         var lastReply = ""
     }
@@ -422,6 +498,7 @@ enum NativeToolEvalWait {
 
     static func tend(_ bench: inout Bench) {
         bench.store.reloadNativeTaskReferences()
+        bench.automatic.scan(pieces(bench), repository: bench.repository)
         let projections = bench.repository as any NativeTaskProjectionRepository
         for reference in pieces(bench) {
             guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot, snapshot.state == .needsDecision,
@@ -435,10 +512,12 @@ enum NativeToolEvalWait {
                 bench.retried[reference.id, default: 0] += 1
                 bench.retries += 1
                 choice = "retry"
+            } else if let stop = decision.choices.first(where: { $0 == "stop" }) {
+                choice = stop
             } else {
-                choice = decision.choices.first { $0 == "stop" } ?? decision.choices.last ?? "stop"
+                bench.gaveUp += 1
+                continue
             }
-            if !decision.choices.contains(choice), let first = decision.choices.first { choice = first }
             bench.store.answerNativeTask(reference.id.uuidString, choice: choice)
         }
     }
@@ -455,7 +534,11 @@ enum NativeToolEvalWait {
               let replyID = store.conversations.first(where: { $0.id == threadID })?.messages.last?.id,
               let turn = store.conversationTurns.first(where: { $0.assistantMessageID == replyID }) else { return (false, false) }
         var answered: Set<String> = []
+        let automatic = bench.automatic
+        let repository = bench.repository
         let settled = await NativeToolEvalRunner.wait(bench.deadline) {
+            automatic.scan(((try? repository.taskReferences(conversationID: threadID)) ?? []).filter { $0.request.workerType == "companion" },
+                           repository: repository)
             for (messageID, request) in store.turnConfirmations where !answered.contains(request.id) {
                 answered.insert(request.id)
                 store.resolveTurnConfirmation(messageID, decision: .decline, requestID: request.id, token: store.turnConfirmationTokens[messageID])
@@ -513,7 +596,7 @@ enum NativeToolEvalWait {
             if !idle(bench) {
                 seen = 0
             } else if arrival == .during {
-                seen = active ? seen + 1 : 0
+                seen = active && bench.watch.atModel(wall()) ? seen + 1 : 0
                 if seen >= 2 { return true }
             } else {
                 if active { seen = 1 } else if seen == 1 { return true }
@@ -534,6 +617,7 @@ enum NativeToolEvalWait {
         let timed = NativeToolEvalTimedTransport(driver.client(config), now: wall, probe: { await busy(resource) })
         let capture = NativeToolEvalCapture(timed)
         let turns = NativeToolEvalTurnLog(now: wall)
+        let watch = NativeToolEvalWorkWatch(now: wall)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
         rules.set(.handOff, for: .trash)
@@ -544,14 +628,17 @@ enum NativeToolEvalWait {
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: NativeToolEvalService().tools),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions),
+                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions,
+                                                                                              loaded: { watch.began() }),
                               nativeTaskClient: nil,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
+        store.capturesPreferences = true
         store.companionWorkerRelay.modelObserved = { messages, _ in
+            watch.ended()
             if !NativeToolEvalWorkRecorder.side(messages) { turns.note() }
         }
         let shut: @MainActor () async -> Void = {
@@ -572,7 +659,7 @@ enum NativeToolEvalWait {
             return nil
         }
         let bench = Bench(store: store, repository: repository, sandbox: sandbox, capture: capture, threadID: threadID, timed: timed,
-                          turns: turns, resource: resource, deadline: driver.turnDeadline)
+                          turns: turns, watch: watch, automatic: NativeToolEvalRetryLog(), resource: resource, deadline: driver.turnDeadline)
         return (bench, shut)
     }
 
@@ -587,6 +674,8 @@ enum NativeToolEvalWait {
             }
         }
         work.retries += bench.retries
+        work.automaticRetries += bench.automatic.count
+        work.gaveUp += bench.gaveUp
         work.declined += bench.declined
     }
 
@@ -664,12 +753,24 @@ enum NativeToolEvalWait {
                 sample.complete = said.whole ? reading.complete : nil
                 sample.requests = reading.requests
                 sample.sideRequests = reading.sideRequests
+                sample.preferenceChecks = reading.preferenceChecks
                 sample.handedOff = pieces(bench).count > pieceCount
-                if level > 0 { sample.arrival = reading.busyAtRequest == true ? .during : .between }
+                var placed = true
+                if level > 0 {
+                    if let start = reading.requestStart {
+                        while wall() < start + NativeToolEvalWorkWatch.overlap { try? await Task.sleep(for: .milliseconds(20)) }
+                    }
+                    if let arrival = bench.watch.arrival(leaseHeld: reading.busyAtRequest, requestStart: reading.requestStart) {
+                        sample.arrival = arrival
+                    } else {
+                        placed = false
+                    }
+                }
                 if let failure = bench.capture.errorClass { sample.problem = "the model request failed: \(failure)" }
                 else if !settled { sample.problem = "the reply did not finish in time" }
                 else if !said.whole { sample.problem = "the reply was cut short" }
-                else if level > 0, reading.busyAtRequest == nil { sample.problem = "the state of the work at the request could not be read" }
+                else if reading.preferenceChecks == 0 { sample.problem = "the check the app makes before each answer did not run" }
+                else if !placed { sample.problem = "it could not be told whether a work request was at the model when the message arrived" }
                 samples.append(sample)
                 try? await Task.sleep(for: .seconds(pauseSeconds))
                 if bench.capture.errorClass != nil { break }
@@ -807,6 +908,28 @@ enum NativeToolEvalWait {
             throw NativeToolEvalError.check("a second sample was not timed from its own start")
         }
 
+        let asked = [NativeChatMessage(role: "system", content: NativePreferenceClassifier.instructions)] + question
+        clock.advance(5)
+        timed.arm()
+        try await drain(timed.stream(messages: asked, model: "scripted", tools: []))
+        try await drain(timed.stream(messages: question, model: "scripted", tools: []))
+        let whole = timed.reading
+        guard whole.preferenceChecks == 1, whole.sideRequests == 1, whole.requests == 1, near(whole.firstWord, 1.6), near(whole.complete, 2.7) else {
+            throw NativeToolEvalError.check("the check the app makes before an answer was not counted inside the wait and outside the first word")
+        }
+
+        let set = NativeToolEvalSetClock()
+        let watch = NativeToolEvalWorkWatch(now: { set.now })
+        set.advance(1)
+        watch.began()
+        set.advance(2)
+        watch.ended()
+        guard watch.arrival(leaseHeld: true, requestStart: 1.2) == .during, watch.arrival(leaseHeld: true, requestStart: 2.8) == nil,
+              watch.arrival(leaseHeld: true, requestStart: 0.5) == nil, watch.arrival(leaseHeld: true, requestStart: 3.5) == nil,
+              watch.arrival(leaseHeld: false, requestStart: 5) == .between, watch.arrival(leaseHeld: nil, requestStart: 5) == nil else {
+            throw NativeToolEvalError.check("a message was filed under the wrong arrival condition for a work request running from 1 to 3 seconds")
+        }
+
         guard let even = NativeToolEvalWaitFigures.of([4, 1, 3, 2]), near(even.median, 2.5), near(even.worst, 4), even.samples == 4,
               let odd = NativeToolEvalWaitFigures.of([9, 1, 5]), near(odd.median, 5), NativeToolEvalWaitFigures.of([]) == nil else {
             throw NativeToolEvalError.check("the median or worst case of a known list came out wrong")
@@ -861,7 +984,7 @@ enum NativeToolEvalWait {
             throw NativeToolEvalError.check("the chat wait report did not read back equal or did not state its verdict")
         }
         return "the chat wait timing read a scripted reply's first word at 1.6 seconds and its end at 2.7 seconds exactly on a set clock, "
-            + "left a side request and leading blank space out of the first word, timed a second sample from its own start, and its report holds the bar at "
+            + "left a side request and leading blank space out of the first word, counted the check the app makes before an answer inside the wait, filed a message as arriving during a work request only when that request was at the model then and half a second later, timed a second sample from its own start, and its report holds the bar at "
             + "\(Int(NativeToolEvalWaitReport.barMedian)) seconds median and \(Int(NativeToolEvalWaitReport.barWorst)) seconds worst case, "
             + "leaving out handed-off questions, judging the bar only with enough samples from both arrival conditions, ending incomplete when samples are short, and refusing to score a run whose short waits ran late"
     }

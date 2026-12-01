@@ -554,7 +554,8 @@ enum NativeToolEvalRunner {
         }
     }
 
-    static func workConfiguration(_ config: NativeChatConfig, key: String?, options: NativeChatRequestOptions? = nil) -> NativeTaskConfiguration {
+    static func workConfiguration(_ config: NativeChatConfig, key: String?, options: NativeChatRequestOptions? = nil,
+                                  loaded: (@Sendable () -> Void)? = nil) -> NativeTaskConfiguration {
         var settings = NativeChatSettings.fresh
         let profile = NativeEndpointProfile(id: "evaluation", name: "Evaluation", baseURL: config.baseURL.absoluteString,
                                             discoveredModels: [config.model], selectedModel: config.model, selectionBasis: .user,
@@ -562,7 +563,10 @@ enum NativeToolEvalRunner {
         settings.profiles = [profile]
         settings.activeProfileID = profile.id
         let frozen = settings
-        return NativeTaskConfiguration(settings: { frozen }, generationOptions: options, credential: { _ in key })
+        return NativeTaskConfiguration(settings: { frozen }, savedTemplate: {
+            loaded?()
+            return nil
+        }, generationOptions: options, credential: { _ in key })
     }
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
