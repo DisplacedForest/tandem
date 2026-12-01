@@ -46,9 +46,19 @@ jobs:
   app:
     name: build Tandem.app.zip
     needs: verify
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+      - name: Require macOS 26 or newer
+        run: |
+          major="$(sw_vers -productVersion | cut -d. -f1)"
+          if [ "$major" -lt 26 ]; then
+            echo "runner macOS $(sw_vers -productVersion) is below the app's macOS 26 floor" >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
       - name: Use the newest installed Xcode
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
@@ -58,12 +68,7 @@ jobs:
         run: scripts/package.sh
       - name: Smoke-test the packaged binary
         working-directory: apps/vera-mac
-        run: |
-          if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
-            build/Tandem.app/Contents/MacOS/Tandem --selftest
-          else
-            echo "runner macOS $(sw_vers -productVersion) is below the app's macOS 26 floor; the build is the check here and the selftest runs on deployments"
-          fi
+        run: build/Tandem.app/Contents/MacOS/Tandem --selftest
       - name: Zip
         working-directory: apps/vera-mac/build
         run: ditto -c -k --keepParent Tandem.app Tandem.app.zip
