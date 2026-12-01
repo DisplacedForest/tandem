@@ -963,6 +963,7 @@ final class ChatStore: ObservableObject {
         runMemoryGroom()
         runNativeMemoryMaintenance()
         if service == nil { memoryEndpointStatus = .notConfigured }
+        else if case .checking = memoryEndpointStatus { Task { await probeMemoryEndpoint() } }
         indexApprovedMemoryIfNeeded()
     }
 

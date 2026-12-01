@@ -12,6 +12,11 @@ final class MemoryHeldProbeService: NativeMemoryServing, @unchecked Sendable {
         throw NativeMemoryServiceError.unreachable(MemoryScreenCopySelftest.systemError)
     }
 
+    func probe(skippingHold: Bool) async throws -> [String] {
+        lock.withLock { calls += 1 }
+        return ["extract-small"]
+    }
+
     func embed(_ text: String) async throws -> [Double] { [1, 0] }
 
     func proposals(
@@ -232,6 +237,20 @@ enum MemoryScreenCopySelftest {
         _ = await held.value
         try require(store.memoryEndpointStatus == .notConfigured && store.memoryServiceState == .ready,
                     "A check against a service that was removed changes nothing: \(store.memoryEndpointStatus) \(store.memoryServiceState)")
+        let swapped = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try LocalChatRepository(inMemory: true),
+                                nativeMemorySettings: settings, nativeMemoryService: MemoryHeldProbeService())
+        swapped.reloadNativeMemory()
+        let old = swapped.nativeMemoryService as? MemoryHeldProbeService
+        let waitingProbe = Task { await swapped.probeMemoryEndpoint() }
+        for _ in 0..<200 where await old?.gate.waiting == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let next = MemoryHeldProbeService()
+        _ = try? await next.probe(skippingHold: true)
+        swapped.updateNativeMemory(settings: settings, service: next)
+        await old?.gate.release()
+        _ = await waitingProbe.value
+        for _ in 0..<200 where swapped.memoryEndpointStatus == .checking { try await Task.sleep(for: .milliseconds(5)) }
+        try require(swapped.memoryEndpointStatus == .connected(models: 1) && swapped.memoryServiceState == .ready,
+                    "A service swapped in during a check is checked itself: \(swapped.memoryEndpointStatus) \(swapped.memoryServiceState)")
         let rejected = store.memoryFailureState(NativeMemoryServiceError.authentication)
         let refused = store.memoryFailureState(NativeMemoryServiceError.unavailable("The memory model returned HTTP 503: sample"))
         try require(rejected == .retrievalUnavailable(MemoryScreenCopy.keyRejected) && refused == .retrievalUnavailable(MemoryScreenCopy.couldntDoThat)
