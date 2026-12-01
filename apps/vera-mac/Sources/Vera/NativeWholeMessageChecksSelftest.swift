@@ -117,7 +117,9 @@ enum NativeWholeMessageFixture {
         try await handOffCountsServices()
         try changeMeasuresPayload()
         try savedBytesPin()
-        print("  whole message checks OK (room formulas, no fixed length, over the model's size, short prompts unchanged, chat reads the whole message, chat over the model's size asks first, chat histories unchanged, handed-off whole message, saved request too small, older saved work, typed request in a long message, changed work keeps a long request, known list with nothing to read, action question too large, very large earlier request cut to fit, typed words read from the conversation, note cleared on retry, confirmation too large, replacement measured before stopping, hand-off counts connected services, change measures the saved payload, saved size pinned)")
+        try await exchangeSized()
+        try await exchangeBoundary()
+        print("  whole message checks OK (room formulas, no fixed length, over the model's size, short prompts unchanged, chat reads the whole message, chat over the model's size asks first, chat histories unchanged, handed-off whole message, saved request too small, older saved work, typed request in a long message, changed work keeps a long request, known list with nothing to read, action question too large, very large earlier request cut to fit, typed words read from the conversation, note cleared on retry, confirmation too large, replacement measured before stopping, hand-off counts connected services, change measures the saved payload, saved size pinned, sized against the request limit, request limit boundary)")
     }
 
     @MainActor
@@ -970,6 +972,126 @@ enum NativeWholeMessageFixture {
         let wrapper = try NativeTaskStore.canonical(try nativeTaskEncoded(request), limit: .max).count
         try require(ChatStore.savedBytes(request) == payload && payload < wrapper,
                     "The saved size is the payload the store keeps, smaller than the request wrapper for a long assignment: \(payload) \(wrapper)")
+    }
+
+    static func slashed(_ count: Int) -> String {
+        String(repeating: "\\", count: count) + " Please do not water any bed."
+    }
+
+    static func wire(_ prompt: [NativeChatMessage]) throws -> Int {
+        try NativeTaskGenerationJob.wireBytes(prompt.map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }, tools: nil)
+    }
+
+    static func exchangeLimit(_ context: Int?) -> Int {
+        NativeTaskGenerationBudget.forWorker("companion", binding: context.map { NativeHandedOffFixture.binding(context: $0) }).maximumBytes
+    }
+
+    @MainActor
+    static func wireRun(_ text: String, context: Int?) async throws -> (rig: NativeHandedOffFixture.Rig, id: String, record: NativeTaskRecord, lookups: Int) {
+        var rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act],
+                                                 script: NativeHandedOffFixture.rounds([[NativeHandedOffFixture.look], [NativeHandedOffFixture.water]]),
+                                                 check: NativeHandedOffFixture.rulesOut("Water a bed"),
+                                                 list: { _ in .text(NativeRequestAuthorizer.refusalsReply(refused)) })
+        let lookups = NativeChatRulesCounter()
+        let origin = try NativeHandedOffFixture.typed(&rig, text: text, lookups: lookups)
+        let id = try NativeHandedOffFixture.create(rig, said: "", refusals: .unread, origin: origin, context: context)
+        let record = try await NativeHandedOffFixture.settle(rig)
+        return (rig, id, record, lookups.count)
+    }
+
+    @MainActor
+    static func requireTooLargeToSend(_ run: (rig: NativeHandedOffFixture.Rig, id: String, record: NativeTaskRecord, lookups: Int), _ label: String) async throws {
+        let require = NativeTaskFixture.require
+        let saved = try NativeHandedOffFixture.checkpoint(run.record.checkpoint)
+        let choices = try run.record.decision.map(NativeTaskStore.object)?["choices"] as? [String] ?? []
+        try require(run.lookups > 0 && run.rig.model.restrictionCalls == 0 && run.rig.pauses.all.isEmpty,
+                    "A message too large to send is read but no list or check question is sent: \(label)")
+        try require(run.rig.harness.service.count("garden_status") == 0
+                    && (NativeHandedOffFixture.answer(run.rig, NativeHandedOffFixture.look.id) ?? "").contains(NativeRefusalList.tooLongSentence)
+                    && NativeHandedOffFixture.noted(saved, gardenTitle, NativeRefusalList.tooLongReason),
+                    "The lookup is skipped and the model is told the message was too large: \(label)")
+        try require(run.record.state == .needsDecision && !choices.contains("retry") && run.rig.harness.service.count("water_bed") == 0
+                    && (try run.rig.harness.effects(run.id)).allSatisfy { $0.state == .proposed },
+                    "The change waits on its card and the step doesn't fail as a list that couldn't be read: \(label) \(choices)")
+        try run.rig.harness.reply(run.record, "decline")
+        let done = try await NativeHandedOffFixture.settle(run.rig)
+        try require(done.state == .completed && run.rig.model.restrictionCalls == 0
+                    && (try NativeHandedOffFixture.report(done)).contains("Not run: Check the garden. " + NativeRefusalList.tooLongReason),
+                    "The report says the message was too large: \(label) \(try NativeHandedOffFixture.report(done))")
+    }
+
+    @MainActor
+    static func exchangeSized() async throws {
+        let require = NativeTaskFixture.require
+        let context = 120_000
+        let limit = exchangeLimit(context)
+        let room = NativeRequestAuthorizer.jobRoom(contextTokens: context) ?? 0
+        let over = slashed(160_000)
+        let overList = NativeRequestAuthorizer.restrictionMessages(over)
+        try require(NativeToolResultBudget.size(overList) < room && (try wire(overList)) > limit,
+                    "The list prompt's text fits the model's room while what would be sent is over the request limit: \(NativeToolResultBudget.size(overList)) \(room) \(try wire(overList)) \(limit)")
+        try await requireTooLargeToSend(try await wireRun(over, context: context), "saved context")
+
+        let under = slashed(120_000)
+        try require((try wire(NativeRequestAuthorizer.restrictionMessages(under))) <= limit,
+                    "A message just under the request limit fits")
+        let fits = try await wireRun(under, context: context)
+        let done = fits.record
+        try require(done.state == .completed && fits.rig.model.listAsked.count == 1
+                    && NativeHandedOffFixture.pairs(fits.rig.model.listAsked[0].messages) == NativeHandedOffFixture.pairs(NativeRequestAuthorizer.restrictionMessages(under))
+                    && fits.rig.harness.service.count("garden_status") == 1 && fits.rig.harness.service.appliedCount == 0,
+                    "Just under the request limit the list is asked from the whole message and enforced: \(done.state)")
+
+        let unknownLimit = exchangeLimit(nil)
+        let wide = slashed(140_000)
+        try require((try wire(NativeRequestAuthorizer.restrictionMessages(wide))) > unknownLimit,
+                    "With no saved model the message is over the default request limit")
+        try await requireTooLargeToSend(try await wireRun(wide, context: nil), "no saved model")
+        let ordinary = message(20_000)
+        let asked = try await wireRun(ordinary, context: nil)
+        try require(asked.record.state == .completed && asked.rig.model.listAsked.count == 1 && asked.rig.harness.service.appliedCount == 0,
+                    "With no saved model an ordinary long message is still asked: \(asked.record.state)")
+    }
+
+    @MainActor
+    static func exchangeBoundary() async throws {
+        let require = NativeTaskFixture.require
+        let context = 120_000
+        let limit = exchangeLimit(context)
+        let base = try wire(NativeRequestAuthorizer.restrictionMessages(slashed(0)))
+        let most = (limit - base) / 4
+        try require((try wire(NativeRequestAuthorizer.restrictionMessages(slashed(most)))) <= limit
+                    && (try wire(NativeRequestAuthorizer.restrictionMessages(slashed(most + 1)))) > limit,
+                    "The boundary message is the largest that fits the request limit")
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = NativeTaskStore(database: repository.database)
+        let exchange = NativeTaskGenerationExchange(store: store, admission: { .local(NativeInferenceArbiter(cooldown: 0)) })
+        let dot = try NativeCompanionTaskPayload(assignment: "Look after the garden", mode: "manual", said: "", refusals: .unread)
+        let payload = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(dot: dot), nativeBinding: NativeHandedOffFixture.binding(context: context))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let task = try store.create(workerType: "companion", payload: try NativeTaskStore.canonical(try encoder.encode(payload)), idempotencyKey: UUID().uuidString)
+        guard let binding = NativeTaskGenerationExchange.binding(of: task) else { throw NativeTaskFixture.Failure.assertion("The work carries its binding") }
+        let rig = try NativeHandedOffFixture.rig(rules: [:], script: NativeHandedOffFixture.rounds([]))
+        let run = NativeCompanionRun(task: task, dot: dot, context: NativeCompanionWorkerContext(assistantName: nil, threadID: "thread", tools: []),
+                                     environment: rig.harness.environment,
+                                     model: { _, _, _, _, _, _ in .text(NativeRequestAuthorizer.noRestrictions) })
+        let authorizer = NativeRequestAuthorizer(transport: { _ in NativeRequestAuthorizer.noRestrictions }, room: run.checkRoom, sends: run.checkSends)
+        for count in [most, most + 1] {
+            let prompt = NativeRequestAuthorizer.restrictionMessages(slashed(count))
+            let holds = await authorizer.holds(prompt)
+            var code = "issued"
+            do {
+                _ = try await exchange.completeTurn(task: task, binding: binding, phase: "work-1", attempt: "a-\(count)", ordinal: 0,
+                                                    messages: prompt.map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) })
+            } catch is NativeTaskExecutorUnavailable {
+                code = "past the size check"
+            } catch let failure as NativeTaskGenerationFailure {
+                code = failure.code
+            }
+            try require(holds == (count == most) && (code == "input_limit") == !holds,
+                        "A prompt the check holds is never refused by the exchange for size, and one it refuses would be: \(count) \(holds) \(code)")
+        }
     }
 }
 

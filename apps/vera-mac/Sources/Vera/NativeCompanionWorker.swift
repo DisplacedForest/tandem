@@ -1109,7 +1109,7 @@ struct NativeCompanionRun {
                                                           attempt: checkpoint.attempt + NativeRequestAuthorizer.attemptSuffix + key,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
         return try await NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
-                                                 room: checkRoom).decide(request, proposed)
+                                                 room: checkRoom, sends: checkSends).decide(request, proposed)
     }
 
     func restrictionCheck(_ checkpoint: NativeCompanionCheckpoint, suffix: String, text: String) -> NativeRestrictionCheck {
@@ -1117,7 +1117,7 @@ struct NativeCompanionRun {
         let transport = NativeRequestAuthorizer.handedOff(model: model, phase: "work-\(checkpoint.rounds)", attempt: checkpoint.attempt + suffix,
                                                           seconds: NativeRequestAuthorizer.seconds(deadline), stopped: stopProbe)
         return NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: transport, deadline: deadline, observe: environment.checkObserved,
-                                                                          room: checkRoom),
+                                                                          room: checkRoom, sends: checkSends),
                                       messageID: typedOrigin?.userMessageID ?? UUID(uuidString: task.id) ?? UUID(),
                                       text: text, cache: environment.restrictionCache)
     }
@@ -1126,6 +1126,16 @@ struct NativeCompanionRun {
         let binding = (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.nativeBinding
         let limit = NativeRequestAuthorizer.jobRoom(contextTokens: binding?.contextTokens)
         return { limit }
+    }
+
+    var checkSends: NativeRequestAuthorizer.Sends {
+        let binding = (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.nativeBinding
+        let limit = NativeTaskGenerationBudget.forWorker(task.workerType, binding: binding).maximumBytes
+        return { prompt in
+            let messages = prompt.map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }
+            guard let bytes = try? NativeTaskGenerationJob.wireBytes(messages, tools: nil) else { return false }
+            return bytes <= limit
+        }
     }
 
     func restrictionPause(_ attempt: Int) async throws {

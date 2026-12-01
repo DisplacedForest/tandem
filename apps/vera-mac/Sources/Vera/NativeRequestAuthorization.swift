@@ -362,7 +362,7 @@ struct NativeRestrictionCheck: Sendable {
     func within(_ deadline: Duration) -> NativeRestrictionCheck {
         NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: authorizer.transport, listTransport: authorizer.listTransport,
                                                                    deadline: min(deadline, authorizer.deadline), observe: authorizer.observe,
-                                                                   room: authorizer.room, tooLarge: authorizer.tooLarge),
+                                                                   room: authorizer.room, tooLarge: authorizer.tooLarge, sends: authorizer.sends),
                                messageID: messageID, text: text, cache: cache)
     }
 
@@ -403,6 +403,7 @@ struct NativeRequestAuthorizer: Sendable {
     typealias Transport = @Sendable ([NativeChatMessage]) async throws -> String
     typealias Observer = @Sendable (NativeAuthorizationSource) async -> Void
     typealias Room = @Sendable () async -> Int?
+    typealias Sends = @Sendable ([NativeChatMessage]) -> Bool
 
     struct ToolCallReply: Error {}
 
@@ -466,10 +467,12 @@ struct NativeRequestAuthorizer: Sendable {
     let observe: Observer?
     let room: Room?
     let tooLarge: NativeTooLargeMark
+    let sends: Sends?
 
     init(transport: @escaping Transport, listTransport: Transport? = nil, deadline: Duration = Self.standardDeadline, observe: Observer? = nil,
-         room: Room? = nil, tooLarge: NativeTooLargeMark = NativeTooLargeMark()) {
+         room: Room? = nil, tooLarge: NativeTooLargeMark = NativeTooLargeMark(), sends: Sends? = nil) {
         self.tooLarge = tooLarge
+        self.sends = sends
         self.transport = transport
         self.listTransport = listTransport ?? transport
         self.deadline = deadline
@@ -502,6 +505,7 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func holds(_ prompt: [NativeChatMessage]) async -> Bool {
+        if let sends, !sends(prompt) { return false }
         guard let limit = await room?() else { return true }
         return NativeToolResultBudget.size(prompt) <= limit
     }
