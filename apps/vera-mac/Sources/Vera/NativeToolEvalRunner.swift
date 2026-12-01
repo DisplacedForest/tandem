@@ -1435,15 +1435,22 @@ enum NativeToolEval {
         let cases = NativeToolEvalCases.ready(groups, live: true)
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
         print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")
-        let reportMoment = Date()
         let folder = URL(fileURLWithPath: out, isDirectory: true)
+        let reportMoment: Date
+        do { reportMoment = try NativeToolEvalFiles.reserve(in: folder) } catch {
+            print("tool-eval: the report could not be started in \(folder.path): \(error.localizedDescription)")
+            return 2
+        }
         let wantsTranscripts = arguments.contains("--transcripts")
         func save(_ outcome: Outcome) throws -> (json: URL, markdown: URL, transcripts: URL?) {
+            var saved: URL?
+            if wantsTranscripts {
+                let transcripts = NativeToolEvalTranscript.build(outcome.report.results, observations: outcome.observations, cases: cases,
+                                                                 secrets: [key].compactMap { $0 } + setup.secrets)
+                saved = try NativeToolEvalFiles.writeTranscripts(transcripts, beside: NativeToolEvalFiles.names(in: folder, named: reportMoment).json)
+            }
             let files = try write(outcome.report, to: folder, named: reportMoment)
-            guard wantsTranscripts else { return (files.json, files.markdown, nil) }
-            let transcripts = NativeToolEvalTranscript.build(outcome.report.results, observations: outcome.observations, cases: cases,
-                                                             secrets: [key].compactMap { $0 } + setup.secrets)
-            return (files.json, files.markdown, try NativeToolEvalFiles.writeTranscripts(transcripts, beside: files.json))
+            return (files.json, files.markdown, saved)
         }
         var keptFailed = false
         let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,

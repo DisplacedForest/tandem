@@ -175,7 +175,15 @@ extension NativeToolEval {
                     "kept: the results so far are handed over after every case run, marked as a run that was still going: \(counts)")
         let folder = try NativeToolEvalSandbox.scratch("kept-")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let named = Date()
+        let started = Date()
+        let named = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let second = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let third = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let reserved = [named, second, third].map { NativeToolEvalFiles.names(in: folder, named: $0).json.lastPathComponent }
+        try require(Set(reserved).count == 3 && reserved.allSatisfy(NativeToolEvalFiles.isReport)
+                    && (try FileManager.default.contentsOfDirectory(atPath: folder.path)).sorted() == reserved.sorted(),
+                    "kept: runs that start in the same second in one folder each set aside their own report name: \(reserved)")
+        for extra in [second, third] { try FileManager.default.removeItem(at: NativeToolEvalFiles.names(in: folder, named: extra).json) }
         guard let early = seen.first else { throw NativeToolEvalError.check("kept: a first partial result exists") }
         let first = try write(early.report, to: folder, named: named)
         let partial = try JSONDecoder().decode(NativeToolEvalReport.self, from: Data(contentsOf: first.json))

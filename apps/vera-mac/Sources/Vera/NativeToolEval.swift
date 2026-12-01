@@ -1387,16 +1387,39 @@ enum NativeToolEvalFiles {
               !refusesOutput(directory, locations: locations, headless: headless), !holdsAppStorage(directory),
               !holdsOtherFiles(directory) else { throw NativeToolEvalError.realData }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let named = names(in: directory, named: moment)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(report).write(to: named.json, options: .atomic)
+        try Data(report.markdown.utf8).write(to: named.markdown, options: .atomic)
+        return named
+    }
+
+    static func names(in directory: URL, named moment: Date) -> (json: URL, markdown: URL) {
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyy-MM-dd-HHmmss"
         let base = reportPrefix + stamp.string(from: moment)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let json = directory.appendingPathComponent(base + ".json")
-        let markdown = directory.appendingPathComponent(base + ".md")
-        try encoder.encode(report).write(to: json, options: .atomic)
-        try Data(report.markdown.utf8).write(to: markdown, options: .atomic)
-        return (json, markdown)
+        return (directory.appendingPathComponent(base + ".json"), directory.appendingPathComponent(base + ".md"))
+    }
+
+    static let reserveTries = 600
+
+    static func reserve(in directory: URL, from start: Date = Date(), home: URL? = AppLocations.accountHome,
+                        locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot) throws -> Date {
+        guard !holdsRealFiles(directory, home: home),
+              !refusesOutput(directory, locations: locations, headless: headless), !holdsAppStorage(directory),
+              !holdsOtherFiles(directory) else { throw NativeToolEvalError.realData }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for step in 0..<reserveTries {
+            let moment = start.addingTimeInterval(Double(step))
+            let handle = open(names(in: directory, named: moment).json.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+            if handle >= 0 {
+                close(handle)
+                return moment
+            }
+            guard errno == EEXIST else { break }
+        }
+        throw NativeToolEvalError.check("the report's file name could not be set aside in " + directory.path)
     }
 }
