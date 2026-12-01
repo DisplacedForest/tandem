@@ -309,12 +309,7 @@ enum NativeToolEvalSavedProfile {
         return hosts.contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
     }
 
-    static var file: URL {
-        let manager = FileManager.default
-        let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? manager.homeDirectoryForCurrentUser
-        return AppLocations.resolve(environment: [:], home: manager.homeDirectoryForCurrentUser, applicationSupport: support,
-                                    headlessRoot: nil).configFile
-    }
+    static var file: URL { AppLocations.savedSettingsFile }
 
     static func read(_ file: URL, model: String) -> NativeToolEvalSent? {
         guard let data = try? Data(contentsOf: file),

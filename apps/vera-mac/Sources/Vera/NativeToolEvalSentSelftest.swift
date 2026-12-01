@@ -70,7 +70,7 @@ final class NativeToolEvalWire: URLProtocol, @unchecked Sendable {
     static var session: URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [NativeToolEvalWire.self]
-        return URLSession(configuration: configuration)
+        return OutboundGuard.session(configuration: configuration)
     }
 }
 
