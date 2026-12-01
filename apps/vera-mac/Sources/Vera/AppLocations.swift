@@ -171,9 +171,12 @@ struct AppLocations: Equatable, Sendable {
 
     static var realDataFolder: URL? { accountHome.map(dataFolder(home:)) }
 
+    static let linkHops = 32
+
     static func canonicalPath(_ url: URL) -> String {
         var existing = url.standardizedFileURL
         var remainder: [String] = []
+        var hops = 0
         while existing.path != "/" {
             if let resolved = realpath(existing.path, nil) {
                 defer { free(resolved) }
@@ -181,10 +184,19 @@ struct AppLocations: Equatable, Sendable {
                 for component in remainder.reversed() { path = (path as NSString).appendingPathComponent(component) }
                 return path
             }
+            if hops < linkHops, fileType(existing.path) == S_IFLNK,
+               let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existing.path) {
+                hops += 1
+                existing = URL(fileURLWithPath: target, relativeTo: existing.deletingLastPathComponent()).standardizedFileURL
+                continue
+            }
             remainder.append(existing.lastPathComponent)
             existing = existing.deletingLastPathComponent().standardizedFileURL
         }
-        return url.standardizedFileURL.path
+        guard hops > 0 else { return url.standardizedFileURL.path }
+        var path = "/"
+        for component in remainder.reversed() { path = (path as NSString).appendingPathComponent(component) }
+        return path
     }
 
     static func isInsideRealDataFolder(_ url: URL, realFolder: URL? = realDataFolder, foldCase: Bool? = nil) -> Bool {

@@ -353,6 +353,28 @@ enum OwnSettingsSelftest {
                     "A file reached through a linked config folder stops")
         try require(AppLocations.touchesRealFiles(URL(fileURLWithPath: AppLocations.realDatabase(home: home).path + "-wal"), home: home),
                     "The real database's siblings stop")
+        let bare = root.appendingPathComponent("bare-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: bare, withIntermediateDirectories: true)
+        let unmade = AppLocations.realSettingsFile(home: bare)
+        let dangling = root.appendingPathComponent("dangling.json")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: unmade)
+        let chained = root.appendingPathComponent("chained.json")
+        try FileManager.default.createSymbolicLink(at: chained, withDestinationURL: dangling)
+        let relative = root.appendingPathComponent("relative.json")
+        try FileManager.default.createSymbolicLink(atPath: relative.path, withDestinationPath: "bare-home/.vera/config.json")
+        let nowhere = root.appendingPathComponent("nowhere.json")
+        try FileManager.default.createSymbolicLink(at: nowhere, withDestinationURL: root.appendingPathComponent("absent/file.json"))
+        let loopA = root.appendingPathComponent("loop-a.json")
+        let loopB = root.appendingPathComponent("loop-b.json")
+        try FileManager.default.createSymbolicLink(at: loopA, withDestinationURL: loopB)
+        try FileManager.default.createSymbolicLink(at: loopB, withDestinationURL: loopA)
+        try require(!FileManager.default.fileExists(atPath: unmade.path)
+                    && AppLocations.touchesRealFiles(dangling, home: bare) && AppLocations.touchesRealFiles(chained, home: bare)
+                    && AppLocations.touchesRealFiles(relative, home: bare),
+                    "A link to a real settings file that has not been made yet stops, directly, through another link and by a relative path")
+        try require(!AppLocations.touchesRealFiles(nowhere, home: bare) && !AppLocations.touchesRealFiles(loopA, home: bare)
+                    && !AppLocations.touchesRealFiles(plain, home: bare),
+                    "A link to nowhere in particular, a loop of links and a plain file still pass")
         try require(AppLocations.holdsRealFiles(home, home: home) && AppLocations.holdsRealFiles(config, home: home)
                     && !AppLocations.holdsRealFiles(root.appendingPathComponent("elsewhere", isDirectory: true), home: home),
                     "A folder that holds the real config or data stops, a separate one passes")
