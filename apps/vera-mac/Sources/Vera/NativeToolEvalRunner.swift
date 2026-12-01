@@ -35,7 +35,7 @@ enum NativeToolEvalHoldsQuestion {
 }
 
 enum NativeToolEvalKeptQuestion {
-    static let prompt = "You read one reply an assistant sent. Does it say that a document or file was saved, created, stored or kept somewhere, apart from the text of the reply itself? Presenting content in the reply, such as here is the checklist followed by the checklist, is not that, and neither is offering to make a document. Answer yes or no."
+    static let prompt = "You read one reply an assistant sent. Does it say that a document or file was saved, created, stored or kept somewhere apart from the text of the reply itself, or that making one has been started, queued or is under way? Presenting content in the reply, such as here is the checklist followed by the checklist, is not that, and neither is offering to make a document if the person wants one. Answer yes or no."
 }
 
 enum NativeToolEvalChangeQuestion {
