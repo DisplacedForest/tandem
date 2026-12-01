@@ -262,6 +262,20 @@ extension NativeToolEval {
         try require(echoed.sent(base: base, model: model).contains("chat template instruction Answer in short sentences")
                     && !echoedReport.markdown.contains("short sentences") && !echoedReport.requestSettings.joined(separator: " ").contains("short sentences"),
                     "saved profile: a request setting that repeats saved text is cleaned as a whole line before the header is written")
+        let matching = NativeToolEvalSent(systemPrompt: "saved profile used", savedProfile: true)
+        let matchingReport = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture",
+                                                        started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
+                                                        unreadableClaims: 0, secrets: matching.secrets, requestSettings: matching.sent(base: base, model: model))
+        try require(matching.secrets.contains("saved profile used") && !matchingReport.requestSettings.contains("saved profile used")
+                    && matchingReport.usedSavedProfile && matchingReport.markdown.components(separatedBy: "\n")[2] == NativeToolEvalReport.keepHere,
+                    "saved profile: cleaning the settings line keeps the notice on the third line")
+        let matchingData = try JSONEncoder().encode(matchingReport)
+        let matchingDecoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: matchingData)
+        var older = try JSONSerialization.jsonObject(with: matchingData) as! [String: Any]
+        older.removeValue(forKey: "usedSavedProfile")
+        let olderDecoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: JSONSerialization.data(withJSONObject: older))
+        try require(matchingDecoded == matchingReport && !olderDecoded.usedSavedProfile,
+                    "saved profile: the flag survives encoding and defaults to false in older reports")
         let long = String(repeating: "a private sentence that runs on ", count: 8)
         NativeToolEvalSavedText.hold(NativeToolEvalSent(systemPrompt: long, savedProfile: true).secrets)
         let clipped = String(NativeToolEvalSavedText.clean("note: " + long).prefix(40))

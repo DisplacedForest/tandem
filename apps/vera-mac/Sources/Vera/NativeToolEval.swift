@@ -804,6 +804,28 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
     }
 }
 
+@propertyWrapper
+struct NativeToolEvalDefaultFalse: Codable, Equatable, Sendable {
+    var wrappedValue: Bool
+
+    init(wrappedValue: Bool = false) { self.wrappedValue = wrappedValue }
+
+    init(from decoder: Decoder) throws {
+        wrappedValue = try decoder.singleValueContainer().decode(Bool.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode(_ type: NativeToolEvalDefaultFalse.Type, forKey key: Key) throws -> NativeToolEvalDefaultFalse {
+        try decodeIfPresent(type, forKey: key) ?? NativeToolEvalDefaultFalse()
+    }
+}
+
 struct NativeToolEvalReport: Codable, Equatable, Sendable {
     static let currentSchema = 2
     static let positiveBar = 0.95
@@ -853,13 +875,12 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     let requestSettings: [String]
     let note: String?
     var permissionFallbacks: NativeToolEvalFallbacks? = nil
+    @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
 
     static let savedProfileLine = "saved profile used"
     static let keepHere = "This run used a saved profile. Keep this report and its transcripts on this machine: never put them in Git, a pull request, an issue or CI. The saved text is cleaned out of them as a second layer, not as a guarantee."
-
-    var usedSavedProfile: Bool { requestSettings.contains(Self.savedProfileLine) }
 
     static let differences = [
         "the Trash tool is never offered to the model",
@@ -922,6 +943,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                       revision: String, started: Date, finished: Date, runs: Int, complete: Bool, incompleteReason: String?,
                       unreadableClaims: Int, secrets: [String] = [], everyCaseRepeats: Bool = false,
                       requestSettings: [String] = [], note: String? = nil) -> NativeToolEvalReport {
+        let usedSavedProfile = requestSettings.contains(savedProfileLine)
         var totals = NativeToolEvalCount()
         totals.total = results.count
         totals.passed = results.filter { $0.category == .pass }.count
@@ -976,7 +998,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                 NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
                     .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
             },
-            note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results))
+            note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), usedSavedProfile: usedSavedProfile)
     }
 
     var exitStatus: Int32 {
