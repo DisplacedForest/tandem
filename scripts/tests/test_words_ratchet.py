@@ -206,9 +206,36 @@ class WordsRatchetTests(unittest.TestCase):
         self.write("A.swift", ['let a = "Allowed"', 'let b = "Not allowed: commands"', 'let c = "It\'s left to you."', 'let d = "Run without asking"'])
         self.assertEqual(self.run_script().returncode, 0)
 
-    def test_split_literals_and_comments_do_not_count(self):
-        self.write("A.swift", ['let a = "leave it " + "to me"', '// "Leave it to me" in a comment', '/* "Do it without asking" */'])
+    def test_comments_do_not_count(self):
+        self.write("A.swift", ['// "Leave it to me" in a comment', '/* "Do it without asking" */', 'let a = "fine"'])
         self.assertEqual(self.run_script().returncode, 0)
+
+    def test_split_literal_is_joined_and_fails(self):
+        self.write("A.swift", ['let a = 1', 'let b = "Leave it " + "to me"'])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A.swift:2", result.stdout)
+
+    def test_three_part_join_fails(self):
+        self.write("A.swift", ['let a = "Do " + "it without " + "asking"'])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_join_across_a_newline_fails(self):
+        self.write("A.swift", ['let a = "Always leave "', '    + "to you"'])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A.swift:1", result.stdout)
+
+    def test_literals_not_joined_by_plus_stay_separate(self):
+        self.write("A.swift", ['let a = ["leave it", "to me"]', 'let b = f("leave it") + g("to me")', 'let c = "leave it " + name + "to me"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_allowance_covers_only_the_exact_literal(self):
+        planted = '"Set file edits to leave it to me, then carry on."'
+        self.write("NativeCompanionRuleAskSelftest.swift", ["let a = " + planted])
+        self.assertEqual(self.run_script().returncode, 0)
+        self.write("NativeCompanionRuleAskSelftest.swift", ["let a = " + planted + ' + " Now."'])
+        self.assertNotEqual(self.run_script().returncode, 0)
 
     def test_interpolated_literal_is_checked(self):
         self.write("A.swift", ['let a = "Always leave to you \\(name)"'])

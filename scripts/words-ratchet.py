@@ -25,6 +25,11 @@ PHRASE_ALLOWED = {
     ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "Set file edits to leave it to me, then carry on."),
     ("apps/vera-mac/Sources/Vera/NativeCompanionRuleAskSelftest.swift", "leave it to me, then carry on"),
     ("apps/vera-mac/Sources/Vera/NativeCompanionProfileTools.swift", ", which means do it without asking"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave it to me"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave to you"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "leave it to you"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "do it without asking"),
+    ("apps/vera-mac/Sources/Vera/RulesWordingSelftest.swift", "\"Allowed\", which means do it without asking."),
 }
 
 
@@ -105,6 +110,46 @@ def phrase_excerpt(body):
     return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
 
 
+class SpanTokenizer(name_ratchet.Tokenizer):
+    def __init__(self, text):
+        super().__init__(text)
+        self.spans = []
+
+    def string(self, i, pounds):
+        line = self.line
+        end = super().string(i, pounds)
+        self.spans.append((i - pounds, end, line, self.literals[-1][1]))
+        return end
+
+
+def joined_literals(text):
+    tokenizer = SpanTokenizer(text)
+    tokenizer.code(0, False)
+    outer = []
+    for span in sorted(tokenizer.spans):
+        if outer and span[1] <= outer[-1][1]:
+            continue
+        outer.append(span)
+    joined = []
+    chain = []
+    for span in outer:
+        if chain and text[chain[-1][1]:span[0]].strip() == "+":
+            chain.append(span)
+            continue
+        if len(chain) > 1:
+            joined.append((chain[0][2], "".join(part[3] for part in chain)))
+        chain = [span]
+    if len(chain) > 1:
+        joined.append((chain[0][2], "".join(part[3] for part in chain)))
+    return tokenizer.literals, joined
+
+
+def phrase_match(relative, body):
+    if (relative, body) in PHRASE_ALLOWED:
+        return False
+    return PHRASE.search(body.replace(INTERPOLATION, " ")) is not None
+
+
 def phrase_hits(root):
     found = []
     base = os.path.join(root, PHRASE_ROOT)
@@ -116,11 +161,9 @@ def phrase_hits(root):
             relative = os.path.relpath(path, root).replace(os.sep, "/")
             with open(path, encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
-            for number, body in sorted(name_ratchet.string_literals(text)):
-                if (relative, body) in PHRASE_ALLOWED:
-                    continue
-                if PHRASE.search(body.replace(INTERPOLATION, " ")):
-                    found.append((relative, number, body))
+            literals, joined = joined_literals(text)
+            hits = {(number, body) for number, body in literals + joined if phrase_match(relative, body)}
+            found += [(relative, number, body) for number, body in sorted(hits)]
     documents = []
     for entry in PHRASE_DOCS:
         path = os.path.join(root, entry)

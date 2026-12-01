@@ -5,7 +5,7 @@ import GRDB
 extension SelfTest {
     nonisolated static let rulesWordingChat = "wording-chat"
     nonisolated static let rulesWordingThread = "wording-thread"
-    nonisolated static let rulesWordingBanned: [String] = ["leave it " + "to me", "leave " + "to you", "leave it " + "to you", "do it " + "without asking"]
+    nonisolated static let rulesWordingBanned: [String] = ["leave it to me", "leave to you", "leave it to you", "do it without asking"]
 
     static func rulesWordingClean(_ text: String) -> Bool {
         let lowered: String = text.lowercased()
@@ -36,10 +36,10 @@ extension SelfTest {
             records.append(NativeRuleRecord(action: .fileEdits, target: folder, effect: effect, statement: "Folder"))
             records.append(NativeRuleRecord(action: .trash, target: folder, effect: effect, statement: "Trash"))
         }
-        if let recipient = NativeRuleTarget.make(.recipient, "ana@example.com") {
+        if let recipient = NativeRuleTarget.make(.recipient, "orders@example.test") {
             records.append(NativeRuleRecord(action: .networkSends, target: recipient, effect: effect, statement: "Recipient"))
         }
-        if let service = NativeRuleTarget.make(.service, "ana@example.com") {
+        if let service = NativeRuleTarget.make(.service, "orders@example.test") {
             records.append(NativeRuleRecord(action: .networkSends, target: service, effect: effect, statement: "Service"))
         }
         if effect != .allow {
@@ -75,7 +75,7 @@ extension SelfTest {
     static func rulesWordingTexts() -> [String] {
         var texts: [String] = []
         let places: RulePlaces = rulesWordingPlaces()
-        for name in [Optional("Ada"), nil] {
+        for name in [Optional("Sprout"), nil] {
             texts += RulesCopy.screenStrings(name: name)
             texts += RulesAdvancedCopy.screenStrings(name: name)
             texts += StoppedStepCopy.strings(name: name)
@@ -101,7 +101,7 @@ extension SelfTest {
             return (id: rulesWordingChat, rules: NativeConversationRules(choices: choices))
         }
         let rows: [RuleRow] = RuleRows.rows(records: records, chatRules: chats, places: places)
-        texts += RuleRows.screenStrings(rows, name: "Ada")
+        texts += RuleRows.screenStrings(rows, name: "Sprout")
         for action in NativeActionClass.allCases {
             for choice in NativeRuleChoice.allCases {
                 texts.append(RuleRows.chatSentence(action, choice))
@@ -115,8 +115,12 @@ extension SelfTest {
                 texts.append(asks.replacingOccurrences(of: NativeCompanionProfileTools.meaning(.act), with: ""))
             }
         }
-        let tools: [NativeChatToolDescriptor] = NativeChatToolCatalog.tools(veraAPIConfigured: false)
-        texts += tools.filter { $0.id == NativeCommandTools.toolID }.map(\.summary)
+        for configured in [true, false] {
+            let tools: [NativeChatToolDescriptor] = NativeChatToolCatalog.tools(veraAPIConfigured: configured, imageConfigured: configured,
+                                                                               searchConfigured: configured)
+            texts += tools.map(\.summary)
+            texts += tools.map(\.setup)
+        }
         return texts
     }
 
@@ -145,7 +149,7 @@ extension SelfTest {
         let sentences: [String] = records.map { RuleRows.sentence($0, tools: tools) }
         let expected: [String] = [
             "Not allowed: commands that start with rm", "Not allowed: file edits in Notes", "Not allowed: moving things in Notes to the Trash",
-            "Not allowed: sending to ana@example.com", "Not allowed: sending to ana@example.com", "Not allowed: commands",
+            "Not allowed: sending to orders@example.test", "Not allowed: sending to orders@example.test", "Not allowed: commands",
             "Not allowed: update_item", "Not allowed: update_item",
         ]
         try require(Array(sentences.prefix(expected.count)) == expected, "Not allowed rows read plainly: \(sentences)")
@@ -167,13 +171,13 @@ extension SelfTest {
         try require(RuleRows.chatSentence(.commands, .handOff) == "Not allowed: commands", "A stricter chat reads Not allowed")
         try require(RuleRows.chatSentence(.trash, .ask) == "Always ask before moving files to the Trash", "Ask chat rows are unchanged")
 
-        try require(RulesAdvancedCopy.confirm(.withoutAsking(.payments), name: "Ada") == "Allow", "The Advanced confirm reads Allow")
-        try require(RulesAdvancedCopy.question(.withoutAsking(.payments), name: "Ada") == "Let Ada pay or transfer money without asking?", "The question stays")
+        try require(RulesAdvancedCopy.confirm(.withoutAsking(.payments), name: "Sprout") == "Allow", "The Advanced confirm reads Allow")
+        try require(RulesAdvancedCopy.question(.withoutAsking(.payments), name: "Sprout") == "Let Sprout pay or transfer money without asking?", "The question stays")
         try require(RulesAdvancedCopy.takeBack == "Set back to Not allowed", "The take back button")
         try require("\(RulesAdvancedCopy.takeBack): \(NativeFloorItem.payments.title)" == "Set back to Not allowed: Pay or transfer money", "The take back label")
-        let detail: String = RulesAdvancedCopy.detail(.open, name: "Ada")
-        try require(detail == "This is where you can let Ada do things that are otherwise not allowed.", "The Advanced detail: \(detail)")
-        try require(RulesCopy.floorSectionTitle == "Not allowed unless you turn it on", "The floor section title")
+        let detail: String = RulesAdvancedCopy.detail(.open, name: "Sprout")
+        try require(detail == "This is where you can let Sprout do things that are otherwise not allowed.", "The Advanced detail: \(detail)")
+        try require(RulesCopy.floorSectionTitle == "Not allowed", "The floor section title")
 
         let held = NativeRuleWhy(kind: .held, action: .payments, handsOff: true, item: .payments)
         try require(RefusalCopy.plain(held) == "\"Pay or transfer money\" isn't allowed unless you turn it on under Advanced in Rules.", "The held line")
@@ -185,12 +189,13 @@ extension SelfTest {
         let model: String = RefusalCopy.forModel(risky)
         try require(model.hasPrefix("This action was not run. The user sees: Not allowed. \"Run risky commands\" is set to Not allowed"), "The model line: \(model)")
 
-        try require(StoppedStepCopy.line(NativeTaskStop.left, why: held).plain(name: "Ada") == "Ada did not run this step. It's not allowed.", "A Not allowed stop")
+        try require(StoppedStepCopy.line(NativeTaskStop.left, why: held).plain(name: "Sprout") == "Sprout did not run this step. It's not allowed.", "A Not allowed stop")
         let asked = NativeRuleWhy(kind: .unsaved, action: .trash, handsOff: false, choice: .ask, source: .settings)
         try require(StoppedStepCopy.line(NativeTaskStop.left, why: asked).plain(name: nil) == "Your companion did not run this step. It's left to you.", "An Ask first stop")
-        try require(StoppedStepCopy.line(NativeTaskStop.left).plain(name: "Ada") == "Ada did not run this step. It's left to you.", "A stop with no reason")
-        let lines: [String] = StoppedStepCopy.strings(name: "Ada")
-        try require(lines.contains("Ada did not run this step. It's not allowed.") && lines.contains("Ada did not run this step. It's left to you."), "Both lines listed")
+        try require(StoppedStepCopy.line(NativeTaskStop.left).plain(name: "Sprout") == "Sprout did not run this step. It's left to you.", "A stop with no reason")
+        let lines: [String] = StoppedStepCopy.strings(name: "Sprout")
+        try require(lines.contains("Sprout did not run this step. It's not allowed."), "The Not allowed line is listed")
+        try require(lines.contains("Sprout did not run this step. It's left to you."), "The left to you line is listed")
 
         try require(NativeCompanionProfileTools.cardPrompt(.commands, .act) == "Set \"Run commands in shared folders\" to Allowed?", "Card Allowed")
         try require(NativeCompanionProfileTools.cardPrompt(.commands, .ask) == "Set \"Run commands in shared folders\" to Ask first?", "Card Ask first")
@@ -199,7 +204,7 @@ extension SelfTest {
         let act: String = NativeCompanionProfileTools.asks(("rule", "act", "commands")) ?? ""
         let ask: String = NativeCompanionProfileTools.asks(("rule", "ask", "commands")) ?? ""
         let hand: String = NativeCompanionProfileTools.asks(("rule", "hand_off", "commands")) ?? ""
-        try require(act == lead + "\"Allowed\", which means do it " + "without asking.", "Check text Allowed: \(act)")
+        try require(act == lead + "\"Allowed\", which means do it without asking.", "Check text Allowed: \(act)")
         try require(ask == lead + "\"Ask first\".", "Check text Ask first: \(ask)")
         try require(hand == lead + "\"Not allowed\", which means never do it.", "Check text Not allowed: \(hand)")
 
@@ -214,12 +219,12 @@ extension SelfTest {
         guard let folder = NativeRuleTarget.make(.folder, "/Volumes/Notes") else { throw NativeTaskFixture.Failure.assertion("A folder target exists") }
         let scopes: [(NativeRuleScope, String)] = [
             (.everywhere, "everywhere"), (.conversation(rulesWordingChat), "in Greenhouse notes"), (.project("p1"), "in the Garden project"),
-            (.schedule("s1"), "for the schedule Morning check"), (.task("w1"), "for Seed order"), (.conversation(rulesWordingThread), "in Ada's thread"),
+            (.schedule("s1"), "for the schedule Morning check"), (.task("w1"), "for Seed order"), (.conversation(rulesWordingThread), "in Sprout's thread"),
         ]
         for (scope, place) in scopes {
             let record = NativeRuleRecord(scope: scope, action: .fileEdits, target: folder, effect: .handOff, statement: "Folder")
             let why = NativeRuleWhy(kind: .rule, action: .fileEdits, handsOff: true, rule: .init(record))
-            let shown: String = RefusalCopy.plain(why, places: places, name: "Ada")
+            let shown: String = RefusalCopy.plain(why, places: places, name: "Sprout")
             try require(shown == "Your rule \"Not allowed: file edits in Notes\" applies \(place).", "A Not allowed rule reads with its place: \(shown)")
         }
         guard let prefix = NativeRuleTarget.make(.commandPrefix, "make pdf") else { throw NativeTaskFixture.Failure.assertion("A prefix target exists") }
