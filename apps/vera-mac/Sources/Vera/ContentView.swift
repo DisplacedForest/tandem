@@ -817,6 +817,13 @@ struct MessageRow: View {
     var onToolDecision: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var companionThread = false
+
+    private var resultRanAt: Date? { store.scheduledResultStart(message) }
+
+    private func cardRanAt(_ id: String) -> Date? {
+        resultRanAt != nil && id.lowercased() == message.delivery?.referenceID.lowercased() ? nil : store.scheduleRunStart(id)
+    }
+
     var body: some View {
         if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
         HStack(alignment: .top, spacing: 10) {
@@ -827,6 +834,9 @@ struct MessageRow: View {
                         .padding(.top, 4)
                 }
                 VStack(alignment: .leading, spacing: 8) {
+                    if let resultRanAt {
+                        ScheduledRunTimeLine(date: resultRanAt)
+                    }
                     AssistantBody(message: message, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
@@ -883,7 +893,8 @@ struct MessageRow: View {
                             onCancel: store.cancelNativeTask, onRetry: store.retryNativeTask,
                             onDecide: store.answerNativeTask,
                             highlightedTaskID: store.highlightedTaskID,
-                            onRuleOffer: onRuleOffer)
+                            onRuleOffer: onRuleOffer,
+                            ranAt: cardRanAt)
                     }
                     if nativeActions && store.isQueuedAnswer(message.id) {
                         NativeAnswerControls(status: "Waiting to answer", canStop: true, stopLabel: "Cancel",

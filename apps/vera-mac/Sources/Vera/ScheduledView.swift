@@ -274,7 +274,7 @@ private struct ScheduleRunRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(title), \(NativeScheduleClock.relative(run.happenedAt, now: Date(), timeZone: timeZone))")
+                        Text(NativeScheduleClock.runLine(title, run: run, timeZone: timeZone))
                             .font(.system(size: 13, weight: .medium))
                         if !run.detail.isEmpty {
                             CompanionLineText(line: note).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)

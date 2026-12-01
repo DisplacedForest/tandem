@@ -2,8 +2,9 @@ import Foundation
 
 @MainActor
 enum NativeTaskDeliveryShot {
-    static let views: Set<String> = ["result-message", "result-lines", "result-failed", "result-scheduled",
-                                     "result-document", "result-chat", "result-two-at-once"]
+    static let ranViews: Set<String> = ["result-ran-finished", "result-ran-failed", "result-ran-asked"]
+    static let views: Set<String> = Set(["result-message", "result-lines", "result-failed", "result-scheduled",
+                                         "result-document", "result-chat", "result-two-at-once"]).union(ranViews)
 
     static let request = "Research how three public libraries provide quiet reading spaces. Use their official websites and produce a short comparison with source links, titled Quiet reading spaces. Do not contact anyone, create schedules, or save preferences."
     static let reply = "I'll compare quiet reading spaces at three public libraries using their official websites."
@@ -100,6 +101,7 @@ enum NativeTaskDeliveryShot {
     }
 
     static func seed(_ store: ChatStore, view: String) -> AppSection {
+        if ranViews.contains(view) { return NativeScheduledRunShot.seed(store, view: view) }
         if view == "result-chat" {
             let id = "delivery-shot-chat"
             let conversation = Conversation(id: id, title: "Quiet reading spaces", messages: messages(view: "result-message", conversationID: id),

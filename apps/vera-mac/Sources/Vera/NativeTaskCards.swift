@@ -11,16 +11,25 @@ struct NativeTaskCardView: View {
     var highlighted = false
     var companionThread = false
     var waiting = false
+    var ranAt: Date? = nil
 
     var heading: String { waiting ? NativeTaskCardPresentation.waitingTitle : statusTitle ?? card.statusTitle }
     var headingIcon: InterfaceIcon { waiting ? .scheduled : card.statusIcon }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if companionThread, let ranAt {
+                ScheduledRunTimeLine(date: ranAt)
+            }
             if !companionThread {
-            Label { Text(heading) } icon: { InterfaceIconView(icon: headingIcon, size: InterfaceIconSize.small) }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Label { Text(heading) } icon: { InterfaceIconView(icon: headingIcon, size: InterfaceIconSize.small) }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                if let ranAt {
+                    ScheduledRunTimeLine(date: ranAt)
+                }
+            }
             Text(card.title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
@@ -166,6 +175,7 @@ struct NativeDisplayBlocksView: View {
     var onDecide: ((String, String) -> Void)? = nil
     var highlightedTaskID: String? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
+    var ranAt: (String) -> Date? = { _ in nil }
     @State private var openReport: NativeResearchArtifact?
 
     var body: some View {
@@ -180,7 +190,7 @@ struct NativeDisplayBlocksView: View {
                         onRetry: connected(card) ? onRetry.map { action in { action(card.id) } } : nil,
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
-                        companionThread: companionThread, waiting: shown.waiting)
+                        companionThread: companionThread, waiting: shown.waiting, ranAt: ranAt(card.id))
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {
@@ -300,5 +310,16 @@ struct NativeArtifactMarkdown: View, Equatable {
 extension NativeTaskCardPresentation {
     var milestoneLine: CompanionLine {
         CompanionSavedText.line(milestone, appWritten: isCompanion && status == .needsInput)
+    }
+}
+
+struct ScheduledRunTimeLine: View {
+    let date: Date
+
+    var body: some View {
+        Text(NativeScheduleClock.ranLine(date))
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
