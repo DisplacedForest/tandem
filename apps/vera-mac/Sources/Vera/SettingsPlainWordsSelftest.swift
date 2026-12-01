@@ -111,6 +111,13 @@ enum SettingsPlainWordsSelftest {
                   == "Checksum did not match. Nothing was installed.", "The app's own wording is kept")
         let recovery = EngineLifecycleError(message: "Recovery needs attention.", detail: systemError.localizedDescription)
         try check(EngineManager.shownFailure(recovery, operation: .start) == "Recovery needs attention.", "A wrapped system error stays out of the message")
+        let updateLine = UpdateError.shown(systemError)
+        try check(updateLine == UpdateError.installFailed && !banned.contains(where: updateLine.lowercased().contains) && !updateLine.contains("/"),
+                  "A failed update shows a plain sentence: \(updateLine)")
+        try check(UpdateError.shown(UpdateError("The update download failed")) == "Install failed: The update download failed",
+                  "The updater's own wording is kept")
+        try check(UpdateError.shown(AppReplacementError("Update archive is truncated")) == "Install failed: Update archive is truncated",
+                  "The installer's own wording is kept")
         let saveLine = ServicesSettingsCopy.saveFailure(systemError)
         try check(saveLine == ServicesSettingsCopy.saveFailed && !saveLine.lowercased().contains("plist") && !saveLine.contains("/"),
                   "A failed save shows a plain sentence: \(saveLine)")

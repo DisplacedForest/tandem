@@ -1338,7 +1338,7 @@ enum AboutSettingsCopy {
     static func install(_ tag: String) -> String { "Install \(tag)" }
 
     static var fixed: [String] {
-        [app, appRow, versions, server, unavailable, versionsDiffer, updates, selfBuilt, checking, check, project, version("1.0.0"), install("v1.0.0")]
+        [app, appRow, versions, server, unavailable, versionsDiffer, updates, selfBuilt, checking, check, project, version("1.0.0"), install("v1.0.0"), UpdateError.checkFailed, UpdateError.installFailed]
     }
 }
 
