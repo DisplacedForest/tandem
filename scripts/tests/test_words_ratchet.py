@@ -230,6 +230,43 @@ class WordsRatchetTests(unittest.TestCase):
         self.write("A.swift", ['let a = ["leave it", "to me"]', 'let b = f("leave it") + g("to me")', 'let c = "leave it " + name + "to me"'])
         self.assertEqual(self.run_script().returncode, 0)
 
+    def test_grouped_join_fails(self):
+        self.write("A.swift", ['let a = "Leave it " + ("to me")', 'let b = ("Do it ") + (("without asking"))'])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A.swift:1", result.stdout)
+        self.assertIn("A.swift:2", result.stdout)
+
+    def test_join_inside_an_interpolation_fails(self):
+        self.write("A.swift", ['let a = "\\("Leave it " + "to me")"'])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_joins_in_different_interpolations_stay_separate(self):
+        self.write("A.swift", ['let a = "\\("Leave it ")\\("to me")"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
+    def test_multiline_literal_join_fails(self):
+        self.write("A.swift", ["let label = \"\"\"", "Leave it", "\"\"\" + \" to me\""])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A.swift:1", result.stdout)
+
+    def test_indented_multiline_literal_join_fails(self):
+        self.write("A.swift", ["    let label = \"\"\"", "        Leave it", "        \"\"\" + \" to me\""])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_continuation_line_fails(self):
+        self.write("A.swift", ["let a = \"\"\"", "    Leave it \\", "    to me", "    \"\"\""])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_phrase_broken_across_lines_fails(self):
+        self.write("A.swift", ["let a = \"\"\"", "    Do it", "    without", "    asking", "    \"\"\""])
+        self.assertNotEqual(self.run_script().returncode, 0)
+
+    def test_interpolation_is_a_boundary(self):
+        self.write("A.swift", ['let a = "Leave it\\(" with you, not ")to me"', 'let b = "Leave it \\(name) to me"'])
+        self.assertEqual(self.run_script().returncode, 0)
+
     def test_allowance_covers_only_the_exact_literal(self):
         planted = '"Set file edits to leave it to me, then carry on."'
         self.write("NativeCompanionRuleAskSelftest.swift", ["let a = " + planted])

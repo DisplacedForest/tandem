@@ -110,44 +110,113 @@ def phrase_excerpt(body):
     return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
 
 
+CONTINUATION = "\x02"
+JOINER = re.compile(r"[\s+()]*")
+MARGIN = re.compile(r"[ \t]*")
+
+
+def normalized(value):
+    if value.startswith("\n"):
+        value = value[1:]
+    lines = value.split("\n")
+    indent = ""
+    if len(lines) > 1 and MARGIN.fullmatch(lines[-1]):
+        indent = lines.pop()
+    kept = [line[len(indent):] if line.startswith(indent) else line for line in lines]
+    return "\n".join(kept).replace(CONTINUATION + "\n", "")
+
+
 class SpanTokenizer(name_ratchet.Tokenizer):
     def __init__(self, text):
         super().__init__(text)
         self.spans = []
+        self.groups = [0]
+        self.counter = 0
+
+    def code(self, i, nested):
+        if not nested:
+            return super().code(i, nested)
+        self.counter += 1
+        self.groups.append(self.counter)
+        try:
+            return super().code(i, nested)
+        finally:
+            self.groups.pop()
 
     def string(self, i, pounds):
-        line = self.line
-        end = super().string(i, pounds)
-        self.spans.append((i - pounds, end, line, self.literals[-1][1]))
-        return end
+        text = self.text
+        start = i - pounds
+        start_line = self.line
+        group = self.groups[-1]
+        multiline = text.startswith('"""', i)
+        quotes = '"""' if multiline else '"'
+        closing = quotes + "#" * pounds
+        escape = "\\" + "#" * pounds
+        i += len(quotes)
+        body = []
+        while i < self.size:
+            if text.startswith(closing, i):
+                i += len(closing)
+                break
+            char = text[i]
+            if text.startswith(escape, i):
+                after = i + len(escape)
+                if after < self.size and text[after] == "(":
+                    body.append(INTERPOLATION)
+                    i = self.code(after + 1, True)
+                    continue
+                rest = after
+                while rest < self.size and text[rest] in " \t":
+                    rest += 1
+                if multiline and rest < self.size and text[rest] == "\n":
+                    body.append(CONTINUATION + "\n")
+                    self.line += 1
+                    i = rest + 1
+                    continue
+                decoded, end = name_ratchet.decode_escape(text, after)
+                self.newline_count(after, end)
+                i = end
+                body.append(decoded)
+                continue
+            if char == "\n":
+                if not multiline:
+                    break
+                self.line += 1
+            body.append(char)
+            i += 1
+        value = "".join(body)
+        self.spans.append((start, i, start_line, normalized(value) if multiline else value, group))
+        return i
 
 
-def joined_literals(text):
+def joins(text, before, after):
+    between = text[before:after]
+    return "+" in between and JOINER.fullmatch(between) is not None
+
+
+def phrase_literals(text):
     tokenizer = SpanTokenizer(text)
     tokenizer.code(0, False)
-    outer = []
+    found = [(span[2], span[3]) for span in tokenizer.spans]
+    groups = {}
     for span in sorted(tokenizer.spans):
-        if outer and span[1] <= outer[-1][1]:
-            continue
-        outer.append(span)
-    joined = []
-    chain = []
-    for span in outer:
-        if chain and text[chain[-1][1]:span[0]].strip() == "+":
-            chain.append(span)
-            continue
-        if len(chain) > 1:
-            joined.append((chain[0][2], "".join(part[3] for part in chain)))
-        chain = [span]
-    if len(chain) > 1:
-        joined.append((chain[0][2], "".join(part[3] for part in chain)))
-    return tokenizer.literals, joined
+        groups.setdefault(span[4], []).append(span)
+    for spans in groups.values():
+        chain = []
+        for span in spans + [None]:
+            if span is not None and chain and joins(text, chain[-1][1], span[0]):
+                chain.append(span)
+                continue
+            if len(chain) > 1:
+                found.append((chain[0][2], "".join(part[3] for part in chain)))
+            chain = [span]
+    return found
 
 
 def phrase_match(relative, body):
     if (relative, body) in PHRASE_ALLOWED:
         return False
-    return PHRASE.search(body.replace(INTERPOLATION, " ")) is not None
+    return PHRASE.search(re.sub(r"\s+", " ", body)) is not None
 
 
 def phrase_hits(root):
@@ -161,8 +230,7 @@ def phrase_hits(root):
             relative = os.path.relpath(path, root).replace(os.sep, "/")
             with open(path, encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
-            literals, joined = joined_literals(text)
-            hits = {(number, body) for number, body in literals + joined if phrase_match(relative, body)}
+            hits = {(number, body) for number, body in phrase_literals(text) if phrase_match(relative, body)}
             found += [(relative, number, body) for number, body in sorted(hits)]
     documents = []
     for entry in PHRASE_DOCS:
