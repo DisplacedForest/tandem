@@ -301,12 +301,12 @@ extension ChatStore {
             for memory in (try? memoryRepository.allMemories()) ?? []
             where memory.status != .deleted && memory.sourceConversationID == threadID {
                 do { try memoryRepository.deleteMemory(memory.id, note: note) } catch {
-                    memoryServiceState = .failed("A memory couldn't be removed: \(error.localizedDescription)")
+                    memoryServiceState = .failed(memoryProblem(error, "memory_remove_failed", lead: MemoryScreenCopy.couldntRemove))
                 }
             }
             for proposal in (try? memoryRepository.pendingProposals()) ?? [] where proposal.sourceConversationID == threadID {
                 do { try memoryRepository.decideProposal(proposal.id, status: .dismissed, note: note, memoryID: nil) } catch {
-                    memoryServiceState = .failed("A suggested memory couldn't be dismissed: \(error.localizedDescription)")
+                    memoryServiceState = .failed(memoryProblem(error, "memory_dismiss_failed", lead: MemoryScreenCopy.couldntDismissSuggested))
                 }
             }
         }

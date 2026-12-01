@@ -7,7 +7,9 @@ extension Notification.Name {
 }
 
 extension ChatStore {
-    nonisolated static let rulesLog = Logger(subsystem: "Vera", category: "rules")
+    nonisolated static let logSubsystem = "Vera"
+    nonisolated static let rulesLog = Logger(subsystem: logSubsystem, category: "rules")
+    nonisolated static let memoryLog = Logger(subsystem: logSubsystem, category: "memory")
 
     var nativeRuleRecordStore: NativeRuleRecordStore? {
         (repository as? LocalChatRepository).map { NativeRuleRecordStore(database: $0.database) }

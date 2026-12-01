@@ -497,7 +497,7 @@ enum NativeMemoryEvidenceSelftest {
         try require(scanStore.memoryServiceState == .ready, "stopped scan was reported as a failure")
         scanStore.scanPastChatsIfAllowed()
         try await Task.sleep(for: .milliseconds(100))
-        try require(scanService.calls == 1 && scanStore.memoryServiceState == .notice("Turn on Search past chats in Settings to scan."),
+        try require(scanService.calls == 1 && scanStore.memoryServiceState == .notice(MemoryScreenCopy.scanIsOff),
                     "scan request ran or enabled Search past chats while it was off")
 
         let sourceMessage = try scanRepository.messages(conversationID: "scan-1")[0]

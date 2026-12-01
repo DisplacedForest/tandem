@@ -34,6 +34,10 @@ enum Shot {
             NativeToolAccessShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if view.hasPrefix(RealMemoryShot.prefix) {
+            RealMemoryShot.render(view: view, to: path, appearance: appearance)
+            return
+        }
         if view.hasPrefix(SettingsTabShot.prefix) {
             SettingsTabShot.render(view: view, to: path, appearance: appearance)
             return

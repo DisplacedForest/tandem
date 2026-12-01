@@ -632,7 +632,6 @@ enum MemorySettingsCopy {
     static let optional = "Optional"
     static let addressExample = "http://my-memory-host:11434/v1"
     static let notSaved = "This change applies now, but it couldn't be saved for the next launch."
-    static let scanNeedsSwitch = "Turn on Search past chats in Settings to scan."
     static let statusPrefix = "Memory endpoint status"
     static let needsAddress = "Enter an HTTP or HTTPS memory endpoint ending in /v1."
     static let noModels = "Reachable, but it lists no models."
@@ -659,7 +658,7 @@ enum MemorySettingsCopy {
     static var fixed: [String] {
         [tab, useMemory, useMemoryTip, searchPastChats, searchPastChatsTip, suggest, suggestTip, sensitive, endpointTip, test, modelsTip,
          embeddings, embeddingsTip, extraction, extractionTip, rerank, rerankTip, bank, save, saved, local, endpoint, models, scope,
-         baseURL, apiKey, optional, addressExample, notSaved, scanNeedsSwitch, statusPrefix, needsAddress, noModels, found(1), found(3)]
+         baseURL, apiKey, optional, addressExample, notSaved, statusPrefix, needsAddress, noModels, found(1), found(3)]
             + banks.map(\.1)
     }
 }

@@ -22,7 +22,7 @@ final class ProjectContextMemoryService: NativeMemoryServing, @unchecked Sendabl
     ) async throws -> NativeMemoryExtraction {
         let entries = domainEntries
         if !entries.isEmpty {
-            if failing { throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached") }
+            if failing { throw NativeMemoryServiceError.unreachable("Could not connect to the server.") }
             return NativeMemoryExtraction(proposals: [], domainEntries: entries)
         }
         return NativeMemoryExtraction(proposals: try await proposals(
@@ -36,7 +36,7 @@ final class ProjectContextMemoryService: NativeMemoryServing, @unchecked Sendabl
         user: String, assistant: String, sourceConversationID: String?, sourceMessageID: String?,
         existing: @escaping @Sendable () throws -> [NativeMemoryRecord], now: Date
     ) async throws -> [NativeMemoryProposal] {
-        if failing { throw NativeMemoryServiceError.unavailable("The memory endpoint could not be reached") }
+        if failing { throw NativeMemoryServiceError.unreachable("Could not connect to the server.") }
         return [NativeMemoryProposal(
             id: UUID().uuidString, kind: .create, title: "Bed layout", summary: "Tomatoes go in bed two",
             details: ["Tomatoes go in bed two"], group: .areas, category: .preference, bank: "personal",

@@ -101,6 +101,16 @@ enum SavedWording {
         return NativeTaskWorkerFailures.companionNoAnswerLead + shown.dropFirst(NativeTaskWorkerFailures.noAnswerLead.count)
     }
 
+    static let memoryLines: [(String, String)] = [
+        ("These memories appear to describe the same durable context.", MemoryScreenCopy.relatedSummary),
+        ("Review memory capacity", MemoryScreenCopy.fullTitle),
+        ("The local library reached its documented capacity.", MemoryScreenCopy.fullSummary),
+    ]
+
+    static func memory(_ saved: String) -> String {
+        memoryLines.first(where: { $0.0 == saved })?.1 ?? saved
+    }
+
     static func current(_ saved: String) -> String {
         if let pair = earlier.first(where: { $0.0 == saved }) { return pair.1 }
         guard saved.hasPrefix(argumentsLead) else { return saved }
