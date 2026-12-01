@@ -169,10 +169,6 @@ final class ChatStore: ObservableObject {
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
     nonisolated let permissionCheckSink = NativePermissionCheckSink()
-    nonisolated var permissionCheckRecorded: NativePermissionCheckSink.Handler? {
-        get { permissionCheckSink.handler }
-        set { permissionCheckSink.handler = newValue }
-    }
     @Published var answersWithUnreadMessage: Set<UUID> = []
     private let nativeTransportFactory: (NativeChatConfig) -> (any NativeChatTransport)?
     private var nativeSystemPrompt: String

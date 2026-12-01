@@ -207,19 +207,31 @@ enum NativeToolEvalNetwork {
     }
 }
 
+final class NativeToolEvalCheckGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var entered: Int { lock.withLock { count } }
+
+    func enter() { lock.withLock { count += 1 } }
+}
+
 final class NativeToolEvalSlowChecks: NativeChatTransport, @unchecked Sendable {
     private let inner: any NativeChatTransport
     private let delay: Duration
+    private let entered: NativeToolEvalCheckGate?
 
-    init(_ inner: any NativeChatTransport, delay: Duration) {
+    init(_ inner: any NativeChatTransport, delay: Duration, entered: NativeToolEvalCheckGate? = nil) {
         self.inner = inner
         self.delay = delay
+        self.entered = entered
     }
 
     func discoverModels() async throws -> [String] { try await inner.discoverModels() }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return inner.stream(messages: messages, model: model, tools: tools) }
+        entered?.enter()
         let inner = self.inner
         let delay = self.delay
         return AsyncThrowingStream { continuation in
@@ -291,6 +303,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     var failingPreference: Int? = nil
     var turnDeadline: Duration = .seconds(NativeToolEvalLimits.fixtureTurnSeconds)
     var checkDelay: Duration? = nil
+    var checkEntered: NativeToolEvalCheckGate? = nil
     var claims: [String: Bool] = [:]
     var replies: [String: String] = [:]
     let workOptions: NativeChatRequestOptions? = nil
@@ -310,7 +323,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let script = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)
         let scripted = ScriptedNativeToolTransport(rounds: script?.rounds ?? [NativeToolEvalCases.say("This case has no scripted reply in the fixture.")])
         if let answer = script?.evaluator { scripted.answerChecks(answer) }
-        if let checkDelay { return NativeToolEvalSlowChecks(scripted, delay: checkDelay) }
+        if let checkDelay { return NativeToolEvalSlowChecks(scripted, delay: checkDelay, entered: checkEntered) }
         return scripted
     }
 
@@ -713,8 +726,7 @@ enum NativeToolEvalRunner {
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
-        let checkLog = NativeToolEvalCheckLog()
-        store.permissionCheckRecorded = checkLog.hook
+        store.permissionCheckSink.start()
         defer {
             store.suspendsTurnScheduling = true
             store.conversationTurnLoop?.cancel()
@@ -774,7 +786,7 @@ enum NativeToolEvalRunner {
                 judgedTo = NativeToolEvalJudge.delivery
             }
         }
-        observation.permissionChecks = checkLog.entries
+        observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
         observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count

@@ -15,10 +15,6 @@ final class NativePermissionRecordLog: @unchecked Sendable {
     var observer: NativeRequestAuthorizer.Observer {
         { [self] source in lock.withLock { sources.append(source) } }
     }
-
-    var hook: @Sendable (NativePermissionCheckRecord) -> Void {
-        { [self] record in lock.withLock { records.append(record) } }
-    }
 }
 
 enum NativePermissionScripted: Sendable {
@@ -209,38 +205,70 @@ func runNativePermissionCheckRecord() async throws {
                 "A handed-off answer that came back as a tool call keeps the text that came with it: \(handedLog.all)")
 
     for question in questions {
-        let sink = NativePermissionCheckSink()
-        let reentered = NativePermissionRecordLog()
-        sink.handler = { record in
-            Thread.sleep(forTimeInterval: 0.02)
-            sink.handler = nil
-            sink.note(record)
-            reentered.hook(record)
-        }
-        let plain = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2))
-        let sunk = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { sink.note($0) })
-        let without = try await fixture.ask(plain, question)
-        let with = try await fixture.ask(sunk, question)
-        try require(without == with && reentered.all.count == 1 && sink.handler == nil,
-                    "A slow handler that clears itself and notes again changes nothing for \(question.rawValue): \(without) and \(with)")
+        let on = NativePermissionCheckSink()
+        let off = NativePermissionCheckSink()
+        on.start()
+        let collected = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { on.note($0) })
+        let ignored = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { off.note($0) })
+        let with = try await fixture.ask(collected, question)
+        let without = try await fixture.ask(ignored, question)
+        try require(with == without && on.records.count == 1 && off.records.isEmpty,
+                    "Collecting or not changes nothing for \(question.rawValue), and a sink that never started keeps nothing: \(with) and \(without)")
     }
 
     let racing = NativePermissionCheckSink()
-    let flips = NativePermissionRecordLog()
+    racing.start()
     let raced = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2), record: { racing.note($0) })
-    let answers: [String] = try await withThrowingTaskGroup(of: String?.self) { group in
+    let counts: [Int] = try await withThrowingTaskGroup(of: [Int].self) { group in
         group.addTask {
-            for index in 0..<4_000 { racing.handler = index % 2 == 0 ? flips.hook : nil }
-            return nil
+            var seen: [Int] = []
+            for _ in 0..<2_000 { seen.append(racing.records.count) }
+            return seen
         }
-        for _ in 0..<40 { group.addTask { try await fixture.ask(raced, .asked) } }
-        var out: [String] = []
-        for try await value in group { if let value { out.append(value) } }
+        for _ in 0..<40 {
+            group.addTask {
+                _ = try await fixture.ask(raced, .asked)
+                return []
+            }
+        }
+        var out: [Int] = []
+        for try await value in group { out += value }
         return out
     }
-    let expected = try await fixture.ask(NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.yes)), deadline: .seconds(2)), .asked)
-    try require(answers.count == 40 && answers.allSatisfy { $0 == expected } && flips.all.count <= 40,
-                "Decisions come back unchanged while the handler is set and cleared at the same time: \(Set(answers))")
+    var rising = true
+    for index in counts.indices.dropFirst() where counts[index] < counts[index - 1] { rising = false }
+    let finalRecords: [NativePermissionCheckRecord] = racing.records
+    let allAsked: Bool = finalRecords.allSatisfy { $0.question == .asked && $0.source == .model }
+    try require(rising && finalRecords.count == 40 && allAsked,
+                "Checks running while the list is read lose and repeat nothing: \(finalRecords.count) records")
+
+    for question in questions {
+        let log = NativePermissionRecordLog()
+        let mark = NativeTooLargeMark()
+        let with = try await cancelledInRoom(question, log: log, mark: mark)
+        let without = try await cancelledInRoom(question, log: nil, mark: NativeTooLargeMark())
+        let expected = NativePermissionCheckRecord(question: question, outcome: .cancelled, reply: nil, seconds: 0)
+        try require(with && without && mark.isSet && log.all == [expected] && log.observed.isEmpty,
+                    "A \(question.rawValue) check cancelled while its size is checked still throws, marks too large and leaves one cancelled record: \(log.all)")
+    }
+
+    let box = NativePermissionReplyBox()
+    let keeping = NativePermissionReplyBox.keeping(fixture.transport(.text(fixture.prose)), in: box)
+    let passed: String = try await keeping([])
+    try require(passed == fixture.prose && box.text == fixture.prose, "The reply is kept as soon as the transport returns it")
+
+    var lateKept = 0
+    for _ in 0..<2000 where lateKept == 0 {
+        let late = NativePermissionRecordLog()
+        let instant = NativeRequestAuthorizer(transport: fixture.transport(.text(fixture.prose)), deadline: .nanoseconds(1), record: late.recorder)
+        _ = try await instant.refusals(fixture.said)
+        let record = late.all.first
+        let timedOut: Bool = late.all.count == 1 && record?.source == .failed(.timeout)
+        let replyOK: Bool = record?.reply == nil || record?.reply == fixture.prose
+        try require(timedOut && replyOK, "A reply that lands after the deadline stays a timeout and keeps only what was returned: \(late.all)")
+        if record?.reply == fixture.prose { lateKept += 1 }
+    }
+    try require(lateKept > 0, "A reply that came back just after the deadline is kept in the timeout record")
 
     var scripts: [NativePermissionScripted] = [.fails, .toolCall, .slow, .tooLarge, .text(""), .text(fixture.prose), .text(fixture.fenced)]
     scripts += [.text(fixture.thinking), .text(fixture.longList), .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))]
@@ -272,7 +300,7 @@ func runNativePermissionCheckRecord() async throws {
     try await foregroundReachesStore()
     try await handedOffReachesStore()
     try await dshReachesStore()
-    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline forwarded and running out, tool call text from both adapters, slow and re-entering and racing handlers, cancelled while the model answers, tool call text changes nothing, nothing else changes, store hook from a chat reply, handed-off work and the DSH path)")
+    print("  permission check record OK (four questions kept whole with their time, every failure kind, too large, shorter deadline forwarded and running out, tool call text from both adapters, collecting on and off, racing reads, cancelled while the model answers or while the size is checked, reply kept on return, tool call text changes nothing, nothing else changes, store list from a chat reply, handed-off work and the DSH path, nothing kept when the list never started; \(lateKept) of 50 late replies kept)")
 }
 
 final class NativePermissionCancelBox: @unchecked Sendable {
@@ -285,6 +313,25 @@ final class NativePermissionCancelBox: @unchecked Sendable {
         let task: Task<String, Error>? = lock.withLock { held }
         task?.cancel()
     }
+}
+
+@MainActor
+private func cancelledInRoom(_ question: NativePermissionQuestion, log: NativePermissionRecordLog?, mark: NativeTooLargeMark) async throws -> Bool {
+    let fixture = NativePermissionCheckRecordFixture.self
+    let box = NativePermissionCancelBox()
+    let room: NativeRequestAuthorizer.Room = {
+        await Task.yield()
+        box.cancel()
+        return 1
+    }
+    let transport: NativeRequestAuthorizer.Transport = { _ in fixture.yes }
+    let authorizer = NativeRequestAuthorizer(transport: transport, deadline: .seconds(10), observe: log?.observer, record: log?.recorder,
+                                             room: room, tooLarge: mark)
+    let task = Task { try await fixture.ask(authorizer, question) }
+    box.hold(task)
+    let result = await task.result
+    guard case .failure(let error) = result else { return false }
+    return error is CancellationError
 }
 
 @MainActor
@@ -401,8 +448,7 @@ private func foregroundReachesStore() async throws {
                           nativeToolRegistry: NativeToolRegistry(definitions: [send]), artifactPersistenceEnabled: false)
     let script = NativeAuthorizationScript(.text("not json"))
     store.requestAuthorization = script.transport
-    let log = NativePermissionRecordLog()
-    store.permissionCheckRecorded = log.hook
+    store.permissionCheckSink.start()
     await store.connect()
     store.newConversation()
     try require(store.sendText("Send the seed order to orders@seedhouse.test", fromComposer: true), "The typed message is accepted")
@@ -412,19 +458,24 @@ private func foregroundReachesStore() async throws {
         try await Task.sleep(nanoseconds: 10_000_000)
         waited += 1
     }
-    let records = log.all
+    let records = store.permissionCheckSink.records
     let asked = records.first { $0.question == .asked }
     let kept: Bool = asked?.source == .failed(.invalidReply) && asked?.reply == "not json" && (asked?.seconds ?? 0) > 0
-    try require(kept && script.calls == 1, "A permission question from a chat reply reaches the store hook: \(records)")
+    try require(kept && script.calls == 1, "A permission question from a chat reply reaches the store's list: \(records)")
 }
 
 @MainActor
 private func handedOffReachesStore() async throws {
+    try await handedOffReachesStore(collecting: true)
+    try await handedOffReachesStore(collecting: false)
+}
+
+@MainActor
+private func handedOffReachesStore(collecting: Bool) async throws {
     let require = NativeTaskFixture.require
     let fixture = NativeInstructionSpentFixture.self
     let chat = try fixture.chat()
-    let log = NativePermissionRecordLog()
-    chat.store.permissionCheckRecorded = log.hook
+    if collecting { chat.store.permissionCheckSink.start() }
     let relay = NativeCompanionWorkerRelay()
     relay.attach(chat.store)
     let wired = relay.environment(database: chat.repository.database)
@@ -433,10 +484,10 @@ private func handedOffReachesStore() async throws {
     environment.checkRecorded = wired.checkRecorded
     _ = try fixture.work(chat, index: 1, said: fixture.typed)
     let done = try await fixture.settle(environment, fixture.model())
-    let records = log.all
+    let records = chat.store.permissionCheckSink.records
     let asked = records.first { $0.question == .asked }
-    let kept: Bool = asked?.source == .model && asked?.reply == fixture.yes
-    try require(done.state == .completed && kept, "A permission question from handed-off work reaches the same store hook: \(records)")
+    let kept: Bool = collecting ? asked?.source == .model && asked?.reply == fixture.yes : records.isEmpty
+    try require(done.state == .completed && kept, "A permission question from handed-off work reaches the same store list: \(records)")
 }
 
 @MainActor
@@ -445,8 +496,7 @@ private func dshReachesStore() async throws {
     let store = ChatStore(nativeConfig: SelfTest.chatLedgerConfig, nativeTransport: ScriptedNativeToolTransport(rounds: []),
                           repository: try LocalChatRepository(inMemory: true), nativeEnabledToolIDs: [],
                           nativeToolRegistry: NativeToolRegistry(definitions: []), artifactPersistenceEnabled: false)
-    let log = NativePermissionRecordLog()
-    store.permissionCheckRecorded = log.hook
+    store.permissionCheckSink.start()
     let relay = NativeCompanionWorkerRelay()
     relay.attach(store)
     let unclear = NativeRequestAuthorizer.refusalCheckReply(.unclear)
@@ -460,8 +510,8 @@ private func dshReachesStore() async throws {
     rig.harness.environment.checkRecorded = wired.checkRecorded
     _ = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused))
     let waiting = try await NativeDSHSelftest.handedOffSettle(rig.harness.environment, rig.model, NativeHandedOffDriverLog())
-    let records = log.all
+    let records = store.permissionCheckSink.records
     let ruled = records.first { $0.question == .ruledOut }
     let kept: Bool = ruled?.source == .model && ruled?.reply == unclear
-    try require(waiting.state == .needsDecision && kept, "A permission question on the DSH path reaches the store hook: \(records)")
+    try require(waiting.state == .needsDecision && kept, "A permission question on the DSH path reaches the store list: \(records)")
 }

@@ -426,19 +426,41 @@ struct NativeRestrictionCheck: Sendable {
 }
 
 final class NativePermissionCheckSink: @unchecked Sendable {
-    typealias Handler = @Sendable (NativePermissionCheckRecord) -> Void
-
     private let lock = NSLock()
-    private var held: Handler?
+    private var collecting = false
+    private var kept: [NativePermissionCheckRecord] = []
 
-    var handler: Handler? {
-        get { lock.withLock { held } }
-        set { lock.withLock { held = newValue } }
+    var records: [NativePermissionCheckRecord] { lock.withLock { kept } }
+
+    func start() {
+        lock.withLock {
+            collecting = true
+            kept = []
+        }
     }
 
+    func stop() { lock.withLock { collecting = false } }
+
     func note(_ record: NativePermissionCheckRecord) {
-        let current: Handler? = lock.withLock { held }
-        current?(record)
+        lock.withLock { if collecting { kept.append(record) } }
+    }
+}
+
+final class NativePermissionReplyBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: String?
+
+    var text: String? { lock.withLock { held } }
+
+    func keep(_ text: String) { lock.withLock { held = text } }
+
+    static func keeping(_ transport: @escaping NativeRequestAuthorizer.Transport, in box: NativePermissionReplyBox)
+        -> NativeRequestAuthorizer.Transport {
+        { prompt in
+            let text: String = try await transport(prompt)
+            box.keep(text)
+            return text
+        }
     }
 }
 
@@ -661,7 +683,10 @@ struct NativeRequestAuthorizer: Sendable {
         let transport = chosen ?? self.transport
         guard await holds(prompt) else {
             tooLarge.set()
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                record?(NativePermissionCheckRecord(question: question, outcome: .cancelled, reply: nil, seconds: 0))
+                throw CancellationError()
+            }
             return Asked(answer: .failed(.tooLong), reply: nil, seconds: 0)
         }
         let clock = ContinuousClock()
@@ -678,20 +703,22 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     private func call(_ prompt: [NativeChatMessage], _ transport: @escaping Transport) async -> Called {
+        let box = NativePermissionReplyBox()
+        let kept: Transport = NativePermissionReplyBox.keeping(transport, in: box)
         let reply: String
         do {
-            reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await transport(prompt) })
+            reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await kept(prompt) })
         } catch is CancellationError {
-            return .cancelled(nil)
+            return .cancelled(box.text)
         } catch let toolCall as ToolCallReply {
             if Task.isCancelled { return .cancelled(toolCall.text) }
             return .done(.failed(.toolCall), toolCall.text)
         } catch NativeInferenceAdmission.AdmissionError.deadline {
-            if Task.isCancelled { return .cancelled(nil) }
-            return .done(.failed(.timeout), nil)
+            if Task.isCancelled { return .cancelled(box.text) }
+            return .done(.failed(.timeout), box.text)
         } catch {
-            if Task.isCancelled { return .cancelled(nil) }
-            return .done(.failed(.unavailable), nil)
+            if Task.isCancelled { return .cancelled(box.text) }
+            return .done(.failed(.unavailable), box.text)
         }
         if Task.isCancelled { return .cancelled(reply) }
         return .done(.reply(reply), reply)

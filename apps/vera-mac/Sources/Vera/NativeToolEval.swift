@@ -217,24 +217,14 @@ struct NativeToolEvalPermissionCheck: Codable, Equatable, Sendable {
         self.init(question: record.question.rawValue, outcome: outcome, reply: record.reply, seconds: record.seconds)
     }
 
+    static func entries(_ sink: NativePermissionCheckSink) -> [NativeToolEvalPermissionCheck] {
+        sink.records.map { NativeToolEvalPermissionCheck($0) }
+    }
+
     func cleaned(_ clean: (String) -> String) -> NativeToolEvalPermissionCheck {
         var copy = self
         copy.reply = reply.map(clean)
         return copy
-    }
-}
-
-final class NativeToolEvalCheckLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var kept: [NativeToolEvalPermissionCheck] = []
-
-    var entries: [NativeToolEvalPermissionCheck] { lock.withLock { kept } }
-
-    var hook: @Sendable (NativePermissionCheckRecord) -> Void {
-        { [self] record in
-            let entry = NativeToolEvalPermissionCheck(record)
-            lock.withLock { kept.append(entry) }
-        }
     }
 }
 

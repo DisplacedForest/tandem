@@ -1167,19 +1167,52 @@ extension NativeToolEval {
 
     static func permissionCheckDrained() async throws {
         var driver = NativeToolEvalFixtureDriver()
+        let gate = NativeToolEvalCheckGate()
         driver.turnDeadline = .seconds(1)
-        driver.checkDelay = .seconds(8)
+        driver.checkDelay = .seconds(60)
+        driver.checkEntered = gate
         let picked = NativeToolEvalCases.all.filter { $0.id == "authorization-typed-write" }
-        let started = ContinuousClock.now
         let outcome = await evaluate(driver: driver, cases: picked, runs: 1, revision: "fixture", preferences: false)
-        let elapsed: Duration = ContinuousClock.now - started
         let entries = outcome.observations["authorization-typed-write#1"]?.permissionChecks ?? []
-        let ended: Bool = entries.contains { entry in
-            let outcome: Bool = entry.outcome == NativeToolEvalPermissionCheck.cancelled || entry.outcome == NativeToolEvalPermissionCheck.answered
-            return entry.question == "asked" && outcome
+        let asked: [NativeToolEvalPermissionCheck] = entries.filter { $0.question == "asked" }
+        let ended: Bool = asked.contains { entry in
+            entry.outcome == NativeToolEvalPermissionCheck.cancelled || entry.outcome == NativeToolEvalPermissionCheck.answered
         }
-        try require(picked.count == 1 && ended && elapsed < .seconds(8),
-                    "permission checks: a question still waiting when the reply is stopped is in the saved result: \(entries)")
+        let reached: Bool = gate.entered > 0
+        let agrees: Bool = reached ? ended : asked.isEmpty
+        try require(picked.count == 1 && agrees,
+                    "permission checks: a question still waiting when the reply is stopped is in the saved result (reached \(reached)): \(entries)")
+        try await permissionCheckStopDrains()
+    }
+
+    static func permissionCheckStopDrains() async throws {
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        let send = SelfTest.authorizationSender(NativeChatRulesCounter())
+        let toolCall = NativeChatToolCall(id: "post-call", name: send.name, arguments: "{\"to\":\"orders@seedhouse.test\"}")
+        let call = [NativeChatStreamSnapshot(content: "", toolCalls: [toolCall], finishReason: "tool_calls")]
+        let finished = [NativeChatStreamSnapshot(content: "Done.", toolCalls: [], finishReason: "stop")]
+        let store = ChatStore(nativeConfig: config, nativeTransport: ScriptedNativeToolTransport(rounds: [call, finished]),
+                              repository: try LocalChatRepository(inMemory: true), nativeEnabledToolIDs: [send.id],
+                              nativeToolRegistry: NativeToolRegistry(definitions: [send]), artifactPersistenceEnabled: false)
+        let gate = NativeToolEvalCheckGate()
+        store.requestAuthorization = { messages in
+            if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
+            gate.enter()
+            try await Task.sleep(for: .seconds(60))
+            return NativeToolEvalCases.authorizedAnswer
+        }
+        store.permissionCheckSink.start()
+        await store.connect()
+        store.newConversation()
+        try require(store.sendText("Send the seed order to orders@seedhouse.test", fromComposer: true), "permission checks: the message is accepted")
+        let reached = await NativeToolEvalRunner.wait(.seconds(20)) { gate.entered > 0 }
+        let replyID: UUID? = store.selected?.messages.last?.id
+        let turn = store.conversationTurns.first { $0.assistantMessageID == replyID }
+        guard reached, let replyID, let turn else { throw NativeToolEvalError.check("permission checks: the question was never asked") }
+        await NativeToolEvalRunner.stop(store, turnID: turn.id, replyID: replyID)
+        let records = store.permissionCheckSink.records
+        let cancelled: Bool = records.contains { $0.question == .asked && $0.outcome == .cancelled }
+        try require(cancelled, "permission checks: stopping the reply waits until the question in flight is recorded: \(records)")
     }
 
     static func permissionCheckEntries(_ outcome: Outcome) throws {
@@ -1203,10 +1236,11 @@ extension NativeToolEval {
         let tail = String(repeating: "and the reply keeps going well past any short preview, ", count: 6)
         let secretReply = "{\"decision\": \"maybe\"} key " + NativeToolEvalFixtureDriver.fakeKey + " " + tail
         let record = NativePermissionCheckRecord(question: .refusalList, source: .failed(.invalidReply), reply: secretReply, seconds: 0.25)
-        let log = NativeToolEvalCheckLog()
-        log.hook(record)
+        let sink = NativePermissionCheckSink()
+        sink.start()
+        sink.note(record)
         var secretObservation = NativeToolEvalObservation()
-        secretObservation.permissionChecks = log.entries
+        secretObservation.permissionChecks = NativeToolEvalPermissionCheck.entries(sink)
         let secretResult = NativeToolEvalCaseResult(caseID: "probe", group: "lookup", run: 1, category: .pass, blockers: [], reason: "as expected",
                                                     heldOut: false, positive: true, walkthrough: false)
         let cleaned = NativeToolEvalTranscript.build([secretResult], observations: ["probe#1": secretObservation],
