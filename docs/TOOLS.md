@@ -19,7 +19,7 @@ Host policy, which the app enforces and the model never sees:
 - `effect`: `.read` or `.write`. Reads never show a card. Writes follow the person's rules.
 - `action`: the kind of action a write is, for example `.networkSends`, `.fileEdits`, `.reminders` or `.serviceChanges`. A write without one counts as another change.
 - `ruleSubjects`: optional. What a call targets (a recipient, a path, a host), so a saved rule can name it.
-- `confirmation`: `.none`, or `.required` when the tool must always ask first even if its kind is set to act. A kind set to leave it to you still wins.
+- `confirmation`: `.none`, or `.required` when the tool must always ask first even if its kind is set to act. A kind set to not allowed still wins.
 - `timeout`: optional deadline for one call. Without it a chat call gets 20 seconds.
 - `resultByteBudget`: how much of a result reaches the model. Longer results are cut and marked as cut.
 - `isAvailable`: whether the tool can run right now, for example because macOS access was granted or a URL is set.
@@ -196,7 +196,7 @@ let label = NativeToolDefinition(
     wants: "print a shelf label")
 ```
 
-With sending set to ask first, the call shows a card and the handler waits until the person allows it. Set to leave it to you, the handler never runs and the model is told why. Set to act, it runs straight away.
+With sending set to ask first, the call shows a card and the handler waits until the person allows it. Set to not allowed, the handler never runs and the model is told why. Set to act, it runs straight away.
 
 ## Testing a tool
 

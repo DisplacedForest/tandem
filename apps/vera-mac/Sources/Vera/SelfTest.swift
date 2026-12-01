@@ -349,6 +349,11 @@ enum SelfTest {
             catch { print("COMPANION TALK CONTROL SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_RULES_WORDING_SELFTEST"] == "1" {
+            do { try await runRulesWording(); print("RULES WORDING SELFTEST OK") }
+            catch { print("RULES WORDING SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
             do { try await runNativeCompanionRuleAsk(); print("COMPANION RULE ASK SELFTEST OK") }
             catch { print("COMPANION RULE ASK SELFTEST FAILED: \(error)"); exit(1) }
@@ -513,6 +518,7 @@ enum SelfTest {
         do { try await runRulesAdvancedChoices() } catch { print("SELFTEST ERROR: rules advanced choices \(error)"); exit(1) }
         do { try await runRefusalReasons() } catch { print("SELFTEST ERROR: refusal reasons \(error)"); exit(1) }
         do { try await runRefusalWork() } catch { print("SELFTEST ERROR: refusal work \(error)"); exit(1) }
+        do { try await runRulesWording() } catch { print("SELFTEST ERROR: rules wording \(error)"); exit(1) }
         do { try runCompanionTranscriptContinuity() } catch { print("SELFTEST ERROR: companion continuity \(error)"); exit(1) }
         do { try await runCompanionIntroduction() } catch { print("SELFTEST ERROR: companion introduction \(error)"); exit(1) }
         do { try await runToolSystemAccess() } catch { print("SELFTEST ERROR: tool system access \(error)"); exit(1) }

@@ -145,6 +145,54 @@ extension NativeToolEval {
                     && off.config(base: base, key: nil, model: model).options.kwargs.map(\.key) == ["enable_thinking"],
                     "sent: the header lines and the handed-off work's settings come from the same record the chat requests are built from")
         try await savedProfileChecks(base: base, model: model)
+        try await keptChecks()
+    }
+
+    static func keptChecks() async throws {
+        let cut = Data("{\"pause_cause\":\"response_cut_short\",\"phase\":\"draft\"}".utf8)
+        let failed = Data("{\"failure_reason\":\"input_limit\"}".utf8)
+        try require(NativeToolEvalRunner.paused(checkpoint: cut, decision: "The reply was cut short.\nRetry this step?")
+                        == ["paused because response_cut_short", "asking: The reply was cut short. Retry this step?"]
+                    && NativeToolEvalRunner.paused(checkpoint: failed, decision: nil) == ["failed because input_limit"]
+                    && NativeToolEvalRunner.paused(checkpoint: nil, decision: nil).isEmpty
+                    && NativeToolEvalRunner.paused(checkpoint: Data("not json".utf8), decision: "").isEmpty,
+                    "kept: work that was never delivered says why it paused and what it asked")
+        NativeToolEvalSavedText.hold(["anything"])
+        let held = NativeToolEvalRunner.paused(checkpoint: cut, decision: "The reply was cut short. Retry this step?")
+        NativeToolEvalSavedText.hold([])
+        try require(held == ["paused because response_cut_short"],
+                    "kept: with saved text in use the pause cause is kept and the question's wording is left out")
+
+        let cases = Array(NativeToolEvalCases.all.filter { $0.group == .folder }.prefix(2))
+        var seen: [Outcome] = []
+        let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: 1, revision: "fixture", preferences: false,
+                                     keep: { seen.append($0) })
+        let counts = seen.map { $0.report.results.count }
+        try require(cases.count == 2 && counts == Array(1...outcome.report.results.count)
+                    && seen.allSatisfy { !$0.report.complete && $0.report.exitStatus == 4 }
+                    && seen.last?.report.incompleteReason == stillGoing(outcome.report.results.count)
+                    && seen.last?.report.results == outcome.report.results && seen.last?.observations.count == outcome.observations.count,
+                    "kept: the results so far are handed over after every case run, marked as a run that was still going: \(counts)")
+        let folder = try NativeToolEvalSandbox.scratch("kept-")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let started = Date()
+        let named = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let second = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let third = try NativeToolEvalFiles.reserve(in: folder, from: started)
+        let reserved = [named, second, third].map { NativeToolEvalFiles.names(in: folder, named: $0).json.lastPathComponent }
+        try require(Set(reserved).count == 3 && reserved.allSatisfy(NativeToolEvalFiles.isReport)
+                    && (try FileManager.default.contentsOfDirectory(atPath: folder.path)).sorted() == reserved.sorted(),
+                    "kept: runs that start in the same second in one folder each set aside their own report name: \(reserved)")
+        for extra in [second, third] { try FileManager.default.removeItem(at: NativeToolEvalFiles.names(in: folder, named: extra).json) }
+        guard let early = seen.first else { throw NativeToolEvalError.check("kept: a first partial result exists") }
+        let first = try write(early.report, to: folder, named: named)
+        let partial = try JSONDecoder().decode(NativeToolEvalReport.self, from: Data(contentsOf: first.json))
+        let last = try write(outcome.report, to: folder, named: named)
+        let final = try JSONDecoder().decode(NativeToolEvalReport.self, from: Data(contentsOf: last.json))
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        try require(first.json == last.json && first.markdown == last.markdown && names.count == 2
+                    && !partial.complete && partial.results.count == 1 && final == outcome.report,
+                    "kept: the report on disk is replaced in place as the run goes, so a run that is stopped leaves its latest results behind")
     }
 
     static func savedProfileChecks(base: URL, model: String) async throws {

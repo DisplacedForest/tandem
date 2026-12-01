@@ -119,7 +119,7 @@ extension SelfTest {
 
         let bare = resolver(typed: .none, targets: [])
         try require(acts(bare.decision(for: .networkSends)) && bare.explain(for: .networkSends) == nil,
-                    "A send with no addresses still acts under Do it without asking")
+                    "A send with no addresses still acts under Allowed")
         var otherRules = NativeRules.defaults
         otherRules.set(.act, for: .otherChanges)
         var other = NativeRuleResolver(global: otherRules, conversation: NativeConversationRules(), requestText: "",

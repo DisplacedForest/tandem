@@ -4,7 +4,7 @@ enum RulesCopy {
     static let headerTemplate = "These apply everywhere, including work \(CompanionSentence.placeholder) does without you. A chat can make them stricter, never looser."
     static let sectionTemplate = "What \(CompanionSentence.placeholder) may do"
     static let infoLabel = "What each choice means"
-    static let floorSectionTitle = "Always left to you"
+    static let floorSectionTitle = "Not allowed"
     static let imagesNote = "This also covers saving generated images."
     static let permissionQuestionsFailing = "Your model hasn't been able to answer the permission questions, so you've been asked before every action. Check the model in Settings, Model."
 

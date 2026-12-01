@@ -17,7 +17,7 @@ extension SelfTest {
         let settings = resolver().explain(for: .riskyCommands)
         let tightened = resolver(chatRules: NativeConversationRules(choices: [.fileEdits: .handOff])).explain(for: .fileEdits)
         try require(settings?.kind == .unsaved && settings?.source == .settings && settings?.choice == .handOff && settings?.handsOff == true,
-                    "A kind left to you in Settings explains itself as an unsaved choice from Settings: \(String(describing: settings))")
+                    "A kind set to Not allowed in Settings explains itself as an unsaved choice from Settings: \(String(describing: settings))")
         try require(tightened?.kind == .unsaved && tightened?.source == .chat && tightened?.handsOff == true,
                     "A chat's stricter choice explains itself as coming from this chat: \(String(describing: tightened))")
         guard let settings, let tightened else { throw NativeTaskFixture.Failure.assertion("Both unsaved reasons exist") }
@@ -56,7 +56,7 @@ extension SelfTest {
                     "A rule reason for an everywhere rule reads as one plain sentence")
         try require(RefusalCopy.plain(ruled) == "Your rule: Never run commands " + RuleRows.lostChat + ".", "A rule reason with an unknown chat has no double space")
         try require(RefusalCopy.plain(NativeRuleWhy(kind: .held, action: .payments, handsOff: true, item: .payments))
-                        == "\"" + NativeFloorItem.payments.title + "\" is left to you unless you turn it on under Advanced in Rules.",
+                        == "\"" + NativeFloorItem.payments.title + "\" isn't allowed unless you turn it on under Advanced in Rules.",
                     "A held reason says how to turn it on")
 
         let base = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent("refusal-" + UUID().uuidString.lowercased(), isDirectory: true)
@@ -81,7 +81,7 @@ extension SelfTest {
             guard let action = item.actionClass else { continue }
             let atDefaults = resolver().explain(for: action)
             try require(atDefaults?.kind == .held && atDefaults?.floorItem == item && atDefaults?.handsOff == true,
-                        "\(item.rawValue) explains itself as always left to you: \(String(describing: atDefaults))")
+                        "\(item.rawValue) explains itself as not allowed unless turned on: \(String(describing: atDefaults))")
             var on = NativeRules.defaults
             on.lift(item)
             let lifted = resolver(on).explain(for: action)
@@ -219,7 +219,7 @@ extension SelfTest {
                 .replacingOccurrences(of: sample.subject ?? "\u{0}", with: "")
             try require(!sentence.isEmpty && sentence.hasSuffix(".") && !unquoted.dropLast().contains(". "),
                         "\(sample.kind.rawValue) reads as one sentence: \(sentence)")
-            try require([RefusalCopy.leftToYou, RefusalCopy.notRun].contains(RefusalCopy.label(sample)), "\(sample.kind.rawValue) has one of the two labels")
+            try require([RefusalCopy.leftToYou, RefusalCopy.notRun, RefusalCopy.notAllowed].contains(RefusalCopy.label(sample)), "\(sample.kind.rawValue) has one of the three labels")
         }
 
         let banned: Set<String> = ["grant", "granted", "grants", "granting", "composer", "kind", "class", "record", "scope", "prefix", "effect", "revoke", "floor", "lift", "lifted", "resolver"]
@@ -358,7 +358,7 @@ extension SelfTest {
         let heldWhy = NativeRuleWhy(kind: .held, action: .payments, handsOff: true, item: .payments)
         try require(paidResult.why == heldWhy && paidResult.report.contains(RefusalCopy.plain(heldWhy)) && paying.service.count("water_bed") == 0
                         && paidResult.report.contains(NativeFloorItem.payments.title) && paidResult.report.contains("Advanced"),
-                    "One of the three things always left to you names itself and where to turn it on: \(paidResult.report)")
+                    "One of the three things not allowed unless turned on names itself and where to turn it on: \(paidResult.report)")
 
         let confirmCount = NativeChatRulesCounter()
         let confirming = NativeToolDefinition(id: "garden", name: "water_bed", title: "Water a bed", description: "Water one bed",

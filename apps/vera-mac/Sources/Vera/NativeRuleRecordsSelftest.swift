@@ -103,7 +103,7 @@ enum NativeRuleRecordsSelftest {
         try require(!eligible(resolver(typed: "")), "With nothing typed nothing is eligible")
         try require(!eligible(resolver(claim: nil)), "A tool with no claim is never eligible")
         try require(!eligible(resolver(targets: [])), "An action with no known target is never eligible")
-        try require(resolver(rules(.handOff)).decision(for: .networkSends) == .handOff, "Leave it to me is never eligible")
+        try require(resolver(rules(.handOff)).decision(for: .networkSends) == .handOff, "Not allowed is never eligible")
         try require(resolver(rules(.act)).decision(for: .networkSends) == .act(.rule), "An action the rules allow needs no check")
         try require(resolver(records: [record(.forbid, target: ana)]).decision(for: .networkSends) == .handOff,
                     "A saved never is never eligible")
@@ -340,7 +340,7 @@ enum NativeRuleRecordsSelftest {
         let leftWhy = leftHere.tool("mail", targets: []).explain(for: .networkSends)
         try require(leftHere.resolve(plain, honoringLimitedUse: false).decision == .handOff
                         && leftWhy?.kind == .unsaved && leftWhy?.source == .chat && leftWhy?.choice == .handOff && leftWhy?.handsOff == true,
-                    "A chat set to leave a kind to you is not loosened by an allow for that whole kind in the chat: \(String(describing: leftWhy))")
+                    "A chat with a kind set to Not allowed is not loosened by an allow for that whole kind in the chat: \(String(describing: leftWhy))")
         for kindWide in [hereAllow, record(.allow)] {
             let asking = tightened(.ask, over: .act, [kindWide])
             let askWhy = asking.tool("mail", targets: []).explain(for: .networkSends)
