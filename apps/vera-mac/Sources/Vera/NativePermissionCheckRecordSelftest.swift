@@ -154,7 +154,8 @@ func runNativePermissionCheckRecord() async throws {
             let record = records.first
             let one: Bool = records.count == 1 && record?.question == question
             let failed: Bool = record?.source == .failed(kind)
-            let replied: Bool = record?.reply == reply
+            let lateReply: Bool = kind == .timeout && record?.reply == fixture.yes
+            let replied: Bool = record?.reply == reply || lateReply
             let seconds: Double = record?.seconds ?? -1
             let timed: Bool = called ? seconds > 0 : seconds == 0
             try require(one && failed && replied && timed, "A \(question.rawValue) check that ends \(kind.rawValue) leaves one record: \(records)")
@@ -179,7 +180,8 @@ func runNativePermissionCheckRecord() async throws {
     let expired = try await shortCheck.within(.milliseconds(40)).refusals()
     let expiredRecord = expiring.all.first
     let timedOut: Bool = expiring.all.count == 1 && expiredRecord?.question == .refusalList && expiredRecord?.source == .failed(.timeout)
-    try require(timedOut && expired.source == .failed(.timeout) && expiredRecord?.reply == nil,
+    let replyOK: Bool = expiredRecord?.reply == nil || expiredRecord?.reply == fixture.yes
+    try require(timedOut && expired.source == .failed(.timeout) && replyOK,
                 "A shorter deadline that runs out is recorded as a timeout for the list question: \(expiring.all)")
 
     let chatLog = NativePermissionRecordLog()

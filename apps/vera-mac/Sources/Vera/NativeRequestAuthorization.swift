@@ -457,9 +457,14 @@ final class NativePermissionReplyBox: @unchecked Sendable {
     static func keeping(_ transport: @escaping NativeRequestAuthorizer.Transport, in box: NativePermissionReplyBox)
         -> NativeRequestAuthorizer.Transport {
         { prompt in
-            let text: String = try await transport(prompt)
-            box.keep(text)
-            return text
+            do {
+                let text: String = try await transport(prompt)
+                box.keep(text)
+                return text
+            } catch let reply as NativeRequestAuthorizer.ToolCallReply {
+                box.keep(reply.text)
+                throw reply
+            }
         }
     }
 }
