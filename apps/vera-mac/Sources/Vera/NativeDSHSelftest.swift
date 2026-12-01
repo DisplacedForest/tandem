@@ -511,7 +511,32 @@ enum NativeDSHSelftest {
         try await handedOffOverRequestLimit()
         try await handedOffHeldKeepsList()
         try await handedOffShortReport()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line)")
+        try await handedOffApprovedCard()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval)")
+    }
+
+    static func handedOffApprovedCard() async throws {
+        let turns = NativeChatRulesCounter()
+        let unclear: @Sendable (String) -> NativeHandedOffModel.Reply = { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.unclear)) }
+        let rig = try NativeHandedOffFixture.rig(rules: [.networkSends: .act], ordinals: true, script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}", id: "water-1") : .text("Watered the north bed.")
+        }, check: unclear)
+        let id = try NativeHandedOffFixture.create(rig, said: NativeHandedOffFixture.said, refusals: NativeCarriedRefusals(items: NativeHandedOffFixture.refused))
+        let log = NativeHandedOffDriverLog()
+        let environment = rig.harness.environment
+        let waiting = try await handedOffSettle(environment, rig.model, log)
+        try require(waiting.state == .needsDecision && rig.harness.service.count("water_bed") == 0, "Through DSH an unsure change waits on the card")
+        let digest = try rig.harness.decision(waiting)["digest"] as? String
+        try rig.harness.reply(waiting, "approve", digest: digest)
+        let done = try await handedOffSettle(environment, rig.model, log)
+        let results: [String] = log.starts.flatMap { $0 }
+        let uncleared: Bool = results.contains { $0.contains(NativeRuleResolver.unclearedMessage) }
+        let changed: Bool = results.contains { $0.contains(NativeRuleResolver.changedMessage) }
+        let ran: Bool = done.state == .completed && rig.harness.service.count("water_bed") == 1
+        let effects = try rig.harness.effects(id).filter { $0.state == .completed }
+        try require(ran && effects.count == 1 && !uncleared && !changed,
+                    "Through DSH an unsure change runs once after approval and the model gets its normal result: \(results)")
     }
 
     static func handedOffBoundaries() async throws {

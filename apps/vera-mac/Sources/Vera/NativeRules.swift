@@ -893,15 +893,30 @@ enum NativeRuleAdmission {
     @TaskLocal static var expectsHandOff = false
 }
 
+final class NativeUnclearedMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    var isSet: Bool { lock.withLock { marked } }
+
+    func set() { lock.withLock { marked = true } }
+}
+
 struct NativeRuleVerdict: Sendable {
     var decision: NativeRuleDecision
     var confirm: (@Sendable () -> Bool)?
     var why: NativeRuleWhy?
+    var uncleared: NativeUnclearedMark?
 
-    init(_ decision: NativeRuleDecision, why: NativeRuleWhy? = nil, confirm: (@Sendable () -> Bool)? = nil) {
+    init(_ decision: NativeRuleDecision, why: NativeRuleWhy? = nil, confirm: (@Sendable () -> Bool)? = nil, uncleared: NativeUnclearedMark? = nil) {
         self.decision = decision
         self.confirm = confirm
         self.why = why
+        self.uncleared = uncleared
+    }
+
+    var unconfirmedMessage: String {
+        uncleared?.isSet == true ? NativeRuleResolver.unclearedMessage : NativeRuleResolver.changedMessage
     }
 }
 
@@ -1085,14 +1100,17 @@ struct NativeRuleResolver: Sendable {
 
     static let changedMessage = "The user's rules changed while this answer was running, so this action now needs their approval. It was not run. Tell the user and let them send the request again."
 
+    static let unclearedMessage = "This action was not the one the user's message was checked for, so it needs their approval. It was not run. Tell the user and let them send the request again."
+
     static func gate(_ verdict: NativeRuleVerdict?, fallback: NativeRuleDecision?, planned: NativeRuleDecision, action: NativeActionClass,
                      approved: Bool, why: NativeRuleWhy? = nil) throws -> () throws -> Void {
         let live = verdict?.decision ?? fallback ?? planned
         try gate(live: live, planned: planned, action: action, approved: approved, why: verdict?.why ?? why)
         guard case .act = live, let confirm = verdict?.confirm else { return { NativeToolCallContext.effectStarts() } }
+        let unconfirmed: @Sendable () -> String = { verdict?.unconfirmedMessage ?? changedMessage }
         return {
-            if !confirm() { throw NativeToolError.failed(changedMessage) }
-            if live == .act(.instruction) { NativeToolCallContext.reason?.note(.instruction) }
+            if !confirm() { throw NativeToolError.failed(unconfirmed()) }
+            if live == .act(.instruction), !approved { NativeToolCallContext.reason?.note(.instruction) }
             NativeToolCallContext.effectStarts()
         }
     }
