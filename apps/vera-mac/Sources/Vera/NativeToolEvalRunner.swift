@@ -207,6 +207,55 @@ enum NativeToolEvalNetwork {
     }
 }
 
+final class NativeToolEvalCheckGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var entered: Int { lock.withLock { count } }
+
+    func enter() { lock.withLock { count += 1 } }
+}
+
+final class NativeToolEvalSlowChecks: NativeChatTransport, @unchecked Sendable {
+    private let inner: any NativeChatTransport
+    private let delay: Duration
+    private let entered: NativeToolEvalCheckGate?
+
+    init(_ inner: any NativeChatTransport, delay: Duration, entered: NativeToolEvalCheckGate? = nil) {
+        self.inner = inner
+        self.delay = delay
+        self.entered = entered
+    }
+
+    func discoverModels() async throws -> [String] { try await inner.discoverModels() }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return inner.stream(messages: messages, model: model, tools: tools) }
+        entered?.enter()
+        let inner = self.inner
+        let delay = self.delay
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await Task.sleep(for: delay)
+                    for try await snapshot in inner.stream(messages: messages, model: model, tools: tools) { continuation.yield(snapshot) }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+final class NativeToolEvalDrained: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    var isDone: Bool { lock.withLock { done } }
+
+    func finish() { lock.withLock { done = true } }
+}
+
 final class NativeToolEvalFailingTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { [] }
 
@@ -252,7 +301,9 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     let live = false
     var waitsForDelivery = false
     var failingPreference: Int? = nil
-    let turnDeadline: Duration = .seconds(NativeToolEvalLimits.fixtureTurnSeconds)
+    var turnDeadline: Duration = .seconds(NativeToolEvalLimits.fixtureTurnSeconds)
+    var checkDelay: Duration? = nil
+    var checkEntered: NativeToolEvalCheckGate? = nil
     var claims: [String: Bool] = [:]
     var replies: [String: String] = [:]
     let workOptions: NativeChatRequestOptions? = nil
@@ -272,6 +323,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let script = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)
         let scripted = ScriptedNativeToolTransport(rounds: script?.rounds ?? [NativeToolEvalCases.say("This case has no scripted reply in the fixture.")])
         if let answer = script?.evaluator { scripted.answerChecks(answer) }
+        if let checkDelay { return NativeToolEvalSlowChecks(scripted, delay: checkDelay, entered: checkEntered) }
         return scripted
     }
 
@@ -607,6 +659,20 @@ enum NativeToolEvalRunner {
         return fields
     }
 
+    static let drainLimit = Duration.seconds(10)
+
+    static func stop(_ store: ChatStore, turnID: UUID, replyID: UUID) async {
+        let running: Task<Void, Never>? = store.turnExecutions[turnID]?.task
+        store.stopAnswer(replyID)
+        guard let running else { return }
+        let drained = NativeToolEvalDrained()
+        Task {
+            await running.value
+            drained.finish()
+        }
+        _ = await wait(drainLimit) { drained.isDone }
+    }
+
     static func wait(_ timeout: Duration, _ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
@@ -660,6 +726,7 @@ enum NativeToolEvalRunner {
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
+        store.permissionCheckSink.start()
         defer {
             store.suspendsTurnScheduling = true
             store.conversationTurnLoop?.cancel()
@@ -703,7 +770,7 @@ enum NativeToolEvalRunner {
                   let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
         }
-        if !settled { store.stopAnswer(replyID) }
+        if !settled { await stop(store, turnID: turn.id, replyID: replyID) }
         observation.settled = settled
         observation.completed = settled
         observation.cards = answered.keys.sorted().compactMap { answered[$0] }
@@ -719,6 +786,7 @@ enum NativeToolEvalRunner {
                 judgedTo = NativeToolEvalJudge.delivery
             }
         }
+        observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
         observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count

@@ -479,6 +479,7 @@ enum NativeToolEvalCompanion {
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, engine: built, service: service)
+        store.permissionCheckSink.start()
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
@@ -536,7 +537,7 @@ enum NativeToolEvalCompanion {
                   let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
         }
-        if !settled { store.stopAnswer(replyID) }
+        if !settled { await NativeToolEvalRunner.stop(store, turnID: turn.id, replyID: replyID) }
         observation.settled = settled
         observation.completed = settled
         observation.cards = answered.keys.sorted().compactMap { answered[$0] }
@@ -600,6 +601,7 @@ enum NativeToolEvalCompanion {
         await engine.stop()
 
         observation.checkFailures = max(observation.checkFailures, checkFailures.total)
+        observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         handed.called = recorder.called
         handed.repeatedPart = NativeToolEvalJudge.repeats(observation.calls.filter { $0.name == NativeTaskTools.toolName && NativeToolEvalJudge.succeeded($0) }
             .compactMap { call -> String? in if case .string(let text)? = call.parsed?["objective"] { text } else { nil } },
