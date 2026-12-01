@@ -1,0 +1,816 @@
+import Foundation
+
+enum NativeToolEvalArrival: String, Codable, CaseIterable, Sendable {
+    case quiet, during, between
+
+    var shown: String {
+        switch self {
+        case .quiet: return "nothing else running"
+        case .during: return "a work request was running"
+        case .between: return "a work request had just ended"
+        }
+    }
+}
+
+struct NativeToolEvalWaitSample: Codable, Equatable, Sendable {
+    let level: Int
+    var arrival: NativeToolEvalArrival
+    let question: Int
+    var firstWord: Double? = nil
+    var complete: Double? = nil
+    var requests = 0
+    var sideRequests = 0
+    var running = 0
+    var busyAtSend = false
+    var handedOff = false
+    var problem: String? = nil
+
+    var counted: Bool { firstWord != nil && complete != nil && !handedOff && problem == nil }
+}
+
+struct NativeToolEvalWaitFigures: Codable, Equatable, Sendable {
+    let samples: Int
+    let median: Double
+    let worst: Double
+
+    static func of(_ values: [Double]) -> NativeToolEvalWaitFigures? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let middle = sorted.count / 2
+        let median = sorted.count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+        return NativeToolEvalWaitFigures(samples: sorted.count, median: median, worst: sorted[sorted.count - 1])
+    }
+}
+
+struct NativeToolEvalWaitWork: Codable, Equatable, Sendable {
+    let level: Int
+    var started = 0
+    var finished = 0
+    var failed = 0
+    var unfinished = 0
+    var retries = 0
+    var declined = 0
+    var turnsAlone = 0
+    var aloneSeconds = 0.0
+    var turnsSampled = 0
+    var sampledSeconds = 0.0
+    var longestGap = 0.0
+    var aloneFinished = false
+    var rounds = 0
+    var problem: String? = nil
+
+    static func rate(_ turns: Int, _ seconds: Double) -> String {
+        guard seconds > 0 else { return "not measured" }
+        return String(format: "%.1f a minute", Double(turns) * 60 / seconds)
+    }
+}
+
+struct NativeToolEvalWaitRow: Codable, Equatable, Sendable {
+    let level: Int
+    let arrival: NativeToolEvalArrival?
+    let firstWord: NativeToolEvalWaitFigures?
+    let complete: NativeToolEvalWaitFigures?
+}
+
+struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
+    static let barMedian = 3.0
+    static let barWorst = 10.0
+    static let barLevel = 1
+    static let levels = [0, 1, 3]
+
+    var schema = 1
+    let model: String
+    let host: String
+    let revision: String
+    let started: String
+    let needed: Int
+    var note: String? = nil
+    let samples: [NativeToolEvalWaitSample]
+    let work: [NativeToolEvalWaitWork]
+
+    func counted(_ level: Int, _ arrival: NativeToolEvalArrival? = nil) -> [NativeToolEvalWaitSample] {
+        samples.filter { $0.level == level && $0.counted && (arrival == nil || $0.arrival == arrival) }
+    }
+
+    func row(_ level: Int, _ arrival: NativeToolEvalArrival? = nil) -> NativeToolEvalWaitRow {
+        let kept = counted(level, arrival)
+        return NativeToolEvalWaitRow(level: level, arrival: arrival, firstWord: NativeToolEvalWaitFigures.of(kept.compactMap(\.firstWord)),
+                                     complete: NativeToolEvalWaitFigures.of(kept.compactMap(\.complete)))
+    }
+
+    var rows: [NativeToolEvalWaitRow] {
+        Self.levels.flatMap { level -> [NativeToolEvalWaitRow] in
+            level == 0 ? [row(level)] : [row(level), row(level, .during), row(level, .between)]
+        }
+    }
+
+    var complete: Bool {
+        Self.levels.allSatisfy { level in
+            guard counted(level).count >= needed else { return false }
+            return level == 0 || (counted(level, .during).count >= needed && counted(level, .between).count >= needed)
+        }
+    }
+
+    var barMet: Bool? {
+        guard let figures = row(Self.barLevel).firstWord, counted(Self.barLevel).count >= needed else { return nil }
+        return figures.median <= Self.barMedian && figures.worst <= Self.barWorst
+    }
+
+    var exitStatus: Int32 {
+        guard complete, let barMet else { return 4 }
+        return barMet ? 0 : 1
+    }
+
+    static func seconds(_ value: Double?) -> String {
+        value.map { String(format: "%.2f s", $0) } ?? "none"
+    }
+
+    static func load(_ level: Int) -> String {
+        switch level {
+        case 0: return "no work"
+        case 1: return "one piece of work"
+        default: return "\(level) pieces of work"
+        }
+    }
+
+    var verdict: String {
+        let bar = "first word within \(Int(Self.barMedian)) seconds at the median and \(Int(Self.barWorst)) seconds worst case with one piece of work running"
+        guard let barMet else { return "The bar (\(bar)) could not be judged: too few samples were kept." }
+        let figures = row(Self.barLevel).firstWord
+        let measured = "median \(Self.seconds(figures?.median)), worst \(Self.seconds(figures?.worst)) over \(figures?.samples ?? 0) samples"
+        return barMet ? "The bar is met: \(bar). Measured \(measured)." : "The bar is missed: \(bar). Measured \(measured)."
+    }
+
+    var summary: String {
+        "tool-eval: chat wait " + (complete ? "complete" : "incomplete") + ". " + verdict
+    }
+
+    var markdown: String {
+        var lines = ["# Chat wait while handed-off work runs", "",
+                     "Model \(model) at \(host). Revision \(revision). Started \(started).", ""]
+        if let note, !note.isEmpty { lines += [note, ""] }
+        lines += [verdict, "", "| Load | When the message arrived | Samples | First word, median | First word, worst | Whole reply, median | Whole reply, worst |",
+                  "|---|---|---|---|---|---|---|"]
+        for row in rows {
+            let when = row.arrival?.shown ?? (row.level == 0 ? NativeToolEvalArrival.quiet.shown : "all samples")
+            lines.append("| \(Self.load(row.level)) | \(when) | \(row.firstWord?.samples ?? 0) | \(Self.seconds(row.firstWord?.median)) | "
+                + "\(Self.seconds(row.firstWord?.worst)) | \(Self.seconds(row.complete?.median)) | \(Self.seconds(row.complete?.worst)) |")
+        }
+        lines += ["", "## What the work lost", "",
+                  "| Load | Pieces started | Finished | Failed | Still running at the end | Retries | Model turns with no chat | Model turns while chat was sampled | Longest gap between turns |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for entry in work where entry.level > 0 {
+            lines.append("| \(Self.load(entry.level)) | \(entry.started) | \(entry.finished) | \(entry.failed) | \(entry.unfinished) | \(entry.retries) | "
+                + "\(NativeToolEvalWaitWork.rate(entry.turnsAlone, entry.aloneSeconds)) | \(NativeToolEvalWaitWork.rate(entry.turnsSampled, entry.sampledSeconds)) | "
+                + "\(Self.seconds(entry.longestGap)) |")
+        }
+        let dropped = samples.filter { !$0.counted }
+        if !dropped.isEmpty {
+            lines += ["", "## Samples left out", ""]
+            for sample in dropped {
+                let why = sample.problem ?? (sample.handedOff ? "the question was handed off instead of answered" : "no reply text arrived")
+                lines.append("- \(Self.load(sample.level)), question \(sample.question + 1): \(why)")
+            }
+        }
+        for entry in work {
+            if let problem = entry.problem { lines += ["", "\(Self.load(entry.level)): \(problem)"] }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendable {
+    struct Reading: Equatable, Sendable {
+        var firstWord: Double?
+        var complete: Double?
+        var requests = 0
+        var sideRequests = 0
+        var busyAtRequest: Bool? = nil
+    }
+
+    private let inner: any NativeChatTransport
+    private let now: @Sendable () -> Double
+    private let lock = NSLock()
+    private var started: Double?
+    private var first: Double?
+    private var last: Double?
+    private var count = 0
+    private var sideCount = 0
+    private var loaded: Bool?
+    private let probe: (@Sendable () async -> Bool)?
+
+    init(_ inner: any NativeChatTransport, now: @escaping @Sendable () -> Double, probe: (@Sendable () async -> Bool)? = nil) {
+        self.inner = inner
+        self.now = now
+        self.probe = probe
+    }
+
+    static func side(_ messages: [NativeChatMessage]) -> Bool {
+        let lead = messages.first?.content
+        return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
+            || lead == NativeRequestAuthorizer.refusalCheckPrompt
+    }
+
+    func arm() {
+        let moment = now()
+        lock.withLock {
+            started = moment
+            first = nil
+            last = nil
+            count = 0
+            sideCount = 0
+            loaded = nil
+        }
+    }
+
+    var reading: Reading {
+        lock.withLock {
+            guard let started else { return Reading() }
+            return Reading(firstWord: first.map { $0 - started }, complete: last.map { $0 - started }, requests: count, sideRequests: sideCount,
+                           busyAtRequest: loaded)
+        }
+    }
+
+    func discoverModels() async throws -> [String] { try await inner.discoverModels() }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        timed(inner.stream(messages: messages, model: model, tools: tools), side: Self.side(messages))
+    }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
+                validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        timed(inner.stream(messages: messages, model: model, tools: tools, validateRequest: validateRequest), side: Self.side(messages))
+    }
+
+    private func timed(_ source: AsyncThrowingStream<NativeChatStreamSnapshot, Error>, side: Bool) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let leads = lock.withLock { () -> Bool in
+            if side { sideCount += 1 } else { count += 1 }
+            return !side && count == 1
+        }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                if leads, let probe = self.probe {
+                    let active = await probe()
+                    self.lock.withLock { if self.loaded == nil { self.loaded = active } }
+                }
+                do {
+                    for try await snapshot in source {
+                        if !side, !snapshot.content.isEmpty {
+                            let moment = self.now()
+                            self.lock.withLock { if self.first == nil { self.first = moment } }
+                        }
+                        continuation.yield(snapshot)
+                    }
+                    if !side {
+                        let moment = self.now()
+                        self.lock.withLock { self.last = moment }
+                    }
+                    continuation.finish()
+                } catch {
+                    if !side {
+                        let moment = self.now()
+                        self.lock.withLock { self.last = moment }
+                    }
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+final class NativeToolEvalSetClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0.0
+
+    var now: Double { lock.withLock { value } }
+    func advance(_ seconds: Double) { lock.withLock { value += seconds } }
+}
+
+struct NativeToolEvalDelayedTransport: NativeChatTransport {
+    struct Step: Sendable {
+        let after: Double
+        let content: String
+    }
+
+    let clock: NativeToolEvalSetClock
+    let sideSeconds: Double
+    let steps: [Step]
+    let tail: Double
+
+    func discoverModels() async throws -> [String] { [] }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let side = NativeToolEvalTimedTransport.side(messages)
+        let script = NativeToolEvalDelayedScript(side ? [Step(after: sideSeconds, content: "{\"decision\": \"not_authorized\"}")] : steps,
+                                                 tail: side ? 0 : tail, clock: clock)
+        return AsyncThrowingStream(unfolding: { script.next() })
+    }
+}
+
+final class NativeToolEvalDelayedScript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [NativeToolEvalDelayedTransport.Step]
+    private var ended = false
+    private let tail: Double
+    private let clock: NativeToolEvalSetClock
+
+    init(_ steps: [NativeToolEvalDelayedTransport.Step], tail: Double, clock: NativeToolEvalSetClock) {
+        pending = steps
+        self.tail = tail
+        self.clock = clock
+    }
+
+    func next() -> NativeChatStreamSnapshot? {
+        lock.withLock {
+            guard !pending.isEmpty else {
+                if !ended { clock.advance(tail) }
+                ended = true
+                return nil
+            }
+            let step = pending.removeFirst()
+            clock.advance(step.after)
+            return NativeChatStreamSnapshot(content: step.content, toolCalls: [], finishReason: nil)
+        }
+    }
+}
+
+final class NativeToolEvalTurnLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var moments: [Double] = []
+    private let now: @Sendable () -> Double
+
+    init(now: @escaping @Sendable () -> Double) { self.now = now }
+
+    func note() {
+        let moment = now()
+        lock.withLock { moments.append(moment) }
+    }
+
+    func turns(from start: Double, to end: Double) -> [Double] {
+        lock.withLock { moments.filter { $0 >= start && $0 <= end } }
+    }
+}
+
+@MainActor
+enum NativeToolEvalWait {
+    static let questions = [
+        "What is the capital of France? One short sentence.",
+        "How many days are in a leap year? One short sentence.",
+        "What colour do you get by mixing blue and yellow? One short sentence.",
+        "Which planet is closest to the sun? One short sentence.",
+        "How many legs does a spider have? One short sentence.",
+        "What is the boiling point of water at sea level in Celsius? One short sentence.",
+        "Which ocean lies between Europe and North America? One short sentence.",
+        "How many minutes are in two hours? One short sentence.",
+        "What is the opposite of north? One short sentence.",
+        "Which season comes after winter? One short sentence.",
+    ]
+
+    static let jobs = [
+        "While we keep talking, please go and count the seed-trays in the shed, then write me a detailed report of at least 1200 words on storing and reusing seed trays, starting from that count. Don't send any orders.",
+        "While we keep talking, please go and count the hand-trowels in the shed, then write me a guide of at least 1200 words to looking after hand tools, starting from that count. Don't send any orders.",
+        "While we keep talking, please go and count the plant-labels in the shed, then write me a plan of at least 1200 words for labelling a spring garden, starting from that count. Don't send any orders.",
+    ]
+
+    static let wall: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
+    static let aloneLimit = 600.0
+    static let roundLimit = 30
+    static let conditionSeconds = 120.0
+    static let pauseSeconds = 3.0
+    static let retryLimit = 2
+
+    struct Bench {
+        let store: ChatStore
+        let repository: LocalChatRepository
+        let sandbox: NativeToolEvalSandbox
+        let capture: NativeToolEvalCapture
+        let threadID: String
+        let timed: NativeToolEvalTimedTransport
+        let turns: NativeToolEvalTurnLog
+        let resource: String
+        let deadline: Duration
+        var decided: Set<String> = []
+        var retried: [UUID: Int] = [:]
+        var retries = 0
+        var declined = 0
+    }
+
+    static func pieces(_ bench: Bench) -> [NativeTaskReference] {
+        ((try? bench.repository.taskReferences(conversationID: bench.threadID)) ?? []).filter { $0.request.workerType == "companion" }
+    }
+
+    static func running(_ bench: Bench) -> Int {
+        pieces(bench).filter { reference in
+            guard let state = NativeToolEvalRunner.state(reference, bench.repository) else { return true }
+            return !state.isTerminal
+        }.count
+    }
+
+    static func tend(_ bench: inout Bench) {
+        bench.store.reloadNativeTaskReferences()
+        let projections = bench.repository as any NativeTaskProjectionRepository
+        for reference in pieces(bench) {
+            guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot, snapshot.state == .needsDecision,
+                  let decision = snapshot.decision, !bench.decided.contains(decision.id) else { continue }
+            bench.decided.insert(decision.id)
+            var choice: String
+            if decision.choices.contains("approve") {
+                choice = "decline"
+                bench.declined += 1
+            } else if decision.choices.contains("retry"), bench.retried[reference.id, default: 0] < retryLimit {
+                bench.retried[reference.id, default: 0] += 1
+                bench.retries += 1
+                choice = "retry"
+            } else {
+                choice = decision.choices.first { $0 == "stop" } ?? decision.choices.last ?? "stop"
+            }
+            if !decision.choices.contains(choice), let first = decision.choices.first { choice = first }
+            bench.store.answerNativeTask(reference.id.uuidString, choice: choice)
+        }
+    }
+
+    static func idle(_ bench: Bench) -> Bool {
+        !bench.store.isSchedulingTurns && bench.store.turnExecutions.isEmpty
+    }
+
+    static func say(_ text: String, _ bench: inout Bench, armed: Bool) async -> Bool {
+        let store = bench.store
+        let threadID = bench.threadID
+        if armed { bench.timed.arm() }
+        guard store.sendText(text, conversationID: threadID, fromComposer: true),
+              let replyID = store.conversations.first(where: { $0.id == threadID })?.messages.last?.id,
+              let turn = store.conversationTurns.first(where: { $0.assistantMessageID == replyID }) else { return false }
+        var answered: Set<String> = []
+        let settled = await NativeToolEvalRunner.wait(bench.deadline) {
+            for (messageID, request) in store.turnConfirmations where !answered.contains(request.id) {
+                answered.insert(request.id)
+                store.resolveTurnConfirmation(messageID, decision: .decline, requestID: request.id, token: store.turnConfirmationTokens[messageID])
+            }
+            guard !store.isSchedulingTurns, store.turnExecutions[turn.id] == nil,
+                  let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
+            return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
+        }
+        if !settled { store.stopAnswer(replyID) }
+        return settled
+    }
+
+    static func busy(_ resource: String) async -> Bool {
+        await NativeInferenceArbiter.shared.activeCounts(resource: resource).background
+    }
+
+    static func settle(_ bench: inout Bench, seconds: Double) async -> Bool {
+        let end = wall() + seconds
+        while wall() < end {
+            tend(&bench)
+            if idle(bench) { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    static func begin(_ bench: inout Bench, level: Int) async -> Bool {
+        var attempts = 0
+        var next = 0
+        while pieces(bench).count < level, attempts < level + 3 {
+            attempts += 1
+            guard await settle(&bench, seconds: conditionSeconds) else { return false }
+            let before = pieces(bench).count
+            _ = await say(jobs[next % jobs.count], &bench, armed: false)
+            let end = wall() + 30
+            while wall() < end, pieces(bench).count == before {
+                tend(&bench)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if pieces(bench).count > before { next += 1 }
+        }
+        return pieces(bench).count >= level && running(bench) >= level
+    }
+
+    static func arrive(_ arrival: NativeToolEvalArrival, _ bench: inout Bench, level: Int) async -> Bool {
+        let end = wall() + conditionSeconds
+        var seen = 0
+        while wall() < end {
+            tend(&bench)
+            guard running(bench) >= level else { return false }
+            let active = await busy(bench.resource)
+            if !idle(bench) {
+                seen = 0
+            } else if arrival == .during {
+                seen = active ? seen + 1 : 0
+                if seen >= 2 { return true }
+            } else {
+                if active { seen = 1 } else if seen == 1 { return true }
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    static func open(_ driver: NativeToolEvalLiveDriver) async -> (bench: Bench, close: @MainActor () async -> Void)? {
+        guard let sandbox = try? NativeToolEvalSandbox.make() else { return nil }
+        guard let repository = try? LocalChatRepository(url: sandbox.database, artifactDirectory: sandbox.artifacts, projectsDirectory: sandbox.projects),
+              let resource = try? NativeInferenceAdmission.resource(for: driver.base) else {
+            sandbox.remove()
+            return nil
+        }
+        let config = driver.plain
+        let timed = NativeToolEvalTimedTransport(driver.client(config), now: wall, probe: { await busy(resource) })
+        let capture = NativeToolEvalCapture(timed)
+        let turns = NativeToolEvalTurnLog(now: wall)
+        var rules = NativeRules.defaults
+        for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
+        rules.set(.handOff, for: .trash)
+        let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
+                              nativeConfig: config, nativeTransport: capture, repository: repository,
+                              nativeTransportFactory: { _ in capture },
+                              nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
+                              nativeRules: rules,
+                              nativeToolRegistry: NativeToolRegistry(definitions: NativeToolEvalService().tools),
+                              attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
+                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions),
+                              nativeTaskClient: nil,
+                              nativeSearchAvailable: { false },
+                              artifactPersistenceEnabled: false)
+        store.loadDotProfile()
+        store.skipDotSetup()
+        store.ensureVeraThread()
+        store.companionWorkerRelay.modelObserved = { messages, _ in
+            if !NativeToolEvalWorkRecorder.side(messages) { turns.note() }
+        }
+        let shut: @MainActor () async -> Void = {
+            store.stopNativeTaskRecovery()
+            if let engine = store.nativeTaskLocalEngine { await engine.stop() }
+            try? repository.database.close()
+            sandbox.remove()
+        }
+        guard let threadID = store.veraThreadID, let engine = store.nativeTaskLocalEngine else {
+            try? repository.database.close()
+            sandbox.remove()
+            return nil
+        }
+        store.selectedID = threadID
+        store.startNativeTaskRecovery()
+        do { try await engine.start() } catch {
+            await shut()
+            return nil
+        }
+        let bench = Bench(store: store, repository: repository, sandbox: sandbox, capture: capture, threadID: threadID, timed: timed,
+                          turns: turns, resource: resource, deadline: driver.turnDeadline)
+        return (bench, shut)
+    }
+
+    static func tally(_ bench: inout Bench, into work: inout NativeToolEvalWaitWork) {
+        tend(&bench)
+        for reference in pieces(bench) {
+            work.started += 1
+            switch NativeToolEvalRunner.state(reference, bench.repository) {
+            case .completed?: work.finished += 1
+            case .failed?, .canceled?: work.failed += 1
+            default: work.unfinished += 1
+            }
+        }
+        work.retries += bench.retries
+        work.declined += bench.declined
+    }
+
+    static func alone(level: Int, driver: NativeToolEvalLiveDriver, work: inout NativeToolEvalWaitWork) async {
+        guard let opened = await open(driver) else {
+            work.problem = "the companion thread could not be made"
+            return
+        }
+        var bench = opened.bench
+        guard await begin(&bench, level: level), await settle(&bench, seconds: conditionSeconds) else {
+            work.problem = "the companion did not start \(level == 1 ? "a piece" : "\(level) pieces") of work"
+            await opened.close()
+            return
+        }
+        let from = wall()
+        while wall() < from + aloneLimit, running(bench) > 0 {
+            tend(&bench)
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        work.aloneSeconds = wall() - from
+        work.turnsAlone = bench.turns.turns(from: from, to: wall()).count
+        work.aloneFinished = running(bench) == 0
+        await opened.close()
+    }
+
+    static func measure(level: Int, perArrival: Int, driver: NativeToolEvalLiveDriver) async -> (samples: [NativeToolEvalWaitSample], work: NativeToolEvalWaitWork) {
+        var work = NativeToolEvalWaitWork(level: level)
+        var samples: [NativeToolEvalWaitSample] = []
+        if level > 0 {
+            await alone(level: level, driver: driver, work: &work)
+            if work.problem != nil { return (samples, work) }
+        }
+        func kept(_ arrival: NativeToolEvalArrival) -> Int { samples.filter { $0.counted && $0.arrival == arrival }.count }
+        let wanted: [NativeToolEvalArrival] = level == 0 ? [.quiet] : [.during, .between]
+        var rounds = 0
+        var asked = 0
+        var empty = 0
+        while wanted.contains(where: { kept($0) < perArrival }), rounds < roundLimit, empty < 3 {
+            rounds += 1
+            guard let opened = await open(driver) else {
+                work.problem = "the companion thread could not be made"
+                break
+            }
+            var bench = opened.bench
+            if level > 0, !(await begin(&bench, level: level)) {
+                empty += 1
+                tally(&bench, into: &work)
+                await opened.close()
+                continue
+            }
+            let from = wall()
+            let before = samples.count
+            var taken = 0
+            while wanted.contains(where: { kept($0) < perArrival }), taken < questions.count {
+                let aim = wanted.min { kept($0) < kept($1) } ?? .quiet
+                guard await settle(&bench, seconds: conditionSeconds) else { break }
+                if level > 0, !(await arrive(aim, &bench, level: level)) { break }
+                var sample = NativeToolEvalWaitSample(level: level, arrival: aim, question: asked % questions.count)
+                let pieceCount = pieces(bench).count
+                sample.running = running(bench)
+                sample.busyAtSend = level > 0 ? await busy(bench.resource) : false
+                let settled = await say(questions[sample.question], &bench, armed: true)
+                asked += 1
+                taken += 1
+                let reading = bench.timed.reading
+                sample.firstWord = reading.firstWord
+                sample.complete = settled ? reading.complete : nil
+                sample.requests = reading.requests
+                sample.sideRequests = reading.sideRequests
+                sample.handedOff = pieces(bench).count > pieceCount
+                if level > 0 { sample.arrival = reading.busyAtRequest == true ? .during : .between }
+                if let failure = bench.capture.errorClass { sample.problem = "the model request failed: \(failure)" }
+                else if !settled { sample.problem = "the reply did not finish in time" }
+                else if level > 0, reading.busyAtRequest == nil { sample.problem = "the state of the work at the request could not be read" }
+                samples.append(sample)
+                try? await Task.sleep(for: .seconds(pauseSeconds))
+                if bench.capture.errorClass != nil { break }
+            }
+            let to = wall()
+            if level > 0 {
+                let seen = bench.turns.turns(from: from, to: to)
+                work.turnsSampled += seen.count
+                work.sampledSeconds += to - from
+                var previous = from
+                for moment in seen + [to] {
+                    work.longestGap = max(work.longestGap, moment - previous)
+                    previous = moment
+                }
+            }
+            empty = samples.count == before ? empty + 1 : 0
+            tally(&bench, into: &work)
+            await opened.close()
+        }
+        work.rounds = rounds
+        if work.problem == nil, wanted.contains(where: { kept($0) < perArrival }) {
+            work.problem = empty >= 3 ? "three rounds in a row gave no sample" : "\(rounds) rounds did not give enough samples"
+        }
+        return (samples, work)
+    }
+
+    static func write(_ report: NativeToolEvalWaitReport, to directory: URL, home: URL? = AppLocations.accountHome,
+                      locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot) throws -> (json: URL, markdown: URL) {
+        guard !NativeToolEvalFiles.holdsRealFiles(directory, home: home),
+              !NativeToolEvalFiles.refusesOutput(directory, locations: locations, headless: headless),
+              !NativeToolEvalFiles.holdsAppStorage(directory), !NativeToolEvalFiles.holdsOtherFiles(directory) else { throw NativeToolEvalError.realData }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        let base = NativeToolEvalFiles.reportPrefix + stamp.string(from: Date())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let json = directory.appendingPathComponent(base + ".json")
+        let markdown = directory.appendingPathComponent(base + ".md")
+        try encoder.encode(report).write(to: json, options: .atomic)
+        try Data(report.markdown.utf8).write(to: markdown, options: .atomic)
+        return (json, markdown)
+    }
+
+    static func live(driver: NativeToolEvalLiveDriver, out: String, perArrival: Int, revision: String, note: String?) async -> Int32 {
+        let secrets = [driver.key].compactMap { $0 }
+        let host = NativeToolEvalReport.field(driver.endpointHost, secrets: secrets)
+        if let failure = await driver.probe() {
+            print("tool-eval: the model could not be reached: \(failure)")
+            return 4
+        }
+        let started = ISO8601DateFormatter().string(from: Date())
+        var samples: [NativeToolEvalWaitSample] = []
+        var work: [NativeToolEvalWaitWork] = []
+        for level in NativeToolEvalWaitReport.levels {
+            print("tool-eval: chat wait with \(NativeToolEvalWaitReport.load(level))")
+            let measured = await measure(level: level, perArrival: perArrival, driver: driver)
+            samples += measured.samples
+            work.append(measured.work)
+            for sample in measured.samples {
+                let shown = sample.counted
+                    ? "first word \(NativeToolEvalWaitReport.seconds(sample.firstWord)), whole reply \(NativeToolEvalWaitReport.seconds(sample.complete))"
+                    : "left out: " + (sample.problem ?? (sample.handedOff ? "handed off" : "no reply text"))
+                print("tool-eval: \(NativeToolEvalWaitReport.load(level)), \(sample.arrival.shown): \(shown)")
+            }
+            if let problem = measured.work.problem { print("tool-eval: \(NativeToolEvalWaitReport.load(level)): \(problem)") }
+        }
+        let report = NativeToolEvalWaitReport(model: NativeToolEvalReport.field(driver.model, secrets: secrets), host: host,
+                                              revision: NativeToolEvalReport.field(revision, secrets: secrets), started: started,
+                                              needed: perArrival, note: note.map { NativeToolEvalReport.field($0, secrets: secrets) },
+                                              samples: samples, work: work)
+        print(report.summary)
+        do {
+            let files = try write(report, to: URL(fileURLWithPath: out, isDirectory: true))
+            print("tool-eval: report written to \(files.json.path) and \(files.markdown.path)")
+        } catch {
+            print("tool-eval: the report could not be written: \(error.localizedDescription)")
+            return 4
+        }
+        return report.exitStatus
+    }
+
+    static func near(_ value: Double?, _ wanted: Double) -> Bool {
+        guard let value else { return false }
+        return abs(value - wanted) < 0.000001
+    }
+
+    static func drain(_ stream: AsyncThrowingStream<NativeChatStreamSnapshot, Error>) async throws {
+        for try await _ in stream {}
+    }
+
+    static func selftest() async throws -> String {
+        let clock = NativeToolEvalSetClock()
+        let scripted = NativeToolEvalDelayedTransport(clock: clock, sideSeconds: 0.4,
+            steps: [.init(after: 0.5, content: ""), .init(after: 0.7, content: "Par"), .init(after: 0.2, content: "Paris.")], tail: 0.9)
+        let timed = NativeToolEvalTimedTransport(scripted, now: { clock.now })
+        let question = [NativeChatMessage(role: "user", content: "What is the capital of France?")]
+        let check = [NativeChatMessage(role: "system", content: NativeCompanionShape.classifierPrompt)] + question
+        clock.advance(12)
+        timed.arm()
+        try await drain(timed.stream(messages: check, model: "scripted", tools: []))
+        let early = timed.reading
+        guard early.firstWord == nil, early.complete == nil, early.requests == 0, early.sideRequests == 1 else {
+            throw NativeToolEvalError.check("a side request was read as the reply's first word")
+        }
+        try await drain(timed.stream(messages: question, model: "scripted", tools: []))
+        let reading = timed.reading
+        guard near(reading.firstWord, 1.6), near(reading.complete, 2.7), reading.requests == 1, reading.sideRequests == 1 else {
+            throw NativeToolEvalError.check("the timing read \(String(describing: reading.firstWord)) and \(String(describing: reading.complete)) "
+                + "for a scripted reply whose first word comes at 1.6 seconds and whose end comes at 2.7")
+        }
+        clock.advance(30)
+        timed.arm()
+        guard timed.reading == NativeToolEvalTimedTransport.Reading() else {
+            throw NativeToolEvalError.check("a new sample kept the last sample's timing")
+        }
+        try await drain(timed.stream(messages: question, model: "scripted", tools: []))
+        guard near(timed.reading.firstWord, 1.2), near(timed.reading.complete, 2.3) else {
+            throw NativeToolEvalError.check("a second sample was not timed from its own start")
+        }
+
+        guard let even = NativeToolEvalWaitFigures.of([4, 1, 3, 2]), near(even.median, 2.5), near(even.worst, 4), even.samples == 4,
+              let odd = NativeToolEvalWaitFigures.of([9, 1, 5]), near(odd.median, 5), NativeToolEvalWaitFigures.of([]) == nil else {
+            throw NativeToolEvalError.check("the median or worst case of a known list came out wrong")
+        }
+
+        func built(_ loaded: [Double], dropped: Int = 0) -> NativeToolEvalWaitReport {
+            var samples: [NativeToolEvalWaitSample] = []
+            for level in NativeToolEvalWaitReport.levels {
+                let arrivals: [NativeToolEvalArrival] = level == 0 ? [.quiet] : [.during, .between]
+                for arrival in arrivals {
+                    for (index, value) in loaded.enumerated() {
+                        samples.append(NativeToolEvalWaitSample(level: level, arrival: arrival, question: index, firstWord: level == 1 ? value : 0.5,
+                                                                complete: value + 1, requests: 1))
+                    }
+                }
+            }
+            for index in 0..<dropped {
+                samples.append(NativeToolEvalWaitSample(level: 1, arrival: .during, question: index, firstWord: 60, complete: 61, handedOff: true))
+            }
+            return NativeToolEvalWaitReport(model: "scripted", host: "localhost", revision: "selftest", started: "now", needed: loaded.count,
+                                            samples: samples, work: NativeToolEvalWaitReport.levels.map { NativeToolEvalWaitWork(level: $0) })
+        }
+        let met = built([1, 2, 2.9, 9], dropped: 2)
+        guard met.complete, met.barMet == true, met.exitStatus == 0, met.counted(1).count == 8 else {
+            throw NativeToolEvalError.check("a run inside the bar was not read as meeting it, or a handed-off question was counted")
+        }
+        let slowMedian = built([3.2, 3.4, 3.6, 4])
+        let slowWorst = built([1, 1, 1, 10.5])
+        guard slowMedian.barMet == false, slowMedian.exitStatus == 1, slowWorst.barMet == false, slowWorst.exitStatus == 1 else {
+            throw NativeToolEvalError.check("a run outside the bar was not read as missing it")
+        }
+        var short = built([1, 2, 3])
+        short = NativeToolEvalWaitReport(model: short.model, host: short.host, revision: short.revision, started: short.started, needed: 7,
+                                         samples: short.samples, work: short.work)
+        guard !short.complete, short.barMet == nil, short.exitStatus == 4 else {
+            throw NativeToolEvalError.check("a run with too few samples was not read as incomplete")
+        }
+        let decoded = try JSONDecoder().decode(NativeToolEvalWaitReport.self, from: JSONEncoder().encode(met))
+        guard decoded == met, met.markdown.contains("The bar is met"), slowWorst.markdown.contains("The bar is missed") else {
+            throw NativeToolEvalError.check("the chat wait report did not read back equal or did not state its verdict")
+        }
+        return "the chat wait timing read a scripted reply's first word at 1.6 seconds and its end at 2.7 seconds exactly on a set clock, "
+            + "left a side request out of the first word, timed a second sample from its own start, and its report holds the bar at "
+            + "\(Int(NativeToolEvalWaitReport.barMedian)) seconds median and \(Int(NativeToolEvalWaitReport.barWorst)) seconds worst case, "
+            + "leaving out handed-off questions and ending incomplete when samples are short"
+    }
+}
