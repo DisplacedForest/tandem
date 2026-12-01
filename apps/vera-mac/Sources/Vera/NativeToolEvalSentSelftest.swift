@@ -137,7 +137,10 @@ extension NativeToolEval {
         let off = NativeToolEvalSent(template: "{\"enable_thinking\": false}")
         try require(NativeToolEvalSent.plain.sent(base: base, model: model) == ["thinking left to the server", "saved profile not used"]
                     && off.sent(base: base, model: model, extra: [effort])
-                        == ["reasoning effort high", "chat template enable_thinking false", "thinking off", "saved profile not used"]
+                        == ["reasoning effort high", "chat template enable_thinking false", "thinking off",
+                            "permission questions instead sent with reasoning effort low as the app sends them", "saved profile not used"]
+                    && thinking.sent(base: base, model: model, extra: [effort])
+                        .contains("permission questions instead sent with reasoning effort low and thinking off as the app sends them")
                     && NativeToolEvalRunner.workConfiguration(off.config(base: base, key: nil, model: model), key: nil, setup: off).savedTemplate() == off.template
                     && off.config(base: base, key: nil, model: model).options.kwargs.map(\.key) == ["enable_thinking"],
                     "sent: the header lines and the handed-off work's settings come from the same record the chat requests are built from")
@@ -151,7 +154,7 @@ extension NativeToolEval {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("config.json")
         let missing = folder.appendingPathComponent("absent.json")
-        let prompt = "Answer like a patient gardener who has seen every season.\nKeep it short."
+        let prompt = "Answer like a patient gardener who has seen every season.\nCall me Jo.\nKeep it short."
         var settings = NativeChatSettings.fresh
         settings.systemPrompt = prompt
         let profile = NativeEndpointProfile(id: "saved", name: "Saved", baseURL: "http://127.0.0.1:1/v1", discoveredModels: [model],
@@ -209,7 +212,7 @@ extension NativeToolEval {
         let lines = read.sent(base: base, model: model)
         let header = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
                                                 finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
-                                                secrets: read.secrets, requestSettings: lines, note: "The prompt was: " + prompt)
+                                                secrets: read.secrets, requestSettings: lines, note: "The prompt was: " + prompt + " Then only: Call me Jo.")
         try require(read.savedProfile && read.systemPrompt == prompt && read.template == "{\"enable_thinking\": false}"
                     && read.capabilityOverrides == [model: capability] && !config.streaming && after == written
                     && config.options.kwargs.map(\.key) == ["enable_thinking"],
@@ -242,6 +245,7 @@ extension NativeToolEval {
         try require(lines.contains("saved profile used") && lines.contains("thinking off")
                     && lines.contains("system prompt of \(prompt.count) characters marked \(NativeToolEvalSent.mark(prompt))")
                     && !header.markdown.contains("patient gardener") && header.note?.contains("patient gardener") == false
+                    && header.note?.contains("Call me Jo.") == false && read.secrets.contains("Call me Jo.")
                     && header.markdown.contains("saved profile used") && read.secrets.contains(prompt)
                     && read.secrets.contains("Answer like a patient gardener who has seen every season."),
                     "saved profile: the report says the profile was used and gives the prompt's length and mark, never its text")

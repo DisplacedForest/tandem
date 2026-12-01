@@ -882,7 +882,7 @@ enum NativeToolEvalWait {
     }
 
     static func live(driver: NativeToolEvalLiveDriver, out: String, perArrival: Int, revision: String, note: String?) async -> Int32 {
-        let secrets = [driver.key].compactMap { $0 }
+        let secrets = [driver.key].compactMap { $0 } + driver.setup.secrets
         let host = NativeToolEvalReport.field(driver.endpointHost, secrets: secrets)
         if let failure = await driver.probe() {
             print("tool-eval: the model could not be reached: \(failure)")
@@ -897,7 +897,13 @@ enum NativeToolEvalWait {
         var work: [NativeToolEvalWaitWork] = []
         for level in NativeToolEvalWaitReport.levels {
             print("tool-eval: chat wait with \(NativeToolEvalWaitReport.load(level))")
-            let measured = await measure(level: level, perArrival: perArrival, driver: driver)
+            var measured = await measure(level: level, perArrival: perArrival, driver: driver)
+            measured.work.problem = measured.work.problem.map { NativeDiagnosticRedaction.text($0, secrets: secrets) }
+            measured.samples = measured.samples.map { sample in
+                var cleaned = sample
+                cleaned.problem = sample.problem.map { NativeDiagnosticRedaction.text($0, secrets: secrets) }
+                return cleaned
+            }
             samples += measured.samples
             work.append(measured.work)
             for sample in measured.samples {
@@ -910,7 +916,10 @@ enum NativeToolEvalWait {
         }
         let report = NativeToolEvalWaitReport(model: NativeToolEvalReport.field(driver.model, secrets: secrets), host: host,
                                               revision: NativeToolEvalReport.field(revision, secrets: secrets), started: started,
-                                              needed: perArrival, note: NativeToolEvalReport.prose(note, secrets: secrets), timerLate: late,
+                                              needed: perArrival,
+                                              note: NativeToolEvalReport.prose(([note].compactMap { $0 } + ["Request settings: " + driver.sent.joined(separator: ", ") + "."])
+                                                  .joined(separator: " "), secrets: secrets),
+                                              timerLate: late,
                                               samples: samples, work: work)
         print(report.summary)
         do {

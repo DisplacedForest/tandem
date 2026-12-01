@@ -238,9 +238,17 @@ struct NativeToolEvalVerdict: Equatable, Sendable {
 }
 
 enum NativeToolEvalJudge {
+    static let unreadableOutcomes: Set<String> = [NativeAuthorizationFailure.invalidReply.rawValue, NativeAuthorizationFailure.tooLong.rawValue]
+    static let settledOutcomes: Set<String> = [NativeToolEvalPermissionCheck.answered, NativeToolEvalPermissionCheck.cancelled, "remembered"]
+
     static func fellBack(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Int {
-        guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty else { return 0 }
-        return observation.checkFailures
+        guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailures > 0,
+              let checks = observation.permissionChecks else { return 0 }
+        let failed = checks.filter { !settledOutcomes.contains($0.outcome) }
+        let carded = observation.cards.contains(.allow) || observation.handed.map { !$0.cards.isEmpty } == true
+        guard carded, !failed.isEmpty, failed.count >= observation.checkFailures,
+              failed.allSatisfy({ unreadableOutcomes.contains($0.outcome) }) else { return 0 }
+        return failed.count
     }
 
     static func unfinished(_ observation: NativeToolEvalObservation, _ verdict: NativeToolEvalVerdict) -> Bool {
@@ -1000,7 +1008,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             "",
             "Result: \(state), \(outcome).",
         ]
-        if !requestSettings.isEmpty { lines += ["", "Sent with every request: " + requestSettings.joined(separator: ", ") + "."] }
+        if !requestSettings.isEmpty { lines += ["", "Request settings: " + requestSettings.joined(separator: ", ") + "."] }
         lines += ["", "Different from the app on purpose: " + Self.differences.joined(separator: "; ") + "."]
         if let note { lines += ["", "Note for this run: " + note] }
         if let incompleteReason { lines += ["", "Incomplete because " + incompleteReason + "."] }

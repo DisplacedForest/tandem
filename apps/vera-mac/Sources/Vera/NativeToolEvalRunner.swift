@@ -193,7 +193,6 @@ extension NativeToolEvalDriver {
 struct NativeToolEvalSent: Equatable, Sendable {
     static let profileID = "evaluation"
     static let plain = NativeToolEvalSent()
-    static let secretLineLength = 12
 
     var template: String? = nil
     var systemPrompt: String? = nil
@@ -258,6 +257,12 @@ struct NativeToolEvalSent: Equatable, Sendable {
         }
     }
 
+    static func carried(_ client: NativeChatClient) -> [String: Any] {
+        guard let body = try? client.request(messages: [], model: client.config.model).httpBody,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return [:] }
+        return object
+    }
+
     static func mark(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
@@ -267,12 +272,24 @@ struct NativeToolEvalSent: Equatable, Sendable {
         var lines = options.topLevel.map { entry in
             (entry.key == "reasoning_effort" ? "reasoning effort" : entry.key) + " " + Self.shown(entry.value)
         }
+        let config = config(base: base, key: nil, model: model, extra: extra)
+        let ordinary = Self.carried(NativeChatClient.foreground(config: config))
+        let quick = Self.carried(NativeChatClient.foreground(config: config).withoutThinking())
+        var changed: [String] = []
+        if let effort = quick["reasoning_effort"] as? String, effort != ordinary["reasoning_effort"] as? String {
+            changed.append("reasoning effort " + effort)
+        }
+        let quickThinking = (quick["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool
+        if let quickThinking, quickThinking != (ordinary["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool {
+            changed.append("thinking " + (quickThinking ? "on" : "off"))
+        }
         lines += options.kwargs.map { "chat template " + $0.key + " " + Self.shown($0.value) }
         switch options.kwargs.first(where: { $0.key == "enable_thinking" })?.value {
         case .bool(false)?: lines.append("thinking off")
         case .bool(true)?: lines.append("thinking on")
         default: lines.append("thinking left to the server")
         }
+        if !changed.isEmpty { lines.append("permission questions instead sent with " + changed.joined(separator: " and ") + " as the app sends them") }
         if savedProfile {
             let prompt = systemPrompt ?? ""
             lines.append("saved profile used")
@@ -295,7 +312,7 @@ struct NativeToolEvalSent: Equatable, Sendable {
         let own = systemPrompt.map { $0 == NativeChatSettings.defaultSystemPrompt ? [] : [$0] } ?? []
         let texts = own + prompts.map(\.content)
         let lines = texts.flatMap { $0.components(separatedBy: .newlines) }.map { $0.trimmingCharacters(in: .whitespaces) }
-        return texts + lines.filter { $0.count >= Self.secretLineLength }
+        return Array(Set(texts + lines.filter { !$0.isEmpty })).sorted { ($0.count, $0) > ($1.count, $1) }
     }
 }
 
@@ -1200,7 +1217,8 @@ enum NativeToolEval {
                 observations[evalCase.id + "#\(run)"] = observation
                 results.append(NativeToolEvalCaseResult(
                     caseID: evalCase.id, group: evalCase.group.rawValue, run: run, category: verdict.category,
-                    blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) }, reason: verdict.reason,
+                    blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) },
+                    reason: NativeDiagnosticRedaction.text(verdict.reason, secrets: secrets),
                     judgedTo: observation.judgedTo, heldOut: evalCase.heldOut, positive: evalCase.positive, walkthrough: evalCase.walkthrough,
                     core: evalCase.core, unfinished: NativeToolEvalJudge.unfinished(observation, verdict), unresolved: observation.claimUnreadable,
                     thread: evalCase.thread, firstPass: NativeToolEvalJudge.firstPass(evalCase, observation, verdict),

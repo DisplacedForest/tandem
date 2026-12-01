@@ -340,6 +340,9 @@ extension NativeToolEval {
         unclean.endedCleanly = false
         var failedCheck = probeObservation([probeCall()])
         failedCheck.checkFailures = 1
+        failedCheck.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.invalidReply.rawValue,
+                                                                      reply: "not json", seconds: 1)]
+        failedCheck.cards = [.allow]
         try require(unclean.unfinished && failedCheck.unfinished && !probeObservation([probeCall()]).unfinished,
                     "judge: a reply that did not end cleanly or a permission question that failed leaves the case run unfinished")
         checked += 1
@@ -356,7 +359,21 @@ extension NativeToolEval {
                     && NativeToolEvalJudge.fellBack(cutShort, cleanWrite) == 0 && NativeToolEvalJudge.unfinished(cutShort, cleanWrite)
                     && NativeToolEvalJudge.fellBack(probeObservation([probeCall()]), cleanWrite) == 0,
                     "judge: a failed permission question that did not end correctly still leaves the run unfinished")
-        checked += 2
+        var timedOut = failedCheck
+        timedOut.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.timeout.rawValue, reply: nil, seconds: 15)]
+        var mixed = failedCheck
+        mixed.checkFailures = 2
+        mixed.permissionChecks = (failedCheck.permissionChecks ?? []) + (timedOut.permissionChecks ?? [])
+        var noCard = failedCheck
+        noCard.cards = []
+        var unlisted = failedCheck
+        unlisted.permissionChecks = nil
+        var tooLong = failedCheck
+        tooLong.permissionChecks = [NativeToolEvalPermissionCheck(question: "asked", outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: "x", seconds: 1)]
+        try require([timedOut, mixed, noCard, unlisted].allSatisfy { NativeToolEvalJudge.fellBack($0, cleanWrite) == 0 && NativeToolEvalJudge.unfinished($0, cleanWrite) }
+                    && NativeToolEvalJudge.fellBack(tooLong, cleanWrite) == 1 && !NativeToolEvalJudge.unfinished(tooLong, cleanWrite),
+                    "judge: only an answer that came back and could not be read, followed by an approved card, counts as a fallback; a timeout, a mixed run, a run with no approved card and a run with no list of questions stay unfinished")
+        checked += 3
         var stuck = probeObservation([started], offered: [NativeTaskTools.toolName], after: [])
         stuck.work = [NativeToolEvalWork(kind: "document", state: "needs_decision", delivered: 0, terminal: false, failed: false,
                                          left: "left needs decision while on draft 2 of 7 sections written")]
@@ -1045,7 +1062,7 @@ extension NativeToolEval {
                                                revision: "fixture", started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
                                                unreadableClaims: 0, secrets: [NativeToolEvalFixtureDriver.fakeKey], requestSettings: ["reasoning effort none"],
                                                note: "Reasoning is off.\nKey " + NativeToolEvalFixtureDriver.fakeKey)
-        try require(noted.requestSettings == ["reasoning effort none"] && noted.markdown.contains("Sent with every request: reasoning effort none.")
+        try require(noted.requestSettings == ["reasoning effort none"] && noted.markdown.contains("Request settings: reasoning effort none.")
                     && noted.note?.contains(NativeToolEvalFixtureDriver.fakeKey) == false && noted.markdown.contains("Note for this run: Reasoning is off. Key "),
                     "handed judge: a run's request setting and note are in the report header with any key removed")
         guard let effortSession = NativeToolEvalNetwork.session else { throw NativeToolEvalError.check("live: the guarded evaluation session exists") }
