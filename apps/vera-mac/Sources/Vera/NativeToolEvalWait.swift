@@ -371,16 +371,23 @@ final class NativeToolEvalDelayedScript: @unchecked Sendable {
 }
 
 final class NativeToolEvalWorkWatch: @unchecked Sendable {
+    static let lead = 0.75
+    static let overlap = 0.5
+
     private let lock = NSLock()
-    private var starts: [Double] = []
+    private var changes: [(at: Double, held: Bool)] = []
+    private var latest: Double?
     private var ends: [Double] = []
     private let now: @Sendable () -> Double
 
     init(now: @escaping @Sendable () -> Double) { self.now = now }
 
-    func began() {
+    func saw(held: Bool) {
         let moment = now()
-        lock.withLock { starts.append(moment) }
+        lock.withLock {
+            if changes.last?.held != held { changes.append((moment, held)) }
+            latest = moment
+        }
     }
 
     func ended() {
@@ -388,20 +395,24 @@ final class NativeToolEvalWorkWatch: @unchecked Sendable {
         lock.withLock { ends.append(moment) }
     }
 
-    func atModel(_ moment: Double) -> Bool {
+    func heldThroughout(from: Double, to: Double) -> Bool {
         lock.withLock {
-            guard let start = starts.last(where: { $0 <= moment }) else { return false }
-            guard let end = ends.last(where: { $0 <= moment }) else { return true }
-            return start > end
+            guard let latest, latest >= to, let state = changes.last(where: { $0.at <= from }), state.held else { return false }
+            return !changes.contains { $0.at > from && $0.at <= to } && !ends.contains { $0 >= from && $0 <= to }
         }
     }
 
-    static let overlap = 0.5
+    func heldSince(_ moment: Double) -> Bool {
+        lock.withLock {
+            guard let state = changes.last, state.held, state.at <= moment else { return false }
+            return !ends.contains { $0 >= moment }
+        }
+    }
 
     func arrival(leaseHeld: Bool?, requestStart: Double?) -> NativeToolEvalArrival? {
         guard let leaseHeld, let requestStart else { return nil }
         if !leaseHeld { return .between }
-        return atModel(requestStart) && atModel(requestStart + Self.overlap) ? .during : nil
+        return heldThroughout(from: requestStart - Self.lead, to: requestStart + Self.overlap) ? .during : nil
     }
 }
 
@@ -602,8 +613,7 @@ enum NativeToolEvalWait {
             if !idle(bench) {
                 seen = 0
             } else if arrival == .during {
-                seen = active && bench.watch.atModel(wall()) ? seen + 1 : 0
-                if seen >= 2 { return true }
+                if active, bench.watch.heldSince(wall() - NativeToolEvalWorkWatch.lead - 0.1) { return true }
             } else {
                 if active { seen = 1 } else if seen == 1 { return true }
             }
@@ -634,8 +644,7 @@ enum NativeToolEvalWait {
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: NativeToolEvalService().tools),
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
-                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions,
-                                                                                              loaded: { watch.began() }),
+                              nativeTaskConfiguration: NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions),
                               nativeTaskClient: nil,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
@@ -647,7 +656,14 @@ enum NativeToolEvalWait {
             watch.ended()
             if !NativeToolEvalWorkRecorder.side(messages) { turns.note() }
         }
+        let sampler = Task {
+            while !Task.isCancelled {
+                watch.saw(held: await busy(resource))
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         let shut: @MainActor () async -> Void = {
+            sampler.cancel()
             store.stopNativeTaskRecovery()
             if let engine = store.nativeTaskLocalEngine { await engine.stop() }
             try? repository.database.close()
@@ -764,7 +780,7 @@ enum NativeToolEvalWait {
                 var placed = true
                 if level > 0 {
                     if let start = reading.requestStart {
-                        while wall() < start + NativeToolEvalWorkWatch.overlap { try? await Task.sleep(for: .milliseconds(20)) }
+                        while wall() < start + NativeToolEvalWorkWatch.overlap + 0.1 { try? await Task.sleep(for: .milliseconds(20)) }
                     }
                     if let arrival = bench.watch.arrival(leaseHeld: reading.busyAtRequest, requestStart: reading.requestStart) {
                         sample.arrival = arrival
@@ -934,14 +950,22 @@ enum NativeToolEvalWait {
 
         let set = NativeToolEvalSetClock()
         let watch = NativeToolEvalWorkWatch(now: { set.now })
+        watch.saw(held: false)
         set.advance(1)
-        watch.began()
+        watch.saw(held: true)
         set.advance(2)
+        watch.saw(held: true)
         watch.ended()
-        guard watch.arrival(leaseHeld: true, requestStart: 1.2) == .during, watch.arrival(leaseHeld: true, requestStart: 2.8) == nil,
-              watch.arrival(leaseHeld: true, requestStart: 0.5) == nil, watch.arrival(leaseHeld: true, requestStart: 3.5) == nil,
-              watch.arrival(leaseHeld: false, requestStart: 5) == .between, watch.arrival(leaseHeld: nil, requestStart: 5) == nil else {
-            throw NativeToolEvalError.check("a message was filed under the wrong arrival condition for a work request running from 1 to 3 seconds")
+        watch.saw(held: false)
+        set.advance(1)
+        watch.saw(held: true)
+        set.advance(3)
+        watch.saw(held: true)
+        guard watch.arrival(leaseHeld: true, requestStart: 2) == .during, watch.arrival(leaseHeld: true, requestStart: 1.5) == nil,
+              watch.arrival(leaseHeld: true, requestStart: 2.8) == nil, watch.arrival(leaseHeld: true, requestStart: 4.2) == nil,
+              watch.arrival(leaseHeld: true, requestStart: 5.5) == .during, watch.arrival(leaseHeld: true, requestStart: 6.8) == nil,
+              watch.arrival(leaseHeld: false, requestStart: 3.5) == .between, watch.arrival(leaseHeld: nil, requestStart: 5) == nil else {
+            throw NativeToolEvalError.check("a message was filed under the wrong arrival condition for work requests held from 1 to 3 seconds and from 4 seconds on")
         }
 
         guard let even = NativeToolEvalWaitFigures.of([4, 1, 3, 2]), near(even.median, 2.5), near(even.worst, 4), even.samples == 4,
@@ -998,7 +1022,7 @@ enum NativeToolEvalWait {
             throw NativeToolEvalError.check("the chat wait report did not read back equal or did not state its verdict")
         }
         return "the chat wait timing read a scripted reply's first word at 1.6 seconds and its end at 2.7 seconds exactly on a set clock, "
-            + "left a side request and leading blank space out of the first word, counted the check the app makes before an answer inside the wait, filed a message as arriving during a work request only when that request was at the model then and half a second later, timed a second sample from its own start, and its report holds the bar at "
+            + "left a side request and leading blank space out of the first word, counted the check the app makes before an answer inside the wait, filed a message as arriving during a work request only when that request had held the model for three quarters of a second before and half a second after, timed a second sample from its own start, and its report holds the bar at "
             + "\(Int(NativeToolEvalWaitReport.barMedian)) seconds median and \(Int(NativeToolEvalWaitReport.barWorst)) seconds worst case, "
             + "leaving out handed-off questions, judging the bar only with enough samples from both arrival conditions, ending incomplete when samples are short, and refusing to score a run whose short waits ran late"
     }
