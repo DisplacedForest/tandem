@@ -1,27 +1,85 @@
 import Carbon.HIToolbox
 import SwiftUI
 
-/// The Settings window (⌘,) — every endpoint and identity value editable in-app, written to
-/// `~/.vera/config.json`. Env vars still win over file values; env-overridden fields carry
 struct SettingsView: View {
     @EnvironmentObject var store: ChatStore
+    @EnvironmentObject var config: ConfigStore
     var body: some View {
-        TabView(selection: $store.settingsTab) {
-            ConnectionTab().tabItem { Label("Endpoints", systemImage: "link") }.tag(SettingsTab.connection)
-            ModelTab().tabItem { Label("Model", systemImage: "cpu") }.tag(SettingsTab.model)
-            PersonaTab().tabItem { Label("Persona", systemImage: "text.quote") }.tag(SettingsTab.persona)
-            NativeMemorySettingsTab().tabItem { Label(MemorySettingsCopy.tab, systemImage: "tray.full") }.tag(SettingsTab.memory)
-            KnowledgeView().tabItem { Label("Knowledge", systemImage: "books.vertical") }.tag(SettingsTab.knowledge)
-            NativeToolsTab().tabItem { Label("Tools", systemImage: "wrench.and.screwdriver") }.tag(SettingsTab.nativeTools)
-            RulesSettingsTab().tabItem { Label("Rules", systemImage: "checklist") }.tag(SettingsTab.rules)
-            ImageTab().tabItem { Label("Image", systemImage: "photo") }.tag(SettingsTab.image)
-            SearchTab().tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(SettingsTab.search)
-            ServicesTab().tabItem { Label("Services", systemImage: "server.rack") }.tag(SettingsTab.services)
-            PluginsView().tabItem { Label("Plugins", systemImage: "shippingbox") }.tag(SettingsTab.plugins)
-            IdentityTab().tabItem { Label("Identity", systemImage: "person") }.tag(SettingsTab.identity)
-            AboutTab().tabItem { Label("About", systemImage: "info.circle") }.tag(SettingsTab.about)
+        let connected = config.veraAPIBase != nil
+        TabView(selection: Binding(get: { SettingsTab.resolved(store.settingsTab, serverConnected: connected) },
+                                   set: { store.settingsTab = $0 })) {
+            ForEach(SettingsTab.visible(serverConnected: connected)) { tab in
+                page(tab).tabItem { Label(tab.title, systemImage: tab.symbol) }.tag(tab)
+            }
         }
         .frame(width: 860, height: 640)
+        .onChange(of: connected) { _, now in
+            store.settingsTab = SettingsTab.resolved(store.settingsTab, serverConnected: now)
+        }
+    }
+
+    @ViewBuilder private func page(_ tab: SettingsTab) -> some View {
+        switch tab {
+        case .connection: ConnectionTab()
+        case .model: ModelTab()
+        case .persona: PersonaTab()
+        case .memory: NativeMemorySettingsTab()
+        case .knowledge: KnowledgeView()
+        case .nativeTools: NativeToolsTab()
+        case .rules: RulesSettingsTab()
+        case .image: ImageTab()
+        case .search: SearchTab()
+        case .services: ServicesTab()
+        case .plugins: PluginsView()
+        case .identity: IdentityTab()
+        case .about: AboutTab()
+        }
+    }
+}
+
+extension SettingsTab {
+    static func visible(serverConnected: Bool) -> [SettingsTab] {
+        allCases.filter { serverConnected || !($0 == .knowledge || $0 == .plugins) }
+    }
+
+    static func resolved(_ tab: SettingsTab, serverConnected: Bool) -> SettingsTab {
+        visible(serverConnected: serverConnected).contains(tab) ? tab : .services
+    }
+
+    var title: String {
+        switch self {
+        case .connection: "Endpoints"
+        case .model: "Model"
+        case .persona: "Persona"
+        case .memory: MemorySettingsCopy.tab
+        case .knowledge: "Knowledge"
+        case .nativeTools: "Tools"
+        case .rules: "Rules"
+        case .image: "Image"
+        case .search: "Search"
+        case .services: "Services"
+        case .plugins: "Plugins"
+        case .identity: "Identity"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .connection: "link"
+        case .model: "cpu"
+        case .persona: "text.quote"
+        case .memory: "tray.full"
+        case .knowledge: "books.vertical"
+        case .nativeTools: "wrench.and.screwdriver"
+        case .rules: "checklist"
+        case .image: "photo"
+        case .search: "magnifyingglass"
+        case .services: "server.rack"
+        case .plugins: "shippingbox"
+        case .identity: "person"
+        case .about: "info.circle"
+        }
     }
 }
 
@@ -883,7 +941,51 @@ struct ServicesTab: View {
     }
 }
 
-private struct EngineSection: View {
+enum ServicesSettingsCopy {
+    static let section = "Engine"
+    static let runs = "Runs"
+    static let remote = "Remote URL"
+    static let onThisMac = "On this Mac"
+    static let offMode = "Off"
+    static let baseURL = "Base URL"
+    static let baseURLExample = "http://my-api-host:8089"
+    static let server = "your Tandem server"
+    static let test = "Test your Tandem server"
+    static let off = "Your Tandem server is turned off. Pulse, veins and the ambient features stay unset until it's on."
+    static let version = "Version"
+    static let notInstalled = "Not installed"
+    static let status = "Status"
+    static let running = "Running"
+    static let stopped = "Stopped"
+    static let data = "Data"
+    static let log = "Log"
+    static let showInFinder = "Show in Finder"
+    static let port = "Port"
+    static let portExample = "8089"
+    static let portTip = "The loopback port the engine binds. Change it only if 8089 is taken."
+    static let start = "Start"
+    static let starting = "Starting\u{2026}"
+    static let stop = "Stop"
+    static let address = "Address"
+    static let finding = "Finding the release\u{2026}"
+    static let downloading = "Downloading\u{2026}"
+    static let verifying = "Verifying checksum\u{2026}"
+    static let installing = "Installing\u{2026}"
+    static let launching = "Starting the engine\u{2026}"
+    static let removeFiles = "Remove engine files"
+    static let deleteData = "Delete data"
+    static let deleteQuestion = "Delete the engine's data directory?"
+    static let deleteWarning = "This permanently removes Tandem's data on this Mac (Pulse history, memory, veins). This can't be undone."
+    static let cancel = "Cancel"
+
+    static var fixed: [String] {
+        [section, runs, remote, onThisMac, offMode, baseURL, baseURLExample, server, test, off, version, notInstalled, status, running, stopped,
+         data, log, showInFinder, port, portExample, portTip, start, starting, stop, address, finding, downloading, verifying, installing,
+         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel]
+    }
+}
+
+struct EngineSection: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var engine: EngineManager
 
@@ -902,11 +1004,11 @@ private struct EngineSection: View {
     }
 
     var body: some View {
-        Section("Engine") {
-            Picker("Runs", selection: modeBinding) {
-                Text("Remote URL").tag(EngineMode.remote)
-                Text("On this Mac").tag(EngineMode.local)
-                Text("Off").tag(EngineMode.off)
+        Section(ServicesSettingsCopy.section) {
+            Picker(ServicesSettingsCopy.runs, selection: modeBinding) {
+                Text(ServicesSettingsCopy.remote).tag(EngineMode.remote)
+                Text(ServicesSettingsCopy.onThisMac).tag(EngineMode.local)
+                Text(ServicesSettingsCopy.offMode).tag(EngineMode.off)
             }
             .pickerStyle(.segmented)
 
@@ -926,34 +1028,36 @@ private struct EngineSection: View {
 
     private var remoteBody: some View {
         Group {
-            ConfigField(label: "Base URL", key: "vera_api_base", placeholder: "http://my-api-host:8089")
-            InlineTest(title: "Test vera-api") {
+            ConfigField(label: ServicesSettingsCopy.baseURL, key: "vera_api_base", placeholder: ServicesSettingsCopy.baseURLExample)
+            InlineTest(title: ServicesSettingsCopy.test) {
                 try await ConnectionTest.http(base: config["vera_api_base"],
-                                              path: "health/services", label: "vera-api")
+                                              path: "health/services", label: ServicesSettingsCopy.server)
             }
         }
     }
 
     private var offBody: some View {
-        Text("vera-api is turned off. Pulse, veins, and the ambient features stay in their unconfigured state.")
+        Text(ServicesSettingsCopy.off)
             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
     }
 
     @ViewBuilder private var localBody: some View {
-        LabeledContent("Version", value: engine.installedVersion ?? "Not installed")
-        LabeledContent("Status", value: statusText)
-        LabeledContent("Data", value: engine.dataPathDisplay)
+        LabeledContent(ServicesSettingsCopy.version, value: engine.installedVersion ?? ServicesSettingsCopy.notInstalled)
+        LabeledContent(ServicesSettingsCopy.status, value: engine.running ? ServicesSettingsCopy.running : ServicesSettingsCopy.stopped)
+        LabeledContent(ServicesSettingsCopy.address) {
+            Text(verbatim: EngineSection.localAddress(port: engine.port)).textSelection(.enabled)
+        }
         HStack(spacing: 6) {
-            TextField("Port", text: config.binding("engine_port"), prompt: Text("8089"))
+            TextField(ServicesSettingsCopy.port, text: config.binding("engine_port"), prompt: Text(ServicesSettingsCopy.portExample))
                 .autocorrectionDisabled().frame(width: 120)
-            InfoTip(text: "The loopback port the engine binds. Change it only if 8089 is taken.")
+            InfoTip(text: ServicesSettingsCopy.portTip)
             Spacer(minLength: 0)
         }
         HStack(spacing: 10) {
             if engine.running {
-                Button("Stop") { Task { await engine.stopEngine() } }.disabled(engine.busy)
+                Button(ServicesSettingsCopy.stop) { Task { await engine.stopEngine() } }.disabled(engine.busy)
             } else {
-                Button(engine.busy ? "Starting…" : "Start") { Task { await engine.startEngine() } }
+                Button(engine.busy ? ServicesSettingsCopy.starting : ServicesSettingsCopy.start) { Task { await engine.startEngine() } }
                     .disabled(engine.busy)
             }
             if engine.busy { ProgressView().controlSize(.small) }
@@ -966,29 +1070,32 @@ private struct EngineSection: View {
             Label(detail, systemImage: "exclamationmark.triangle")
                 .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
         }
-        Text("Log: \(engine.logPathDisplay)")
-            .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-        HStack(spacing: 10) {
-            Text("Effective base").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-            Text("http://127.0.0.1:\(engine.port)")
-                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-            Spacer(minLength: 0)
+        LabeledContent(ServicesSettingsCopy.data) {
+            Button(ServicesSettingsCopy.showInFinder) { EngineSection.reveal(engine.dataURL) }
+        }
+        LabeledContent(ServicesSettingsCopy.log) {
+            Button(ServicesSettingsCopy.showInFinder) { EngineSection.reveal(engine.logURL) }
         }
         MaintenanceControls()
     }
 
-    private var statusText: String {
-        engine.running ? "Running" : "Stopped"
+    static func localAddress(port: Int) -> String {
+        "http://127.0.0.1:" + String(port)
+    }
+
+    static func reveal(_ url: URL) {
+        let shown = FileManager.default.fileExists(atPath: url.path) ? url : url.deletingLastPathComponent()
+        NSWorkspace.shared.activateFileViewerSelecting([shown])
     }
 
     private var phaseMessage: String? {
         switch engine.phase {
         case .idle, .healthy: return nil
-        case .resolving: return "Finding the release…"
-        case .downloading: return "Downloading…"
-        case .verifying: return "Verifying checksum…"
-        case .unpacking: return "Installing…"
-        case .launching: return "Starting the engine…"
+        case .resolving: return ServicesSettingsCopy.finding
+        case .downloading: return ServicesSettingsCopy.downloading
+        case .verifying: return ServicesSettingsCopy.verifying
+        case .unpacking: return ServicesSettingsCopy.installing
+        case .launching: return ServicesSettingsCopy.launching
         case .failed(let m): return m
         }
     }
@@ -1005,16 +1112,43 @@ private struct MaintenanceControls: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button("Remove engine files") { engine.removeEngineFiles() }.disabled(engine.busy)
-            Button("Delete data", role: .destructive) { confirmDelete = true }
+            Button(ServicesSettingsCopy.removeFiles) { engine.removeEngineFiles() }.disabled(engine.busy)
+            Button(ServicesSettingsCopy.deleteData, role: .destructive) { confirmDelete = true }
             Spacer(minLength: 0)
         }
-        .confirmationDialog("Delete the engine's data directory?", isPresented: $confirmDelete) {
-            Button("Delete data", role: .destructive) { engine.deleteData() }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(ServicesSettingsCopy.deleteQuestion, isPresented: $confirmDelete) {
+            Button(ServicesSettingsCopy.deleteData, role: .destructive) { engine.deleteData() }
+            Button(ServicesSettingsCopy.cancel, role: .cancel) {}
         } message: {
-            Text("This permanently removes \(engine.dataPathDisplay) (Pulse history, memory, veins). This cannot be undone.")
+            Text(ServicesSettingsCopy.deleteWarning)
         }
+    }
+}
+
+enum IdentitySettingsCopy {
+    static let section = "Identity"
+    static let companionName = "Companion's name"
+    static let namePlaceholder = "Name"
+    static let companionNameTip = "What your companion is called in chat and in the work it does for you."
+    static let yourName = "Your name"
+    static let yourNamePlaceholder = "What your companion calls you"
+    static let yourNameTip = "Drives the greeting and the sidebar chip. Leave empty for a nameless greeting."
+    static let companion = "Companion"
+    static let changeAppearance = "Change appearance"
+    static let appearance = "Appearance"
+    static let system = "System"
+    static let light = "Light"
+    static let dark = "Dark"
+    static let menuBar = "Menu bar"
+    static let keepRunning = "Keep running in the menu bar"
+    static let keepRunningTip = "Closing the window leaves Tandem in the menu bar so scheduled work keeps running. It turns on by itself once you create a schedule."
+    static let quickAsk = "Quick ask"
+    static let shortcut = "Shortcut"
+    static let resetShortcut = "Reset to default"
+
+    static var fixed: [String] {
+        [section, companionName, namePlaceholder, companionNameTip, yourName, yourNamePlaceholder, yourNameTip, companion, changeAppearance,
+         appearance, system, light, dark, menuBar, keepRunning, keepRunningTip, quickAsk, shortcut, resetShortcut]
     }
 }
 
@@ -1025,43 +1159,45 @@ struct IdentityTab: View {
     @EnvironmentObject var companion: CompanionCoordinator
     var body: some View {
         Form {
-            Section("Identity") {
-                ConfigField(label: "Assistant's name", key: "assistant_name", placeholder: "Name",
-                            tip: "How your assistant is named in chat and in work it does on its own. Tandem is the app; this is the assistant.")
-                ConfigField(label: "Your name", key: "owner_name", placeholder: "how your assistant greets you",
-                            tip: "Drives the greeting and the sidebar chip. Leave empty for a nameless greeting.")
+            Section(IdentitySettingsCopy.section) {
+                ConfigField(label: IdentitySettingsCopy.companionName, key: "assistant_name", placeholder: IdentitySettingsCopy.namePlaceholder,
+                            tip: IdentitySettingsCopy.companionNameTip)
+                ConfigField(label: IdentitySettingsCopy.yourName, key: "owner_name", placeholder: IdentitySettingsCopy.yourNamePlaceholder,
+                            tip: IdentitySettingsCopy.yourNameTip)
             }
-            Section("Companion") {
+            Section(IdentitySettingsCopy.companion) {
                 HStack(spacing: 14) {
                     CompanionAvatar(size: 36)
                     Text("\(config.companionAppearance.shape.displayName) in \(config.companionAppearance.color.displayName)")
                     Spacer()
-                    Button("Change appearance") { changingAppearance = true }
+                    Button(IdentitySettingsCopy.changeAppearance) { changingAppearance = true }
                 }
             }
-            Section("Appearance") {
-                Picker("Appearance", selection: config.binding("appearance")) {
-                    Text("System").tag("")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
+            Section(IdentitySettingsCopy.appearance) {
+                Picker(IdentitySettingsCopy.appearance, selection: config.binding("appearance")) {
+                    Text(IdentitySettingsCopy.system).tag("")
+                    Text(IdentitySettingsCopy.light).tag("light")
+                    Text(IdentitySettingsCopy.dark).tag("dark")
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel(IdentitySettingsCopy.appearance)
             }
-            Section("Menu bar") {
-                Toggle("Keep running in the menu bar", isOn: Binding(
+            Section(IdentitySettingsCopy.menuBar) {
+                Toggle(IdentitySettingsCopy.keepRunning, isOn: Binding(
                     get: { store.keepsRunningInMenuBar },
                     set: { value in
                         config.setMenuBarKeepRunning(value)
                         store.menuBarPreference = value
                         try? config.save()
                     }))
-                .help("Closing the window leaves Tandem in the menu bar so scheduled work keeps running. It turns on by itself once you create a schedule.")
+                .help(IdentitySettingsCopy.keepRunningTip)
             }
-            Section("Quick ask") {
-                LabeledContent("Shortcut") {
+            Section(IdentitySettingsCopy.quickAsk) {
+                LabeledContent(IdentitySettingsCopy.shortcut) {
                     HStack(spacing: 10) {
                         CompanionShortcutRecorder()
-                        Button("Reset to default") { apply(nil) }
+                        Button(IdentitySettingsCopy.resetShortcut) { apply(nil) }
                             .disabled(config.companionShortcut == .default)
                     }
                 }
@@ -1164,11 +1300,31 @@ private final class RecorderWindowBox {
     weak var window: NSWindow?
 }
 
+enum AboutSettingsCopy {
+    static let app = "Tandem"
+    static let appRow = "App"
+    static let versions = "Versions"
+    static let server = "Tandem server"
+    static let unavailable = "N/A"
+    static let versionsDiffer = "App and server minor versions differ. Update the older side when convenient."
+    static let updates = "Updates"
+    static let selfBuilt = "Built from source. Update with git pull."
+    static let checking = "Checking\u{2026}"
+    static let check = "Check for Updates"
+    static let project = "Project"
+
+    static func version(_ value: String) -> String { "Version \(value)" }
+    static func install(_ tag: String) -> String { "Install \(tag)" }
+
+    static var fixed: [String] {
+        [app, appRow, versions, server, unavailable, versionsDiffer, updates, selfBuilt, checking, check, project, version("1.0.0"), install("v1.0.0")]
+    }
+}
+
 struct AboutTab: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var updates: UpdateChecker
     @State private var serverVersion: String?
-    @State private var showingGallery = false
 
     var body: some View {
         Form {
@@ -1176,37 +1332,35 @@ struct AboutTab: View {
                 HStack(spacing: 14) {
                     LiveTandemLogo(size: 44)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Tandem").font(.system(size: 17, weight: .semibold))
-                        Text("Version \(AppVersion.current)")
+                        Text(AboutSettingsCopy.app).font(.system(size: 17, weight: .semibold))
+                        Text(AboutSettingsCopy.version(AppVersion.current))
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                     Spacer(minLength: 0)
-                    Button("Logo motion gallery") { showingGallery = true }
                 }
                 .padding(.vertical, 4)
             }
-            Section("Versions") {
-                LabeledContent("App", value: AppVersion.current)
-                LabeledContent("vera-api", value: serverVersion ?? "N/A")
+            Section(AboutSettingsCopy.versions) {
+                LabeledContent(AboutSettingsCopy.appRow, value: AppVersion.current)
+                LabeledContent(AboutSettingsCopy.server, value: serverVersion ?? AboutSettingsCopy.unavailable)
                 if let server = serverVersion,
                    Semver.minor(server) != Semver.minor(AppVersion.current) {
-                    Label("App and server minor versions differ. Update the older side when convenient.",
-                          systemImage: "exclamationmark.triangle")
+                    Label(AboutSettingsCopy.versionsDiffer, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
-            Section("Updates") {
+            Section(AboutSettingsCopy.updates) {
                 if AppVersion.isSelfBuilt {
-                    Text("Built from source. Update with git pull.")
+                    Text(AboutSettingsCopy.selfBuilt)
                         .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 } else {
                     HStack(spacing: 10) {
-                        Button(updates.checking ? "Checking…" : "Check for Updates") {
+                        Button(updates.checking ? AboutSettingsCopy.checking : AboutSettingsCopy.check) {
                             Task { await updates.check(manual: true) }
                         }
                         .disabled(updates.checking)
                         if let release = updates.available {
-                            Button("Install \(release.tag_name)") { Task { await updates.install() } }
+                            Button(AboutSettingsCopy.install(release.tag_name)) { Task { await updates.install() } }
                                 .disabled(updates.installing)
                         }
                         if let result = updates.lastResult {
@@ -1216,7 +1370,7 @@ struct AboutTab: View {
                     }
                 }
             }
-            Section("Project") {
+            Section(AboutSettingsCopy.project) {
                 Button("github.com/\(UpdateChecker.repo)") {
                     openExternal("https://github.com/\(UpdateChecker.repo)")
                 }
@@ -1225,19 +1379,6 @@ struct AboutTab: View {
         }
         .formStyle(.grouped)
         .task { await loadServerVersion() }
-        .sheet(isPresented: $showingGallery) {
-            VStack(spacing: 0) {
-                TandemMotionGalleryView()
-                Divider()
-                HStack {
-                    Spacer()
-                    Button("Done") { showingGallery = false }
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding(12)
-            }
-            .frame(width: 760, height: 620)
-        }
     }
 
     private func loadServerVersion() async {

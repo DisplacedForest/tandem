@@ -47,8 +47,8 @@ final class EngineManager: ObservableObject {
         return base.isEmpty ? .off : .remote
     }
 
-    var logPathDisplay: String { lifecycle.layout.logFile.path }
-    var dataPathDisplay: String { lifecycle.layout.dataDir.path }
+    var logURL: URL { lifecycle.layout.logFile }
+    var dataURL: URL { lifecycle.layout.dataDir }
 
     func reconcileOnLaunch() async {
         guard currentMode == .local else {

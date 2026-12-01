@@ -1,9 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// The Plugins store — one card per integration from vera-api's registry, with the
-/// attach), and experimental features behind a consent sheet. Cards render from the
-/// API response; the app hardcodes no integration list.
 struct PluginsView: View {
     @EnvironmentObject var config: ConfigStore
     @StateObject private var plugins = PluginsStore()
@@ -66,14 +63,14 @@ struct PluginsView: View {
                 Text("Loading integrations…").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
             }
         case .unconfigured:
-            statusCard(icon: "gearshape", title: "vera-api isn't configured",
-                       note: "Set the vera-api URL in Settings to manage integrations.")
+            statusCard(icon: "gearshape", title: PluginsSettingsCopy.unconfigured,
+                       note: PluginsSettingsCopy.unconfiguredNote)
         case .unreachable:
-            statusCard(icon: "exclamationmark.triangle", title: "vera-api unreachable",
-                       note: "Couldn't load integrations from \(plugins.baseDescription).", retry: true)
+            statusCard(icon: "exclamationmark.triangle", title: PluginsSettingsCopy.unreachable,
+                       note: PluginsSettingsCopy.couldNotLoad(plugins.baseDescription), retry: true)
         case .unsupported:
-            statusCard(icon: "shippingbox", title: "Integrations not available",
-                       note: "This vera-api doesn't expose the integration registry yet. Update vera-api to manage plugins here.",
+            statusCard(icon: "shippingbox", title: PluginsSettingsCopy.unsupported,
+                       note: PluginsSettingsCopy.unsupportedNote,
                        retry: true)
         case .ready:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 14, alignment: .top)],
@@ -480,5 +477,20 @@ struct ConsentSheet: View {
         }
         .padding(20).frame(width: 440)
         .background(Theme.bg)
+    }
+}
+
+enum PluginsSettingsCopy {
+    static let server = "your Tandem server"
+    static let unconfigured = "Plugins need your Tandem server"
+    static let unconfiguredNote = "Set your Tandem server's address in Settings, Services to manage plugins here."
+    static let unreachable = "Couldn't reach your Tandem server"
+    static let unsupported = "Plugins aren't available yet"
+    static let unsupportedNote = "Your Tandem server doesn't offer plugins yet. Update your Tandem server, then try again."
+
+    static func couldNotLoad(_ place: String) -> String { "Couldn't load plugins from \(place)." }
+
+    static var fixed: [String] {
+        [server, unconfigured, unconfiguredNote, unreachable, unsupported, unsupportedNote, couldNotLoad(server)]
     }
 }

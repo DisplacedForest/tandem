@@ -84,7 +84,7 @@ enum IntegrationsShotFixture {
         let disk = Disk(rows.isEmpty ? [:] : ["native_mcp_servers": rows])
         let (servers, _) = NativeMCPServerConfiguration.load(disk.contents)
         let keys = NativeCredentialFixtureStore()
-        if ["integrations-manage", "integrations-reconnecting", "integrations-states"].contains(variant), let code = servers.first(where: { $0.id == codeID }) {
+        if ["integrations-manage", "integrations-manage-advanced", "integrations-reconnecting", "integrations-states"].contains(variant), let code = servers.first(where: { $0.id == codeID }) {
             try? NativeMCPTokenKeeper(store: keys).save("synthetic-shot-token", server: code)
         }
         let manager = NativeMCPManager(servers: servers, tokens: keys, reconnectDelays: [])
@@ -178,6 +178,12 @@ enum IntegrationsShotFixture {
         if view == "integrations-install-own" { return NativeMCPInstallDraft(entry: .own) }
         let id = view == "integrations-install-github" ? "github" : "home-assistant"
         guard let entry = (try? IntegrationsCatalogue.loaded.get())?.entries.first(where: { $0.id == id }) else { return nil }
+        if view == "integrations-install-sign-in" {
+            var signIn = entry
+            signIn.authentication = .oauth
+            signIn.fields = signIn.fields.filter { $0.target != .credential }
+            return NativeMCPInstallDraft(entry: signIn)
+        }
         guard view.hasPrefix("integrations-install-review") || view == "integrations-install-open" else {
             let draft = NativeMCPInstallDraft(entry: entry)
             if view == "integrations-install-filled" { draft.values = ["address": "http://homeassistant.local:8123/api/mcp", "token": "fixture"] }

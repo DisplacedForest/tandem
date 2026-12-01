@@ -239,7 +239,7 @@ struct KnowledgeClient: Sendable {
     func createCollection(name: String, description: String) async -> String? {
         guard let (json, code) = await send("/documents/collections", method: "POST",
                                             body: ["name": name, "description": description])
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
@@ -248,13 +248,13 @@ struct KnowledgeClient: Sendable {
         if let name { body["name"] = name }
         if let description { body["description"] = description }
         guard let (json, code) = await send("/documents/collections/\(id)", method: "PATCH", body: body)
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
     func deleteCollection(id: String) async -> String? {
         guard let (json, code) = await send("/documents/collections/\(id)", method: "DELETE")
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
@@ -265,7 +265,7 @@ struct KnowledgeClient: Sendable {
 
     func files(collection: String) async -> FilesFetch {
         guard let (json, code) = await send("/documents/collections/\(collection)/files", timeout: 8)
-        else { return .failed("vera-api unreachable") }
+        else { return .failed(KnowledgeSettingsCopy.unreachable) }
         guard (200..<300).contains(code), let arr = json?["files"] as? [[String: Any]] else {
             return .failed(Self.detail(json, code))
         }
@@ -287,7 +287,7 @@ struct KnowledgeClient: Sendable {
         append("\r\n--\(boundary)--\r\n")
         req.httpBody = body
         guard let (respData, resp) = try? await URLSession.shared.data(for: req),
-              let code = (resp as? HTTPURLResponse)?.statusCode else { return "vera-api unreachable" }
+              let code = (resp as? HTTPURLResponse)?.statusCode else { return KnowledgeSettingsCopy.unreachable }
         if (200..<300).contains(code) { return nil }
         let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any]
         return Self.detail(json, code)
@@ -295,21 +295,21 @@ struct KnowledgeClient: Sendable {
 
     func deleteFile(id: String) async -> String? {
         guard let (json, code) = await send("/documents/files/\(id)", method: "DELETE")
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
     func reindexFile(id: String) async -> String? {
         guard let (json, code) = await send("/documents/files/\(id)/reindex", method: "POST",
                                             timeout: 120)
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
     func reindexCollection(id: String) async -> String? {
         guard let (json, code) = await send("/documents/collections/\(id)/reindex", method: "POST",
                                             timeout: 300)
-        else { return "vera-api unreachable" }
+        else { return KnowledgeSettingsCopy.unreachable }
         return (200..<300).contains(code) ? nil : Self.detail(json, code)
     }
 
@@ -319,7 +319,7 @@ struct KnowledgeClient: Sendable {
                                             body: ["query": text, "collection_ids": collections,
                                                    "top_k": topK, "char_budget": charBudget],
                                             timeout: 20)
-        else { return .error("vera-api unreachable") }
+        else { return .error(KnowledgeSettingsCopy.unreachable) }
         guard (200..<300).contains(code), let json else {
             return .error(Self.detail(json, code))
         }
@@ -345,7 +345,7 @@ final class KnowledgeStore: ObservableObject {
 
     private(set) var client: KnowledgeClient?
 
-    var baseDescription: String { client?.base.absoluteString ?? "vera-api" }
+    var baseDescription: String { client?.base.absoluteString ?? KnowledgeSettingsCopy.server }
 
     func configure(base: URL?) {
         client = base.map { KnowledgeClient(base: $0) }

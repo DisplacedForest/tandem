@@ -318,19 +318,16 @@ struct ShotView: View {
         .background(Theme.bg)
     }
 
-    private func settingsTabBar(_ active: SettingsTab) -> some View {
-        let tabs: [(SettingsTab, String, String)] = [
-            (.connection, "Connection", "link"), (.model, "Model", "cpu"),
-            (.services, "Services", "server.rack"), (.plugins, "Plugins", "shippingbox"),
-            (.identity, "Identity", "person"), (.about, "About", "info.circle"),
-        ]
+    private func settingsTabBar(_ active: SettingsTab, serverConnected: Bool = true) -> some View {
+        let shown: [SettingsTab] = [.connection, .model, .services, .plugins, .identity, .about]
+        let tabs = shown.filter(SettingsTab.visible(serverConnected: serverConnected).contains)
         return HStack(spacing: 22) {
-            ForEach(tabs, id: \.0) { t in
+            ForEach(tabs) { tab in
                 VStack(spacing: 3) {
-                    Image(systemName: t.2).font(.system(size: 16))
-                    Text(t.1).font(.system(size: 11))
+                    Image(systemName: tab.symbol).font(.system(size: 16))
+                    Text(tab.title).font(.system(size: 11))
                 }
-                .foregroundStyle(t.0 == active ? Theme.accent : Theme.textSecondary)
+                .foregroundStyle(tab == active ? Theme.accent : Theme.textSecondary)
             }
         }
         .frame(maxWidth: .infinity).padding(.vertical, 10).background(Theme.surface)

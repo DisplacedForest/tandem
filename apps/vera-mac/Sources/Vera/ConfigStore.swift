@@ -1092,19 +1092,19 @@ enum ConnectionTest {
         return try await NativeChatClient(config: config).discoverModels()
     }
 
-    /// Probe a service health endpoint — any 2xx counts as alive.
     static func http(base: String, path: String, label: String) async throws -> String {
         guard let url = URL(string: base)?.appendingPathComponent(path), url.scheme != nil else {
-            throw TestError.message("Enter a valid \(label) URL first")
+            throw TestError.message("Enter a valid address for \(label) first")
         }
+        let lead = label.prefix(1).uppercased() + label.dropFirst()
         var req = URLRequest(url: url)
         req.timeoutInterval = 6
         let (_, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            throw TestError.message("\(label) answered HTTP \(code)")
+            throw TestError.message("\(lead) answered HTTP \(code)")
         }
-        return "\(label) is reachable"
+        return "\(lead) is reachable"
     }
 
     static func search(base: String) async throws -> String {
