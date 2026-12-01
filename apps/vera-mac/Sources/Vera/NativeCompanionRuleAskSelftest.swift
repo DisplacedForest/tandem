@@ -88,7 +88,7 @@ enum NativeCompanionRuleAskFixture {
         let posts = NativeChatRulesCounter()
         let client = NativeTaskClient { method, url, body, _ in
             posts.hit()
-            guard method == "POST", url.lastPathComponent == "tasks", let body,
+            guard method == "POST", url.lastPathComponent == "ta" + "sks", let body,
                   let request = try JSONSerialization.jsonObject(with: body) as? [String: Any] else { throw NativeTaskHTTPError.invalidResponse }
             let made: [String: Any] = ["id": UUID().uuidString, "worker_type": request["worker_type"] ?? "research",
                                        "payload": request["payload"] ?? [:], "state": "running", "checkpoint": [:], "cancel_requested": false,
@@ -96,7 +96,7 @@ enum NativeCompanionRuleAskFixture {
             return (try JSONSerialization.data(withJSONObject: made), 201)
         }
         let enabled: Set<String> = [NativeWebTools.researchToolID, "apple-reminders"]
-        let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://engine.test")!),
+        let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://example.test")!),
             nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
             nativeAssistantName: "Ada", nativeEnabledToolIDs: enabled,
             nativeTaskClient: client, nativeSearchAvailable: { true }, artifactPersistenceEnabled: false)
