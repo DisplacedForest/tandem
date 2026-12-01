@@ -189,13 +189,13 @@ enum NativeScheduleClock {
     }
 
     static func runLine(_ title: String, run: NativeScheduleRun, now: Date, calendar: Calendar, locale: Locale) -> String {
-        "\(title), \(ran(run.startedAt ?? run.happenedAt, now: now, calendar: calendar, locale: locale))"
+        let neverRan = [NativeScheduleOutcome.missed, .skipped, .couldNotStart].contains(run.outcome)
+        guard let moment = neverRan ? run.scheduledFor : run.startedAt else { return title }
+        return "\(title), \(ran(moment, now: now, calendar: calendar, locale: locale))"
     }
 
-    static func runLine(_ title: String, run: NativeScheduleRun, timeZone: TimeZone) -> String {
-        var calendar = Calendar.autoupdatingCurrent
-        calendar.timeZone = timeZone
-        return runLine(title, run: run, now: Date(), calendar: calendar, locale: .autoupdatingCurrent)
+    static func runLine(_ title: String, run: NativeScheduleRun) -> String {
+        runLine(title, run: run, now: Date(), calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
     }
 }
 

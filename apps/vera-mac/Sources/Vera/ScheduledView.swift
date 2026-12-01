@@ -212,7 +212,7 @@ private struct ScheduleDetail: View {
                         Text("No runs yet.").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                     ForEach(runs) { run in
-                        ScheduleRunRow(run: run, title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run), timeZone: schedule.timeZone,
+                        ScheduleRunRow(run: run, title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run),
                                        onOpen: run.conversationID == nil || renderSafe ? nil : { store.openScheduleRun(run) },
                                        onStop: run.outcome.isOpen && run.taskReferenceID != nil && !renderSafe ? { store.stopScheduleRun(run) } : nil,
                                        choices: store.scheduleRunDecision(run)?.choices ?? (run.outcome == .waiting ? ["retry"] : []),
@@ -254,7 +254,6 @@ private struct ScheduleRunRow: View {
     let run: NativeScheduleRun
     let title: String
     let note: CompanionLine
-    let timeZone: TimeZone
     let onOpen: (() -> Void)?
     let onStop: (() -> Void)?
     let choices: [String]
@@ -274,7 +273,7 @@ private struct ScheduleRunRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(NativeScheduleClock.runLine(title, run: run, timeZone: timeZone))
+                        Text(NativeScheduleClock.runLine(title, run: run))
                             .font(.system(size: 13, weight: .medium))
                         if !run.detail.isEmpty {
                             CompanionLineText(line: note).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)

@@ -315,9 +315,12 @@ extension NativeTaskCardPresentation {
 
 struct ScheduledRunTimeLine: View {
     let date: Date
+    @State private var now = Date()
 
     var body: some View {
-        Text(NativeScheduleClock.ranLine(date))
+        Text(NativeScheduleClock.ranLine(date, now: now, calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent))
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in now = Date() }
+            .onAppear { now = Date() }
             .font(.system(size: 11))
             .foregroundStyle(Theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)

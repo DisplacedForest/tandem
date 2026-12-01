@@ -71,6 +71,12 @@ enum ScheduledRunTimeSelftest {
                                       finishedAt: at(2026, 11, 21, 6, 0), outcome: .failed)
         let olderLine = plain(NativeScheduleClock.runLine("Couldn't finish", run: older, now: now, calendar: calendar(chicago), locale: us))
         try require(olderLine == "Couldn't finish, Saturday, November 21 at 5:02 AM", "An older run names its day, got \(olderLine)")
+        let unrecorded = NativeScheduleRun(scheduleID: "water", scheduledFor: start, finishedAt: start.addingTimeInterval(47 * 60), outcome: .completed)
+        let bare = NativeScheduleClock.runLine("Finished", run: unrecorded, now: now, calendar: calendar(chicago), locale: us)
+        try require(bare == "Finished", "A run with no recorded start shows no time in the list, got \(bare)")
+        let away = plain(NativeScheduleClock.runLine("Finished", run: finished, now: now, calendar: calendar(TimeZone(identifier: "Asia/Tokyo")!), locale: gb))
+        let line = plain(NativeScheduleClock.ranLine(start, now: now, calendar: calendar(TimeZone(identifier: "Asia/Tokyo")!), locale: gb))
+        try require(away == "Finished, yesterday at 20:00" && line == "Ran yesterday at 20:00", "The list and the conversation agree in one zone, got \(away) and \(line)")
     }
 
     static func lookup() throws {
