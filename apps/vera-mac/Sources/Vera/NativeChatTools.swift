@@ -960,7 +960,7 @@ struct NativeToolLoop: Sendable {
                                     var refusalCard = false
                                     var evaluated: String?
                                     if let restrictionCheck {
-                                        if refusalsDown {
+                                        if refusalsDown || authorizer?.tooLarge.isSet == true {
                                             refusalCard = true
                                         } else {
                                             if refusals == nil {

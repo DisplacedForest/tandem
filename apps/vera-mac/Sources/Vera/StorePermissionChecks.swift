@@ -8,6 +8,18 @@ extension ChatStore {
         permissionCheckFailures >= Self.permissionFailuresBeforeNotice ? RulesCopy.permissionQuestionsFailing : nil
     }
 
+    func noteMessageNotRead(_ answer: UUID) {
+        if !answersWithUnreadMessage.contains(answer) { answersWithUnreadMessage.insert(answer) }
+    }
+
+    func forgetMessageNotRead(_ answer: UUID) {
+        if answersWithUnreadMessage.contains(answer) { answersWithUnreadMessage.remove(answer) }
+    }
+
+    func checkNote(_ messageID: UUID) -> String? {
+        answersWithUnreadMessage.contains(messageID) ? NativeRefusalList.tooLongNote : nil
+    }
+
     func notePermissionCheck(_ source: NativeAuthorizationSource) {
         switch source {
         case .model:

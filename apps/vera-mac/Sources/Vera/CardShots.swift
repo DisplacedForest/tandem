@@ -33,6 +33,15 @@ enum CardShot {
              "card-send-recipient", "card-send-unknown", "card-send-fixed", "card-service", "card-service-companion":
             let chat = self.chat(variant, store: store)
             content = AnyView(ShotView(store: store, section: .chat, cardChat: chat, width: size.width))
+        case "card-unread-note":
+            let base = self.chat("card-send", store: store)
+            let ask = Array(repeating: "Here are this week's greenhouse notes. The tomato bed dried out by noon on Monday and Wednesday, the seed trays on the top shelf need turning, and the vent stuck halfway open twice.", count: 6).joined(separator: " ")
+                + " Note that I watered the tomato bed twice today."
+            let reply = Message(role: .assistant, text: "I've written up the watering note for the garden log. It's ready to post once you allow it.",
+                                toolActivities: base.messages.last?.toolActivities ?? [])
+            store.noteMessageNotRead(reply.id)
+            let chat = CardShotChat(messages: [Message(role: .user, text: ask), reply], confirmation: base.confirmation)
+            content = AnyView(ShotView(store: store, section: .chat, cardChat: chat, width: size.width))
         case "card-command-menus", "card-folder-edit-menus", "card-send-menus", "card-reminder-menus",
              "card-send-recipient-menus", "card-send-unknown-menus", "card-send-fixed-menus", "card-service-menus":
             size = CGSize(width: 640, height: 420)

@@ -130,8 +130,8 @@ enum CompanionDelegationSelftest {
                         NativeCompanionReachSelftest.tool(NativeWeatherTools.toolID, "reach_weather", "Weather")] + excluded
         store.companionWorkerRelay.extraTools = previous + fixtures
         let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false)
-        let boundary = String(repeating: "e\u{301}", count: NativeCompanionTaskPayload.saidLimit / 2)
-        let cases: [(typed: String, listed: Bool)] = [("Show my reminders.", true), (boundary, true), (boundary + "x", false), ("", false), (" \n", false)]
+        let long = String(repeating: "e\u{301}", count: 10_000) + " Show my reminders."
+        let cases: [(typed: String, listed: Bool)] = [("Show my reminders.", true), (long, true), ("", false), (" \n", false)]
         for sample in cases {
             let request = try await store.companionHandOff(said: sample.typed)("Check my reminders and the weather.")
             guard let dot = request.dot, let context = store.companionWorkerContext(connectedToolIDs: dot.connectedToolIDs),
@@ -149,7 +149,7 @@ enum CompanionDelegationSelftest {
             try require(reach.section.contains("Apple Reminders") == sample.listed && reach.section.contains("Weather") == sample.listed
                         && offered.contains(where: { $0.id == NativeRemindersTools.toolID }) == sample.listed
                         && offered.contains(where: { $0.id == NativeWeatherTools.toolID }) == sample.listed,
-                        "Reminders and Weather are listed for ordinary and limit-sized requests, but not over-limit, empty or whitespace requests")
+                        "Reminders and Weather are listed for ordinary and long typed requests, but not empty or whitespace requests")
             try require(excluded.allSatisfy { !reach.section.contains($0.title) }
                         && offered.allSatisfy { !NativeCompanionWorker.excludedToolIDs.contains($0.id) },
                         "Tools that work is never given never appear in reach")

@@ -105,8 +105,7 @@ extension ChatStore {
 
     func companionReach(said typed: String) -> NativeCompanionReach? {
         guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
-        let said = typed.unicodeScalars.count <= NativeCompanionTaskPayload.saidLimit ? typed : ""
-        let tools = reachable.tools.filter { NativeCompanionWorker.allowsTool($0.id, unattended: false, typedRequest: said) }
+        let tools = reachable.tools.filter { NativeCompanionWorker.allowsTool($0.id, unattended: false, typedRequest: typed) }
         var memberships: [String: NativeCompanionReach.Member] = [:]
         if let nativeMCP {
             for record in nativeMCP.servers.flatMap(\.tools) {

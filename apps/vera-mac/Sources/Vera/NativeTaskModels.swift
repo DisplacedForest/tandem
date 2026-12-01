@@ -198,7 +198,6 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
 }
 
 struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
-    static let requestLimit = 5000
     static let noteLimit = 400
     static let titleLimit = 400
     static let sourceLimit = 40
@@ -210,11 +209,30 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
     var done: [String] = []
     var unsure: [String] = []
 
+    func holding(_ room: Int) -> NativeCompanionCarried {
+        var kept = request
+        while !kept.isEmpty, NativeActionDescription.literal(kept).utf8.count > room {
+            let scalars = kept.unicodeScalars
+            let share = scalars.count * max(0, room) / max(1, NativeActionDescription.literal(kept).utf8.count)
+            kept = String(String.UnicodeScalarView(scalars.prefix(min(share, scalars.count - 1))))
+        }
+        return NativeCompanionCarried(request: kept, note: note, sources: sources, done: done, unsure: unsure)
+    }
+
+    func fitting(assignment: String) -> NativeCompanionCarried {
+        holding(max(0, NativeCompanionTaskPayload.assignmentBytes - NativeActionDescription.literal(assignment).utf8.count
+                    - 2 * NativeCompanionTaskPayload.carriedWordsReserveBytes))
+    }
+
+    func shortened(by bytes: Int) -> NativeCompanionCarried {
+        holding(NativeActionDescription.literal(request).utf8.count - bytes)
+    }
+
     var valid: Bool {
         let texts = sources.map(\.title) + sources.map(\.url)
         let short = (done + unsure + sources.map(\.title)).allSatisfy { $0.unicodeScalars.count <= Self.titleLimit }
         let counted = sources.count <= Self.sourceLimit && done.count <= Self.effectLimit && unsure.count <= Self.effectLimit
-        let sized = request.unicodeScalars.count <= Self.requestLimit && (note?.unicodeScalars.count ?? 0) <= Self.noteLimit
+        let sized = (note?.unicodeScalars.count ?? 0) <= Self.noteLimit
         return short && counted && sized && texts.allSatisfy { $0.utf8.count <= 8192 }
     }
 }
@@ -234,7 +252,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         return "The assignment is \(room.sent) characters, and one request can hold about \(allowed). Nothing was started. Split it into more than one request."
     }
 
-    static let saidLimit = 5000
+    static let carriedWordsReserveBytes = 32_768
 
     let assignment: String
     let mode: String
@@ -270,9 +288,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         }
         guard NativeRunOrigin.validSchedule(scheduleID), scheduleID == nil || mode == "scheduled" else {
             throw NativeTaskError.invalidRequest("The schedule for this work isn't valid.")
-        }
-        guard (said?.unicodeScalars.count ?? 0) <= Self.saidLimit else {
-            throw NativeTaskError.invalidRequest("The request must contain at most 5,000 characters.")
         }
         guard carried?.valid != false, carried == nil || mode == "manual" else {
             throw NativeTaskError.invalidRequest("What was carried over isn't valid.")

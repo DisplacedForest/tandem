@@ -173,8 +173,10 @@ extension ChatStore {
                 guard let current = live.entry, current.canStop else {
                     return CompanionTalkTools.refusal(CompanionTalkTools.unstoppable(live.entry?.phase))
                 }
-                guard CompanionTalkTools.checkable(said) else { return CompanionTalkTools.refusal(CompanionTalkCopy.tooLong) }
                 let about = CompanionTalkTools.about(stop: entry, among: entries)
+                guard await CompanionTalkTools.checkable(said, action: about, earlier: earlier, authorizer: authorizer) else {
+                    return CompanionTalkTools.refusal(CompanionTalkCopy.tooLong)
+                }
                 let cleared = try await authorizer.confirms(said: said, action: about, earlier: earlier)
                 try Task.checkCancellation()
                 guard cleared else { return CompanionTalkTools.refusal(CompanionTalkCopy.unclear) }
@@ -226,8 +228,10 @@ extension ChatStore {
                 guard let current = live.entry, current.decisionID == decisionID, current.spoken[picked.key] == picked.value else {
                     return CompanionTalkTools.refusal(CompanionTalkCopy.staleQuestion)
                 }
-                guard CompanionTalkTools.checkable(said) else { return CompanionTalkTools.refusal(CompanionTalkCopy.tooLong) }
                 let about = CompanionTalkTools.about(answer: picked.key, for: entry, among: entries)
+                guard await CompanionTalkTools.checkable(said, action: about, earlier: earlier, authorizer: authorizer) else {
+                    return CompanionTalkTools.refusal(CompanionTalkCopy.tooLong)
+                }
                 let cleared = try await authorizer.confirms(said: said, action: about, earlier: earlier)
                 try Task.checkCancellation()
                 guard cleared else { return CompanionTalkTools.refusal(CompanionTalkCopy.unclear) }

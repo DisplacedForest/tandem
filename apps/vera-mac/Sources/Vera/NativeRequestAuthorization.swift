@@ -23,8 +23,8 @@ struct NativeTrustedRequest: Equatable, Sendable {
         return NativeTrustedRequest(messageID: messageID, conversationID: conversationID, text: words.said)
     }
 
-    static func handedOff(_ payload: NativeCompanionTaskPayload, origin: NativeTaskOrigin?) -> NativeTrustedRequest? {
-        guard payload.mode == "manual", !payload.origin.unattended, let origin, let said = payload.said,
+    static func handedOff(_ payload: NativeCompanionTaskPayload, origin: NativeTaskOrigin?, typed: String? = nil) -> NativeTrustedRequest? {
+        guard payload.mode == "manual", !payload.origin.unattended, let origin, let said = typed ?? payload.said,
               !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return NativeTrustedRequest(messageID: origin.userMessageID, conversationID: origin.conversationID, text: said)
     }
@@ -293,8 +293,9 @@ struct NativeRefusalList: Equatable, Sendable {
     static let ruledOutReason = "You asked not to do this in your message."
     static let uncheckedSentence = "This could not be checked against what the person asked not to do in their message, so it was not run. Carry on another way, or say plainly that this part was not done and why."
     static let uncheckedReason = "It couldn't be checked against what you asked not to do in your message."
-    static let tooLongSentence = "The person's message was too long to check this against what they asked not to do, so it was not run. Carry on another way, or say plainly that this part was not done and why."
-    static let tooLongReason = "Your message was too long to check this against what you asked not to do."
+    static let tooLongSentence = "The person's message is too large to be sure all of it was read, so this could not be checked against what they asked not to do and was not run. Carry on another way, or say plainly that this part was not done and why."
+    static let tooLongReason = "Your message is too large to be sure all of it was read, so this lookup was skipped."
+    static let tooLongNote = "Your message is too large to be sure all of it was read, so I'll ask before each action."
     static let targetMovedSentence = "The shared folders changed while this was being checked, so it was not run."
 }
 
@@ -360,7 +361,8 @@ struct NativeRestrictionCheck: Sendable {
 
     func within(_ deadline: Duration) -> NativeRestrictionCheck {
         NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: authorizer.transport, listTransport: authorizer.listTransport,
-                                                                   deadline: min(deadline, authorizer.deadline), observe: authorizer.observe),
+                                                                   deadline: min(deadline, authorizer.deadline), observe: authorizer.observe,
+                                                                   room: authorizer.room, tooLarge: authorizer.tooLarge, sends: authorizer.sends),
                                messageID: messageID, text: text, cache: cache)
     }
 
@@ -388,9 +390,20 @@ struct NativeRestrictionCheck: Sendable {
     }
 }
 
+final class NativeTooLargeMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    var isSet: Bool { lock.withLock { marked } }
+
+    func set() { lock.withLock { marked = true } }
+}
+
 struct NativeRequestAuthorizer: Sendable {
     typealias Transport = @Sendable ([NativeChatMessage]) async throws -> String
     typealias Observer = @Sendable (NativeAuthorizationSource) async -> Void
+    typealias Room = @Sendable () async -> Int?
+    typealias Sends = @Sendable ([NativeChatMessage]) -> Bool
 
     struct ToolCallReply: Error {}
 
@@ -452,12 +465,49 @@ struct NativeRequestAuthorizer: Sendable {
     let listTransport: Transport
     let deadline: Duration
     let observe: Observer?
+    let room: Room?
+    let tooLarge: NativeTooLargeMark
+    let sends: Sends?
 
-    init(transport: @escaping Transport, listTransport: Transport? = nil, deadline: Duration = Self.standardDeadline, observe: Observer? = nil) {
+    init(transport: @escaping Transport, listTransport: Transport? = nil, deadline: Duration = Self.standardDeadline, observe: Observer? = nil,
+         room: Room? = nil, tooLarge: NativeTooLargeMark = NativeTooLargeMark(), sends: Sends? = nil) {
+        self.tooLarge = tooLarge
+        self.sends = sends
         self.transport = transport
         self.listTransport = listTransport ?? transport
         self.deadline = deadline
         self.observe = observe
+        self.room = room
+    }
+
+    static func replyReserve(_ contextTokens: Int) -> Int {
+        min(refusalReplyLimit, contextTokens / NativeResourcePolicy.replyShareDivisor)
+    }
+
+    static let largestSizedContext = Int.max / (NativeResourcePolicy.charactersPerToken * 4)
+
+    static func jobRoom(contextTokens: Int?) -> Int? {
+        guard let contextTokens, contextTokens > 0 else { return nil }
+        let context = min(contextTokens, largestSizedContext)
+        let reserve = replyReserve(context)
+        return NativeToolResultBudget.promptRoom(context, reserve > 0 ? reserve : nil)
+    }
+
+    static func chatRoom(contextTokens: Int?) -> Int? {
+        guard let contextTokens, contextTokens > 0 else { return nil }
+        let context = min(contextTokens, largestSizedContext)
+        return max(1, (context - replyReserve(context)) * NativeResourcePolicy.charactersPerToken)
+    }
+
+    func refusesAsTooLarge() async {
+        tooLarge.set()
+        await observe?(.failed(.tooLong))
+    }
+
+    func holds(_ prompt: [NativeChatMessage]) async -> Bool {
+        if let sends, !sends(prompt) { return false }
+        guard let limit = await room?() else { return true }
+        return NativeToolResultBudget.size(prompt) <= limit
     }
 
     static func seconds(_ duration: Duration) -> Double {
@@ -538,10 +588,13 @@ struct NativeRequestAuthorizer: Sendable {
         return NativeRefusalDecision(rawValue: raw)
     }
 
-    static let requestLimit = 8_000
-
     private func ask(_ prompt: [NativeChatMessage], through chosen: Transport? = nil) async throws -> Answer {
         let transport = chosen ?? self.transport
+        guard await holds(prompt) else {
+            tooLarge.set()
+            try Task.checkCancellation()
+            return .failed(.tooLong)
+        }
         let reply: String
         do {
             reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await transport(prompt) })
@@ -562,9 +615,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func decide(_ request: NativeTrustedRequest, _ action: NativeProposedAction) async throws -> NativeAuthorizationDecision {
-        guard request.text.count <= Self.requestLimit else {
-            return NativeAuthorizationDecision(.unclear, source: .failed(.tooLong), request: request, action: action)
-        }
         let decision: NativeAuthorizationDecision
         switch try await ask(Self.messages(request, action)) {
         case .failed(let failure):
@@ -581,7 +631,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func refusals(_ text: String) async throws -> NativeRefusalList {
-        guard text.count <= Self.requestLimit else { return .failed(.tooLong) }
         let found: NativeRefusalList
         switch try await ask(Self.restrictionMessages(text), through: listTransport) {
         case .failed(let failure):
@@ -598,7 +647,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func rulesOut(_ text: String, refusals: [String], action: String) async throws -> NativeRefusalAnswer {
-        guard text.count <= Self.requestLimit else { return NativeRefusalAnswer(decision: .unclear, source: .failed(.tooLong)) }
         let answer: NativeRefusalAnswer
         switch try await ask(Self.refusalCheckMessages(text, refusals: refusals, action: action)) {
         case .failed(let failure):
@@ -615,7 +663,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func confirms(said: String, action: String, earlier: String?) async throws -> Bool {
-        guard said.count <= Self.requestLimit else { return false }
         let source: NativeAuthorizationSource
         var verdict: NativeAuthorizationVerdict?
         switch try await ask(Self.talkMessages(said: said, action: action, earlier: earlier)) {

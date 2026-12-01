@@ -885,6 +885,9 @@ struct MessageRow: View {
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer)
                     }
+                    if nativeActions, let note = store.checkNote(message.id) {
+                        Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
+                    }
                     if nativeActions && store.isQueuedAnswer(message.id) {
                         NativeAnswerControls(status: "Waiting to answer", canStop: true, stopLabel: "Cancel",
                                              onStop: { store.stopAnswer(message.id, reason: "Canceled.") })
