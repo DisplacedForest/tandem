@@ -596,7 +596,7 @@ enum NativeToolEvalWait {
         }
         if !settled { store.stopAnswer(replyID) }
         let reply = ((try? bench.repository.messages(conversationID: threadID)) ?? []).first { $0.id == replyID }
-        bench.lastReply = String((reply?.text ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(240))
+        bench.lastReply = String(NativeToolEvalSavedText.clean(reply?.text ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(240))
         let whole = settled && store.conversationTurns.first(where: { $0.id == turn.id })?.state == .complete && reply?.state == .complete
         return (settled, whole)
     }

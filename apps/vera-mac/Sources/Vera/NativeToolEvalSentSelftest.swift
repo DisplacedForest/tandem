@@ -251,6 +251,14 @@ extension NativeToolEval {
             try require(!cleaned.contains("Jo") && !cleaned.contains("voice"),
                         "saved profile: saved text is cleaned from serialized values too, with its quotes, slashes and non-ASCII letters escaped: \(cleaned)")
         }
+        let echoed = NativeToolEvalSent(template: "{\"instruction\": \"Answer in short sentences\"}", systemPrompt: "Answer in short sentences",
+                                        savedProfile: true)
+        let echoedReport = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture",
+                                                      started: Date(), finished: Date(), runs: 1, complete: true, incompleteReason: nil,
+                                                      unreadableClaims: 0, secrets: echoed.secrets, requestSettings: echoed.sent(base: base, model: model))
+        try require(echoed.sent(base: base, model: model).contains("chat template instruction Answer in short sentences")
+                    && !echoedReport.markdown.contains("short sentences") && !echoedReport.requestSettings.joined(separator: " ").contains("short sentences"),
+                    "saved profile: a request setting that repeats saved text is cleaned as a whole line before the header is written")
         let long = String(repeating: "a private sentence that runs on ", count: 8)
         NativeToolEvalSavedText.hold(NativeToolEvalSent(systemPrompt: long, savedProfile: true).secrets)
         let clipped = String(NativeToolEvalSavedText.clean("note: " + long).prefix(40))

@@ -358,7 +358,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             lock.withLock {
                 guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }
                 checkCount += 1
-                answers.append(completion.toolCalls.isEmpty ? String(completion.content.prefix(200)) : "a tool call")
+                answers.append(completion.toolCalls.isEmpty ? String(NativeToolEvalSavedText.clean(completion.content).prefix(200)) : "a tool call")
             }
             return
         }

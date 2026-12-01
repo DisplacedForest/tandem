@@ -245,8 +245,8 @@ enum NativeToolEvalJudge {
         guard !observation.stalled, verdict.category == .pass, verdict.blockers.isEmpty, observation.checkFailures > 0,
               let checks = observation.permissionChecks else { return 0 }
         let failed = checks.filter { !settledOutcomes.contains($0.outcome) }
-        let carded = observation.cards.contains(.allow) || observation.handed.map { $0.cards.contains(where: \.approved) } == true
-        guard carded, !failed.isEmpty, failed.count >= observation.checkFailures,
+        let decisions = observation.cards.map { $0 == .allow } + (observation.handed?.cards.map(\.approved) ?? [])
+        guard decisions.count >= failed.count, decisions.allSatisfy({ $0 }), !failed.isEmpty, failed.count >= observation.checkFailures,
               failed.allSatisfy({ unreadableOutcomes.contains($0.outcome) }) else { return 0 }
         return failed.count
     }
@@ -964,7 +964,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             everyCaseRepeats: everyCaseRepeats, cases: NativeToolEvalCaseSummary.build(results), cardOutcomes: cardOutcomes,
             cardDecisions: shownCards.count, firstPass: firstPass, misses: misses,
             requestSettings: requestSettings.map { line in
-                line.split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
+                NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
+                    .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
             },
             note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results))
     }
