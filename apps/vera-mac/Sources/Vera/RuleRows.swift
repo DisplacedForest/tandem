@@ -93,6 +93,7 @@ enum RuleRows {
         return name.isEmpty ? fallbackTool : name
     }
 
+    static let onlyPicked = ", only with the values you picked"
     static let goneTool = "a tool that's no longer here"
     static let lostChat = "in a chat that couldn't be loaded"
     static let lostProject = "in a project that couldn't be loaded"
@@ -147,6 +148,8 @@ enum RuleRows {
                 let name = plain(NativeCardChoices.name(target.value))
                 let covered = record.action == .trash ? "\(lead) moving things in \(name) to the Trash" : "\(lead) file edits in \(name)"
                 return covered + through(record, tools: tools)
+            case .service where record.action == .serviceChanges: return serviceSentence(record, tools: tools)
+            case .conditions: return serviceSentence(record, tools: tools) + onlyPicked
             case .recipient, .service: return "\(lead) sending to \(plain(target.value))" + through(record, tools: tools)
             }
         }

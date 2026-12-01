@@ -52,6 +52,7 @@ enum NativeRuleTargetKind: String, Codable, CaseIterable, Hashable, Sendable {
     case service
     case commandPrefix = "command_prefix"
     case folder
+    case conditions
 }
 
 struct NativeRuleTarget: Codable, Equatable, Hashable, Sendable {
@@ -68,6 +69,8 @@ struct NativeRuleTarget: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case .recipient, .service:
             return trimmed.lowercased()
+        case .conditions:
+            return NativeServiceConditions.canonical(value) ?? ""
         case .commandPrefix:
             return NativeCommandPrefix.normalize(trimmed)
         case .folder:
@@ -100,8 +103,20 @@ struct NativeRuleTarget: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case .commandPrefix: return action == .commands && effect == .allow
         case .folder: return action == .fileEdits || action == .trash
-        case .recipient, .service: return action == .networkSends
+        case .recipient: return action == .networkSends
+        case .service: return action == .networkSends || action == .serviceChanges
+        case .conditions: return action == .serviceChanges && effect == .allow
         }
+    }
+
+    static func needsTool(_ kind: NativeRuleTargetKind, action: NativeActionClass) -> Bool {
+        kind == .conditions || (kind == .service && action == .serviceChanges)
+    }
+
+    static func serviceSubject(binding: String, arguments: [String: NativeJSONValue]) -> [NativeRuleTarget] {
+        guard let tag = make(.service, binding) else { return [] }
+        guard let call = NativeServiceConditions.call(binding: tag.value, arguments: arguments) else { return [tag] }
+        return [tag, NativeRuleTarget(kind: .conditions, value: call)]
     }
 
     static func realFolder(_ value: String) -> String? {
@@ -125,6 +140,8 @@ struct NativeRuleTarget: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case .recipient, .service:
             return candidate.value == value
+        case .conditions:
+            return NativeServiceConditions.admits(rule: value, call: candidate.value)
         case .commandPrefix:
             return NativeCommandPrefix.isSimple(candidate.value) && NativeCommandPrefix.matches(command: candidate.value, prefix: value)
         case .folder:
@@ -275,6 +292,7 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
         if let action = clean.action, !NativeRuleRecordStore.storedActions.contains(action.rawValue) { throw NativeRuleRecordError.missingAction }
         if let target = clean.target, let action = clean.action {
             guard NativeRuleTarget.allowed(target.kind, action: action, effect: clean.effect) else { throw NativeRuleRecordError.invalidTarget }
+            if NativeRuleTarget.needsTool(target.kind, action: action), clean.toolID == nil { throw NativeRuleRecordError.invalidTarget }
             let value = target.kind == .folder ? NativeRuleTarget.realFolder(target.value) : target.value
             guard let value, let normalized = NativeRuleTarget.make(target.kind, value) else { throw NativeRuleRecordError.emptyTarget }
             clean.target = normalized
@@ -297,6 +315,14 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
         case (false, false): return 0
         }
     }
+
+    func rank(for action: NativeActionClass) -> Int {
+        guard action == .serviceChanges else { return specificity }
+        if target?.kind == .conditions { return 2 }
+        return toolID == nil ? 0 : 1
+    }
+
+    var stops: Bool { effect == .forbid || effect == .handOff }
 
     func isLive(at now: Date) -> Bool {
         guard status == .active else { return false }
@@ -376,14 +402,32 @@ enum NativeRuleMatcher {
         return lhs.id < rhs.id
     }
 
+    static func precedes(_ lhs: NativeRuleRecord, _ rhs: NativeRuleRecord, action: NativeActionClass) -> Bool {
+        guard action == .serviceChanges else { return precedes(lhs, rhs) }
+        if lhs.stops != rhs.stops { return lhs.stops }
+        let left = lhs.rank(for: action)
+        let right = rhs.rank(for: action)
+        if left != right { return left > right }
+        if lhs.effect.strictness != rhs.effect.strictness { return lhs.effect.strictness > rhs.effect.strictness }
+        if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+        return lhs.id < rhs.id
+    }
+
     static func resolve(_ records: [NativeRuleRecord], query: NativeRuleQuery, context: NativeRuleContext?, at now: Date,
                         honoringLimitedUse: Bool) -> NativeRuleResolution? {
         let matching = records.filter { record in
             if !honoringLimitedUse && record.effect == .allow && record.remainingUses != nil { return false }
             return record.scope.applies(in: context) && record.matches(query, at: now)
         }
-        guard let winner = matching.sorted(by: precedes).first else { return nil }
-        let overridden = matching.filter { $0.specificity < winner.specificity && $0.effect != winner.effect }.sorted(by: precedes)
+        let action = query.action
+        let ordered = matching.sorted { precedes($0, $1, action: action) }
+        guard let winner = ordered.first else { return nil }
+        let overridden: [NativeRuleRecord]
+        if action == .serviceChanges {
+            overridden = ordered.filter { $0.id != winner.id && $0.effect != winner.effect }
+        } else {
+            overridden = matching.filter { $0.specificity < winner.specificity && $0.effect != winner.effect }.sorted(by: precedes)
+        }
         return NativeRuleResolution(decidedBy: winner, overridden: overridden)
     }
 
@@ -409,8 +453,10 @@ struct NativeRuleRecordStore: Sendable {
     static let storedActions = ["file_edits", "commands", "trash", "network_sends", "risky_commands", "reminders", "service_changes", "other_changes",
                                 "credential_entry", "payments", "permanent_deletion"]
 
-    static func tableSQL(name: String, actions: [String], cards: Bool = false) -> String {
+    static func tableSQL(name: String, actions: [String], cards: Bool = false, services: Bool = false) -> String {
         let list = actions.map { "'\($0)'" }.joined(separator: ", ")
+        let kinds = services ? "'recipient', 'service', 'command_prefix', 'folder', 'conditions'" : "'recipient', 'service', 'command_prefix', 'folder'"
+        let sends = services ? serviceTargetSQL : "\n          OR (target_kind IN ('recipient', 'service') AND action = 'network_sends'))"
         let toolCall = cards ? "\n                origin_tool_call_id TEXT," : ""
         let toolWide = cards ? "\n                CHECK(action IS NOT NULL OR tool_id IS NULL OR effect != 'allow'),\n                CHECK(origin_tool_call_id IS NULL OR origin_message_id IS NOT NULL)," : ""
         return """
@@ -420,7 +466,7 @@ struct NativeRuleRecordStore: Sendable {
                 scope_id TEXT,
                 action TEXT CHECK(action IS NULL OR action IN (\(list))),
                 tool_id TEXT,
-                target_kind TEXT CHECK(target_kind IS NULL OR target_kind IN ('recipient', 'service', 'command_prefix', 'folder')),
+                target_kind TEXT CHECK(target_kind IS NULL OR target_kind IN (\(kinds))),
                 target_value TEXT,
                 effect TEXT NOT NULL CHECK(effect IN ('allow', 'ask', 'hand_off', 'forbid')),
                 statement TEXT NOT NULL,
@@ -439,11 +485,18 @@ struct NativeRuleRecordStore: Sendable {
                 CHECK((target_kind IS NULL) = (target_value IS NULL)),\(toolWide)
                 CHECK(target_kind IS NULL
                       OR (target_kind = 'command_prefix' AND action = 'commands' AND effect = 'allow')
-                      OR (target_kind = 'folder' AND action IN ('file_edits', 'trash'))
-                      OR (target_kind IN ('recipient', 'service') AND action = 'network_sends'))
+                      OR (target_kind = 'folder' AND action IN ('file_edits', 'trash'))\(sends)
             );
             """
     }
+
+    static let serviceTargetSQL = """
+
+                      OR (target_kind = 'recipient' AND action = 'network_sends')
+                      OR (target_kind = 'service' AND action = 'network_sends')
+                      OR (target_kind = 'service' AND action = 'service_changes' AND tool_id IS NOT NULL)
+                      OR (target_kind = 'conditions' AND action = 'service_changes' AND effect = 'allow' AND tool_id IS NOT NULL))
+        """
 
     static let indexSQL = """
             CREATE INDEX native_rule_records_status_action ON native_rule_records(status, action);
@@ -487,6 +540,19 @@ struct NativeRuleRecordStore: Sendable {
         try db.execute(sql: """
             INSERT INTO native_rule_records_next(\(originalColumns))
             SELECT \(originalColumns) FROM native_rule_records;
+            DROP TABLE native_rule_records;
+            ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
+            """)
+        try db.execute(sql: cardIndexSQL)
+    }
+
+    static let serviceRulesMigration = "nativeServiceRulesV46"
+
+    static func migrateServiceRules(_ db: Database) throws {
+        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions, cards: true, services: true))
+        try db.execute(sql: """
+            INSERT INTO native_rule_records_next(\(columns))
+            SELECT \(columns) FROM native_rule_records;
             DROP TABLE native_rule_records;
             ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
             """)

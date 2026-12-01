@@ -114,7 +114,7 @@ extension NativeRuleMatcher {
             guard record.effect == .allow, record.target != nil, record.scope.applies(in: context) else { return false }
             if !honoringLimitedUse && record.remainingUses != nil { return false }
             return record.applies(to: query, at: now) && !query.parts.allSatisfy { record.matches($0, at: now) }
-        }.sorted(by: precedes).first
+        }.sorted { precedes($0, $1, action: query.action) }.first
     }
 
     static func untargetedRestriction(_ records: [NativeRuleRecord], query: NativeRuleQuery, context: NativeRuleContext?, at now: Date) -> NativeRuleRecord? {
@@ -122,7 +122,7 @@ extension NativeRuleMatcher {
             guard record.effect.restricts, let target = record.target, record.scope.applies(in: context),
                   record.applies(to: query, at: now) else { return false }
             return !query.targets.contains { $0.kind == target.kind }
-        }.sorted(by: precedes).first
+        }.sorted { precedes($0, $1, action: query.action) }.first
     }
 }
 
@@ -158,7 +158,8 @@ extension NativeRuleResolver {
         if wouldAct { return NativeRuleWhy(kind: .unsaved, action: query.action, handsOff: handsOff) }
         if let allow = NativeRuleMatcher.unmatchedAllow(records, query: query, context: context, at: now, honoringLimitedUse: honoringLimitedUse),
            let target = allow.target {
-            let differed = target.kind == .commandPrefix ? nil
+            let hidden = target.kind == .commandPrefix || target.kind == .conditions || query.action == .serviceChanges
+            let differed = hidden ? nil
                 : query.parts.first { !allow.matches($0, at: now) }?.targets.first { $0.kind == target.kind }?.value
             return NativeRuleWhy(kind: .outside, action: query.action, handsOff: handsOff, choice: choice(for: query.action),
                                  source: source(for: query.action), rule: .init(allow), subject: differed)
