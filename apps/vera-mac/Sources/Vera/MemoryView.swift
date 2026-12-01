@@ -575,17 +575,17 @@ private struct MemoryProposalRow: View {
                 .frame(width: 30, height: 30).background(.orange.opacity(0.12), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(SavedWording.current(proposal.title)).font(.system(size: 13, weight: .semibold))
-                MemoryLineView(text: SavedWording.current(proposal.summary), color: Theme.textSecondary)
+                Text(MemoryScreenCopy.shownTitle(proposal)).font(.system(size: 13, weight: .semibold))
+                MemoryLineView(text: MemoryScreenCopy.shownSummary(proposal), color: Theme.textSecondary)
                 Text(proposal.displayLabel).font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange)
             }
             .accessibilityElement(children: .combine)
             Spacer()
             Button(MemoryScreenCopy.dismiss) { store.dismissMemoryProposal(proposal) }
-                .accessibilityLabel(MemoryScreenCopy.dismissSuggestion(SavedWording.current(proposal.title)))
+                .accessibilityLabel(MemoryScreenCopy.dismissSuggestion(MemoryScreenCopy.shownTitle(proposal)))
                 .accessibilityHint(MemoryScreenCopy.dismissHint)
             Button(MemoryScreenCopy.review) { showReview = true }.buttonStyle(.borderedProminent)
-                .accessibilityLabel(MemoryScreenCopy.reviewSuggestion(SavedWording.current(proposal.title)))
+                .accessibilityLabel(MemoryScreenCopy.reviewSuggestion(MemoryScreenCopy.shownTitle(proposal)))
         }
         .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline))
@@ -615,7 +615,11 @@ struct MemoryProposalReviewView: View {
 
     init(proposal: NativeMemoryProposal) {
         self.proposal = proposal
-        _details = State(initialValue: proposal.details.map(SavedWording.current).joined(separator: "\n"))
+        _details = State(initialValue: Self.initialDetails(proposal))
+    }
+
+    static func initialDetails(_ proposal: NativeMemoryProposal) -> String {
+        proposal.details.joined(separator: "\n")
     }
 
     private var targets: [NativeMemoryRecord] {
@@ -641,7 +645,7 @@ struct MemoryProposalReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(SavedWording.current(proposal.title)).font(.system(size: 18, weight: .semibold))
+                Text(MemoryScreenCopy.shownTitle(proposal)).font(.system(size: 18, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text(proposal.displayLabel)
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange)
@@ -655,7 +659,7 @@ struct MemoryProposalReviewView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    MemoryLineView(text: SavedWording.current(proposal.summary), size: 13, color: Theme.textSecondary)
+                    MemoryLineView(text: MemoryScreenCopy.shownSummary(proposal), size: 13, color: Theme.textSecondary)
                     if !affected.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(affected.count == 1 ? MemoryScreenCopy.affectsOne : MemoryScreenCopy.affectsMany)
@@ -708,7 +712,7 @@ struct MemoryProposalReviewView: View {
                         Text(MemoryScreenCopy.evidenceAdded).font(.system(size: 12, weight: .semibold))
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(proposal.details.enumerated()), id: \.offset) { _, line in
-                                MemoryLineView(text: SavedWording.current(line), size: 12, color: Theme.textSecondary).textSelection(.enabled)
+                                MemoryLineView(text: line, size: 12, color: Theme.textSecondary).textSelection(.enabled)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -910,7 +914,10 @@ struct MemoryDetailView: View {
         .padding(24).frame(width: 620, height: 660)
         .task {
             do { evidence = try store.memoryEvidence(memory.id) }
-            catch { evidenceError = MemoryScreenCopy.sourcesFailed(error.localizedDescription) }
+            catch {
+                ChatStore.logMemoryProblem(error, "memory_sources_failed")
+                evidenceError = MemoryScreenCopy.sourcesFailed
+            }
             if memory.domainEntityID != nil, let repository = store.repository as? LocalChatRepository {
                 upcoming = ((try? repository.upcomingDomainCare()) ?? [:])[memory.id] ?? []
             }

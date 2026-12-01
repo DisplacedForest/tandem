@@ -475,7 +475,7 @@ extension SelfTest {
             _ = await store.probeMemoryEndpoint()
             guard store.queuedMemoryTurns.isEmpty,
                   case .retrievalUnavailable(let malformedDetail) = store.memoryServiceState,
-                  malformedDetail == NativeMemoryServiceError.malformed.localizedDescription else {
+                  malformedDetail == MemoryScreenCopy.unreadableReply else {
                 fail("a fresh extraction failure during the drain must stay visible: \(store.memoryServiceState)")
             }
             outage.malformedExtraction = false

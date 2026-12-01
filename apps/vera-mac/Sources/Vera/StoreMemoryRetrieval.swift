@@ -113,10 +113,12 @@ extension ChatStore {
                     } catch let error as NativeMemoryServiceError where error == .timeout {
                         trace.notes.append("The embeddings request ran past the retrieval deadline, so this turn used local search.")
                     } catch let error as NativeMemoryServiceError where error.isEndpointOutage {
+                        Self.logMemoryProblem(error, "memory_embed_failed")
                         memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
                         trace.notes.append("The memory endpoint could not be reached, so recall used local search.")
                         outage = error
                     } catch {
+                        Self.logMemoryProblem(error, "memory_embed_failed")
                         trace.notes.append("The embeddings request failed: \(error.localizedDescription)")
                     }
                 }
@@ -158,7 +160,8 @@ extension ChatStore {
                     } catch let error as NativeMemoryServiceError where error == .timeout {
                         trace.rerankNote = "No rerank ran: the rerank request ran past the retrieval deadline, so the fused order stands."
                     } catch {
-                        trace.rerankNote = "No rerank ran: \(error.localizedDescription)"
+                        Self.logMemoryProblem(error, "memory_rerank_failed")
+                        trace.rerankNote = MemoryScreenCopy.rerankFailed
                     }
                 }
             } else if rerankModel.isEmpty {
@@ -179,7 +182,7 @@ extension ChatStore {
             }
             trace.elapsedMilliseconds = elapsedMilliseconds(since: started)
             if let outage {
-                memoryServiceState = memoryFailureState(outage.isUnreachable ? outage : NativeMemoryServiceError.unreachable(outage.localizedDescription))
+                memoryServiceState = outage.isUnreachable ? memoryFailureState(outage) : .unreachable(queuedMemoryTurns.count)
             } else {
                 memoryServiceState = memoryProposals.isEmpty ? .ready : .pendingReview(memoryProposals.count)
             }

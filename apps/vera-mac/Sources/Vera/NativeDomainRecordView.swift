@@ -126,7 +126,7 @@ struct NativeDomainRecordView: View {
                         sources.append(DomainSourceChoice(conversation: conversation.id, title: conversation.title, message: message))
                     }
                 }
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = store.memoryProblem(error, "memory_record_failed") }
             if let prefill {
                 loadSubject(prefill.memoryID)
                 apply(prefill.replaces)
@@ -234,6 +234,6 @@ struct NativeDomainRecordView: View {
                 supersedes: UUID(uuidString: replaces).map { [$0] } ?? [], payload: payload)
             try store.proposeDomainRecord(entry, label: label.trimmingCharacters(in: .whitespacesAndNewlines))
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = store.memoryProblem(error, "memory_record_failed") }
     }
 }

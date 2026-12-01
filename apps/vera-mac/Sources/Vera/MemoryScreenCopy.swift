@@ -131,6 +131,24 @@ enum MemoryScreenCopy {
     static let couldntApprove = "Tandem couldn't approve that suggestion."
     static let couldntDismiss = "Tandem couldn't dismiss that suggestion."
 
+    static let couldntDoThat = "Memory couldn't do that just now. Try again, or check Memory settings."
+    static let modelNotSet = "The optional memory model is not configured."
+    static let keyRejected = "The memory model rejected its saved credentials."
+    static let unreadableReply = "The memory model returned a response Tandem could not review."
+    static let tooSlow = "The memory model timed out."
+    static let skippedSecret = "Memory skipped text that looks like a credential or secret."
+    static let scanIsOff = "Search past chats is off. Switch it on in Settings to look back."
+    static let sourcesFailed = "Saved sources couldn't be opened."
+    static let libraryCouldntOpen = "The local memory library couldn't open."
+    static let couldntRemove = "A memory couldn't be removed."
+    static let couldntDismissSuggested = "A suggested memory couldn't be dismissed."
+    static let couldntDelete = "The memory couldn't be deleted."
+    static let couldntSave = "The memory couldn't be saved."
+    static let couldntClear = "The memory library couldn't be cleared."
+    static let maintenanceFailed = "Memory maintenance couldn't finish."
+    static let recordNotCalculated = "The result of this record could not be calculated."
+    static let rerankFailed = "No rerank ran: the memory model couldn't answer."
+
     static let groomFailed = "Tandem couldn't remove expired memories."
     static let relatedSummary = "These memories look like the same thing."
     static let fullTitle = "Memory is full"
@@ -151,7 +169,6 @@ enum MemoryScreenCopy {
     static func expiredOn(_ date: String) -> String { "Expired on " + date }
     static func fromProject(_ name: String) -> String { "From the \(name) project" }
     static func supersededOn(_ date: String) -> String { "Superseded on " + date }
-    static func sourcesFailed(_ reason: String) -> String { "Saved sources could not be opened. " + reason }
 
     static func waitingUntilBack(_ count: Int) -> String {
         count == 1 ? "\(unreachable) 1 suggestion is waiting until it's back."
@@ -184,6 +201,39 @@ enum MemoryScreenCopy {
         }
     }
 
+    static func known(_ error: Error) -> String? {
+        if let failure = error as? NativeMemoryServiceError {
+            switch failure {
+            case .notConfigured: return modelNotSet
+            case .authentication: return keyRejected
+            case .malformed: return unreadableReply
+            case .timeout: return tooSlow
+            case .sensitiveData: return skippedSecret
+            case .unavailable, .unreachable: return nil
+            }
+        }
+        if let failure = error as? NativeMemoryEvidenceError { return failure.errorDescription.map(sentence) }
+        if let failure = error as? NativeDomainError { return failure.errorDescription.map(sentence) }
+        return nil
+    }
+
+    static func problem(_ error: Error, lead: String? = nil) -> String {
+        guard let known = known(error) else { return lead ?? couldntDoThat }
+        return lead.map { $0 + " " + known } ?? known
+    }
+
+    static func writtenByApp(_ proposal: NativeMemoryProposal) -> Bool {
+        [.consolidate, .cleanup].contains(proposal.kind)
+    }
+
+    static func shownTitle(_ proposal: NativeMemoryProposal) -> String {
+        writtenByApp(proposal) ? SavedWording.memory(proposal.title) : proposal.title
+    }
+
+    static func shownSummary(_ proposal: NativeMemoryProposal) -> String {
+        writtenByApp(proposal) ? SavedWording.memory(proposal.summary) : proposal.summary
+    }
+
     static func sentence(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = trimmed.last, !".!?".contains(last) else { return trimmed }
@@ -205,6 +255,9 @@ enum MemoryScreenCopy {
                 earlierVersion, usedInAnswer, superseded, savedInMemory, whyUsed, unavailable, unreachable, chatStillWorks, offDetail]
         all += [setupDetail, readyDetail, indexingDetail, pendingDetail, maintenanceDetail, couldntApprove, couldntDismiss, groomFailed,
                 relatedSummary, fullTitle, fullSummary]
+        all += [couldntDoThat, modelNotSet, keyRejected, unreadableReply, tooSlow, skippedSecret, scanIsOff, sourcesFailed,
+                libraryCouldntOpen, couldntRemove, couldntDismissSuggested, couldntDelete, couldntSave, couldntClear, maintenanceFailed]
+        all += [recordNotCalculated, rerankFailed]
         all += filterStatuses.map(statusName)
         all += [waiting(3), items(2), updated("June 14, 2026"), moreActions("Maya"), upcomingOn("Jun 14, 2026"), upcomingLabel("Alpacas"),
                 openSourceMessage(for: "Maya"), openSourceConversation(for: "Maya"), dismissSuggestion("Maya"), reviewSuggestion("Maya")]

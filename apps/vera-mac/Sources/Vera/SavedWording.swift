@@ -107,9 +107,12 @@ enum SavedWording {
         ("The local library reached its documented capacity.", MemoryScreenCopy.fullSummary),
     ]
 
+    static func memory(_ saved: String) -> String {
+        memoryLines.first(where: { $0.0 == saved })?.1 ?? saved
+    }
+
     static func current(_ saved: String) -> String {
         if let pair = earlier.first(where: { $0.0 == saved }) { return pair.1 }
-        if let pair = memoryLines.first(where: { $0.0 == saved }) { return pair.1 }
         guard saved.hasPrefix(argumentsLead) else { return saved }
         let detail = String(saved.dropFirst(argumentsLead.count))
         guard let pair = earlier.first(where: { $0.0 == detail }) else { return saved }
