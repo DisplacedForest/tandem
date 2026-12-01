@@ -69,7 +69,7 @@ extension SelfTest {
         guard let dotContext = store.dotContext(for: veraID, requestText: "what's next?") else {
             throw NativeTaskFixture.Failure.assertion("The Vera thread gets the standing context")
         }
-        try require(!dotContext.lowercased().contains("goal") && dotContext.hasPrefix("You are the user's standing assistant.") && !dotContext.contains("Ada") && dotContext.contains("Run commands in shared folders: hand off to the user.")
+        try require(!dotContext.lowercased().contains("goal") && dotContext.hasPrefix("You are the user's standing assistant.") && !dotContext.contains("Ada") && dotContext.contains("Run commands in shared folders: Tandem leaves it to the user.")
                     && dotContext.contains("always handed to the user") && dotContext.contains(NativeDotContext.coordinatorNote)
                     && dotContext.count <= NativeDotContext.limit, "The standing context leaves the name to the session line and carries the coordinator role and the rules in effect")
         try require(store.dotContext(for: focused.id, requestText: "hi") == nil, "Focused chats never receive the standing context")

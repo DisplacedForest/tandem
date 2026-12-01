@@ -2788,7 +2788,8 @@ final class ChatStore: ObservableObject {
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants),
-                    assistantProfile: turnDotContext(turn)))
+                    assistantProfile: turnDotContext(turn),
+                    companionReach: companionThread ? companionReach(said: typed.said) : nil))
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
                 let otherWorkRule = NativeSystemPrompt.otherWorkRule(talking: talk != nil)
                 let systemPrompt = NativeSystemPrompt.compose(
