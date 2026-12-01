@@ -667,7 +667,7 @@ enum NativeDSHSelftest {
         let nothingAsked: Bool = asked == 0 && rig.pauses.all.isEmpty
         try require(nothingRan && nothingAsked && report.contains(skippedLine),
                     "Through DSH a message too large for the model asks nothing, the lookup doesn't run and the report says why: \(report)")
-        let told = rig.model.work.allRequests.flatMap { $0 }.last { $0.role == "tool" && $0.toolCallID == "look-1" }?.content ?? ""
+        let told: String = NativeHandedOffFixture.answer(rig, "look-1") ?? ""
         try require(told.contains(NativeRefusalList.tooLongSentence), "Through DSH the model is told the message was too large to read: \(told)")
     }
 
