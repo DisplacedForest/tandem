@@ -572,7 +572,13 @@ struct NativeRuleRecordStore: Sendable {
             ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
             """)
         try db.execute(sql: cardIndexSQL)
-        try db.execute(sql: "CREATE TABLE native_service_rule_departures (service_id TEXT PRIMARY KEY NOT NULL)")
+        try db.execute(sql: """
+            CREATE TABLE native_service_rule_departures (
+                service_id TEXT NOT NULL,
+                tool_id TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(service_id, tool_id)
+            )
+            """)
     }
 
     static func migratePrefixes(_ db: Database) throws {
@@ -752,14 +758,18 @@ struct NativeRuleRecordStore: Sendable {
     }
 
     @discardableResult
-    func markLeaving(_ serviceIDs: [String]) throws -> [String] {
-        let unique = Array(Set(serviceIDs.map { $0.lowercased() })).sorted()
-        guard !unique.isEmpty else { return [] }
+    func markLeaving(_ departures: [NativeMCPDeparture]) throws -> [String] {
+        guard !departures.isEmpty else { return [] }
         return try database.write { db in
             var added: [String] = []
-            for id in unique {
-                try db.execute(sql: "INSERT OR IGNORE INTO native_service_rule_departures(service_id) VALUES(?)", arguments: [id])
-                if db.changesCount == 1 { added.append(id) }
+            for departure in departures.sorted(by: { $0.serviceID < $1.serviceID }) {
+                let id = departure.serviceID.lowercased()
+                let known = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM native_service_rule_departures WHERE service_id = ?)",
+                                              arguments: [id]) ?? false
+                for tool in [""] + departure.toolIDs.sorted() {
+                    try db.execute(sql: "INSERT OR IGNORE INTO native_service_rule_departures(service_id, tool_id) VALUES(?, ?)", arguments: [id, tool])
+                }
+                if !known, !added.contains(id) { added.append(id) }
             }
             return added
         }
@@ -777,7 +787,19 @@ struct NativeRuleRecordStore: Sendable {
 
     func leaving() throws -> [String] {
         try database.read { db in
-            try String.fetchAll(db, sql: "SELECT service_id FROM native_service_rule_departures ORDER BY service_id")
+            try String.fetchAll(db, sql: "SELECT DISTINCT service_id FROM native_service_rule_departures ORDER BY service_id")
+        }
+    }
+
+    func leavingDepartures() throws -> [NativeMCPDeparture] {
+        try database.read { db in
+            var tools: [String: Set<String>] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT service_id, tool_id FROM native_service_rule_departures") {
+                let id: String = row["service_id"]
+                let tool: String = row["tool_id"]
+                tools[id, default: []].formUnion(tool.isEmpty ? [] : [tool])
+            }
+            return tools.keys.sorted().map { NativeMCPDeparture(serviceID: $0, toolIDs: tools[$0] ?? []) }
         }
     }
 

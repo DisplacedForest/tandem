@@ -85,15 +85,14 @@ extension ChatStore {
     @discardableResult
     func recoverDepartedServices() -> Int {
         guard let store = nativeRuleRecordStore else { return 0 }
-        let pending: [String]
-        do { pending = try store.leaving() } catch {
+        let pending: [NativeMCPDeparture]
+        do { pending = try store.leavingDepartures() } catch {
             Self.rulesLog.error("service_rules_recovery_failed \(error.localizedDescription, privacy: .public)")
             return 0
         }
         guard !pending.isEmpty, let records = try? store.all() else { return 0 }
-        let departures = pending.map { NativeMCPDeparture(serviceID: $0, toolIDs: []) }
-        guard let revoked = revokeServiceRules(Self.departed(records, departures), store: store) else { return 0 }
-        clearLeaving(pending, store: store)
+        guard let revoked = revokeServiceRules(Self.departed(records, pending), store: store) else { return 0 }
+        clearLeaving(pending.map(\.serviceID), store: store)
         return revoked
     }
 
@@ -126,9 +125,9 @@ extension ChatStore {
 extension ChatStore {
     func followServiceRemovals(of config: ConfigStore) {
         config.nativeMCPServicesLeft = { [weak self] departures in self?.forgetServiceRules(departures) }
-        config.nativeMCPServicesLeaving = { [weak self] serviceIDs in
+        config.nativeMCPServicesLeaving = { [weak self] departures in
             guard let store = self?.nativeRuleRecordStore else { return [] }
-            return try store.markLeaving(serviceIDs)
+            return try store.markLeaving(departures)
         }
         config.nativeMCPServicesStayed = { [weak self] serviceIDs in
             guard let store = self?.nativeRuleRecordStore else { return }

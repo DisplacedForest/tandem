@@ -41,7 +41,7 @@ final class ConfigStore: ObservableObject {
     @Published var companionActiveShortcut: CompanionShortcut?
     private var nativeMCPReplacement: Task<Void, Never>?
     var nativeMCPServicesLeft: (@MainActor ([NativeMCPDeparture]) -> Void)?
-    var nativeMCPServicesLeaving: (@MainActor ([String]) throws -> [String])?
+    var nativeMCPServicesLeaving: (@MainActor ([NativeMCPDeparture]) throws -> [String])?
     var nativeMCPServicesStayed: (@MainActor ([String]) -> Void)?
     private var nativeMCPListRead = false
     private var nativeMCPListWritten = false
@@ -297,7 +297,7 @@ final class ConfigStore: ObservableObject {
             updated["native_chat"] = nativeChat
         }
         let recorded: [String]
-        do { recorded = try nativeMCPServicesLeaving?(departing.map(\.serviceID)) ?? [] }
+        do { recorded = try nativeMCPServicesLeaving?(departing) ?? [] }
         catch { throw NativeToolError.failed("The change couldn't be prepared, so nothing was changed. Try again.") }
         do {
             let addresses: [String: String?]

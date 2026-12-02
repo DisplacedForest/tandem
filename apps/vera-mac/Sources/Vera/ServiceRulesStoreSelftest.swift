@@ -488,6 +488,10 @@ enum ServiceRulesStoreSelftest {
         let bareTag = serviceTag(hubID, origin)
         let relayTag = serviceTag(relayID, relayAddress)
         let world = try World([bare, relayRow()], tags: [bareTag, relayTag])
+        let bareTool = NativeMCPServerConfiguration.load(["native_mcp_servers": [bare]]).0[0].toolID("set_widget")
+        guard let byTool = world.store.addRuleRecord(record(.forbid, tool: bareTool, action: nil, statement: "Never use it")) else {
+            throw NativeToolError.failed("The untagged fixture rule saves")
+        }
         world.config.nativeMCPServicesLeft = nil
         try world.config.updateNativeMCPServer(hubRow(url: hubAddress))
         try require(world.status(bareTag) == .active, "With the hook missing, as after a crash, the rule is still there")
@@ -497,6 +501,8 @@ enum ServiceRulesStoreSelftest {
         try require(!NativeMCPAddressBook.unresolved(world.row(hubID)) && (world.row(hubID)["url"] as? String) == origin,
                     "After relaunch the address falls back to the bare origin, unlocked")
         try require(world.status(bareTag) == .revoked, "Launch recovery removes the rule the interrupted change owed")
+        try require(world.store.ruleRecords.first { $0.id == byTool.id }?.status == .revoked,
+                    "Launch recovery also removes an untagged rule for the old address's tools")
         try require(world.status(relayTag) == .active, "Launch recovery leaves another service's rules")
         try require(try world.records.leaving().isEmpty, "Recovery clears the record")
         try world.config.updateNativeMCPServer(typed(world.row(hubID), origin))
@@ -509,7 +515,7 @@ enum ServiceRulesStoreSelftest {
 
         let lostTag = serviceTag(hubID, hubAddress)
         let lost = try World([hubRow(), relayRow()], tags: [lostTag, relayTag])
-        _ = try lost.config.nativeMCPServicesLeaving?([hubID])
+        _ = try lost.config.nativeMCPServicesLeaving?([NativeMCPDeparture(serviceID: hubID, toolIDs: [])])
         lost.restart()
         try require(lost.status(lostTag) == .revoked && lost.config.nativeMCPServiceIDs == [hubID, relayID],
                     "A crash between the record and the write loses the rule, and the service asks again")
@@ -521,7 +527,7 @@ enum ServiceRulesStoreSelftest {
         do { try failing.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/other")) } catch { refused = true }
         try require(refused && (try failing.records.leaving()).isEmpty, "A failed write clears the record")
         try require(failing.status(lostTag) == .active, "A failed write keeps the rule")
-        _ = try failing.records.markLeaving([relayID])
+        _ = try failing.records.markLeaving([NativeMCPDeparture(serviceID: relayID, toolIDs: [])])
         refused = false
         do { try failing.config.removeNativeMCPServer(id: relayID) } catch { refused = true }
         try require(refused && (try failing.records.leaving()) == [relayID], "A failed write keeps a record an earlier change left")
