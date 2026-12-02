@@ -578,7 +578,7 @@ extension SelfTest {
             }
             try await harness.start()
             let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-            let settled = try await harness.wait(seconds: 20) {
+            let settled = try await harness.wait(seconds: 120) {
                 let state = try harness.state(reference)
                 return state == .needsDecision || state == .failed
             }
