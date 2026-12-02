@@ -243,6 +243,7 @@ enum NativePreferencesSelftest {
         try await ownWish(require)
         try await changes(require)
         try await retryTruth(require)
+        try await promptNotes(require)
         try await permission(require)
         try scope(require)
         try prompts(require)
@@ -624,7 +625,7 @@ enum NativePreferencesSelftest {
         let full = await NativePreferenceCapture.run(request("never use em dashes"), store: store,
                                                      classify: NativePreferenceClassifierCounter(savedEmDash).classify, authorizer: agrees)
         try require(full == .full && store.active().count == 40, "Chat capture over the cap saves nothing")
-        try require(full.note == "The person asked for a preference but it was not saved because their preference list is full. Tell them the list is full and they can remove one in Settings.",
+        try require(full.note == "The person asked for a preference but it was not saved because their preference list was full. Tell them it wasn't saved because the list was full and they can remove one in Settings.",
                     "The full note tells the model what to say")
         let block = NativePreferencePrompt.section(statements) ?? ""
         try require(statements.allSatisfy { block.contains("- " + $0) } && block.count <= NativePreferencePrompt.maximumCharacters,
@@ -1140,6 +1141,63 @@ enum NativePreferencesSelftest {
                                                        authorizer: check.authorizer, stillCurrent: { _ in false })
         let rows = try await fenced.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_preference_captures") ?? 0 }
         try require(refused == .none && unsure == .none && rows == 0, "A stopped or replaced turn records no refusal or ask for a retry to replay")
+    }
+
+    private static func promptNotes(_ require: (Bool, String) throws -> Void) async throws {
+        let check = NativePreferenceConfirmCounter(.yes)
+        let store = NativePreferenceStore(database: try tracked().database)
+        let one = try store.add(statement: "Stale one")
+        try store.add(statement: "Stale two")
+        let three = try store.add(statement: "Stale three")
+        let saveRequest = request("Stale saved from now on")
+        let saved = await NativePreferenceCapture.run(saveRequest, store: store, classify: NativePreferenceClassifierCounter(proposal("Stale saved")).classify,
+                                                      authorizer: check.authorizer)
+        let changeRequest = request("Change the first one")
+        let changed = await NativePreferenceCapture.run(changeRequest, store: store,
+            classify: NativePreferenceClassifierCounter(#"{"change": {"from": [1], "statement": "Stale changed", "kind": "style", "strength": "standing", "check": null}}"#).classify,
+            authorizer: check.authorizer)
+        let removeRequest = request("Drop the second one")
+        let removed = await NativePreferenceCapture.run(removeRequest, store: store, classify: NativePreferenceClassifierCounter(#"{"remove": [2]}"#).classify,
+                                                        authorizer: check.authorizer)
+        try require(saved == .saved("Stale saved") && changed == .changed(from: "Stale one", to: "Stale changed") && removed == .removed("Stale two"),
+                    "The captures that make claims about saved rules apply")
+        let record = { (asked: NativePreferenceCaptureRequest) in try store.capture(turnID: asked.key.turnID, userMessageID: asked.key.userMessageID) }
+        let savedRecord = try record(saveRequest)
+        let changedRecord = try record(changeRequest)
+        let removedRecord = try record(removeRequest)
+
+        guard let savedRow = try store.active().first(where: { $0.statement == "Stale saved" }) else {
+            throw NativeTaskFixture.Failure.assertion("The saved rule exists")
+        }
+        try store.updateStatement(id: savedRow.id, statement: "Fresh saved")
+        try store.updateStatement(id: one.id, statement: "Fresh changed")
+        try store.add(statement: "Stale two")
+        try store.remove(id: three.id)
+        let active = store.activeStatements()
+        let outcomes: [(NativePreferenceCaptureOutcome, NativePreferenceCaptureRecord?)] = [
+            (.none, nil), (saved, savedRecord), (changed, changedRecord), (removed, removedRecord), (.failed, nil), (.full, nil), (.tooLong, nil),
+            (.unavailable, nil), (.declined, nil), (.removalFailed, nil), (.changeFailed, nil),
+            (.unclear(candidates: ["Stale three", "Stale one"], saved: ["Stale one", "Stale three"]), nil),
+            (.unclear(candidates: [], saved: ["Stale one", "Stale three"]), nil),
+            (.unchanged(saved: ["Stale three"]), nil), (.permission, nil),
+        ]
+        for (outcome, captured) in outcomes {
+            let note = NativePreferenceCapture.promptNote(outcome, record: captured, store: store)
+            let expected: String?
+            switch outcome {
+            case .saved, .changed, .removed: expected = nil
+            case .unclear(let candidates, _):
+                expected = candidates.isEmpty ? NativePreferenceCaptureOutcome.unclear(candidates: [], saved: active).note
+                    : NativePreferenceCaptureOutcome.unchanged(saved: active).note
+            case .unchanged: expected = NativePreferenceCaptureOutcome.unchanged(saved: active).note
+            case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .permission:
+                expected = outcome.note
+                try require(outcome.note.map { !$0.contains("\"") } ?? true, "An outcome that passes through names no rule: \(outcome)")
+            }
+            try require(note == expected && !(note ?? "").contains("Stale one") && !(note ?? "").contains("Stale three")
+                        && !(note ?? "").contains("Stale saved") && !(note ?? "").contains("Stale changed"),
+                        "The prompt note reflects what is saved when the prompt is built: \(outcome)")
+        }
     }
 
     private static func permission(_ require: (Bool, String) throws -> Void) async throws {

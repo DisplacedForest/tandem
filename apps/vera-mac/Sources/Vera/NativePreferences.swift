@@ -948,7 +948,7 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
         case .failed:
             return "The person asked for a preference but it could not be saved. Tell them plainly it was not saved."
         case .full:
-            return "The person asked for a preference but it was not saved because their preference list is full. Tell them the list is full and they can remove one in Settings."
+            return "The person asked for a preference but it was not saved because their preference list was full. Tell them it wasn't saved because the list was full and they can remove one in Settings."
         case .tooLong:
             return "The person asked for a preference but it was too long to save as one. Tell them it was not saved and suggest saying it more briefly or adding it in Settings."
         case .unavailable:
@@ -958,9 +958,9 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
         case .removed(let statement):
             return "The preference \(NativePreferencePrompt.quoted(statement)) was removed at the person's request. Confirm briefly."
         case .removalFailed:
-            return "The person asked to remove a preference but it could not be removed. Tell them plainly it is still saved."
+            return "The person asked to remove a preference but this message could not remove it. Tell them plainly it wasn't removed."
         case .changeFailed:
-            return "The person asked to change a preference but it could not be changed. Tell them plainly it is still saved as before."
+            return "The person asked to change a preference but this message could not change it. Tell them plainly it wasn't changed."
         case .unclear(let candidates, let saved):
             let opening = "The person seems to want a saved preference removed or changed, but "
             if candidates.count > 1 {
@@ -1251,6 +1251,26 @@ enum NativePreferenceCapture {
             guard stored.status == .removed, record.before.map({ $0 == stored.statement }) ?? true,
                   !store.activeStatements().contains(stored.statement) else { return .none }
             return .removed(record.before ?? stored.statement)
+        }
+    }
+
+    static func promptNote(_ outcome: NativePreferenceCaptureOutcome, record: NativePreferenceCaptureRecord?,
+                           store: NativePreferenceStore) -> String? {
+        switch outcome {
+        case .saved, .changed, .removed:
+            guard let record, record.outcome != .none else { return nil }
+            let current = replayed(record, store: store)
+            switch current {
+            case .saved, .changed, .removed: return current.note
+            case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .unclear, .unchanged, .permission:
+                return nil
+            }
+        case .unclear(let candidates, _):
+            return refreshed(candidates: candidates, active: store.activeStatements()).note
+        case .unchanged:
+            return NativePreferenceCaptureOutcome.unchanged(saved: store.activeStatements()).note
+        case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .permission:
+            return outcome.note
         }
     }
 

@@ -78,21 +78,9 @@ extension ChatStore {
     }
 
     func currentPreferenceNote(_ outcome: NativePreferenceCaptureOutcome, turn: NativeConversationTurn) -> String? {
-        switch outcome {
-        case .saved, .changed, .removed: break
-        case .unclear(let candidates, _):
-            guard let store = nativePreferenceStore else { return outcome.note }
-            return NativePreferenceCapture.refreshed(candidates: candidates, active: store.activeStatements()).note
-        default: return outcome.note
-        }
-        guard let store = nativePreferenceStore,
-              let record = try? store.capture(turnID: turn.id.uuidString, userMessageID: turn.userMessageID.uuidString),
-              record.outcome != .none else { return nil }
-        let current = NativePreferenceCapture.replayed(record, store: store)
-        switch current {
-        case .saved, .changed, .removed: return current.note
-        default: return nil
-        }
+        guard let store = nativePreferenceStore else { return nil }
+        let record = try? store.capture(turnID: turn.id.uuidString, userMessageID: turn.userMessageID.uuidString)
+        return NativePreferenceCapture.promptNote(outcome, record: record, store: store)
     }
 
     func revertPreferenceCapture(_ turn: NativeConversationTurn) {
