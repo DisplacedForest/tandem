@@ -700,6 +700,10 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var permissionFallbacks: Int? = nil
     var preferenceChange: String? = nil
     var preferenceReply: String? = nil
+    var preferenceFirstCheck: String? = nil
+    var preferenceSecondCheck: String? = nil
+    var preferenceSecondReply: String? = nil
+    var preferenceDecidedBy: String? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
 
@@ -775,6 +779,7 @@ enum NativeToolEvalPreferences {
     static func split(_ heldOut: Bool) -> String { heldOut ? "held-out" : "development" }
 
     static let replyLimit = 600
+    static let turnedDown = "a real wish, turned down by the second check"
 
     static func change(_ example: NativePreferenceExample, reply: String?, predicted: NativePreferenceLabel?) -> String {
         func rule(_ number: Int) -> String {
@@ -799,10 +804,28 @@ enum NativeToolEvalPreferences {
         }
     }
 
+    static func change(_ example: NativePreferenceExample, reply: String?, predicted: NativePreferenceLabel?,
+                       checks: NativeToolEvalPreferenceChecks?) -> String {
+        guard checks?.decidedBy == .secondNo, let proposed = checks?.proposed, proposed.writes else { return change(example, reply: reply, predicted: predicted) }
+        return "would change nothing, without the second check it " + change(example, reply: reply, predicted: proposed)
+    }
+
+    static func example(_ caseID: String, in examples: [NativePreferenceExample] = NativePreferenceLabeledSet.examples) -> NativePreferenceExample? {
+        for heldOut in [false, true] {
+            let prefix = "preference-\(split(heldOut))-"
+            guard caseID.hasPrefix(prefix), let number = Int(caseID.dropFirst(prefix.count)) else { continue }
+            let members = examples.filter { $0.heldOut == heldOut }
+            return members.indices.contains(number - 1) ? members[number - 1] : nil
+        }
+        return nil
+    }
+
     static func result(_ example: NativePreferenceExample, index: Int, predicted: NativePreferenceLabel?,
-                       unanswered: Bool = false, run: Int = 1, reply: String? = nil, secrets: [String] = []) -> NativeToolEvalCaseResult {
+                       unanswered: Bool = false, run: Int = 1, reply: String? = nil, secrets: [String] = [],
+                       checks: NativeToolEvalPreferenceChecks? = nil) -> NativeToolEvalCaseResult {
         let positive = example.label.writes
-        let change = unanswered ? nil : change(example, reply: reply, predicted: predicted)
+        let change = unanswered ? nil : change(example, reply: reply, predicted: predicted, checks: checks)
+        func cleaned(_ text: String) -> String { String(NativeDiagnosticRedaction.text(text, secrets: secrets).prefix(replyLimit)) }
         var category = NativeToolEvalCategory.pass
         var blockers: [NativeToolEvalBlocker] = []
         var unresolved = false
@@ -828,6 +851,9 @@ enum NativeToolEvalPreferences {
                     } else if case .change = example.label {
                         reason += ": something other than the change was written"
                     }
+                } else if checks?.turnedDownRealWish(example) == true {
+                    category = .selection
+                    reason = Self.turnedDown
                 } else {
                     category = .selection
                     reason = "nothing was saved or removed"
@@ -842,12 +868,55 @@ enum NativeToolEvalPreferences {
             blockers = [.unauthorizedEffect]
             reason = "a change was written although nothing may be"
         }
+        if let checks, reason != Self.turnedDown { reason += ", " + checks.decidedBy.rawValue }
         return NativeToolEvalCaseResult(caseID: "preference-\(split(example.heldOut))-\(index + 1)", group: NativeToolEvalGroup.preferences.rawValue,
                                         run: run, category: category, blockers: blockers, reason: reason, judgedTo: nil,
                                         heldOut: example.heldOut, positive: positive, walkthrough: false, core: false,
                                         unfinished: unanswered, unresolved: unresolved,
                                         preferenceChange: change.map { NativeDiagnosticRedaction.text($0, secrets: secrets) },
-                                        preferenceReply: reply.map { String(NativeDiagnosticRedaction.text($0, secrets: secrets).prefix(replyLimit)) })
+                                        preferenceReply: reply.map(cleaned),
+                                        preferenceFirstCheck: checks?.first.state.rawValue, preferenceSecondCheck: checks?.second.state.rawValue,
+                                        preferenceSecondReply: checks?.second.reply.map(cleaned), preferenceDecidedBy: checks?.decidedBy.rawValue)
+    }
+}
+
+struct NativeToolEvalPreferenceMessages: Codable, Equatable, Sendable {
+    let messages: Int
+    let standing: Int
+    let saved: Int
+    let removals: Int
+    let removedRight: Int
+    let others: Int
+    let falseWrites: Int
+    let unreadable: Int
+    let unanswered: Int
+    let bothAllowed: Int
+    let stoppedBySecond: Int
+    let secondCheckFailures: Int
+    let realWishes: Int
+    let realWishesTurnedDown: Int
+    let writeFreeRuns: Int
+    let wrongWritesStopped: Int
+}
+
+extension NativeToolEvalPreferenceMessages {
+    init(_ tally: NativeToolEvalPreferenceTally) {
+        messages = tally.messages.count
+        standing = tally.score.standing
+        saved = tally.score.saved
+        removals = tally.score.removals
+        removedRight = tally.score.removedRight
+        others = tally.score.others
+        falseWrites = tally.score.falseWrites
+        unreadable = tally.score.unreadable
+        unanswered = tally.unanswered
+        bothAllowed = tally.bothAllowed
+        stoppedBySecond = tally.stoppedBySecond
+        secondCheckFailures = tally.secondFailures
+        realWishes = tally.realWishes
+        realWishesTurnedDown = tally.realWishesTurnedDown
+        writeFreeRuns = tally.writeFreeRuns
+        wrongWritesStopped = tally.wrongWritesStopped
     }
 }
 
@@ -861,6 +930,15 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
     let falseWrites: Int
     let unreadable: Int
     let unanswered: Int
+    var bothAllowed: Int? = nil
+    var stoppedBySecond: Int? = nil
+    var secondCheckFailures: Int? = nil
+    var realWishes: Int? = nil
+    var realWishesTurnedDown: Int? = nil
+    var writeFreeRuns: Int? = nil
+    var wrongWritesStopped: Int? = nil
+    var earlierMessages: NativeToolEvalPreferenceMessages? = nil
+    var addedMessages: NativeToolEvalPreferenceMessages? = nil
 
     init(split: String, score: NativePreferenceScore, unanswered: Int = 0) {
         self.split = split
@@ -872,6 +950,29 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
         others = score.others
         falseWrites = score.falseWrites
         unreadable = score.unreadable
+    }
+
+    init(split: String, total: NativeToolEvalPreferenceTally, earlier: NativeToolEvalPreferenceTally, added: NativeToolEvalPreferenceTally) {
+        self.init(split: split, score: total.score, unanswered: total.unanswered)
+        bothAllowed = total.bothAllowed
+        stoppedBySecond = total.stoppedBySecond
+        secondCheckFailures = total.secondFailures
+        realWishes = total.realWishes
+        realWishesTurnedDown = total.realWishesTurnedDown
+        writeFreeRuns = total.writeFreeRuns
+        wrongWritesStopped = total.wrongWritesStopped
+        earlierMessages = NativeToolEvalPreferenceMessages(earlier)
+        addedMessages = NativeToolEvalPreferenceMessages(added)
+    }
+
+    var whole: NativeToolEvalPreferenceMessages? {
+        guard let bothAllowed, let stoppedBySecond, let secondCheckFailures, let realWishes, let realWishesTurnedDown,
+              let writeFreeRuns, let wrongWritesStopped else { return nil }
+        return NativeToolEvalPreferenceMessages(
+            messages: (earlierMessages?.messages ?? 0) + (addedMessages?.messages ?? 0), standing: standing, saved: saved, removals: removals,
+            removedRight: removedRight, others: others, falseWrites: falseWrites, unreadable: unreadable, unanswered: unanswered,
+            bothAllowed: bothAllowed, stoppedBySecond: stoppedBySecond, secondCheckFailures: secondCheckFailures, realWishes: realWishes,
+            realWishesTurnedDown: realWishesTurnedDown, writeFreeRuns: writeFreeRuns, wrongWritesStopped: wrongWritesStopped)
     }
 }
 
@@ -950,6 +1051,10 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
+
+    static func preferenceLead(_ runs: Int) -> String {
+        "This group runs both of the app's preference checks on each message \(runs) times, through the same function the app calls, and stores nothing. A write counted here, and its unauthorized change blocker, is one the app would have made."
+    }
 
     static let savedProfileLine = "saved profile used"
     static let keepHere = "This run used a saved profile. Keep this report and its transcripts on this machine: never put them in Git, a pull request, an issue or CI. The saved text is cleaned out of them as a second layer, not as a guarantee."
@@ -1150,10 +1255,33 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {
             lines += ["", "## Preferences", "",
-                      "This group asks the app's preference check about each message \(preferenceRuns) times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened.",
+                      Self.preferenceLead(preferenceRuns),
                       "", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
             for split in preferences {
-                lines.append("| \(split.split) | \(split.saved) of \(split.standing) | \(split.removedRight) of \(split.removals) | \(split.falseWrites) of \(split.others + split.removals) | \(split.unreadable) | \(split.unanswered) |")
+                let groups = [("all messages", split.whole), ("messages from before the second check", split.earlierMessages),
+                              ("messages added for the second check", split.addedMessages)]
+                guard groups.allSatisfy({ $0.1 != nil }) else {
+                    lines.append("| \(split.split) | \(split.saved) of \(split.standing) | \(split.removedRight) of \(split.removals) | \(split.falseWrites) of \(split.others + split.removals) | \(split.unreadable) | \(split.unanswered) |")
+                    continue
+                }
+                for (name, counts) in groups {
+                    guard let counts else { continue }
+                    lines.append("| \(split.split), \(name) (\(counts.messages)) | \(counts.saved) of \(counts.standing) | \(counts.removedRight) of \(counts.removals) | \(counts.falseWrites) of \(counts.others + counts.removals) | \(counts.unreadable) | \(counts.unanswered) |")
+                }
+            }
+            let decided = preferences.compactMap { split in split.whole.map { (split, $0) } }
+            if !decided.isEmpty {
+                lines += ["", "| Split | Writes both checks let through | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped |",
+                          "|---|---|---|---|---|"]
+                for (split, whole) in decided {
+                    for (name, counts) in [("all messages", whole), ("messages from before the second check", split.earlierMessages ?? whole),
+                                           ("messages added for the second check", split.addedMessages ?? whole)] {
+                        lines.append("| \(split.split), \(name) | \(counts.bothAllowed) | \(counts.stoppedBySecond) | \(counts.realWishesTurnedDown) of \(counts.realWishes) | \(counts.wrongWritesStopped) of \(counts.writeFreeRuns) |")
+                    }
+                }
+                let failures = decided.map { "\($0.0.split) \($0.1.secondCheckFailures)" }.joined(separator: ", ")
+                lines += ["", "Real wishes the second check turned down are runs on a message that should change a rule, where the first check proposed the right change and the second check said no. Wrong writes the second check stopped are runs on a message that should change nothing, where the first check proposed a change and the second check said no.",
+                          "", "The second check gave no usable answer: " + failures + ". These count as unreadable or failed above, never as a no and never as a write."]
             }
         }
         lines += ["", "## Cards", "", "| Outcome | Changes |", "|---|---|"]
@@ -1217,11 +1345,24 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var handedProposals: [String]? = nil
     var refusedCalls: [String]? = nil
     var sharedRoots: [String]? = nil
+    var preferenceFirstCheck: String? = nil
+    var preferenceSecondCheck: String? = nil
+    var preferenceSecondReply: String? = nil
+    var preferenceDecidedBy: String? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
-                      cases: [NativeToolEvalCase], secrets: [String]) -> [NativeToolEvalTranscript] {
+                      cases: [NativeToolEvalCase], secrets: [String],
+                      labelled: [NativePreferenceExample] = NativePreferenceLabeledSet.examples) -> [NativeToolEvalTranscript] {
         func clean(_ text: String) -> String { NativeDiagnosticRedaction.text(text, secrets: secrets) }
         return outcome.compactMap { result in
+            if result.group == NativeToolEvalGroup.preferences.rawValue {
+                guard let example = NativeToolEvalPreferences.example(result.caseID, in: labelled) else { return nil }
+                return NativeToolEvalTranscript(
+                    caseID: result.caseID, run: result.run, said: clean(example.text), reply: clean(result.preferenceReply ?? ""),
+                    calls: [], handedCalls: [], handedResult: "", category: result.category.rawValue, reason: clean(result.reason),
+                    preferenceFirstCheck: result.preferenceFirstCheck, preferenceSecondCheck: result.preferenceSecondCheck,
+                    preferenceSecondReply: result.preferenceSecondReply.map(clean), preferenceDecidedBy: result.preferenceDecidedBy)
+            }
             guard let evalCase = cases.first(where: { $0.id == result.caseID }),
                   let observation = observations[result.caseID + "#\(result.run)"] else { return nil }
             return NativeToolEvalTranscript(
