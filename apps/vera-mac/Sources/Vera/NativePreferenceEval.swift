@@ -33,12 +33,16 @@ struct NativePreferenceExample: Sendable {
     let heldOut: Bool
     var saved: [String] = []
     var previous: Int?
+    var addedForSecondCheck = false
 
-    func body() -> String {
-        let items = saved.enumerated().map { index, statement in
+    var rules: [NativePreferenceClassifier.Saved] {
+        saved.enumerated().map { index, statement in
             NativePreferenceClassifier.Saved(id: String(index + 1), statement: statement, fromPreviousMessage: previous == index + 1)
         }
-        return NativePreferenceClassifier.body(text: text, saved: items)
+    }
+
+    func body() -> String {
+        NativePreferenceClassifier.body(text: text, saved: rules)
     }
 
     static func predicted(_ classification: NativePreferenceClassifier.Classification) -> NativePreferenceLabel? {
