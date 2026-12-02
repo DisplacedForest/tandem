@@ -327,6 +327,10 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["TANDEM_DSH_SELFTEST"] == "1" {
             do { try await NativeDSHSelftest.run() }
             catch { print("DSH SELFTEST FAILED: \(error)"); exit(1) }
+            do { try await HandedOffRefusalSelftest.runDSH() }
+            catch { print("DSH SELFTEST FAILED: handed-off refusals \(error)"); exit(1) }
+            do { try await HandedOffDeclineSelftest.runDSH() }
+            catch { print("DSH SELFTEST FAILED: handed-off declines \(error)"); exit(1) }
             exit(0)
         }
         if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] {
@@ -543,6 +547,8 @@ enum SelfTest {
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
+        do { try await HandedOffRefusalSelftest.run() } catch { print("SELFTEST ERROR: handed-off refusals \(error)"); exit(1) }
+        do { try await HandedOffDeclineSelftest.run() } catch { print("SELFTEST ERROR: handed-off declines \(error)"); exit(1) }
         do { try await runNativeCompanionFinish() } catch { print("SELFTEST ERROR: companion finish \(error)"); exit(1) }
         do { try await runNativeChatLedger() } catch { print("SELFTEST ERROR: chat ledger \(error)"); exit(1) }
         do { try await runStoppedStep() } catch { print("SELFTEST ERROR: stopped step \(error)"); exit(1) }

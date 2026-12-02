@@ -346,8 +346,9 @@ extension SelfTest {
         let declined = try await declining.runUntilSettled()
         let declineTitle = "Water a bed: " + CompanionSavedTextFixture.tokensJoined
         let declineReport = try declining.result(declined)
-        try require(declined.state == .completed && (declineReport["report"] as? String ?? "").hasPrefix("Stopped because you declined: " + declineTitle + "."),
-                    "Declining writes the name-free report: \(declineReport["report"] as? String ?? "")")
+        try require(declined.state == .completed && (declineReport["report"] as? String ?? "").hasPrefix("Done.")
+                        && !(declineReport["report"] as? String ?? "").contains("Stopped because you declined") && declineReport["stop"] == nil,
+                    "Declining lets the work carry on to its own name-free answer: \(declineReport["report"] as? String ?? "")")
         reports["declined"] = declineReport.merging(["outside": declineTitle]) { old, _ in old }
 
         let handing = try NativeCompanionHarness(rules: [.networkSends: .handOff]) { messages in
