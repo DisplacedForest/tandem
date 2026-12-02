@@ -1,6 +1,8 @@
 -c requirements.txt
 pytest
 pytest-asyncio
+pytest-xdist
+pytest-timeout
 httpx
 httpx2
 packaging

@@ -14,10 +14,11 @@ jobs:
   api-tests:
     name: api-tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -27,47 +28,203 @@ jobs:
         run: pip install -r services/vera-api/requirements.txt -r services/vera-api/requirements-dev.txt
       - name: Run tests
         working-directory: services/vera-api
-        run: python -m pytest -q
+        run: python -m pytest -n auto --dist loadfile -q -rfE --timeout=120
 
   mac-app:
     name: mac-app
-    runs-on: macos-15
+    runs-on: macos-26
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Require macOS 26 or newer
+        run: |
+          major="$(sw_vers -productVersion | cut -d. -f1)"
+          if [ "$major" -lt 26 ]; then
+            echo "runner macOS $(sw_vers -productVersion) is below the app's macOS 26 floor" >&2
+            exit 1
+          fi
+          sw_vers
+      - name: Decide what to check
+        id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          export LC_ALL=C
+          changes="$RUNNER_TEMP/changed-paths"
+          if ! git rev-parse --verify --quiet HEAD^2 >/dev/null || ! git diff -z --no-renames --name-only HEAD^1 HEAD > "$changes"; then
+            echo "could not list the changed files, checking everything"
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          app=false
+          echo "changed files:"
+          while IFS= read -r -d '' path; do
+            printf '  %s\n' "$path"
+            lower="$(printf '%s' "$path" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+            case "$path" in
+              *[!\ -~]*) lower="" ;;
+            esac
+            case "$lower" in
+              "") app=true ;;
+              docs/setup.md) app=true ;;
+              .git* | */.git*) app=true ;;
+              services/vera-api/* | docs/*.md) ;;
+              */*) app=true ;;
+              *.md | license) ;;
+              *) app=true ;;
+            esac
+          done < "$changes"
+          if [ "$app" = "false" ]; then
+            echo "only server code or documentation the Mac app doesn't read changed, skipping the build and selftests"
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
       - name: Use the newest installed Xcode
+        if: steps.scope.outputs.app == 'true'
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           swift --version
-      - name: Cache SwiftPM
-        uses: actions/cache@v4
+      - name: Cache keys
+        id: keys
+        if: steps.scope.outputs.app == 'true'
+        env:
+          PACKAGES: ${{ hashFiles('apps/vera-mac/Package.resolved', 'apps/vera-mac/Package.swift', 'prototypes/assistant-ui/Package.swift') }}
+        run: |
+          toolchain="$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)"
+          echo "toolchain=spm-$RUNNER_OS-$toolchain-" >> "$GITHUB_OUTPUT"
+          echo "packages=spm-$RUNNER_OS-$toolchain-$PACKAGES-" >> "$GITHUB_OUTPUT"
+      - name: Restore SwiftPM build
+        id: restore
+        if: steps.scope.outputs.app == 'true'
+        uses: actions/cache/restore@v4
         with:
           path: apps/vera-mac/.build
-          key: spm-${{ runner.os }}-${{ github.repository }}-${{ hashFiles('apps/vera-mac/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-${{ github.repository }}-
+          key: ${{ steps.keys.outputs.packages }}${{ github.sha }}
+          restore-keys: |
+            ${{ steps.keys.outputs.packages }}
+            ${{ steps.keys.outputs.toolchain }}
+      - name: Mark sources changed since the restored build
+        if: steps.scope.outputs.app == 'true'
+        env:
+          MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+        run: |
+          stamp_all() {
+            git ls-files -z -- apps/vera-mac prototypes/assistant-ui | xargs -0 touch -h -t "$1"
+          }
+          stamp_all 200001010000
+          cached="${MATCHED##*-}"
+          if [ -z "$MATCHED" ]; then
+            echo "no restored build, compiling from scratch"
+            exit 0
+          fi
+          if [ "$cached" = "$GITHUB_SHA" ]; then
+            echo "restored build matches this commit"
+            exit 0
+          fi
+          changes="$RUNNER_TEMP/changed-sources"
+          if git fetch --quiet --depth=1 --no-tags origin "$cached" && git diff -z --no-renames --name-only "$cached" HEAD -- apps/vera-mac prototypes/assistant-ui > "$changes"; then
+            echo "files changed since the restored build:"
+            while IFS= read -r -d '' path; do
+              printf '  %s\n' "$path"
+              if [ -e "$path" ] || [ -L "$path" ]; then
+                touch -h "$path"
+              fi
+            done < "$changes"
+          else
+            echo "could not compare with the restored build's commit, rebuilding every source"
+            git ls-files -z -- apps/vera-mac prototypes/assistant-ui | xargs -0 touch -h
+          fi
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.app == 'true'
         with:
           node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: services/dsh-runtime/package-lock.json
       - name: Install execution runtime
+        if: steps.scope.outputs.app == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix services/dsh-runtime
       - name: Build
+        if: steps.scope.outputs.app == 'true'
         working-directory: apps/vera-mac
         run: swift build
+      - name: Save SwiftPM build
+        if: >-
+          steps.scope.outputs.app == 'true'
+          && steps.restore.outputs.cache-hit != 'true'
+          && (github.event_name == 'push'
+            || !startsWith(steps.restore.outputs.cache-matched-key, steps.keys.outputs.packages))
+        uses: actions/cache/save@v4
+        with:
+          path: apps/vera-mac/.build
+          key: ${{ steps.keys.outputs.packages }}${{ github.sha }}
       - name: Selftest
+        if: steps.scope.outputs.app == 'true'
         working-directory: apps/vera-mac
         run: |
-          if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
-            .build/debug/Tandem --selftest
-            TANDEM_DSH_SELFTEST=1 .build/debug/Tandem --selftest
-            sh scripts/test-native-tool-eval.sh
-          else
-            echo "runner macOS $(sw_vers -productVersion) is below the app's macOS 26 floor; the build is the check here and the selftest runs on deployments"
+          logs="$RUNNER_TEMP/selftest"
+          mkdir -p "$logs"
+          pids=()
+          for group in 1 2 3; do
+            (
+              set -o pipefail
+              TANDEM_SELFTEST_GROUP="$group" .build/debug/Tandem --selftest 2>&1 \
+                | perl -MTime::HiRes=time -ne 'BEGIN { $| = 1; $start = time } printf "%7.1fs  %s", time - $start, $_' \
+                > "$logs/group-$group.log"
+            ) &
+            pids+=("$!")
+          done
+          failed=""
+          for group in 1 2 3; do
+            if ! wait "${pids[$((group - 1))]}"; then
+              failed="$failed $group"
+            elif ! grep -Eq "^ *[0-9.]+s  selftest group $group of 3 finished$" "$logs/group-$group.log"; then
+              echo "::error::Selftest group $group exited without finishing its suites"
+              failed="$failed $group"
+            fi
+          done
+          for group in 1 2 3; do
+            echo "::group::Selftest group $group ($(tail -n 1 "$logs/group-$group.log" | awk '{print $1}'))"
+            cat "$logs/group-$group.log"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Selftest group failed:$failed"
+            exit 1
           fi
+      - name: Execution runtime selftest
+        if: steps.scope.outputs.app == 'true'
+        working-directory: apps/vera-mac
+        env:
+          TANDEM_DSH_SELFTEST: "1"
+        run: .build/debug/Tandem --selftest
+      - name: Preferences selftest
+        if: steps.scope.outputs.app == 'true'
+        working-directory: apps/vera-mac
+        run: .build/debug/Tandem --preferences-selftest
+      - name: Rule records selftest
+        if: steps.scope.outputs.app == 'true'
+        working-directory: apps/vera-mac
+        run: .build/debug/Tandem --rule-records-selftest
+      - name: Tool evaluation selftest
+        if: steps.scope.outputs.app == 'true'
+        working-directory: apps/vera-mac
+        run: sh scripts/test-native-tool-eval.sh
+      - name: Signing tests
+        if: steps.scope.outputs.app == 'true'
+        run: python3 -m unittest discover -s scripts/tests -p 'test_local_signing.py' -v
+      - name: App replacement tests
+        if: steps.scope.outputs.app == 'true'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s apps/vera-mac/tests/app-replacement -p 'test_*.py' -v
 
   leak-gate:
     name: leak-gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -94,8 +251,11 @@ jobs:
   name-ratchet:
     name: name-ratchet
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
       - name: Check the name ratchet
         run: |
           python3 scripts/name-ratchet.py
@@ -104,15 +264,22 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_words_ratchet.py'
       - name: Check the data folder resolver
         run: python3 scripts/data-folder-check.py
+      - name: Check app copy
+        run: sh scripts/check-copy.sh
 
   dsh-runtime:
     name: dsh-runtime
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: services/dsh-runtime/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
