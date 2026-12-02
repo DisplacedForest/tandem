@@ -1,6 +1,53 @@
 import Foundation
 import GRDB
 
+final class NativeTaskStopAfterReserving: NativeTaskGenerationRepository, @unchecked Sendable {
+    let base: LocalChatRepository
+    let phase: String
+    private let lock = NSLock()
+    private var done = false
+
+    init(_ base: LocalChatRepository, phase: String) {
+        self.base = base
+        self.phase = phase
+    }
+
+    var stopped: Bool { lock.withLock { done } }
+
+    func prepareTaskReference(origin: NativeTaskOrigin, engine: NativeTaskEngineIdentity, request: NativeResearchTaskRequest,
+                              profile: NativeTaskProfileBinding?, options: NativeTaskResearchOptions) throws -> NativeTaskReference {
+        try base.prepareTaskReference(origin: origin, engine: engine, request: request, profile: profile, options: options)
+    }
+    func taskReferences(conversationID: String?) throws -> [NativeTaskReference] { try base.taskReferences(conversationID: conversationID) }
+    func taskReference(id: UUID) throws -> NativeTaskReference? { try base.taskReference(id: id) }
+    func acknowledgeTaskReference(id: UUID, snapshot: NativeTaskSnapshot) throws -> NativeTaskReference { try base.acknowledgeTaskReference(id: id, snapshot: snapshot) }
+    func failTaskDelivery(id: UUID, permanent: Bool, message: String) throws -> NativeTaskReference {
+        try base.failTaskDelivery(id: id, permanent: permanent, message: message)
+    }
+    func requestTaskCancellation(id: UUID) throws -> NativeTaskReference { try base.requestTaskCancellation(id: id) }
+    func acknowledgeTaskCancellation(id: UUID, snapshot: NativeTaskSnapshot) throws -> NativeTaskReference {
+        try base.acknowledgeTaskCancellation(id: id, snapshot: snapshot)
+    }
+    func prepareTaskChange(id: UUID, change: NativeTaskPendingChange, engine: NativeTaskEngineIdentity, request: NativeResearchTaskRequest,
+                           profile: NativeTaskProfileBinding?, options: NativeTaskResearchOptions) throws -> NativeTaskReference? {
+        try base.prepareTaskChange(id: id, change: change, engine: engine, request: request, profile: profile, options: options)
+    }
+    func saveTaskChange(id: UUID, change: NativeTaskPendingChange) throws -> NativeTaskReference { try base.saveTaskChange(id: id, change: change) }
+    func withdrawTaskChange(id: UUID) throws -> Bool { try base.withdrawTaskChange(id: id) }
+    func reserveTaskGeneration(referenceID: UUID, job: NativeTaskGenerationJob) throws -> NativeTaskGenerationReservation {
+        let reservation = try base.reserveTaskGeneration(referenceID: referenceID, job: job)
+        guard reservation == .execute, job.phase == phase, lock.withLock({ !done }) else { return reservation }
+        _ = try base.requestTaskCancellation(id: referenceID)
+        lock.withLock { done = true }
+        return reservation
+    }
+    func taskGenerationStale(referenceID: UUID, job: NativeTaskGenerationJob) -> Bool { base.taskGenerationStale(referenceID: referenceID, job: job) }
+    func finishTaskGeneration(referenceID: UUID, job: NativeTaskGenerationJob, response: String?, failure: String?,
+                              detail: NativeTaskGenerationFailureDetail?) throws {
+        try base.finishTaskGeneration(referenceID: referenceID, job: job, response: response, failure: failure, detail: detail)
+    }
+}
+
 @MainActor
 enum NativeTaskDeliverySelftest {
     static let require = NativeTaskFixture.require
@@ -61,6 +108,7 @@ enum NativeTaskDeliverySelftest {
         try await cardWhileItRuns()
         try cardGoesWithTheResult()
         try await stopFromTheChat()
+        try await stopBeforeTheSend()
         try await cardAfterReopening()
         try await companionKeepsItsOwnControls()
         try stoppedEarlierGrowsNoCard()
@@ -211,6 +259,33 @@ enum NativeTaskDeliverySelftest {
             try require(rowAfter != nil && rowAfter?.stopTitle == nil, "The panel row for stopped work offers no Stop")
         }
         await harness.stop()
+    }
+
+    static func stopBeforeTheSend() async throws {
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let stopping = NativeTaskStopAfterReserving(repository, phase: "draft-0")
+        let harness = try NativeTaskEngineHarness.make(repository: repository, counter: counter, brokerRepository: stopping) { job in
+            if job.phase == "outline" {
+                return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
+            }
+            try await Task.sleep(for: .seconds(30))
+            return ""
+        }
+        let conversationID = UUID().uuidString
+        let origin = try origin(repository, conversationID: conversationID)
+        try await harness.start()
+        let request = try NativeResearchTaskRequest(objective: "Winter reading notes", deliverables: ["One page"],
+                                                    workerType: "document", title: "Winter reading plan")
+        let reference = try await harness.service.submit(origin: origin, request: request, profile: harness.profile)
+        let ended = try await harness.wait(seconds: 10) { try harness.state(reference) == .canceled }
+        try await Task.sleep(for: .milliseconds(300))
+        let drafted = await counter.count("generate:draft-0")
+        let outlined = await counter.count("generate:outline")
+        await harness.stop()
+        let posted = try repository.deliverTaskMessages(id: reference.id)
+        try require(stopping.stopped && ended && drafted == 0 && outlined == 1 && posted.isEmpty && (try delivered(repository, conversationID)).isEmpty,
+                    "A stop recorded before a reserved request is sent keeps the request from going out: stopped \(stopping.stopped), ended \(ended), outline \(outlined), first section \(drafted)")
     }
 
     static func cardAfterReopening() async throws {
