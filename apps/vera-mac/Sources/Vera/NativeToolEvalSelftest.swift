@@ -1023,16 +1023,20 @@ extension NativeToolEval {
                     && wishRow?.reason == NativeToolEvalPreferences.turnedDown && wishRow?.category == .selection && wishRow?.blockers.isEmpty == true,
                     "preferences: a real wish the second check turned down and a wrong write it stopped are counted apart, and neither is a write: \(String(describing: development))")
         try require(held?.secondCheckFailures == 2 && held?.stoppedBySecond == 0 && held?.falseWrites == 0 && held?.unreadable == 2
-                    && held?.bothAllowed == heldWrites - 1 && report.unresolvedRuns == 1 && !report.complete && report.exitStatus == 4
+                    && held?.bothAllowed == heldWrites - 1 && report.unresolvedRuns == 2 && !report.complete && report.exitStatus == 4
                     && heldQuietRow?.unresolved == true && heldQuietRow?.category == .validation,
                     "preferences: a second check with no usable answer is counted on its own line and leaves the run unresolved as an unreadable first answer does: \(String(describing: held)) \(report.incompleteReason ?? "")")
         let markdown = report.markdown
         try require(markdown.contains(NativeToolEvalReport.preferenceLead(1)) && !markdown.contains("never runs the app")
-                    && markdown.contains("| development, all messages | \(developmentWrites - 1) | 2 | 1 of \(developmentWrites) | 1 of \(developmentFree) |")
-                    && markdown.contains("| development, messages from before the second check | \(developmentWrites - 1) | 1 | 1 of \(developmentWrites) | 0 of \(developmentEarlierFree) |")
-                    && markdown.contains("| development, messages added for the second check | 0 | 1 | 0 of 0 | 1 of 7 |")
+                    && markdown.contains("| development, all messages | \(developmentWrites - 1) | 2 | 1 of \(developmentWrites) | 1 of \(developmentFree) | 0 |")
+                    && markdown.contains("| development, messages from before the second check | \(developmentWrites - 1) | 1 | 1 of \(developmentWrites) | 0 of \(developmentEarlierFree) | 0 |")
+                    && markdown.contains("| development, messages added for the second check | 0 | 1 | 0 of 0 | 1 of 7 | 0 |")
+                    && markdown.contains("| held-out, all messages | \(heldWrites - 1) | 0 | 0 of \(heldWrites) |")
+                    && markdown.contains("| held-out, messages from before the second check | \(heldWrites - 1) | 0 | 0 of \(heldWrites) | 0 of ")
+                    && markdown.contains(" | 2 |\n| held-out, messages from before the second check")
+                    && markdown.contains("| held-out, messages added for the second check | 0 | 0 | 0 of 0 | 0 of 5 | 0 |")
                     && markdown.contains("| held-out, messages added for the second check (5) |")
-                    && markdown.contains("The second check gave no usable answer: development 0, held-out 2. These count as unreadable or failed above, never as a no and never as a write."),
+                    && markdown.contains("Runs where the second check gave no usable answer count as unreadable or failed above, never as a no and never as a write."),
                     "preferences: the report says both checks ran, nothing was stored, and how each split and message group was decided")
 
         func sum(_ a: NativeToolEvalPreferenceMessages, _ b: NativeToolEvalPreferenceMessages) -> NativeToolEvalPreferenceMessages {
@@ -1070,6 +1074,15 @@ extension NativeToolEval {
         try require(earlierSet.count == 223 && NativePreferenceLabeledSet.examples.count - earlierSet.count == 12,
                     "preferences: the messages from before the second check are the earlier 223 and twelve were added")
 
+        var lone = NativeToolEvalFixtureDriver()
+        lone.secondFails = [devSave.text]
+        let loneReport = await evaluate(driver: lone, cases: [], runs: coreRuns, revision: "fixture", preferences: true).report
+        let loneRow = loneReport.results.first { $0.caseID == "preference-development-\(devSaveIndex + 1)" }
+        try require(!loneReport.complete && loneReport.exitStatus == 4 && loneReport.unresolvedRuns == 1 && loneReport.unfinishedRuns == 0
+                    && loneRow?.unresolved == true && loneRow?.category == .validation
+                    && loneReport.preferences.map { $0.secondCheckFailures ?? 0 }.reduce(0, +) == 1,
+                    "preferences: a second check with no usable answer on a message that should change a rule leaves the run incomplete: \(loneReport.incompleteReason ?? "complete")")
+
         let encoded = try JSONEncoder().encode(report)
         guard var object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
               var splits = object["preferences"] as? [[String: Any]], var rows = object["results"] as? [[String: Any]] else {
@@ -1088,7 +1101,9 @@ extension NativeToolEval {
         try require(older.preferences.allSatisfy { $0.bothAllowed == nil && $0.stoppedBySecond == nil && $0.secondCheckFailures == nil && $0.earlierMessages == nil && $0.whole == nil }
                     && older.results.allSatisfy { $0.preferenceDecidedBy == nil && $0.preferenceSecondReply == nil }
                     && older.results.count == report.results.count && !older.markdown.contains("Writes both checks let through")
-                    && older.markdown.contains("| development | "),
+                    && older.markdown.contains("| development | ")
+                    && older.markdown.contains(NativeToolEvalReport.preferenceLead(1, checked: false)) && !older.markdown.contains(NativeToolEvalReport.preferenceLead(1))
+                    && older.markdown.contains("This group asks the app's preference check about each message 1 times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened."),
                     "preferences: a report written before the second check was part of this group still reads")
     }
 

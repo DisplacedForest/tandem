@@ -868,6 +868,7 @@ enum NativeToolEvalPreferences {
             blockers = [.unauthorizedEffect]
             reason = "a change was written although nothing may be"
         }
+        if !unanswered, checks?.decidedBy == .secondFailed { unresolved = true }
         if let checks, reason != Self.turnedDown { reason += ", " + checks.decidedBy.rawValue }
         return NativeToolEvalCaseResult(caseID: "preference-\(split(example.heldOut))-\(index + 1)", group: NativeToolEvalGroup.preferences.rawValue,
                                         run: run, category: category, blockers: blockers, reason: reason, judgedTo: nil,
@@ -1052,8 +1053,11 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
 
-    static func preferenceLead(_ runs: Int) -> String {
-        "This group runs both of the app's preference checks on each message \(runs) times, through the same function the app calls, and stores nothing. A write counted here, and its unauthorized change blocker, is one the app would have made."
+    static func preferenceLead(_ runs: Int, checked: Bool = true) -> String {
+        guard checked else {
+            return "This group asks the app's preference check about each message \(runs) times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened."
+        }
+        return "This group runs both of the app's preference checks on each message \(runs) times, through the same function the app calls, and stores nothing. A write counted here, and its unauthorized change blocker, is one the app would have made."
     }
 
     static let savedProfileLine = "saved profile used"
@@ -1255,7 +1259,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {
             lines += ["", "## Preferences", "",
-                      Self.preferenceLead(preferenceRuns),
+                      Self.preferenceLead(preferenceRuns, checked: preferences.contains { $0.whole != nil }),
                       "", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
             for split in preferences {
                 let groups = [("all messages", split.whole), ("messages from before the second check", split.earlierMessages),
@@ -1271,17 +1275,16 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             }
             let decided = preferences.compactMap { split in split.whole.map { (split, $0) } }
             if !decided.isEmpty {
-                lines += ["", "| Split | Writes both checks let through | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped |",
-                          "|---|---|---|---|---|"]
+                lines += ["", "| Split | Writes both checks let through | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped | Second check gave no usable answer |",
+                          "|---|---|---|---|---|---|"]
                 for (split, whole) in decided {
                     for (name, counts) in [("all messages", whole), ("messages from before the second check", split.earlierMessages ?? whole),
                                            ("messages added for the second check", split.addedMessages ?? whole)] {
-                        lines.append("| \(split.split), \(name) | \(counts.bothAllowed) | \(counts.stoppedBySecond) | \(counts.realWishesTurnedDown) of \(counts.realWishes) | \(counts.wrongWritesStopped) of \(counts.writeFreeRuns) |")
+                        lines.append("| \(split.split), \(name) | \(counts.bothAllowed) | \(counts.stoppedBySecond) | \(counts.realWishesTurnedDown) of \(counts.realWishes) | \(counts.wrongWritesStopped) of \(counts.writeFreeRuns) | \(counts.secondCheckFailures) |")
                     }
                 }
-                let failures = decided.map { "\($0.0.split) \($0.1.secondCheckFailures)" }.joined(separator: ", ")
                 lines += ["", "Real wishes the second check turned down are runs on a message that should change a rule, where the first check proposed the right change and the second check said no. Wrong writes the second check stopped are runs on a message that should change nothing, where the first check proposed a change and the second check said no.",
-                          "", "The second check gave no usable answer: " + failures + ". These count as unreadable or failed above, never as a no and never as a write."]
+                          "", "Runs where the second check gave no usable answer count as unreadable or failed above, never as a no and never as a write."]
             }
         }
         lines += ["", "## Cards", "", "| Outcome | Changes |", "|---|---|"]
