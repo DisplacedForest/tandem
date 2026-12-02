@@ -237,6 +237,7 @@ enum NativeCompanionWorker {
         case asks
         case declined
         case happened
+        case unsure(NativeEffectRecord)
     }
 
     static func earlier(_ ledger: NativeEffectLedgerStore, taskID: String, key: String, definition: NativeToolDefinition,
@@ -246,8 +247,8 @@ enum NativeCompanionWorker {
         let identical = sameTool.filter { $0.proposal.function == definition.name && $0.proposal.argumentsJSON == canonical }
         if identical.contains(where: { $0.state == .declined }) { return .declined }
         if identical.contains(where: observedApplied) { return .happened }
+        if let open = identical.first(where: { $0.state == .uncertain && !observedAbsent($0) }) { return .unsure(open) }
         if sameTool.contains(where: { $0.state == .declined }) { return .asks }
-        if identical.contains(where: { $0.state == .uncertain && !observedAbsent($0) }) { return .asks }
         return .free
     }
 
@@ -1430,6 +1431,8 @@ struct NativeCompanionRun {
             checkpoint.note(title, "not done", reason: NativeCompanionWorker.alreadyHappenedReason)
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.alreadyHappenedAnswer))
             return nil
+        case .unsure(let open):
+            return try await reconcile(open, call: call, definition: definition, &checkpoint)
         case .asks, .free:
             break
         }
@@ -1558,7 +1561,7 @@ struct NativeCompanionRun {
         } catch {
             let outcome = NativeChatEffects.settlement(for: error, boundary: boundary, marks: NativeCompanionWorker.trustsBoundaryMarks,
                                                        unsureAfterBoundary: true)
-            if outcome == .uncertain("stopped") {
+            if outcome == .uncertain("stopped"), stopProbe() || heldProbe() || Task.isCancelled {
                 try? environment.ledger.markUncertain(digest: record.digest, reason: "stopped")
                 checkpoint.note(title, "unconfirmed")
                 checkpoint.answer(call, NativeCompanionWorker.message("Stopped by the person before a result came back."))

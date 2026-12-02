@@ -3,6 +3,7 @@ import Foundation
 final class HandedOffProbe: @unchecked Sendable {
     enum Behaviour: Sendable {
         case fail(markFirst: Bool, error: @Sendable () -> Error)
+        case hold(@Sendable () -> Void)
         case value(NativeJSONValue)
         case hang
     }
@@ -26,6 +27,10 @@ final class HandedOffProbe: @unchecked Sendable {
         case .value(let value):
             NativeToolCallContext.effectStarts()
             return value
+        case .hold(let aside):
+            NativeToolCallContext.effectStarts()
+            aside()
+            throw CancellationError()
         case .hang:
             NativeToolCallContext.effectStarts()
             try await Task.sleep(for: .seconds(30))
@@ -131,6 +136,7 @@ enum HandedOffRefusalSelftest {
     static func runDSH() async throws {
         _ = try await outsideThenInside(runners: [true])
         try await repeatAfterCard(dsh: true)
+        try await repeatUnresolved(dsh: true)
         print("  handed-off refusals in the DSH runner OK (outside write refused, work goes on, chat's words)")
     }
 
@@ -140,6 +146,7 @@ enum HandedOffRefusalSelftest {
         try await uncertainKeepsOneRun()
         try await resumeAfterCrash()
         try await repeatAfterCard(dsh: false)
+        try await repeatUnresolved(dsh: false)
         try await refusedRetry()
         try await errorFieldResult()
         try await assignmentNamesFolders()
@@ -315,10 +322,6 @@ enum HandedOffRefusalSelftest {
                     try require(errorText(answer(harness.model, call: "probe")) == RefusalCopy.forModel(why),
                                 "Handed off, \(row.name): the model hears chat's words")
                 }
-            case .uncertain("stopped"):
-                try require(done.state == .completed && effect?.state == .uncertain && effect?.receipt == .object(["reason": .string("stopped")])
-                            && checkpoint(done)?.effects.map(\.outcome) == ["unconfirmed"],
-                            "Handed off, \(row.name): a stop is kept as unconfirmed, never as not done")
             case .uncertain(let reason):
                 try require(asksWhetherItHappened(done) && effect?.state == .uncertain && effect?.receipt == .object(["reason": .string(reason)]),
                             "Handed off, \(row.name): unknown outcome waits on the card with \(reason): \(String(describing: effect?.receipt))")
@@ -366,8 +369,8 @@ enum HandedOffRefusalSelftest {
         }
     }
 
-    static func probeHarness(_ probe: HandedOffProbe, repeats: Bool = false) throws -> NativeCompanionHarness {
-        var harness = try NativeCompanionHarness(rules: [.networkSends: .act]) { messages in
+    static func probeHarness(_ probe: HandedOffProbe, repeats: Bool = false, choice: NativeRuleChoice = .act) throws -> NativeCompanionHarness {
+        var harness = try NativeCompanionHarness(rules: [.networkSends: choice]) { messages in
             let results = NativeCompanionScriptedModel.toolResults(messages)
             if results.isEmpty { return NativeCompanionScriptedModel.call("probe_send", "{\"to\":\"north\"}", id: "probe") }
             if repeats, results.count == 1 { return NativeCompanionScriptedModel.call("probe_send", "{\"to\":\"north\"}", id: "probe-again") }
@@ -457,10 +460,78 @@ enum HandedOffRefusalSelftest {
                                 "\(label): the same step sent again under a standing allow is answered as already done and never runs again: runs \(probe.runs)")
                 } else {
                     try require(done.state == .completed && probe.runs == 2 && (try harness.effects(id)).filter { $0.state == .completed }.count == 1,
-                                "\(label): after the person says it didn't happen, the same step goes through the usual checks and runs once: runs \(probe.runs)")
+                                "\(label): the person's answer decides; after it didn't happen, the same step under a standing allow goes through the usual checks and runs once more: runs \(probe.runs)")
                 }
             }
         }
+    }
+
+    static func pendingCall(_ record: NativeTaskRecord) -> String? {
+        checkpoint(record)?.pending?.callID
+    }
+
+    static func repeatUnresolved(dsh: Bool) async throws {
+        let runner = dsh ? "DSH" : "plain"
+        for choice in [NativeRuleChoice.ask, .act] {
+            for answerGiven in ["it_happened", "it_did_not"] {
+                for restart in [false, true] {
+                    let label = "\(runner), \(choice), \(answerGiven)\(restart ? ", restart while the card waits" : "")"
+                    let probe = HandedOffProbe()
+                    probe.set(.fail(markFirst: true, error: { CancellationError() }))
+                    let harness = try probeHarness(probe, repeats: true, choice: choice)
+                    let id = try harness.create("Send the probe")
+                    var (paused, _) = try await settle(harness, dsh: dsh)
+                    if choice == .ask, (try? harness.decision(paused))?["digest"] != nil, checkpoint(paused)?.pending?.kind == "approval" {
+                        try harness.reply(paused, "approve", digest: try harness.decision(paused)["digest"] as? String)
+                        (paused, _) = try await settle(harness, dsh: dsh)
+                    }
+                    try require(asksWhetherItHappened(paused) && pendingCall(paused) == "probe" && probe.runs == 1,
+                                "\(label): a tool that starts and then cancels on its own, while the work goes on, gets the did this happen card for that call right away")
+                    if restart {
+                        _ = try harness.store.recover()
+                        _ = try? await (dsh ? NativeDSHSelftest.step(harness) : harness.step())
+                        paused = try harness.store.get(paused.id)
+                        try require(asksWhetherItHappened(paused) && probe.runs == 1, "\(label): the card is still waiting after a restart")
+                    }
+                    probe.set(.value(.object(["sent": .bool(true)])))
+                    try harness.reply(paused, answerGiven)
+                    var (done, _) = try await settle(harness, dsh: dsh)
+                    if answerGiven == "it_happened" {
+                        try require(done.state == .completed && probe.runs == 1
+                                    && answer(harness.model, call: "probe-again") == NativeCompanionWorker.message(NativeCompanionWorker.alreadyHappenedAnswer),
+                                    "\(label): after it happened, the same call again never runs: runs \(probe.runs)")
+                    } else {
+                        if choice == .ask {
+                            try require(done.state == .needsDecision && checkpoint(done)?.pending?.kind == "approval" && pendingCall(done) == "probe-again" && probe.runs == 1,
+                                        "\(label): after it didn't happen, the same call again goes through the usual checks, here a card")
+                            try harness.reply(done, "approve", digest: try harness.decision(done)["digest"] as? String)
+                            (done, _) = try await settle(harness, dsh: dsh)
+                        }
+                        try require(done.state == .completed && probe.runs == 2 && (try harness.effects(id)).filter { $0.state == .completed }.count == 1,
+                                    "\(label): after it didn't happen, the same call runs once through the usual checks: runs \(probe.runs)")
+                    }
+                }
+            }
+        }
+
+        let probe = HandedOffProbe()
+        let harness = try probeHarness(probe, repeats: true, choice: .act)
+        let id = try harness.create("Send the probe")
+        let store = harness.store
+        probe.set(.hold({ _ = try? store.pause(id) }))
+        var record = try await settle(harness, dsh: dsh).record
+        try require(record.state == .paused && probe.runs == 1 && (try harness.effects(id)).first { $0.proposal.function == "probe_send" }?.state == .uncertain,
+                    "\(runner): work set aside while a change was running keeps that change unsure, with no card yet: \(record.state)")
+        probe.set(.value(.object(["sent": .bool(true)])))
+        _ = try store.unpause(id)
+        record = try await settle(harness, dsh: dsh).record
+        try require(asksWhetherItHappened(record) && pendingCall(record) == "probe-again" && probe.runs == 1,
+                    "\(runner): the same call sent again after picking the work back up asks whether the earlier change happened, never for approval to run it")
+        try harness.reply(record, "it_happened")
+        record = try await settle(harness, dsh: dsh).record
+        try require(record.state == .completed && probe.runs == 1
+                    && answer(harness.model, call: "probe-again") == NativeCompanionWorker.message("The person checked and confirmed this happened. Do not repeat it."),
+                    "\(runner): once the person says it happened, the repeat is answered from that and nothing runs again")
     }
 
     static func errorFieldResult() async throws {
