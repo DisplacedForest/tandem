@@ -505,6 +505,18 @@ extension SelfTest {
                 plan.shrinks = reason == nil ? 0 : 1
                 let allowed: String? = reason == "too_long" ? NativeDocumentWorker.planFitReason(room) : nil
                 try clean(NativeDocumentWorker.messages(payload: payload, checkpoint: plan, identity: identity), allowed: allowed)
+                guard reason != nil else { continue }
+                var bare = plan
+                bare.reaskReason = nil
+                let plainSize: Int = NativeResourcePolicy.encodedSize(NativeDocumentWorker.messages(payload: payload, checkpoint: bare, identity: identity))
+                let fullSize: Int = NativeResourcePolicy.encodedSize(NativeDocumentWorker.messages(payload: payload, checkpoint: plan, identity: identity))
+                try require(fullSize > plainSize, "A second request is longer by its sentence")
+                let tight = NativeDocumentWorker.fitted(payload: payload, checkpoint: plan, identity: identity) { NativeResourcePolicy.encodedSize($0) <= plainSize }
+                let roomy = NativeDocumentWorker.fitted(payload: payload, checkpoint: plan, identity: identity) { NativeResourcePolicy.encodedSize($0) <= fullSize }
+                let none = NativeDocumentWorker.fitted(payload: payload, checkpoint: plan, identity: identity) { _ in false }
+                try require(NativeResourcePolicy.encodedSize(tight) == plainSize, "With room only for the first request, the sentence is left out")
+                try require(NativeResourcePolicy.encodedSize(roomy) == fullSize && NativeResourcePolicy.encodedSize(none) == fullSize,
+                            "The sentence stays when it fits, and when nothing fits")
             }
             for phase in ["draft", "revise"] {
                 for bullets in [nil, 5] as [Int?] {
@@ -644,13 +656,14 @@ extension SelfTest {
         let section: String = "{\"text\":\"A good section.\"}"
         let plan: String = "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Cover the layout\"}]}"
         let wrappedSections: [String] = ["[" + section + ",", "[" + section + "]", "```json\n[" + section + "]\n```"]
-        let looseSections: [String] = [section + ",", "Here is the section: " + section + " Hope that helps.", "```json\n" + section, "```json\n" + section + ",\n```", section + section]
+        let looseSections: [String] = [section + ",", "Here is the section: " + section + " Hope that helps.", "```json\n" + section, "```json\n" + section + ",\n```", section + section,
+                                      "```json\n" + section + "\nHope that helps.```", "```json and more\n" + section + "\n```", "```{}\n" + section + "\n```"]
         let badSections: [String] = wrappedSections + looseSections
         for reply in badSections {
             try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "A wrapped section is rejected: \(reply)")
         }
         let wrappedPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
-        let loosePlans: [String] = [plan + ",", "Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan]
+        let loosePlans: [String] = [plan + ",", "Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan, "```\n" + plan + "\nDone.```"]
         let badPlans: [String] = wrappedPlans + loosePlans
         for reply in badPlans {
             try require(NativeDocumentWorker.parseOutline(reply) == .rejected("not_json"), "A wrapped plan is rejected: \(reply)")

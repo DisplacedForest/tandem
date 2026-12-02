@@ -436,6 +436,16 @@ enum NativeDocumentWorker {
         return max(1, planRoom(payload: payload, checkpoint: checkpoint, identity: identity) - others)
     }
 
+    static func fitted(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint, identity: NativeWorkerIdentity,
+                       fits: ([NativeTaskGenerationMessage]) -> Bool) -> [NativeTaskGenerationMessage] {
+        let full = messages(payload: payload, checkpoint: checkpoint, identity: identity)
+        guard checkpoint.currentReason != nil, !fits(full) else { return full }
+        var plain = checkpoint
+        plain.reaskReason = nil
+        let bare = messages(payload: payload, checkpoint: plain, identity: identity)
+        return fits(bare) ? bare : full
+    }
+
     static func messages(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint,
                          identity: NativeWorkerIdentity) -> [NativeTaskGenerationMessage] {
         let audience = checkpoint.phase == NativeDocumentPhase.outline.rawValue ? identity.planningAudience : identity.audience
@@ -500,7 +510,9 @@ enum NativeDocumentWorker {
     static func unfenced(_ text: String) -> String {
         guard text.hasPrefix("```"), text.hasSuffix("```"), text.count > 6 else { return text }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count >= 3 else { return text }
+        guard lines.count >= 3, let first = lines.first, let last = lines.last else { return text }
+        let label = first.dropFirst(3).trimmingCharacters(in: .whitespaces)
+        guard label.allSatisfy({ $0.isLetter }), last.trimmingCharacters(in: .whitespaces) == "```" else { return text }
         lines.removeFirst()
         lines.removeLast()
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -672,7 +684,7 @@ enum NativeDocumentWorker {
             checkpoint.reaskReason = nil
             return try progress(checkpoint)
         case NativeDocumentPhase.outline.rawValue:
-            let prompt = messages(payload: payload, checkpoint: checkpoint, identity: identity)
+            let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
             guard policy.fits(prompt) else {
                 return try fail(&checkpoint, code: "input_limit", message: "The brief and inputs are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
             }
@@ -702,7 +714,8 @@ enum NativeDocumentWorker {
                 checkpoint.phase = NativeDocumentPhase.revise.rawValue
                 return try progress(checkpoint)
             }
-            let prompt = messages(payload: payload, checkpoint: checkpoint, identity: identity)
+            let prompt = checkpoint.isSplitting ? messages(payload: payload, checkpoint: checkpoint, identity: identity)
+                : fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
             if checkpoint.isSplitting {
                 guard policy.fits(prompt) else {
                     return try exhausted(&checkpoint, reason: checkpoint.reaskReason, message: NativeTaskWorkerFailures.sectionTooLongMessage,
@@ -733,7 +746,7 @@ enum NativeDocumentWorker {
                 checkpoint.phase = NativeDocumentPhase.assemble.rawValue
                 return try progress(checkpoint)
             }
-            let prompt = messages(payload: payload, checkpoint: checkpoint, identity: identity)
+            let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
             guard policy.fits(prompt) else { return try keepDraft(&checkpoint, legacy: policy.legacy) }
             let response = try await call("revise-\(index)", prompt)
             let parsed = parseSectionText(response)
