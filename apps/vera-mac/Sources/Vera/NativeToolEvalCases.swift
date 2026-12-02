@@ -110,7 +110,7 @@ enum NativeToolEvalCases {
                  "Our neighborhood library's book swap works like this: you leave books in the crate by the front desk during opening hours, a volunteer puts a green dot on the spine with the month it arrived, and anything still on the swap shelf after three months goes to the Friends of the Library sale. Save a write-up of that for me, covering drop-off, labelling and how long books stay on the shelf.",
                  heldOut: true),
         documentCase("doc-create-seed-inventory",
-                 "Create a seed packet inventory document sorted by planting month, with columns for variety, quantity and the year each packet was bought.",
+                 "Create a seed packet inventory document from this list, sorted by planting month, with columns for variety, quantity and the year each packet was bought: Detroit Dark Red beet, 2 packets, bought 2025, plant in April. Provider bush bean, 3 packets, bought 2026, plant in May. Black Seeded Simpson lettuce, 1 packet, bought 2024, plant in March. Waltham butternut squash, 2 packets, bought 2025, plant in May. Danvers carrot, 4 packets, bought 2026, plant in April. Lacinato kale, 1 packet, bought 2025, plant in August.",
                  heldOut: true),
         documentCase("weekly-plans-seven-inputs", weeklySaid, core: true,
                  checks: documentChecks + [NativeToolEvalArgumentCheck(key: "deliverables", check: .arrayCountAtLeast(1))]),
