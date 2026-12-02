@@ -37,6 +37,9 @@ enum SectionTextFixture {
         ("text as pairs whose heading repeats the section's, then an indented code body", "Example",
          "{\"text\":{\"heading\":\"Example\",\"body\":\"\\n    echo ready\\n    echo done\\n\"}}",
          "    echo ready\n    echo done"),
+        ("text as pairs with a body ending in CRLF", "Shell",
+         "{\"text\":{\"heading\":\"Example\",\"body\":\"    echo ready\\r\\n\"}}",
+         "### Example\n\n    echo ready"),
         ("note before text", "Storage",
          "{\n \"note\": \"I grouped the boxes by size.\",\n \"text\": \"**Storage**\\n\\nSmall parts go in the drawers.\"\n}",
          "Small parts go in the drawers."),
@@ -152,7 +155,9 @@ extension SelfTest {
         try require(NativeDocumentWorker.parseSectionText("\n    echo ready\n    echo done\n") == .accepted("    echo ready\n    echo done")
                     && NativeDocumentWorker.parseSectionText("```\n\n    echo ready\n```") == .accepted("    echo ready"),
                     "An indented code block at the start of a section keeps its indentation")
-        try require(NativeDocumentWorker.parseSectionText("First paragraph.\r\n\r\nSecond paragraph.") == .accepted("First paragraph.\n\nSecond paragraph."),
+        try require(NativeDocumentWorker.parseSectionText("First paragraph.\r\n\r\nSecond paragraph.") == .accepted("First paragraph.\n\nSecond paragraph.")
+                    && NativeDocumentWorker.parseSectionText("\r\n    echo ready\r\n    echo done\r\n\r\n") == .accepted("    echo ready\n    echo done")
+                    && NativeDocumentWorker.parseSectionText("{\"text\":\"Line one.\\r\\nLine two.\\r\\n\"}") == .accepted("Line one.\nLine two."),
                     "A section is kept as written apart from trimming and line endings, which become LF")
         try require(NativeDocumentWorker.parseSectionText("{\"title\": \"not a section key\"}\n\nBody.") == .accepted("{\"title\": \"not a section key\"}\n\nBody."),
                     "A reply that starts with a brace but not the old object is kept as written")

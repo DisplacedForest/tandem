@@ -589,7 +589,7 @@ enum NativeDocumentWorker {
         var text = body == trimmed ? SectionReply.blankLinesTrimmed(normalized) : body
         if SectionReply.opensObject(body) {
             guard let inner = SectionReply.text(in: body) else { return .rejected("not_json") }
-            text = SectionReply.blankLinesTrimmed(inner.replacingOccurrences(of: "\r\n", with: "\n"))
+            text = SectionReply.blankLinesTrimmed(inner)
         }
         if let heading { text = SectionReply.withoutHeading(text, heading: heading) }
         guard !text.isEmpty else { return .rejected("empty") }
@@ -918,7 +918,7 @@ enum SectionReply {
     }
 
     static func blankLinesTrimmed(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
         while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
         return lines.joined(separator: "\n").replacingOccurrences(of: "[ \t]+$", with: "", options: .regularExpression)
