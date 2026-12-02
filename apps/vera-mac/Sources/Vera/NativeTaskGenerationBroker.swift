@@ -134,17 +134,22 @@ actor NativeTaskGenerationBroker {
         let repository = self.repository
         let configuredBase = self.configuredBase
         let execution = try job.reducingDeadline(by: min(2, job.deadlineSeconds / 10))
+        let stands: @Sendable () -> Bool = {
+            guard let current = try? repository.taskReference(id: reference.id),
+                  !current.cancelRequested, current.snapshot?.state.isTerminal != true, current.snapshot?.held != true,
+                  !repository.taskGenerationStale(referenceID: reference.id, job: job),
+                  let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return false }
+            return true
+        }
         let operation = Task {
             try await NativeInferenceDeadline.run(seconds: job.deadlineSeconds) {
-                try await generate(profile, execution)
+                guard stands() else { throw CancellationError() }
+                return try await generate(profile, execution)
             }
         }
         let watcher = Task {
             while !Task.isCancelled {
-                guard let current = try? repository.taskReference(id: reference.id),
-                      !current.cancelRequested, current.snapshot?.state.isTerminal != true, current.snapshot?.held != true,
-                      !repository.taskGenerationStale(referenceID: reference.id, job: job),
-                      let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else {
+                guard stands() else {
                     operation.cancel()
                     return
                 }
