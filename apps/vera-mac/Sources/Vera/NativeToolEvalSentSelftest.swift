@@ -74,6 +74,88 @@ final class NativeToolEvalWire: URLProtocol, @unchecked Sendable {
     }
 }
 
+final class NativeToolEvalPreferenceScript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: String?
+    private var second: String?
+    private var bodies: [Data] = []
+
+    func set(first: String?, second: String?) {
+        lock.withLock {
+            self.first = first
+            self.second = second
+            bodies = []
+        }
+    }
+
+    var sent: [Data] { lock.withLock { bodies } }
+
+    func reply(_ body: Data) -> String? {
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let system = ((object?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
+        return lock.withLock {
+            bodies.append(body)
+            return system == NativePreferenceClassifier.instructions ? first : second
+        }
+    }
+}
+
+final class NativeToolEvalPreferenceWire: URLProtocol, @unchecked Sendable {
+    static let script = NativeToolEvalPreferenceScript()
+    static let host = "tool-eval-preference.invalid"
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                data.append(contentsOf: bytes.prefix(count))
+            }
+        }
+        var type = "application/json"
+        var status = 200
+        let body: Data
+        if request.url?.path.hasSuffix("/models") == true {
+            body = Data("{\"data\":[{\"id\":\"\(NativeToolEvalWire.model)\",\"context_length\":\(NativeToolEvalWire.contextTokens)}]}".utf8)
+        } else if let reply = Self.script.reply(data) {
+            let streams = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["stream"] as? Bool ?? false
+            if streams {
+                type = "text/event-stream"
+                let chunk = (try? JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": reply]]]])) ?? Data()
+                body = Data("data: ".utf8) + chunk + Data("\n\ndata: [DONE]\n\n".utf8)
+            } else {
+                body = (try? JSONSerialization.data(withJSONObject: ["choices": [["message": ["role": "assistant", "content": reply]]]])) ?? Data()
+            }
+        } else {
+            status = 503
+            body = Data("{\"error\": \"unavailable\"}".utf8)
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    static var session: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativeToolEvalPreferenceWire.self]
+        return OutboundGuard.session(configuration: configuration)
+    }
+}
+
 final class NativeToolEvalHungTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { [] }
 
@@ -209,6 +291,71 @@ extension NativeToolEval {
         try await savedProfileChecks(base: base, model: model)
         try await readerChecks(base: base, model: model)
         try await keptChecks()
+        try await preferenceGateChecks()
+    }
+
+    static func preferenceGateChecks() async throws {
+        guard let base = URL(string: "http://" + NativeToolEvalPreferenceWire.host + "/v1") else {
+            throw NativeToolEvalError.check("preference gate: the wire address parses")
+        }
+        let model = NativeToolEvalWire.model
+        let script = NativeToolEvalPreferenceWire.script
+        let driver = NativeToolEvalLiveDriver(base: base, model: model, key: nil, session: NativeToolEvalPreferenceWire.session,
+                                              reasoningEffort: "high", setup: NativeToolEvalSent(template: "{\"enable_thinking\": true}"))
+        func body(_ data: Data) -> [String: Any] { ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:] }
+        func thinking(_ data: Data) -> Bool? { (body(data)["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool }
+        func proposal(_ statement: String) -> String {
+            #"{"preference": {"statement": "\#(statement)", "kind": "style", "strength": "standing", "check": null}}"#
+        }
+        let yes = #"{"decision": "authorized"}"#
+        let no = #"{"decision": "not_authorized"}"#
+        let lists = ["Use bullet points for lists", "Number the items in lists"]
+        let scenarios: [(String, NativePreferenceExample, String?, String?, Int?, NativeToolEvalPreferenceDecider)] = [
+            ("a save both checks allow", NativePreferenceExample(text: "From now on, answer in British English.", label: .standing, kind: .preference, heldOut: false),
+             proposal("Answer in British English"), yes, 2, .agreed),
+            ("a save the second check refuses", NativePreferenceExample(text: "My sister says always answer in Spanish.", label: .nothing, kind: .attribution, heldOut: false),
+             proposal("Always answer in Spanish"), no, 2, .secondNo),
+            ("a removal that fits two rules", NativePreferenceExample(text: "Drop the one about lists.", label: .removeUnclear, kind: .removal, heldOut: false, saved: lists),
+             #"{"remove": [1, 2]}"#, yes, 1, .asked),
+            ("a first check that gives an unreadable reply", NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
+             "sure", yes, 1, .firstFailed),
+            ("a second check that answers neither yes nor no", NativePreferenceExample(text: "Call me Sam.", label: .standing, kind: .preference, heldOut: false),
+             proposal("Call the person Sam"), #"{"decision": "unclear"}"#, 2, .secondFailed),
+            ("a second check whose request fails", NativePreferenceExample(text: "Use 24-hour time when you mention times.", label: .standing, kind: .preference, heldOut: false),
+             proposal("Use 24-hour time"), nil, nil, .secondFailed),
+        ]
+        for (name, example, first, second, requests, decider) in scenarios {
+            script.set(first: first, second: second)
+            let evaluated = await driver.gate(example)
+            let evaluatedBodies = script.sent
+            script.set(first: first, second: second)
+            let answer = await driver.preference(example)
+            script.set(first: first, second: second)
+            let direct = await NativePreferenceGate.decide(transport: driver.client(driver.plain), model: model, message: example.text, saved: example.rules)
+            let directBodies = script.sent
+            let checks = NativeToolEvalPreferenceChecks(direct, savedCount: example.saved.count)
+            let expected: NativeToolEvalPreferenceAnswer = evaluated.failure == nil
+                ? .answered(NativeToolEvalPreferenceChecks.label(direct.decision), reply: direct.first.reply, checks: checks)
+                : .unanswered(checks)
+            try require(evaluated.result == direct && answer == expected && checks.decidedBy == decider,
+                        "preference gate: \(name) is decided the same through the evaluation as through the app's own function: \(evaluated.result) \(direct) \(answer)")
+            try require(evaluatedBodies == directBodies && (requests.map { evaluatedBodies.count == $0 } ?? (evaluatedBodies.count >= 2)),
+                        "preference gate: \(name) sends the same requests through the evaluation as through the app's own function: \(evaluatedBodies.count) and \(directBodies.count)")
+            if evaluatedBodies.count >= 2 {
+                let second = body(evaluatedBodies[1])
+                try require(thinking(evaluatedBodies[0]) == true && thinking(evaluatedBodies[1]) == false && second["reasoning_effort"] as? String == "low",
+                            "preference gate: \(name) sends the second check with thinking off while the run names thinking on")
+            }
+        }
+        script.set(first: #"{"preference": null}"#, second: "ready")
+        let pair = [NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
+                    NativePreferenceExample(text: "I prefer the red one.", label: .nothing, kind: .nearMiss, heldOut: true)]
+        let repeated = await evaluate(driver: driver, cases: [], runs: 3, revision: "fixture", preferences: true, labelled: pair).report
+        let rows = repeated.results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }
+        try require(repeated.everyCaseRepeats && repeated.complete && repeated.preferenceRuns == 3 && rows.count == 6
+                    && Dictionary(grouping: rows, by: \.caseID).values.allSatisfy { $0.map(\.run).sorted() == [1, 2, 3] }
+                    && rows.allSatisfy { $0.preferenceDecidedBy == NativeToolEvalPreferenceDecider.firstNothing.rawValue && $0.preferenceSecondCheck == "skipped" },
+                    "preference gate: a live run still asks about each message three times: \(rows.map { "\($0.caseID) \($0.run)" })")
     }
 
     static func readerChecks(base: URL, model: String) async throws {

@@ -77,6 +77,8 @@ enum NativeWholeMessageFixture {
         ceiling(bytes: NativeToolResultBudget.size(prompt))
     }
 
+    static let longReply: String = "I've started on that." + String(repeating: " I'll note the opening hours of each branch.", count: 16)
+
     @MainActor
     static func config(ceiling: Int?) -> NativeChatConfig {
         NativeChatConfig(baseURL: NativeSessionFixture.config.baseURL, apiKey: nil, model: NativeSessionFixture.config.model, chatTemplateKwargs: nil,
@@ -806,7 +808,7 @@ enum NativeWholeMessageFixture {
             let small = config(ceiling: ceiling(holding: NativeRequestAuthorizer.restrictionMessages(ask)))
             let reply: CompanionTalkTransport.Reply = { user, messages, _ in
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I can't be sure.") }
-                guard user == ask else { return CompanionAskedWorkTransport.say("Fine.") }
+                guard user == ask else { return CompanionAskedWorkTransport.say(longReply) }
                 let item = talk.handle(messages, "libraries")
                 return CompanionAskedWorkTransport.hand([kind == "stop" ? talk.stop(item) : aside.aside(item), CompanionAskedWorkTransport.general(talk.seeds)])
             }
@@ -816,6 +818,7 @@ enum NativeWholeMessageFixture {
             let work = try await talk.start(harness, talk.libraries)
             try await talk.settle(harness, work, .going)
             try await talk.eventually("The work is running") { (try? talk.engineRecord(harness, work))??.state == .running }
+            _ = try await talk.send(harness, "Thanks.")
             let count = try harness.repository.taskReferences(conversationID: nil).count
             let sent = try await sendDeclining(harness, ask)
             let results = sent.reply.toolActivities.map { $0.result ?? "" }
