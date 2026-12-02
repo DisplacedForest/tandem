@@ -28,7 +28,7 @@ jobs:
         run: pip install -r services/vera-api/requirements.txt -r services/vera-api/requirements-dev.txt
       - name: Run tests
         working-directory: services/vera-api
-        run: python -m pytest -n auto --dist loadfile -q
+        run: python -m pytest -n auto --dist loadfile -q -rfE --timeout=120
 
   mac-app:
     name: mac-app
