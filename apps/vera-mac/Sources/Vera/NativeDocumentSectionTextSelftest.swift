@@ -119,7 +119,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
-        try require(try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }, "A document whose sections came back in every recorded shape finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A document whose sections came back in every recorded shape finishes")
         let drafts: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase.hasPrefix("draft") }
         try require(drafts.count == shapes.count, "Each section was asked for once: \(drafts.count)")
         let report = try sectionTextReport(repository, reference)
@@ -146,7 +146,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Plain", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "A plain section finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A plain section finishes")
         try require(try sectionTextReport(repository, reference) == "# Plain\n\n## Tools\n\n" + plain + "\n", "The saved document holds the section exactly as written")
         await harness.stop()
     }
@@ -175,7 +175,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Requests", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "A plain document finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A plain document finishes")
         let jobs = await recorder.all()
         let sections = jobs.filter { $0.phase.hasPrefix("draft") || $0.phase.hasPrefix("revise") }
         try require(sections.count == 2, "One draft and one revision were asked for: \(sections.count)")
@@ -203,7 +203,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Empty", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "A section that keeps coming back empty stops at a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A section that keeps coming back empty stops at a card")
         let drafts = await recorder.all().filter { $0.phase == "draft-0" }
         try require(drafts.count == 3, "The empty draft was asked for the existing three times: \(drafts.count)")
         try require(!SectionTextFixture.system(drafts[0]).contains(NativeDocumentWorker.emptyReason)

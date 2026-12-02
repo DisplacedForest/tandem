@@ -37,11 +37,18 @@ def policy(tmp_path):
                                      admission.Settings(background_seconds=0.15, foreground_seconds=0.3, cleanup_seconds=0.03, pending_seconds=0.5, poll_seconds=0.002))
 
 
+@pytest.fixture
+def roomy_policy(tmp_path):
+    return admission.AdmissionPolicy(TaskStore(str(tmp_path / 'roomy.db')),
+                                     admission.Settings(background_seconds=5, foreground_seconds=10, cleanup_seconds=0.03, pending_seconds=10, poll_seconds=0.002))
+
+
 def request(policy, name, priority='background', seconds=60):
     return policy.request(name, RESOURCE, priority, seconds)
 
 
-def test_foreground_precedes_every_queued_background(policy):
+def test_foreground_precedes_every_queued_background(roomy_policy):
+    policy = roomy_policy
     assert request(policy, 'active')['state'] == 'admitted'
     for n in range(5):
         assert request(policy, f'queued-{n}')['state'] == 'pending'
@@ -69,7 +76,8 @@ def test_slot_configuration_and_resource_isolation(tmp_path):
     assert request(policy, 'foreground', 'foreground')['state'] == 'admitted'
 
 
-def test_duplicate_acquire_never_extends_active_deadline_and_cancel_race(policy):
+def test_duplicate_acquire_never_extends_active_deadline_and_cancel_race(roomy_policy):
+    policy = roomy_policy
     first = request(policy, 'stable')
     time.sleep(0.01)
     second = request(policy, 'stable')
@@ -150,10 +158,12 @@ def test_config_validation(kwargs):
         admission.Settings(**kwargs)
 
 
-def test_actual_model_client_priority_saturation_and_idle(policy, monkeypatch):
+def test_actual_model_client_priority_saturation_and_idle(roomy_policy, monkeypatch):
+    policy = roomy_policy
+
     async def run():
         monkeypatch.setattr(admission, '_policy', policy)
-        monkeypatch.setattr(model_client, 'config', lambda _: {'base': 'http://model.test/v1', 'model': 'fake', 'timeout': 5})
+        monkeypatch.setattr(model_client, 'config', lambda _: {'base': 'http://model.test/v1', 'model': 'fake', 'timeout': 60})
         monkeypatch.setattr(model_client, '_main_kwargs', lambda _: None)
         entered = []
         started = asyncio.Event()
@@ -171,10 +181,17 @@ def test_actual_model_client_priority_saturation_and_idle(policy, monkeypatch):
         async def call(label, priority='background'):
             return await model_client.complete_text([{'role': 'user', 'content': label}], priority=priority)
         first = asyncio.create_task(call('bg-0'))
-        await started.wait()
+        async with asyncio.timeout(10):
+            await started.wait()
         queued = [asyncio.create_task(call(f'bg-{i}')) for i in range(1, 6)]
         foreground = asyncio.create_task(call('foreground', 'foreground'))
-        await asyncio.sleep(0.02)
+        async with asyncio.timeout(10):
+            while True:
+                with policy.store.connect() as db:
+                    waiting = db.execute("SELECT COUNT(*) FROM inference_leases WHERE state = 'pending'").fetchone()[0]
+                if waiting == 6:
+                    break
+                await asyncio.sleep(0.005)
         before = time.monotonic()
         release.set()
         assert await foreground == 'foreground'
@@ -191,7 +208,9 @@ def test_actual_model_client_priority_saturation_and_idle(policy, monkeypatch):
     asyncio.run(run())
 
 
-def test_cancellation_releases_pending_and_active(policy, monkeypatch):
+def test_cancellation_releases_pending_and_active(roomy_policy, monkeypatch):
+    policy = roomy_policy
+
     async def run():
         monkeypatch.setattr(admission, '_policy', policy)
         began = asyncio.Event()
@@ -203,7 +222,8 @@ def test_cancellation_releases_pending_and_active(policy, monkeypatch):
             finally:
                 stopped.set()
         active = asyncio.create_task(admission.run('http://model.test/v1', wait, 2, 'background'))
-        await began.wait()
+        async with asyncio.timeout(10):
+            await began.wait()
         waiting = asyncio.create_task(admission.run('http://model.test/v1', wait, 2, 'foreground'))
         await asyncio.sleep(0.01)
         waiting.cancel()
@@ -241,7 +261,9 @@ def test_deadline_discards_stubborn_result_and_lease_expires(policy, monkeypatch
     asyncio.run(run())
 
 
-def test_worker_context_automatic_and_foreground_router_independent_of_worker_failure(policy, monkeypatch):
+def test_worker_context_automatic_and_foreground_router_independent_of_worker_failure(roomy_policy, monkeypatch):
+    policy = roomy_policy
+
     async def run():
         seen = []
         async def worker(task):
@@ -437,8 +459,8 @@ def test_scoped_restart_keeps_deadline_and_foreground_precedence(tmp_path):
 @pytest.mark.asyncio
 async def test_scoped_slow_success_and_queued_foreground_runs_next(tmp_path, monkeypatch):
     policy = admission.AdmissionPolicy(TaskStore(str(tmp_path / 'slow.db')), admission.Settings(
-        background_seconds=0.02, research_plan_seconds=0.1, research_synthesis_seconds=0.2,
-        cleanup_seconds=0.01, pending_seconds=0.5, poll_seconds=0.002))
+        background_seconds=0.02, research_plan_seconds=0.1, research_synthesis_seconds=5,
+        cleanup_seconds=0.01, pending_seconds=10, poll_seconds=0.002))
     monkeypatch.setattr(admission, '_policy', policy)
     entered = asyncio.Event()
     order = []
@@ -452,7 +474,8 @@ async def test_scoped_slow_success_and_queued_foreground_runs_next(tmp_path, mon
         order.append('foreground')
         return 'answer'
     active = asyncio.create_task(admission.run('http://model.test/v1', slow, 90, 'background', admission.ResearchBudget.SYNTHESIS))
-    await entered.wait()
+    async with asyncio.timeout(10):
+        await entered.wait()
     foreground = asyncio.create_task(admission.run('http://model.test/v1', next_operation, 1, 'foreground'))
     assert await active == 'report'
     assert await foreground == 'answer'

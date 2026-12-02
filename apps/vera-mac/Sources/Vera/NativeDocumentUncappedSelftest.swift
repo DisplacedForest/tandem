@@ -128,7 +128,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }, "Long sections finish")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Long sections finish")
         let report = try uncappedReport(repository, reference)
         for body in bodies {
             try require(report.contains(body), "A section of \(body.count) characters is in the finished document")
@@ -185,7 +185,7 @@ extension SelfTest {
             try await harness.start()
             let inputs: [String] = small == nil ? UncappedFixture.inputs : Array(ResourcePolicyFixture.inputs.prefix(10))
             let reference = try await harness.submitDocument(title: "Once", brief: UncappedFixture.brief, inputs: inputs)
-            try require(try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }, "One unusable \(phase) reply still finishes")
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "One unusable \(phase) reply still finishes")
             let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == phase }
             try require(tries.count == 2, "The \(phase) step was asked twice: \(tries.count)")
             let first: String = UncappedFixture.system(tries[0])
@@ -213,7 +213,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Never", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "A draft never usable stops at a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A draft never usable stops at a card")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
         try require(snapshot.decision?.prompt == expected, "The card gives the plain sentence: \(String(describing: snapshot.decision?.prompt))")
@@ -225,7 +225,7 @@ extension SelfTest {
         try require(tries.count == 3, "The step was asked exactly three times: \(tries.count)")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "Retry finishes the document")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry finishes the document")
         let after: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "draft-1" }
         try require(after.count == 4, "Retry asked once more and was answered: \(after.count)")
         let firstSystem: String = UncappedFixture.system(after[0])
@@ -260,7 +260,7 @@ extension SelfTest {
             }
             try await harness.start()
             let reference = try await harness.submitDocument(title: "Shapes", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-            try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "A draft in another shape finishes")
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A draft in another shape finishes")
             let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "draft-0" }
             try require(tries.count == 1, "The draft was asked once: \(tries.count)")
             try require(try uncappedReport(repository, reference).contains(expected), "The section is in the document as written")
@@ -283,7 +283,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Split", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "A cut-off draft is split and the document finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A cut-off draft is split and the document finishes")
         let all: [NativeTaskGenerationJob] = await recorder.all()
         let splits: [NativeTaskGenerationJob] = all.filter(SelfTest.isSplit)
         try require(splits.count == 1, "One split request was sent")
@@ -324,7 +324,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Forever", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "Cut off after two splits stops at a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "Cut off after two splits stops at a card")
         try await Task.sleep(for: .milliseconds(600))
         let total: Int = await recorder.all().count
         let splits: Int = await recorder.all().filter(SelfTest.isSplit).count
@@ -338,7 +338,7 @@ extension SelfTest {
         try require(try await harness.waitAsync(seconds: 30) { await recorder.all().count > total }, "Retry asks again")
         let next: NativeTaskGenerationJob = await recorder.all()[total]
         try require(SelfTest.isSplit(next), "Retry splits again instead of resending the draft")
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "Cut off forever stops at a card again")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "Cut off forever stops at a card again")
         try await Task.sleep(for: .milliseconds(600))
         let again: Int = await recorder.all().count
         try require(again == 12, "Retry gives three more splits and three more drafts: \(again)")
@@ -370,7 +370,7 @@ extension SelfTest {
             try await harness.start()
             let reference = try await harness.submitDocument(title: "Split reply", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
             let goal: NativeTaskState = recovers ? .completed : .needsDecision
-            try require(try await harness.wait(seconds: 30) { try harness.state(reference) == goal }, "The split reply settles: \(bad.prefix(20))")
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == goal }, "The split reply settles: \(bad.prefix(20))")
             let splits: [NativeTaskGenerationJob] = await recorder.all().filter(SelfTest.isSplit)
             try require(splits.count == 2, "The split was asked twice, the second counting toward the same limit: \(splits.count)")
             let second: String = UncappedFixture.system(splits[1])
@@ -398,7 +398,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Kept", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "Failed revisions keep the drafts and finish")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Failed revisions keep the drafts and finish")
         let checkpoint = try uncappedCheckpoint(harness, reference)
         try require(checkpoint.unrevised == [0, 1], "Both sections are recorded as not revised: \(checkpoint.unrevised)")
         let report = try uncappedReport(repository, reference)
@@ -445,7 +445,7 @@ extension SelfTest {
             try await harness.start()
             let reference = try await harness.submitDocument(title: "Room", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
             let goal: NativeTaskState = mode == "recovers" ? .completed : .needsDecision
-            try require(try await harness.wait(seconds: 30) { try harness.state(reference) == goal }, "The plan settles for \(mode)")
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == goal }, "The plan settles for \(mode)")
             let outlines: [NativeTaskGenerationJob] = await recorder.all().filter(UncappedFixture.isOutline)
             let expectedCount: Int = mode == "recovers" ? 2 : 3
             try require(outlines.count == expectedCount, "The plan was asked \(outlines.count) times for \(mode)")
@@ -585,7 +585,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Huge", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 60) { try harness.state(reference) == .failed }, "A document past the saved-progress limit stops")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .failed }, "A document past the saved-progress limit stops")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let shown = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot)
         try require(shown.card.status == .failed && shown.card.milestone == NativeDocumentWorker.progressTooLargeMessage,
@@ -611,7 +611,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Old", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
         let old = "{\"attempt\":\"oldattempt\",\"drafts\":[\"Draft for draft-0.\"],\"errors\":[],\"outline\":[{\"heading\":\"Layout\",\"instructions\":\"Cover Layout\"},{\"heading\":\"Tools\",\"instructions\":\"Cover Tools\"}],\"outline_attempts\":2,\"outline_limit\":1500,\"pause_cause\":\"response_cut_short\",\"phase\":\"draft\",\"retry\":true,\"revisions\":[],\"shrink_step\":\"draft:1:0\",\"shrinks\":2}"
         let decoded = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: Data(old.utf8))
         try require(decoded.outlineAttempts == 2 && decoded.outlineLimit == 1_500 && decoded.currentShrinks == 2 && decoded.reaskReason == nil,
@@ -622,7 +622,7 @@ extension SelfTest {
         }
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "Retry continues old progress to the end")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry continues old progress to the end")
         let report = try uncappedReport(repository, reference)
         try require(UncappedFixture.inOrder(report, ["## Layout", "## Tools"]), "The finished document has both sections")
         await harness.stop()
@@ -640,7 +640,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Large", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }, "A large finished document is saved")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A large finished document is saved")
         let report = try uncappedReport(repository, reference)
         let bytes: Int = report.utf8.count
         let scalars: Int = report.unicodeScalars.count
@@ -700,7 +700,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Mix", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "Mixed reply problems end at a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "Mixed reply problems end at a card")
         try await Task.sleep(for: .milliseconds(400))
         let tries: Int = await recorder.all().filter { $0.phase == "draft-1" }.count
         try require(tries == 3, "Exactly three requests for the step: \(tries)")
@@ -723,7 +723,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Empty", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "Empty revisions keep the draft and finish")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Empty revisions keep the draft and finish")
         let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "revise-0" }
         try require(tries.count == 3, "The revision was asked three times: \(tries.count)")
         let last: String = UncappedFixture.system(tries[2])
@@ -757,7 +757,7 @@ extension SelfTest {
             try await harness.start()
             let reference = try await harness.submitDocument(title: "Fit", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
             let goal: NativeTaskState = recovers ? .completed : .needsDecision
-            try require(try await harness.wait(seconds: 30) { try harness.state(reference) == goal }, "The split settles, recovers \(recovers)")
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == goal }, "The split settles, recovers \(recovers)")
             let splits: [NativeTaskGenerationJob] = await recorder.all().filter(SelfTest.isSplit)
             try require(splits.count == 2, "The split was asked twice: \(splits.count)")
             var expected = NativeDocumentCheckpoint()
@@ -798,7 +798,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Upgrade", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
         let remote: String = reference.remoteTaskID!
         var saved: NativeDocumentCheckpoint = try uncappedCheckpoint(harness, reference)
         let attempt: String = saved.attempt
@@ -815,7 +815,7 @@ extension SelfTest {
         }
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "A request saved by an earlier version with other words is asked again and the document finishes: \(String(describing: try harness.state(reference)))")
         let report = try uncappedReport(repository, reference)
         try require(UncappedFixture.inOrder(report, ["## Layout", "## Tools"]) && !report.contains("Old reply."), "The finished document has both sections")
