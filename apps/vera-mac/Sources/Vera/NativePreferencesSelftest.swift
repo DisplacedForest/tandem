@@ -572,6 +572,19 @@ enum NativePreferencesSelftest {
         let lateUndo = await NativePreferenceCapture.run(request("drop the dash rule", previous: "m1"), store: store, classify: remover.classify, authorizer: agrees,
                                                          isCurrent: { false })
         try require(blockedUndo == .none && lateUndo == .none && store.active().count == 1, "A stopped or replaced turn removes nothing")
+
+        let stopping = NativePreferenceStore(database: try tracked().database)
+        let stopped = NativePreferenceFlag()
+        let checking = NativeRequestAuthorizer(transport: { _ in
+            stopped.value = true
+            return #"{"decision": "authorized"}"#
+        })
+        let duringCheck = await NativePreferenceCapture.run(request("From now on use metric"), store: stopping,
+                                                            classify: NativePreferenceClassifierCounter(proposal("Use metric units")).classify,
+                                                            authorizer: checking, isCurrent: { !stopped.value })
+        let captures = try await stopping.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_preference_captures") ?? 0 }
+        try require(duringCheck == .none && stopping.active().isEmpty && captures == 0,
+                    "A turn stopped while the second check runs applies nothing, even when the check says yes")
     }
 
     static func longStatement(_ index: Int) -> String {
@@ -796,6 +809,12 @@ enum NativePreferencesSelftest {
                     && likes.actions == [NativePreferenceGate.saveAction("Keep replies concise")]
                     && likes.actions.first?.contains("a wish they stated about how the assistant replies to them") == true,
                     "A like stated about the assistant's replies is asked as the person's own stated wish and saves on a yes")
+        let short = NativePreferenceConfirmCounter(.yes)
+        let shortened = await NativePreferenceCapture.run(request("Keep answers short with me"), store: store,
+                                                     classify: NativePreferenceClassifierCounter(proposal("Keep answers short")).classify,
+                                                     authorizer: short.authorizer)
+        try require(shortened == .saved("Keep answers short") && short.actions == [NativePreferenceGate.saveAction("Keep answers short")],
+                    "A wish stated about how the assistant treats the person saves on a yes")
         let quiet = NativePreferenceConfirmCounter(.yes)
         _ = await NativePreferenceCapture.run(request("What should I cook tonight?"), store: store,
                                               classify: NativePreferenceClassifierCounter(nothing).classify, authorizer: quiet.authorizer)
@@ -933,6 +952,27 @@ enum NativePreferencesSelftest {
         try require(try NativePreferenceStore(database: repository.database).active().isEmpty
                     && typed.flatMap { store.preferenceMarker(for: $0, in: thread) } == .preferenceRemoved("Use metric units"),
                     "A typed message in the companion conversation removes the rule it names and shows the line")
+
+        let heldRepository = try tracked()
+        let heldTransport = NativePreferenceStubTransport(classifierReply: metric)
+        heldTransport.hangChecks = true
+        let held = turnStore(heldTransport, heldRepository)
+        defer { held.conversationTurnLoop?.cancel() }
+        try NativeTaskFixture.require(held.sendText("From now on use metric", fromComposer: true), "The held message sends")
+        try await eventually("The second check starts") { heldTransport.checkRequests == 1 }
+        guard let heldReply = held.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
+        held.stopAnswer(heldReply)
+        heldTransport.hangChecks = false
+        try await eventually("The stopped turn settles") {
+            held.conversationTurns.allSatisfy { $0.state != .pending && $0.state != .running }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        let heldCaptures = try await heldRepository.database.read { db in
+            try String.fetchAll(db, sql: "SELECT outcome FROM native_preference_captures")
+        }
+        try require(try NativePreferenceStore(database: heldRepository.database).active().isEmpty
+                    && heldCaptures.allSatisfy { $0 == "none" } && heldTransport.systemPrompts.isEmpty,
+                    "Stopping a turn while its second check runs applies nothing")
     }
 
     private static func gate(_ require: (Bool, String) throws -> Void) async throws {
@@ -965,6 +1005,9 @@ enum NativePreferencesSelftest {
                     "A change names the rule and the new wording")
         let (refused, _) = await decide(proposal("Always use metric units"), .no)
         try require(refused.decision == .declined && refused.second.state == .answered, "A no from the second check decides declined")
+        let (oneOff, oneOffChecks) = await decide(proposal("Keep this answer short"), .no, "Keep this answer short")
+        try require(oneOff.decision == .declined && oneOffChecks == [NativePreferenceGate.saveAction("Keep this answer short")],
+                    "A wish for this one answer that the second check turns down is declined")
         let (unsure, _) = await decide(proposal("Always use metric units"), .unsure)
         try require(unsure.decision == .unavailable && unsure.second.state == .answered, "An unsure second check applies nothing")
         let (failing, _) = await decide(proposal("Always use metric units"), .failing)
