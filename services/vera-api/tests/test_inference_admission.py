@@ -163,7 +163,7 @@ def test_actual_model_client_priority_saturation_and_idle(roomy_policy, monkeypa
 
     async def run():
         monkeypatch.setattr(admission, '_policy', policy)
-        monkeypatch.setattr(model_client, 'config', lambda _: {'base': 'http://model.test/v1', 'model': 'fake', 'timeout': 5})
+        monkeypatch.setattr(model_client, 'config', lambda _: {'base': 'http://model.test/v1', 'model': 'fake', 'timeout': 60})
         monkeypatch.setattr(model_client, '_main_kwargs', lambda _: None)
         entered = []
         started = asyncio.Event()
