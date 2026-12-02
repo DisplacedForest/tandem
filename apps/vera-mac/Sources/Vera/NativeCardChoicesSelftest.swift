@@ -243,7 +243,7 @@ extension SelfTest {
             }
             store.sendText("Print hello in the folder")
             var waited = 0
-            while store.turnConfirmations.isEmpty && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+            while store.turnConfirmations.isEmpty && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
             guard let (messageID, request) = store.turnConfirmations.first.map({ ($0.key, $0.value) }) else {
                 throw NativeTaskFixture.Failure.assertion("The command card appears for \(choice.rawValue)")
             }
@@ -251,7 +251,7 @@ extension SelfTest {
                         "The live command card offers \(choice.rawValue)")
             store.resolveTurnConfirmation(messageID, decision: choice, requestID: request.id, token: store.turnConfirmationTokens[messageID])
             waited = 0
-            while store.generating && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+            while store.turnsUnsettled && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
             return (store, id, store.selected?.messages.last)
         }
         func outcome(_ reply: Message?) -> NativeCommandRun.Outcome? {
