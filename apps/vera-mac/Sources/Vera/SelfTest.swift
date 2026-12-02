@@ -498,6 +498,8 @@ enum SelfTest {
         do { try await runNativeCardChoiceStore() } catch { print("SELFTEST ERROR: native card choice store \(error)"); exit(1) }
         do { try runRuleOfferModel() } catch { print("SELFTEST ERROR: rule offer model \(error)"); exit(1) }
         do { try runRuleOfferCopy() } catch { print("SELFTEST ERROR: rule offer copy \(error)"); exit(1) }
+        do { try await runDocumentSectionText() }
+        catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         SelfTestGroup.finished(1) }
         if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
@@ -609,8 +611,6 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: task engine \(error)"); exit(1) }
         do { try await runDocumentUncapped() }
         catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
-        do { try await runDocumentSectionText() }
-        catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
