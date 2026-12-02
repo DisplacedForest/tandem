@@ -73,6 +73,7 @@ extension NativeCompanionRun {
             return try await conclude(&checkpoint, text: text)
         }
         guard checkpoint.carriedOn != true else {
+            checkpoint.keep = false
             return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: NativeCompanionPromise.nothingDone))
         }
         checkpoint.carriedOn = true

@@ -180,6 +180,8 @@ enum NativeCompanionPromiseFixture {
                     "\(way.rawValue): the work is asked twice and no more: \(harness.model.callCount)")
         let judged: [String] = harness.model.judgeCalls.map { $0.phase + "|" + $0.attempt }
         try require(Set(judged).count == 2, "\(way.rawValue): the two judgements are separate requests: \(judged)")
+        let kept: Int = harness.model.classifierCalls.count
+        try require(kept == 0, "\(way.rawValue): nothing more is asked of the model once the second judgement is in: \(kept)")
     }
 
     static func plainAnswer(_ way: Way) async throws {
