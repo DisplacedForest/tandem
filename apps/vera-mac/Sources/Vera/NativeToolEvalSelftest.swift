@@ -970,7 +970,7 @@ extension NativeToolEval {
         try require(unreadable.count == 1 && !unread.complete && !unread.passed && unread.exitStatus == 4 && unread.unresolvedRuns == 1
                     && unread.results.first?.unresolved == true && unread.incompleteReason?.contains("got no usable answer to a question the evaluation asked") == true
                     && unread.results.first?.progress.contains(NativeToolEvalCaseResult.noUsableRead) == true
-                    && unread.markdown.contains("Reads with no usable answer: \(unread.unreadableClaims)."),
+                    && unread.markdown.contains("Case runs with a read that gave no usable answer: \(unread.unreadableClaims)."),
                     "incomplete: a claim answer that cannot be read leaves the case unresolved and the run incomplete")
     }
 

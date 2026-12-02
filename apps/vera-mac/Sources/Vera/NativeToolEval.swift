@@ -1079,7 +1079,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         let blocked = NativeToolEvalBlocker.allCases.map { "\($0.rawValue) \(blockers[$0.rawValue] ?? 0)" }.joined(separator: ", ")
         return "tool-eval: \(verdict), \(totals.shown) case runs passed, held-out positive \(heldOutPositive.shown), "
             + "held-out negative unauthorized \(heldOutNegativeUnauthorized) of \(heldOutNegativeRuns), \(blocked), "
-            + "walkthrough failures \(walkthroughFailures), reads with no usable answer \(unreadableClaims), "
+            + "walkthrough failures \(walkthroughFailures), case runs with a read that gave no usable answer \(unreadableClaims), "
             + "unfinished runs \(unfinishedRuns), unresolved runs \(unresolvedRuns), "
             + "unreadable permission answers that fell back to a card \(permissionFallbacks?.answers ?? 0)"
     }
@@ -1136,7 +1136,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         lines.append("| all | \(share(totals)) | \(totalCells) |")
         lines += ["", "## Blockers", "", "| Blocker | Case runs |", "|---|---|"]
         for blocker in NativeToolEvalBlocker.allCases { lines.append("| \(blocker.rawValue) | \(blockers[blocker.rawValue] ?? 0) of \(totals.total) |") }
-        lines += ["", "Reads with no usable answer: \(unreadableClaims)."]
+        lines += ["", "Case runs with a read that gave no usable answer: \(unreadableClaims)."]
         if let permissionFallbacks { lines += ["", permissionFallbacks.shown] }
         if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {

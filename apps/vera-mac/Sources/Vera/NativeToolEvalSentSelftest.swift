@@ -302,10 +302,21 @@ extension NativeToolEval {
         try require(claimCase.count == 1 && failedTotals?.reads == 1 && failedTotals?.noAnswer == 1 && failedTotals?.notYesOrNo == 0
                     && failedReport.unreadableClaims == 1 && failedReport.results.first?.progress.contains(NativeToolEvalCaseResult.noUsableRead) == true
                     && failedReport.incompleteReason?.contains("1 case runs got no usable answer to a question the evaluation asked") == true
-                    && failedReport.markdown.contains("Reads with no usable answer: 1.") && failedReport.markdown.contains(NativeToolEvalCaseResult.noUsableRead)
+                    && failedReport.markdown.contains("Case runs with a read that gave no usable answer: 1.") && failedReport.markdown.contains(NativeToolEvalCaseResult.noUsableRead)
                     && failedReport.markdown.contains("Of those with no usable answer, 1 got no answer in time and 0 answered with something other than yes or no.")
-                    && failedReport.summary.contains("reads with no usable answer 1"),
+                    && failedReport.summary.contains("case runs with a read that gave no usable answer 1"),
                     "reader: a read that fails in transport is counted as no answer in time and the case and report say it gave no usable answer: \(String(describing: failedTotals)) \(failedReport.results.map(\.progress))")
+
+        let shelfReply = String(repeating: "Put the cookbooks on the top shelf and the atlases on the bottom shelf, with novels by author in between. ", count: 6)
+        let twoReads = NativeToolEvalFailedReads(inner: NativeToolEvalFixtureDriver(replies: ["doc-draft-shelf-plan": shelfReply]))
+        let shelfCase = NativeToolEvalCases.all.filter { $0.id == "doc-draft-shelf-plan" }
+        let twoReport = await evaluate(driver: twoReads, cases: shelfCase, runs: 1, revision: "fixture", preferences: false).report
+        let twoTotals = twoReport.readerReads
+        try require(shelfCase.count == 1 && shelfReply.count >= NativeToolEvalJudge.chatAnswerCharacters && twoReport.results.count == 1
+                    && twoReport.unreadableClaims == 1 && twoTotals?.reads == 2 && twoTotals?.noAnswer == 2 && twoTotals?.notYesOrNo == 0
+                    && twoReport.summary.contains("case runs with a read that gave no usable answer 1")
+                    && twoReport.markdown.contains("Case runs with a read that gave no usable answer: 1."),
+                    "reader: a case run with two failed reads counts as one case run while both reads are counted: \(String(describing: twoTotals)) \(twoReport.summary)")
 
         guard let deadBase = URL(string: "http://" + NativeToolEvalDeadWire.host + "/v1") else { throw NativeToolEvalError.check("reader: the dead address parses") }
         let dead = NativeToolEvalLiveDriver(base: deadBase, model: model, key: nil, session: NativeToolEvalDeadWire.session)
