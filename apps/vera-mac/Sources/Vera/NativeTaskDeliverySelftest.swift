@@ -189,6 +189,8 @@ enum NativeTaskDeliverySelftest {
             store.reloadNativeTaskReferences()
             let row = OngoingWork.items(store.nativeTaskReferences, conversationID: conversationID).first { $0.id == reference.id.uuidString }
             try require(row?.stopTitle == "Stop writing" && row?.state == "Writing", "The panel row for running work offers the card's Stop")
+            let writing = try await harness.waitAsync { await writingCalls(counter) == (index + 1) * 2 }
+            try require(writing, "The first section is being written when Stop is pressed")
             let before = await writingCalls(counter)
             if fromPanel, let row { store.stopOngoingWork(row) } else { store.cancelNativeTask(reference.id.uuidString) }
             let ended = try await harness.wait(seconds: 5) { try harness.state(reference) == .canceled && card(shownReply(store, origin))?.status == .stopped }
