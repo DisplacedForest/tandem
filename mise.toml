@@ -77,7 +77,13 @@ dir = "prototypes/assistant-ui"
 run = "swift build && .build/debug/VeraPrototype --selftest"
 
 [tasks.check]
-depends = ["native-dsh-test", "dsh-test", "lint", "name-ratchet", "name-ratchet-test", "words-ratchet", "words-ratchet-test", "data-folder-check", "test", "mac-build", "assistant-ui-test", "pi-integration-test", "pi-native-transport-test", "pi-native-integration-test", "pi-app-broker-test", "engine-lifecycle-test", "selected-credential-authorization-test", "app-replacement-test", "pi-native-ui-test", "native-memory-evidence-test", "native-memory-gate-test", "native-tool-eval-test", "shared-runtime-memory-test", "domain-state-test", "domain-extraction-test", "native-entry-test", "native-mcp-test", "native-document-test", "native-preferences-test", "native-rule-records-test"]
+depends = ["native-dsh-test", "dsh-test", "lint", "name-ratchet", "name-ratchet-test", "words-ratchet", "words-ratchet-test", "data-folder-check", "test", "mac-build", "assistant-ui-test", "pi-integration-test", "pi-native-transport-test", "pi-native-integration-test", "pi-app-broker-test", "engine-lifecycle-test", "selected-credential-authorization-test", "app-replacement-test", "pi-native-ui-test", "native-memory-evidence-test", "native-memory-gate-test", "native-tool-eval-test", "shared-runtime-memory-test", "domain-state-test", "domain-extraction-test", "native-entry-test", "native-mcp-test", "native-document-test", "native-preferences-test", "native-rule-records-test", "selftest-groups-check"]
+
+[tasks.selftest-groups-check]
+depends = ["mac-build"]
+dir = "apps/vera-mac"
+env = { TANDEM_SELFTEST_GROUP = "check" }
+run = ".build/debug/Tandem --selftest"
 
 [tasks.native-preferences-test]
 depends = ["mac-build"]

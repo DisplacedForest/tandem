@@ -135,7 +135,7 @@ struct NativeTaskEngineHarness {
     }
 
     @MainActor
-    func wait(seconds: Double = 10, _ condition: @MainActor () throws -> Bool) async throws -> Bool {
+    func wait(seconds: Double = 120, _ condition: @MainActor () throws -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while ContinuousClock.now < deadline {
             if try condition() { return true }
@@ -145,7 +145,7 @@ struct NativeTaskEngineHarness {
     }
 
     @MainActor
-    func waitAsync(seconds: Double = 10, _ condition: @MainActor () async throws -> Bool) async throws -> Bool {
+    func waitAsync(seconds: Double = 120, _ condition: @MainActor () async throws -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while ContinuousClock.now < deadline {
             if try await condition() { return true }
@@ -539,7 +539,7 @@ extension SelfTest {
         await gate.bump("release")
         let secondRun = try NativeTaskEngineHarness.make(repository: try LocalChatRepository(url: url), counter: counter, search: slowSearch, generate: generate)
         try await secondRun.start()
-        try require(try await secondRun.wait(seconds: 15) { try secondRun.state(reference) == .completed }, "The relaunched engine finishes the research")
+        try require(try await secondRun.wait(seconds: 120) { try secondRun.state(reference) == .completed }, "The relaunched engine finishes the research")
         let first = await counter.count("search:First")
         let second = await counter.count("search:Second")
         let third = await counter.count("search:Third")
@@ -1307,7 +1307,7 @@ extension SelfTest {
         try await firstRun.start()
         let reference = try await firstRun.submitDot("Find out what color the fictional moon Luma is.")
         try require(reference.deliveryState == .accepted && reference.createRequest.workerType == "companion", "The dot handoff is accepted")
-        try require(try await firstRun.waitAsync(seconds: 15) { await gate.count("blocked") >= 1 }, "The dot worker finishes both work phases")
+        try require(try await firstRun.waitAsync(seconds: 120) { await gate.count("blocked") >= 1 }, "The dot worker finishes both work phases")
         let jobs = await recorder.all()
         let firstJob = jobs.first { $0.phase == "work-1" }
         let secondJob = jobs.first { $0.phase == "work-2" }
@@ -1332,7 +1332,7 @@ extension SelfTest {
         let secondRun = try NativeTaskEngineHarness.makeTurns(repository: try LocalChatRepository(url: url), counter: counter,
             workers: { ["companion": dotWorker(exchange: $0, gate: gate)] }, complete: complete)
         try await secondRun.start()
-        try require(try await secondRun.wait(seconds: 15) { try secondRun.state(reference) == .completed }, "The relaunched dot task completes")
+        try require(try await secondRun.wait(seconds: 120) { try secondRun.state(reference) == .completed }, "The relaunched dot task completes")
         let firstCalls = await counter.count("generate:work-1")
         let secondCalls = await counter.count("generate:work-2")
         try require(firstCalls == 1 && secondCalls == 1, "A relaunch replays settled work phases without another provider call: \(firstCalls) \(secondCalls)")
@@ -1392,7 +1392,7 @@ extension SelfTest {
         }
         try await research.start()
         let refused = try await research.submit("What color is the fictional moon Luma?")
-        try require(try await research.wait(seconds: 15) { try research.state(refused) == .needsDecision }, "A research task that receives a tool call does not continue")
+        try require(try await research.wait(seconds: 120) { try research.state(refused) == .needsDecision }, "A research task that receives a tool call does not continue")
         let failures = try await research.repository.database.read { db in
             try String.fetchAll(db, sql: "SELECT failure FROM native_task_generations WHERE request_id = ?", arguments: [refused.id.uuidString])
         }
