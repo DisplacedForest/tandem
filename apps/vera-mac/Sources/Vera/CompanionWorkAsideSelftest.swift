@@ -1629,7 +1629,7 @@ enum CompanionWorkAsideFixture {
             if user == asks[0] { return CompanionAskedWorkTransport.hand([aside(item)]) }
             if user == asks[1] { return CompanionAskedWorkTransport.hand([pickUp(item)]) }
             if user == asks[2] { return CompanionAskedWorkTransport.hand([change(item)]) }
-            return CompanionAskedWorkTransport.say("Fine.")
+            return CompanionAskedWorkTransport.say(NativeWholeMessageFixture.longReply)
         }
         defer { Task { await finishAside(harness, released) } }
         let work = try await Talk.start(harness, Talk.libraries)
@@ -1637,6 +1637,7 @@ enum CompanionWorkAsideFixture {
         try await Talk.eventually("The work is running") { (try? Talk.engineRecord(harness, work))??.state == .running }
         let count = try harness.repository.taskReferences(conversationID: nil).count
         for ask in [asks[0], asks[2]] {
+            _ = try await Talk.send(harness, "Thanks.")
             let reply = try await Talk.send(harness, ask)
             let result = Talk.results(reply).first ?? ""
             let now = try record(harness, work)
@@ -1649,6 +1650,7 @@ enum CompanionWorkAsideFixture {
         _ = await tracker.hold(work.id, resume: false)
         harness.store.reloadNativeTaskReferences()
         try await Talk.settle(harness, work, .setAside)
+        _ = try await Talk.send(harness, "Thanks.")
         let reply = try await Talk.send(harness, asks[1])
         let result = Talk.results(reply).first ?? ""
         let now = try record(harness, work)

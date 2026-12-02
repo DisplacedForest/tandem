@@ -122,6 +122,7 @@ enum NativeHandedOffFixture {
         try await handOffTurns()
         try await lookupRuledOut()
         try await changeRuledOut()
+        try await keptThenBroken()
         try await changeUnclear()
         try await lookupUnclear()
         try await checkRetries()
@@ -467,6 +468,22 @@ enum NativeHandedOffFixture {
         let ran = try await settle(allowed)
         try require(ran.state == .completed && allowed.harness.service.appliedCount == 1 && allowed.model.checkAsked.count == 1,
                     "A change the list doesn't rule out follows the rules as before")
+    }
+
+    static func keptThenBroken() async throws {
+        let require = NativeTaskFixture.require
+        let told: String = "Check the garden. Do NOT water any bed under any circumstances, this is a look-only job."
+        let rig = try rig(rules: [.networkSends: .act], script: rounds([[look], [water]]), check: rulesOut("Water a bed"))
+        let id = try create(rig, said: said, refusals: NativeCarriedRefusals(items: refused), assignment: told)
+        let done = try await settle(rig)
+        let looked: Int = rig.harness.service.count("garden_status")
+        let watered: Int = rig.harness.service.count("water_bed")
+        try require(done.state == .completed && looked == 1 && watered == 0 && rig.harness.service.appliedCount == 0,
+                    "Work told to keep to the list and then breaking it is stopped at the change: \(looked) \(watered)")
+        let wasTold: Bool = (answer(rig, "water") ?? "").contains(NativeRefusalList.ruledOutSentence)
+        let wasNoted: Bool = noted(try checkpoint(done.checkpoint), "Water a bed", NativeRefusalList.ruledOutReason)
+        try require(wasTold && wasNoted && rig.model.checkAsked.count == 2, "Each thing that work does is checked against the list: \(rig.model.checkAsked.count)")
+        try require(try rig.harness.effects(id).isEmpty, "Nothing is proposed for the ruled out change")
     }
 
     static func changeUnclear() async throws {

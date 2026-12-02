@@ -896,7 +896,7 @@ enum CompanionTalkControlFixture {
             try await CompanionTalkControlFixture.harness(config: config) { user, messages, _ in
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I can't be sure.") }
                 if user == ask { return CompanionAskedWorkTransport.hand([stop(handle(messages, "libraries"))]) }
-                return CompanionAskedWorkTransport.say("Fine.")
+                return CompanionAskedWorkTransport.say(NativeWholeMessageFixture.longReply)
             }
         }
         let open = try await made(NativeSessionFixture.config)
@@ -913,6 +913,7 @@ enum CompanionTalkControlFixture {
         defer { Task { await finish(sized) } }
         let work = try await start(sized, libraries)
         try await settle(sized, work, .going)
+        _ = try await send(sized, "Thanks.")
         let reply = try await send(sized, ask)
         let result = results(reply).first ?? ""
         let untouched = !(try stopRequested(sized, work)) && sized.veto.calls.isEmpty
