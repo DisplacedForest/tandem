@@ -25,14 +25,20 @@ enum NativeChatEffects {
         definition.governed || definition.id == NativeCompanionProfileTools.toolID
     }
 
-    static func settlement(for error: Error, boundary: NativeEffectBoundary, marks: Bool) -> NativeChatEffectOutcome {
+    static func settlement(for error: Error, boundary: NativeEffectBoundary, marks: Bool, unsureAfterBoundary: Bool = false) -> NativeChatEffectOutcome {
         if error is CancellationError || error is NativeCompanionStopped { return .uncertain("stopped") }
+        if unsureAfterBoundary, boundary.reached { return .uncertain(timedOut(error) ? "timeout" : "no_receipt") }
         if case .invalidArguments? = error as? NativeToolError { return .absent("refused") }
-        if error is NativeCompanionDeadline { return .uncertain("timeout") }
-        if case .failed(let detail)? = error as? NativeToolError, detail == NativeToolLoop.timedOutMessage { return .uncertain("timeout") }
+        if timedOut(error) { return .uncertain("timeout") }
         if boundary.reached { return .uncertain("no_receipt") }
         if marks || NativeCompanionWorker.definite(error) || error is NativeRuleRefusal || locating(error) { return .absent("refused") }
         return .uncertain("no_receipt")
+    }
+
+    static func timedOut(_ error: Error) -> Bool {
+        if error is NativeCompanionDeadline { return true }
+        if case .failed(let detail)? = error as? NativeToolError { return detail == NativeToolLoop.timedOutMessage }
+        return false
     }
 
     static func locating(_ error: Error) -> Bool {

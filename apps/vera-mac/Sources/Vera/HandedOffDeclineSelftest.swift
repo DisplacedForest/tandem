@@ -73,7 +73,8 @@ enum HandedOffDeclineSelftest {
     static func runDSH() async throws {
         try await lookupThenDecline(dsh: true)
         try await identicalAgain(dsh: true)
-        print("  handed-off declines in the DSH runner OK (lookup delivered after a decline, identical call not asked again)")
+        try await largeDeclines()
+        print("  handed-off declines in the DSH runner OK (lookup delivered after a decline, identical call not asked again, large declined calls keep the saved state small)")
     }
 
     static func lookupThenDecline(dsh: Bool) async throws {
@@ -92,7 +93,7 @@ enum HandedOffDeclineSelftest {
                     "\(runner): after a decline the lookup's answer is delivered as the result: \(result["report"] as? String ?? "")")
         try require(harness.service.count("water_bed") == 0 && harness.service.count("garden_status") == 1, "\(runner): the declined change never ran")
         try require(lastRequestHears(harness, "water"), "\(runner): the model's next request carries the declined words")
-        try require(saved.declined == [NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", arguments: "{\"bed\":\"north\"}")]
+        try require(saved.declined == [NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", canonicalArguments: "{\"bed\":\"north\"}")]
                     && saved.effects.contains { $0.outcome == "declined" },
                     "\(runner): the decline is remembered with the tool and its arguments: \(String(describing: saved.declined))")
     }
@@ -213,8 +214,31 @@ enum HandedOffDeclineSelftest {
                     "Stopping the work while a card waits still ends it: \(stopped.state)")
     }
 
+    static func largeDeclines() async throws {
+        let size = 100_000
+        let beds = (1...4).map { index in String(repeating: String(UnicodeScalar(UInt8(96 + index))), count: size) }
+        var batches = beds.enumerated().map { [water("big-\($0.offset)", $0.element)] }
+        batches.append([water("big-again", beds[0])])
+        let harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: rounds(batches, finish: "Left every bed dry."))
+        _ = try harness.create()
+        var cards = 0
+        var record = try await settle(harness, dsh: true)
+        while try approvalWaiting(record), cards < 8 {
+            cards += 1
+            try harness.reply(record, "decline")
+            record = try await settle(harness, dsh: true)
+        }
+        let saved = try checkpoint(record)
+        try require(record.state == .completed && (try harness.result(record)["report"] as? String ?? "").contains("Left every bed dry."),
+                    "Work with several large declined calls still carries on to its result: \(record.state)")
+        try require(cards == 4 && harness.service.count("water_bed") == 0 && answer(harness, "big-again") == declinedWords,
+                    "Each different large call asked once, none ran, and the identical large call again got no card: \(cards) cards")
+        try require(saved.declined?.count == 4 && record.checkpoint.count < 32_000,
+                    "The saved state stays small after \(saved.declined?.count ?? 0) large declines: \(record.checkpoint.count) bytes")
+    }
+
     static func restarts() async throws {
-        let entry = NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", arguments: "{\"bed\":\"north\"}")
+        let entry = NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", canonicalArguments: "{\"bed\":\"north\"}")
 
         let relaunched = try NativeCompanionHarness(rules: [.networkSends: .ask],
                                                     script: rounds([[water("water", "north")], [water("again", "north")]], finish: "Left it."))
@@ -249,6 +273,8 @@ enum HandedOffDeclineSelftest {
                     && answer(ahead, "water") == declinedWords,
                     "When the ledger already says declined, any answer lands as a decline and the work goes on")
 
+        try require(entry.argumentsDigest == piHash(Data("{\"bed\":\"north\"}".utf8)) && entry.argumentsDigest.count == 64 && !entry.argumentsDigest.contains("north"),
+                    "A declined call is kept as its tool, its function and a fixed-size fingerprint of its arguments")
         var twice = NativeCompanionCheckpoint()
         twice.remember(declined: entry)
         twice.remember(declined: entry)

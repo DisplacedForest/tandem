@@ -255,6 +255,9 @@ enum HandedOffRefusalSelftest {
         rows.append(Row(name: "folder error that can follow a partial change", markFirst: false, chatMarks: false,
                         chatError: { NativeFolderAccessError.inTrash("/Volumes/Example/notes") }, workError: { NativeFolderAccessError.inTrash("/Volumes/Example/notes") },
                         chat: unknown, work: unknown))
+        rows.append(Row(name: "invalid arguments after the boundary", markFirst: true, chatMarks: true,
+                        chatError: { NativeToolError.invalidArguments("Bed is required") }, workError: { NativeToolError.invalidArguments("Bed is required") },
+                        chat: absent, work: unknown))
         let after: [(String, @Sendable () -> Error)] = [
             ("tool refusal", { NativeToolRefusal(detail: "The valve did not open") }),
             ("unavailable", { NativeToolError.unavailable }),
@@ -266,6 +269,14 @@ enum HandedOffRefusalSelftest {
             rows.append(Row(name: "\(name) after the boundary", markFirst: true, chatMarks: true, chatError: error, workError: error, chat: unknown, work: unknown))
         }
 
+        let reached = NativeEffectBoundary()
+        reached.mark()
+        let invalid = NativeToolError.invalidArguments("Bed is required")
+        try require(NativeChatEffects.settlement(for: invalid, boundary: reached, marks: true) == .absent("refused")
+                    && NativeChatEffects.settlement(for: invalid, boundary: reached, marks: false, unsureAfterBoundary: true) == .uncertain("no_receipt")
+                    && NativeChatEffects.settlement(for: NativeCompanionDeadline(), boundary: reached, marks: false, unsureAfterBoundary: true) == .uncertain("timeout")
+                    && NativeChatEffects.settlement(for: CancellationError(), boundary: reached, marks: false, unsureAfterBoundary: true) == .uncertain("stopped"),
+                    "Chat keeps a refused input after the start as a clear no; handed-off work reads any error after the start as unsure")
         try require(NativeChatEffects.settlement(for: NativeCompanionStopped(), boundary: NativeEffectBoundary(), marks: false) == .uncertain("stopped")
                     && NativeChatEffects.settlement(for: NativeCompanionDeadline(), boundary: NativeEffectBoundary(), marks: false) == .uncertain("timeout"),
                     "The shared decision reads the handed-off stop and deadline the way chat reads its own")
@@ -381,6 +392,7 @@ enum HandedOffRefusalSelftest {
 
     static func resumeAfterCrash() async throws {
         for behaviour in [HandedOffProbe.Behaviour.fail(markFirst: true, error: { NativeToolError.failed("The line dropped") }),
+                          .fail(markFirst: true, error: { NativeToolError.invalidArguments("Bed is required") }),
                           .value(.object(["ok": .bool(false), "error": .string("unknown verb water")]))] {
             let probe = HandedOffProbe()
             probe.set(behaviour)

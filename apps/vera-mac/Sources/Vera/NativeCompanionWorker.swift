@@ -57,12 +57,18 @@ struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {
 struct NativeCompanionDeclinedCall: Codable, Equatable, Hashable, Sendable {
     var toolID: String
     var function: String
-    var arguments: String
+    var argumentsDigest: String
+
+    init(toolID: String, function: String, canonicalArguments: String) {
+        self.toolID = toolID
+        self.function = function
+        argumentsDigest = piHash(Data(canonicalArguments.utf8))
+    }
 
     private enum CodingKeys: String, CodingKey {
         case toolID = "tool_id"
         case function
-        case arguments
+        case argumentsDigest = "arguments_digest"
     }
 }
 
@@ -1418,7 +1424,7 @@ struct NativeCompanionRun {
             }
         }
         let declinedCall = NativeCompanionDeclinedCall(toolID: definition.id, function: definition.name,
-                                                       arguments: NativeEffectProposal.canonicalArguments(.object(arguments)))
+                                                       canonicalArguments: NativeEffectProposal.canonicalArguments(.object(arguments)))
         if checkpoint.wasDeclined(declinedCall) {
             checkpoint.note(title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
@@ -1547,7 +1553,8 @@ struct NativeCompanionRun {
             checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: limit))
             return nil
         } catch {
-            let outcome = NativeChatEffects.settlement(for: error, boundary: boundary, marks: NativeCompanionWorker.trustsBoundaryMarks)
+            let outcome = NativeChatEffects.settlement(for: error, boundary: boundary, marks: NativeCompanionWorker.trustsBoundaryMarks,
+                                                       unsureAfterBoundary: true)
             if outcome == .uncertain("stopped") {
                 try? environment.ledger.markUncertain(digest: record.digest, reason: "stopped")
                 checkpoint.note(title, "unconfirmed")
@@ -1729,7 +1736,7 @@ struct NativeCompanionRun {
                     if !drafts.isEmpty { _ = environment.saveRules(drafts) }
                 }
                 checkpoint.remember(declined: NativeCompanionDeclinedCall(toolID: record.proposal.toolID, function: record.proposal.function,
-                                                                          arguments: record.proposal.argumentsJSON))
+                                                                          canonicalArguments: record.proposal.argumentsJSON))
                 checkpoint.note(title, "declined")
                 checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
                 return nil
