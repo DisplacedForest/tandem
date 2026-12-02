@@ -163,7 +163,7 @@ struct NativePreferenceStore: Sendable {
     static let maximumStatementCharacters = 300
     static let maximumActive = 40
     static let maximumQuoteCharacters = 2_000
-    static let wordsMigration = "nativePreferenceCaptureWordsV46"
+    static let wordsMigration = "nativePreferenceCaptureWordsV47"
 
     let database: DatabaseQueue
 
@@ -982,7 +982,8 @@ enum NativePreferenceGate {
     typealias Classify = @Sendable (String) async -> String?
 
     static func saveAction(_ statement: String) -> String {
-        "Follow " + NativeActionDescription.quoted(statement) + " in every reply to this person from now on, as their own standing preference"
+        "Keep " + NativeActionDescription.quoted(statement)
+            + " as the person's own standing preference, a wish they stated about how the assistant replies to them, and follow it in every reply to this person from now on"
     }
 
     static func changeAction(from before: String, to after: String) -> String {

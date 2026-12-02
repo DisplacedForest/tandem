@@ -206,6 +206,15 @@ enum NativePreferencesSelftest {
 
     private static var repositories: [LocalChatRepository] = []
 
+    static func eventually(_ message: String, _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(120)
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw NativeTaskFixture.Failure.assertion(message)
+    }
+
     static func tracked() throws -> LocalChatRepository {
         let repository = try LocalChatRepository(inMemory: true)
         repositories.append(repository)
@@ -779,6 +788,14 @@ enum NativePreferencesSelftest {
                     "The person's own wish is saved exactly once after the second check agrees")
         let marker = try store.captureMarkers(conversationID: "own-metric")
         try require(marker.values.map(\.text) == ["Saved your preference \"Use metric units\"."], "The line under the message names the saved rule")
+        let likes = NativePreferenceConfirmCounter(.yes)
+        let liked = await NativePreferenceCapture.run(request("I prefer concise replies", conversation: "own-likes"), store: store,
+                                                      classify: NativePreferenceClassifierCounter(proposal("Keep replies concise")).classify,
+                                                      authorizer: likes.authorizer)
+        try require(liked == .saved("Keep replies concise") && store.active().map(\.statement) == ["Use metric units", "Keep replies concise"]
+                    && likes.actions == [NativePreferenceGate.saveAction("Keep replies concise")]
+                    && likes.actions.first?.contains("a wish they stated about how the assistant replies to them") == true,
+                    "A like stated about the assistant's replies is asked as the person's own stated wish and saves on a yes")
         let quiet = NativePreferenceConfirmCounter(.yes)
         _ = await NativePreferenceCapture.run(request("What should I cook tonight?"), store: store,
                                               classify: NativePreferenceClassifierCounter(nothing).classify, authorizer: quiet.authorizer)
@@ -909,7 +926,7 @@ enum NativePreferencesSelftest {
         store.select(thread)
         transport.reply = #"{"remove": [1]}"#
         try NativeTaskFixture.require(store.sendText("Stop the metric thing", fromComposer: true), "The companion message sends")
-        try await NativeSessionFixture.eventually("The companion capture settles") {
+        try await eventually("The companion capture settles") {
             transport.checkRequests == 2 && store.conversationTurns.allSatisfy { $0.state != .pending && $0.state != .running }
         }
         let typed = store.selected?.messages.last(where: { $0.role == .user })
@@ -1104,7 +1121,7 @@ enum NativePreferencesSelftest {
         defer { store.conversationTurnLoop?.cancel() }
         let startRevision = store.preferencesRevision
         try require(store.sendText("Never respond with em dashes", fromComposer: true), "The preference message sends")
-        try await NativeSessionFixture.eventually("The first reply completes") {
+        try await eventually("The first reply completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 1
         }
         let saved = transport.systemPrompts[0]
@@ -1115,14 +1132,14 @@ enum NativePreferencesSelftest {
         try require(store.preferenceMarker(for: savedMessage, in: markedConversation) == .preferenceSaved("Never use em dashes."), "The message that saved a preference shows the saved marker")
         guard let firstReply = store.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
         store.submitAsk(messageID: firstReply, selections: ["Never mind"], other: "")
-        try await NativeSessionFixture.eventually("The ask answer completes") {
+        try await eventually("The ask answer completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 2
         }
         try require(try NativePreferenceStore(database: repository.database).active().count == 1 && !transport.systemPrompts[1].contains("was removed"),
                     "An ask answer of never mind removes nothing")
         guard let askReply = store.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
         store.submitAsk(messageID: askReply, selections: ["Never use emoji"], other: "")
-        try await NativeSessionFixture.eventually("The second ask answer completes") {
+        try await eventually("The second ask answer completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 3
         }
         try require(try NativePreferenceStore(database: repository.database).active().count == 1 && transport.classifierRequests == 1,
@@ -1130,7 +1147,7 @@ enum NativePreferencesSelftest {
         let record = ArtifactRecord(id: "notes", kind: .document, title: "Notes", conversationID: store.selectedID, originTitle: nil,
                                     createdAt: Date(), updatedAt: Date(), versionCount: 1)
         store.reviseArtifact(record, change: "never use emoji")
-        try await NativeSessionFixture.eventually("The revision completes") {
+        try await eventually("The revision completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 4
         }
         try require(transport.classifierRequests == 1 && NativePreferenceStore(database: repository.database).active().count == 1,
@@ -1146,7 +1163,7 @@ enum NativePreferencesSelftest {
 
         transport.reply = nothing
         try require(store.sendText("What should I cook tonight?", fromComposer: true), "An ordinary message sends")
-        try await NativeSessionFixture.eventually("The second reply completes") {
+        try await eventually("The second reply completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 2
         }
         try require(transport.classifierRequests == 2 && !transport.systemPrompts[1].contains("saved preferences were not changed"),
@@ -1160,13 +1177,13 @@ enum NativePreferencesSelftest {
 
         transport.reply = savedEmDash
         try require(store.sendText("Never use em dashes", fromComposer: true), "A repeated preference sends")
-        try await NativeSessionFixture.eventually("The third reply completes") {
+        try await eventually("The third reply completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 3
         }
         try require(try NativePreferenceStore(database: repository.database).active().count == 1, "Saying it again updates instead of adding")
         transport.reply = removeFirst
         try require(store.sendText("actually, dashes are fine again", fromComposer: true), "A removal sends")
-        try await NativeSessionFixture.eventually("The undo reply completes") {
+        try await eventually("The undo reply completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 4
         }
         try require(store.preferencesRevision == startRevision + 3, "The store publishes a change after undo removes")
@@ -1186,7 +1203,7 @@ enum NativePreferencesSelftest {
         off.newConversation()
         defer { off.conversationTurnLoop?.cancel() }
         try require(off.sendText("Never use em dashes", fromComposer: true), "A message sends with capture off")
-        try await NativeSessionFixture.eventually("The capture off reply completes") {
+        try await eventually("The capture off reply completes") {
             off.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 5
         }
         try require(transport.classifierRequests == 4 && transport.checkRequests == 3, "Capture off never classifies or checks")
@@ -1194,7 +1211,7 @@ enum NativePreferencesSelftest {
         transport.reply = nothing
         store.newConversation()
         try require(store.sendText("What should I cook tonight?", fromComposer: true), "A message sends in a second conversation")
-        try await NativeSessionFixture.eventually("The second conversation reply completes") {
+        try await eventually("The second conversation reply completes") {
             store.selected?.messages.last?.state == .complete && transport.systemPrompts.count == 6
         }
         try require(store.selectedID != markedConversation && (store.selected?.messages ?? []).allSatisfy { store.preferenceMarker(for: $0, in: store.selectedID ?? "") == nil }
@@ -1221,7 +1238,7 @@ enum NativePreferencesSelftest {
 
     private static func send(_ store: ChatStore, _ text: String, settled count: Int, _ transport: NativePreferenceStubTransport) async throws {
         try NativeTaskFixture.require(store.sendText(text, fromComposer: true), "The message sends: \(text)")
-        try await NativeSessionFixture.eventually("The turn settles: \(text)") {
+        try await eventually("The turn settles: \(text)") {
             transport.systemPrompts.count == count && store.selected?.messages.last?.state != .streaming
         }
     }
@@ -1269,7 +1286,7 @@ enum NativePreferencesSelftest {
 
     private static func settle(_ store: ChatStore, _ text: String) async throws {
         try NativeTaskFixture.require(store.sendText(text, fromComposer: true), "The message sends: \(text)")
-        try await NativeSessionFixture.eventually("The turn settles: \(text)") {
+        try await eventually("The turn settles: \(text)") {
             store.conversationTurns.allSatisfy { $0.state != .pending && $0.state != .running } && store.selected?.messages.last?.state != .streaming
         }
     }
@@ -1319,7 +1336,7 @@ enum NativePreferencesSelftest {
         let gate = NativeSessionGate()
         shownTransport.holdReplies = gate
         try require(shown.sendText("Never use em dashes", fromComposer: true), "The held message sends")
-        try await NativeSessionFixture.eventually("The acknowledgment streams") { shown.selected?.messages.last?.text == "Got it." }
+        try await eventually("The acknowledgment streams") { shown.selected?.messages.last?.text == "Got it." }
         guard let reply = shown.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
         shown.stopAnswer(reply)
         shown.stopAnswer(reply)
@@ -1355,7 +1372,7 @@ enum NativePreferencesSelftest {
                                    artifactPersistenceEnabled: false)
         defer { relaunched.conversationTurnLoop?.cancel() }
         await relaunched.connect()
-        try await NativeSessionFixture.eventually("Startup fills the earlier conversation before it is opened") {
+        try await eventually("Startup fills the earlier conversation before it is opened") {
             relaunched.conversations.first { $0.id == conversation }?.messages.isEmpty == false
         }
         try require(try NativePreferenceStore(database: reopened.database).active().map(\.statement) == ["Use metric units"],
@@ -1458,7 +1475,7 @@ enum NativePreferencesSelftest {
         let gated = NativePreferenceGatedClassifier(savedEmDash)
         stopped.preferenceClassifier = { await gated.classify($0) }
         try require(stopped.sendText("Never use em dashes", fromComposer: true), "The stopped message sends")
-        try await NativeSessionFixture.eventually("The classifier starts") { gated.calls == 1 }
+        try await eventually("The classifier starts") { gated.calls == 1 }
         guard let reply = stopped.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
         stopped.stopAnswer(reply)
         await gated.gate.release()
