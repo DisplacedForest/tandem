@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 
 struct NativeMCPDeparture: Equatable, Sendable {
     let serviceID: String
@@ -57,7 +58,7 @@ extension ChatStore {
         return tagged
     }
 
-    static func departed(_ records: [NativeRuleRecord], _ departures: [NativeMCPDeparture]) -> [String] {
+    nonisolated static func departed(_ records: [NativeRuleRecord], _ departures: [NativeMCPDeparture]) -> [String] {
         records.filter { record in
             guard record.status != .revoked, record.action == .serviceChanges || (record.action == nil && record.toolID != nil) else { return false }
             return departures.contains { departure in
@@ -75,31 +76,11 @@ extension ChatStore {
     }
 
     @discardableResult
-    func forgetServiceRules(_ departures: [NativeMCPDeparture]) -> Int {
-        guard let store = nativeRuleRecordStore, !departures.isEmpty, let records = try? store.all() else { return 0 }
-        guard let revoked = revokeServiceRules(Self.departed(records, departures), store: store) else { return 0 }
-        clearLeaving(departures.map(\.serviceID), store: store)
-        return revoked
-    }
-
-    @discardableResult
     func recoverDepartedServices() -> Int {
         guard let store = nativeRuleRecordStore else { return 0 }
-        let pending: [NativeMCPDeparture]
-        do { pending = try store.leavingDepartures() } catch {
-            Self.rulesLog.error("service_rules_recovery_failed \(error.localizedDescription, privacy: .public)")
-            return 0
-        }
-        guard !pending.isEmpty, let records = try? store.all() else { return 0 }
-        guard let revoked = revokeServiceRules(Self.departed(records, pending), store: store) else { return 0 }
-        clearLeaving(pending.map(\.serviceID), store: store)
+        let revoked = serviceRuleRecovery.retry(store: store, source: nativeRuleSource, force: true)
+        if revoked > 0 { announceRuleChange() }
         return revoked
-    }
-
-    private func clearLeaving(_ serviceIDs: [String], store: NativeRuleRecordStore) {
-        do { try store.clearLeaving(serviceIDs) } catch {
-            Self.rulesLog.error("service_rules_clear_failed \(error.localizedDescription, privacy: .public)")
-        }
     }
 
     @discardableResult
@@ -124,15 +105,91 @@ extension ChatStore {
 
 extension ChatStore {
     func followServiceRemovals(of config: ConfigStore) {
-        config.nativeMCPServicesLeft = { [weak self] departures in self?.forgetServiceRules(departures) }
-        config.nativeMCPServicesLeaving = { [weak self] departures in
-            guard let store = self?.nativeRuleRecordStore else { return [] }
-            return try store.markLeaving(departures)
+        let recovery = serviceRuleRecovery
+        let source = nativeRuleSource
+        let store = nativeRuleRecordStore
+        config.nativeMCPServicesLeft = { [weak self] departures in
+            guard !departures.isEmpty else { return }
+            let revoked = recovery.complete(store: store, source: source)
+            if revoked > 0 { self?.announceRuleChange() }
         }
-        config.nativeMCPServicesStayed = { [weak self] serviceIDs in
-            guard let store = self?.nativeRuleRecordStore else { return }
-            self?.clearLeaving(serviceIDs, store: store)
+        config.nativeMCPServicesLeaving = { departures in
+            try recovery.prepare(departures, store: store, source: source)
+        }
+        config.nativeMCPServicesStayed = { serviceIDs in
+            recovery.cancel(serviceIDs, store: store, source: source)
         }
         if let serviceIDs = config.nativeMCPServiceIDs { sweepServiceRules(keeping: serviceIDs) }
+    }
+}
+
+final class NativeServiceRuleRecovery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var owed = false
+    private var writing = false
+    private var canceled: Set<String> = []
+
+    private func recover(store: NativeRuleRecordStore?, source: NativeRuleSource) throws -> Int {
+        guard owed, !writing else { return 0 }
+        guard let store else { throw NativeRuleRecordError.notFound }
+        try store.clearLeaving(Array(canceled))
+        canceled.removeAll()
+        let revoked = try store.finishLeaving()
+        owed = false
+        ChatStore.reloadRules(source, from: store)
+        return revoked
+    }
+
+    private func failed(_ error: any Error, source: NativeRuleSource) {
+        source.fail()
+        ChatStore.rulesLog.error("service_rules_recovery_failed \(error.localizedDescription, privacy: .public)")
+    }
+
+    @discardableResult
+    func retry(store: NativeRuleRecordStore?, source: NativeRuleSource, force: Bool = false) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        owed = owed || force
+        do { return try recover(store: store, source: source) }
+        catch { failed(error, source: source); return 0 }
+    }
+
+    func prepare(_ departures: [NativeMCPDeparture], store: NativeRuleRecordStore?, source: NativeRuleSource) throws -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        guard let store else {
+            if departures.isEmpty { return [] }
+            throw NativeRuleRecordError.notFound
+        }
+        do {
+            owed = true
+            _ = try recover(store: store, source: source)
+            guard !departures.isEmpty else { return [] }
+            let recorded = try store.markLeaving(departures)
+            owed = !recorded.isEmpty
+            writing = owed
+            return recorded
+        } catch {
+            failed(error, source: source)
+            if departures.isEmpty { return [] }
+            throw error
+        }
+    }
+
+    @discardableResult
+    func complete(store: NativeRuleRecordStore?, source: NativeRuleSource) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        writing = false
+        owed = true
+        do { return try recover(store: store, source: source) }
+        catch { failed(error, source: source); return 0 }
+    }
+
+    func cancel(_ serviceIDs: [String], store: NativeRuleRecordStore?, source: NativeRuleSource) {
+        guard !serviceIDs.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
+        writing = false
+        owed = true
+        canceled.formUnion(serviceIDs)
+        do { _ = try recover(store: store, source: source) }
+        catch { failed(error, source: source) }
     }
 }

@@ -298,7 +298,7 @@ final class ConfigStore: ObservableObject {
         }
         let recorded: [String]
         do { recorded = try nativeMCPServicesLeaving?(departing) ?? [] }
-        catch { throw NativeToolError.failed("The change couldn't be prepared, so nothing was changed. Try again.") }
+        catch { throw NativeToolError.failed("The change couldn't be saved, so nothing was changed. Try again.") }
         do {
             let addresses: [String: String?]
             do { addresses = try nativeMCPAddresses.saveAddresses(rows) }

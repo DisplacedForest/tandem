@@ -199,6 +199,7 @@ final class ChatStore: ObservableObject {
     private(set) var nativeMemoryService: (any NativeMemoryServing)?
     let nativeMCP: NativeMCPManager?
     var serviceReports: AnyCancellable?
+    let serviceRuleRecovery = NativeServiceRuleRecovery()
     var serviceRuleTags: AnyCancellable?
     private var nativeToolRegistry: NativeToolRegistry
     private var askedSystemAccess: Set<String> = []

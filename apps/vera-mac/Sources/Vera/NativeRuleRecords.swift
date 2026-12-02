@@ -574,9 +574,8 @@ struct NativeRuleRecordStore: Sendable {
         try db.execute(sql: cardIndexSQL)
         try db.execute(sql: """
             CREATE TABLE native_service_rule_departures (
-                service_id TEXT NOT NULL,
-                tool_id TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY(service_id, tool_id)
+                service_id TEXT PRIMARY KEY NOT NULL,
+                rule_ids TEXT NOT NULL
             )
             """)
     }
@@ -761,16 +760,23 @@ struct NativeRuleRecordStore: Sendable {
     func markLeaving(_ departures: [NativeMCPDeparture]) throws -> [String] {
         guard !departures.isEmpty else { return [] }
         return try database.write { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM native_rule_records")
+            let records = rows.compactMap(Self.decode)
             var added: [String] = []
             for departure in departures.sorted(by: { $0.serviceID < $1.serviceID }) {
                 let id = departure.serviceID.lowercased()
                 let known = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM native_service_rule_departures WHERE service_id = ?)",
                                               arguments: [id]) ?? false
-                for tool in [""] + departure.toolIDs.sorted() {
-                    try db.execute(sql: "INSERT OR IGNORE INTO native_service_rule_departures(service_id, tool_id) VALUES(?, ?)", arguments: [id, tool])
-                }
-                if !known, !added.contains(id) { added.append(id) }
+                guard !known else { continue }
+                let normalized = NativeMCPDeparture(serviceID: id, toolIDs: departure.toolIDs)
+                let rules = ChatStore.departed(records, [normalized])
+                let captured = try JSONEncoder().encode(rules.sorted())
+                let encoded = String(decoding: captured, as: UTF8.self)
+                try db.execute(sql: "INSERT INTO native_service_rule_departures(service_id, rule_ids) VALUES(?, ?)",
+                               arguments: [id, encoded])
+                added.append(id)
             }
+            if !added.isEmpty { _ = try Self.advanceVersion(db) }
             return added
         }
     }
@@ -791,35 +797,39 @@ struct NativeRuleRecordStore: Sendable {
         }
     }
 
-    func leavingDepartures() throws -> [NativeMCPDeparture] {
-        try database.read { db in
-            var tools: [String: Set<String>] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT service_id, tool_id FROM native_service_rule_departures") {
-                let id: String = row["service_id"]
-                let tool: String = row["tool_id"]
-                tools[id, default: []].formUnion(tool.isEmpty ? [] : [tool])
+    @discardableResult
+    func finishLeaving() throws -> Int {
+        let stamp = now().timeIntervalSince1970
+        return try database.write { db in
+            let captured = try String.fetchAll(db, sql: "SELECT rule_ids FROM native_service_rule_departures")
+            var ids: [String] = []
+            for encoded in captured {
+                ids += try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
             }
-            return tools.keys.sorted().map { NativeMCPDeparture(serviceID: $0, toolIDs: tools[$0] ?? []) }
+            let revoked = try Self.revoke(db, ids: ids, stamp: stamp)
+            try db.execute(sql: "DELETE FROM native_service_rule_departures")
+            return revoked
         }
+    }
+
+    private static func revoke(_ db: Database, ids: [String], stamp: Double) throws -> Int {
+        var revoked = 0
+        for id in Set(ids).sorted() {
+            try db.execute(sql: """
+                UPDATE native_rule_records SET status = 'revoked', updated_at = ?, revoked_at = ?
+                WHERE id = ? AND status IN ('active', 'disabled')
+                """, arguments: [stamp, stamp, id])
+            revoked += db.changesCount
+        }
+        if revoked > 0 { _ = try Self.advanceVersion(db) }
+        return revoked
     }
 
     @discardableResult
     func revoke(ids: [String]) throws -> Int {
-        let unique = Array(Set(ids)).sorted()
-        guard !unique.isEmpty else { return 0 }
+        guard !ids.isEmpty else { return 0 }
         let stamp = now().timeIntervalSince1970
-        return try database.write { db in
-            var revoked = 0
-            for id in unique {
-                try db.execute(sql: """
-                    UPDATE native_rule_records SET status = 'revoked', updated_at = ?, revoked_at = ?
-                    WHERE id = ? AND status IN ('active', 'disabled')
-                    """, arguments: [stamp, stamp, id])
-                revoked += db.changesCount
-            }
-            if revoked > 0 { _ = try Self.advanceVersion(db) }
-            return revoked
-        }
+        return try database.write { db in try Self.revoke(db, ids: ids, stamp: stamp) }
     }
 
     @discardableResult

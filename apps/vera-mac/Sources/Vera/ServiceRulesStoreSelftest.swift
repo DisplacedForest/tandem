@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 @MainActor
 enum ServiceRulesStoreSelftest {
@@ -23,6 +24,12 @@ enum ServiceRulesStoreSelftest {
         try mismatchThenOrigin()
         try lockedRoundTrip()
         try crashRecovery()
+        try recoveryRetry()
+        try unavailableRecorder()
+        try atomicDeparture()
+        try freshRuleAfterDeparture()
+        try failedWriteAndClear()
+        try resolutionDuringWrite()
         print("SERVICE RULES STORE SELFTEST OK")
     }
 
@@ -530,7 +537,7 @@ enum ServiceRulesStoreSelftest {
         _ = try failing.records.markLeaving([NativeMCPDeparture(serviceID: relayID, toolIDs: [])])
         refused = false
         do { try failing.config.removeNativeMCPServer(id: relayID) } catch { refused = true }
-        try require(refused && (try failing.records.leaving()) == [relayID], "A failed write keeps a record an earlier change left")
+        try require(refused && (try failing.records.leaving()).isEmpty, "An earlier departure is recovered before recording the next change")
         failing.disk.failing = nil
 
         let second = serviceTag(hubID, "https://fixture-hub.example/second")
@@ -540,5 +547,222 @@ enum ServiceRulesStoreSelftest {
         try quick.config.updateNativeMCPServer(hubRow(url: hubAddress))
         try require(quick.status(lostTag) == .revoked && quick.status(second) == .revoked && (try quick.records.leaving()).isEmpty,
                     "Two changes in a row each remove the service's rules and leave no record")
+    }
+
+    static func allow(_ world: World, address: String = hubAddress) throws -> NativeRuleRecord {
+        let binding = serviceTag(hubID, address)
+        let target = try tag(binding)
+        let rule = record(.allow, tool: "mcp_set_widget", target: target)
+        guard let saved = world.store.addRuleRecord(rule) else {
+            throw NativeToolError.failed("The fixture allow saves")
+        }
+        return saved
+    }
+
+    static func decision(_ world: World, rule: NativeRuleRecord) -> NativeRuleDecision {
+        let resolver = world.store.nativeRuleSource.resolver(for: "fixture", requestText: "")
+        let targets = NativeRuleTarget.serviceSubject(tag: rule.serviceTag ?? "", arguments: [:])
+        return resolver.tool(rule.toolID, targets: targets).decision(for: .serviceChanges)
+    }
+
+    static func sql(_ world: World, _ statement: String) throws {
+        try world.repository.database.write { db in try db.execute(sql: statement) }
+    }
+
+    static let refuseClear = """
+        CREATE TRIGGER refuse_departure_clear BEFORE DELETE ON native_service_rule_departures
+        BEGIN SELECT RAISE(ABORT, 'Synthetic clear failure'); END
+        """
+
+    static func recoveryRetry() throws {
+        let failures = [
+            ("ALTER TABLE native_service_rule_departures RENAME TO held_departures",
+             "ALTER TABLE held_departures RENAME TO native_service_rule_departures", "Reading departures"),
+            ("ALTER TABLE native_rule_records RENAME TO held_rules",
+             "ALTER TABLE held_rules RENAME TO native_rule_records", "Reading rules"),
+            ("""
+             CREATE TRIGGER refuse_rule_revoke BEFORE UPDATE OF status ON native_rule_records
+             WHEN NEW.status = 'revoked' BEGIN SELECT RAISE(ABORT, 'Synthetic revoke failure'); END
+             """, "DROP TRIGGER refuse_rule_revoke", "Revoking rules")
+        ]
+        for (breakStore, repairStore, name) in failures {
+            let world = try World([hubRow()], tags: [])
+            let saved = try allow(world)
+            try require(decision(world, rule: saved) == .act(.grant), "The tagged allow works before recovery is owed")
+            _ = try world.records.markLeaving([NativeMCPDeparture(serviceID: hubID, toolIDs: [])])
+            try sql(world, breakStore)
+            world.store.recoverDepartedServices()
+            let source = world.store.nativeRuleSource
+            try require(source.hasFailed && !source.currentRecords.contains { $0.id == saved.id },
+                        name + " failing drops the loaded allow")
+            try require(decision(world, rule: saved) == .ask, name + " failing cannot authorize the service change")
+            try sql(world, repairStore)
+            try require(try world.records.leaving() == [hubID], "Failed recovery leaves the departure for retry")
+            try require(try world.records.record(id: saved.id)?.status == .active, "Failed recovery leaves the rule stored")
+            try require(decision(world, rule: saved) == .ask, "The service still asks after recovery succeeds")
+            try require(try world.records.leaving().isEmpty, "Resolving a rule retries the departure after the store recovers")
+            try require(try world.records.record(id: saved.id)?.status == .revoked, "The retry revokes the captured allow")
+        }
+
+        let world = try World([hubRow()], tags: [])
+        let saved = try allow(world)
+        _ = try world.records.markLeaving([NativeMCPDeparture(serviceID: hubID, toolIDs: [])])
+        try sql(world, refuseClear)
+        world.restart()
+        try require(world.store.nativeRuleSource.hasFailed, "Failed launch recovery holds back loaded allows")
+        try require(decision(world, rule: saved) == .ask, "A failed launch recovery cannot use the tagged allow")
+        try sql(world, "DROP TRIGGER refuse_departure_clear")
+        try world.config.updateNativeMCPServer(hubRow(name: "Renamed fixture hub"))
+        try require(try world.records.leaving().isEmpty, "Saving a service list retries launch recovery")
+        try require(try world.records.record(id: saved.id)?.status == .revoked, "The save retry finishes the owed revocation")
+    }
+
+    static func unavailableRecorder() throws {
+        let message = "The change couldn't be saved, so nothing was changed. Try again."
+        let world = try World([hubRow(), relayRow()], tags: [])
+        let unavailable = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil, artifactPersistenceEnabled: false)
+        unavailable.followServiceRemovals(of: world.config)
+        var refusal: String?
+        do { try world.config.removeNativeMCPServer(id: hubID) }
+        catch { refusal = error.localizedDescription }
+        try require(refusal == message, "An attached recorder without a rules store refuses removal with the save error")
+        try require(world.config.nativeMCPServiceIDs == [hubID, relayID], "A refused removal keeps both services")
+        refusal = nil
+        do { try world.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/new")) }
+        catch { refusal = error.localizedDescription }
+        try require(refusal == message, "An attached recorder without a rules store refuses an address change")
+        var renamed = world.row(hubID)
+        renamed["name"] = "Renamed fixture hub"
+        renamed["timeout_seconds"] = 15.0
+        try world.config.updateNativeMCPServer(renamed)
+        try require(world.row(hubID)["name"] as? String == "Renamed fixture hub",
+                    "A name and timeout change needs no departure record")
+
+        let disk = NativeMCPInstallSelftest.Disk()
+        disk.contents = ["native_mcp_servers": [hubRow(), relayRow()]]
+        let keys = NativeCredentialFixtureStore()
+        let config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
+                                 nativeMCP: NativeMCPManager(servers: [], tokens: keys),
+                                 writeConfiguration: { disk.contents = $0 })
+        try config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/new"))
+        try require(config.nativeMCPServerRows.contains { ($0["url"] as? String) == "https://fixture-hub.example/new" },
+                    "A fixture with no attached recorder can change an address")
+        try config.removeNativeMCPServer(id: hubID)
+        try require(config.nativeMCPServiceIDs == [relayID], "A fixture with no attached recorder can remove a service")
+
+        let blocked = try World([hubRow()], tags: [])
+        let saved = try allow(blocked)
+        try sql(blocked, """
+            CREATE TRIGGER refuse_departure_record BEFORE INSERT ON native_service_rule_departures
+            BEGIN SELECT RAISE(ABORT, 'Synthetic recording failure'); END
+            """)
+        refusal = nil
+        do { try blocked.config.removeNativeMCPServer(id: hubID) }
+        catch { refusal = error.localizedDescription }
+        try require(refusal == message && blocked.config.nativeMCPServiceIDs == [hubID],
+                    "A departure that cannot be recorded refuses the settings change")
+        try require(try blocked.records.record(id: saved.id)?.status == .active, "A recording failure leaves the rule stored")
+        try require(try blocked.records.leaving().isEmpty, "A recording failure leaves no partial departure")
+    }
+
+    static func atomicDeparture() throws {
+        let world = try World([hubRow()], tags: [])
+        let saved = try allow(world)
+        let revision = try world.records.version()
+        _ = try world.records.markLeaving([NativeMCPDeparture(serviceID: hubID, toolIDs: [])])
+        try require(try world.records.confirm(revision: revision, authorizing: [saved.id]) == .stale,
+                    "Recording a departure invalidates an earlier authorization")
+        let recordedRevision = try world.records.version()
+        try sql(world, refuseClear)
+        var refused = false
+        do { _ = try world.records.finishLeaving() } catch { refused = true }
+        try require(refused, "A failed record deletion fails the whole departure transaction")
+        try require(try world.records.record(id: saved.id)?.status == .active, "A failed record deletion rolls back revocation")
+        try require(try world.records.leaving() == [hubID], "A failed record deletion keeps the departure")
+        try require(try world.records.version() == recordedRevision, "A failed departure rolls back the rule revision")
+        try sql(world, "DROP TRIGGER refuse_departure_clear")
+        try require(try world.records.finishLeaving() == 1, "The departure transaction succeeds after repair")
+        try require(try world.records.record(id: saved.id)?.status == .revoked, "The successful transaction revokes the rule")
+        try require(try world.records.leaving().isEmpty, "The successful transaction deletes the departure")
+    }
+
+    static func freshRuleAfterDeparture() throws {
+        let world = try World([hubRow()], tags: [])
+        let old = try allow(world)
+        let nextAddress = "https://fixture-hub.example/new"
+        try sql(world, refuseClear)
+        try world.config.updateNativeMCPServer(hubRow(url: nextAddress))
+        try require(world.row(hubID)["url"] as? String == nextAddress, "The address change completes despite failed departure cleanup")
+        try require(try world.records.leaving() == [hubID], "Failed cleanup leaves the captured departure for retry")
+        try require(try world.records.record(id: old.id)?.status == .active, "Failed cleanup rolls back revocation at commit time")
+        let fresh = try allow(world, address: nextAddress)
+        try require(decision(world, rule: fresh) == .ask, "A fresh saved allow stays held back while recovery fails")
+        try sql(world, "DROP TRIGGER refuse_departure_clear")
+        world.restart()
+        try require(try world.records.record(id: old.id)?.status == .revoked, "Relaunch finishes the old rule's departure")
+        try require(try world.records.record(id: fresh.id)?.status == .active, "Relaunch preserves the rule saved after the completed change")
+        try require(decision(world, rule: fresh) == .act(.grant), "The new address's saved allow works after relaunch")
+        try require(try world.records.leaving().isEmpty, "Relaunch clears the completed departure")
+    }
+
+    static func failedWriteAndClear() throws {
+        let world = try World([hubRow(), relayRow()], tags: [])
+        let saved = try allow(world)
+        world.disk.failing = { _ in true }
+        try sql(world, refuseClear)
+        var refused = false
+        do { try world.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/new")) }
+        catch { refused = true }
+        try require(refused && (world.row(hubID)["url"] as? String) == hubAddress, "A failed settings write keeps the old address")
+        try require(try world.records.leaving() == [hubID], "A failed cancellation retains its departure")
+        try require(try world.records.record(id: saved.id)?.status == .active, "A failed write and clear leave the rule stored")
+        try require(decision(world, rule: saved) == .ask, "A failed cancellation holds the saved allow back")
+        try require(try world.records.record(id: saved.id)?.status == .active, "A rule retry cannot revoke a known canceled change")
+        world.disk.failing = nil
+        var refusal: String?
+        do { try world.config.removeNativeMCPServer(id: relayID) }
+        catch { refusal = error.localizedDescription }
+        try require(refusal == "The change couldn't be saved, so nothing was changed. Try again.",
+                    "A failed cancellation refuses another departure")
+        try require(try world.records.leaving() == [hubID], "Another departure is not recorded before cancellation succeeds")
+        try require(world.config.nativeMCPServiceIDs == [hubID, relayID], "The refused departure keeps both services")
+        try sql(world, "DROP TRIGGER refuse_departure_clear")
+        try world.config.removeNativeMCPServer(id: relayID)
+        try require(try world.records.leaving().isEmpty, "The next change clears the canceled departure first")
+        try require(try world.records.record(id: saved.id)?.status == .active, "Successful cancellation keeps the old service's rule")
+        world.restart()
+        try require(decision(world, rule: saved) == .act(.grant), "The preserved allow works again after relaunch")
+
+        let uncertain = try World([hubRow()], tags: [])
+        let previous = try allow(uncertain)
+        uncertain.disk.failing = { _ in true }
+        try sql(uncertain, refuseClear)
+        refused = false
+        do { try uncertain.config.removeNativeMCPServer(id: hubID) } catch { refused = true }
+        try require(refused, "The interrupted fixture settings write fails")
+        try sql(uncertain, "DROP TRIGGER refuse_departure_clear")
+        uncertain.restart()
+        try require(try uncertain.records.record(id: previous.id)?.status == .revoked,
+                    "Relaunch without the cancellation knowledge loses the earlier rule and asks again")
+        try require(uncertain.config.nativeMCPServiceIDs == [hubID], "That recovery leaves the unchanged settings alone")
+    }
+
+    static func resolutionDuringWrite() throws {
+        let world = try World([hubRow()], tags: [])
+        let saved = try allow(world)
+        let source = world.store.nativeRuleSource
+        var seen: [(failed: Bool, status: NativeRuleStatus?)] = []
+        world.disk.failing = { _ in
+            _ = source.resolver(for: "fixture", requestText: "")
+            seen.append((source.hasFailed, try? world.records.record(id: saved.id)?.status))
+            return false
+        }
+        try world.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/new"))
+        world.disk.failing = nil
+        try require(seen.count == 1, "The fixture resolved a rule while the service list was being written")
+        try require(seen.first?.failed == false, "A rule resolution during a service list write doesn't fail the rule source")
+        try require(seen.first?.status == .active, "A rule resolution during the write doesn't revoke before the write lands")
+        try require(!source.hasFailed && (try world.records.record(id: saved.id)?.status) == .revoked && (try world.records.leaving()).isEmpty,
+                    "Once the write lands, the departure completes and the rule source stays healthy")
     }
 }
