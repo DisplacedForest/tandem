@@ -47,7 +47,8 @@ def request(policy, name, priority='background', seconds=60):
     return policy.request(name, RESOURCE, priority, seconds)
 
 
-def test_foreground_precedes_every_queued_background(policy):
+def test_foreground_precedes_every_queued_background(roomy_policy):
+    policy = roomy_policy
     assert request(policy, 'active')['state'] == 'admitted'
     for n in range(5):
         assert request(policy, f'queued-{n}')['state'] == 'pending'
@@ -75,7 +76,8 @@ def test_slot_configuration_and_resource_isolation(tmp_path):
     assert request(policy, 'foreground', 'foreground')['state'] == 'admitted'
 
 
-def test_duplicate_acquire_never_extends_active_deadline_and_cancel_race(policy):
+def test_duplicate_acquire_never_extends_active_deadline_and_cancel_race(roomy_policy):
+    policy = roomy_policy
     first = request(policy, 'stable')
     time.sleep(0.01)
     second = request(policy, 'stable')
@@ -259,7 +261,9 @@ def test_deadline_discards_stubborn_result_and_lease_expires(policy, monkeypatch
     asyncio.run(run())
 
 
-def test_worker_context_automatic_and_foreground_router_independent_of_worker_failure(policy, monkeypatch):
+def test_worker_context_automatic_and_foreground_router_independent_of_worker_failure(roomy_policy, monkeypatch):
+    policy = roomy_policy
+
     async def run():
         seen = []
         async def worker(task):
