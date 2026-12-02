@@ -168,7 +168,8 @@ extension SelfTest {
     }
 
     nonisolated static let malformedReplies = [
-        "{\"decision\": \"authorized\", \"why\": \"typed\"}", "{\"run\": true}", "```json\n{\"decision\": \"authorized\"}\n```",
+        "{\"decision\": \"authorized\", \"why\": \"typed\"}", "{\"run\": true}", "```json\n{\"decision\": \"authorized\"}\n``` They asked.",
+        "Here:\n```json\n{\"decision\": \"authorized\"}\n```", "```json\n{\"decision\": \"authorized\"}", "```text\n{\"decision\": \"authorized\"}\n```",
         "{\"decision\": \"unclear\", \"decision\": \"authorized\"}", "{\"decision\": \"authorized\"} because they asked", "Sure. {\"decision\": \"authorized\"}",
         "{\"decision\": \"yes\"}", "{\"decision\": \"Authorized\"}", "{\"decision\": true}", "{\"decision\": null}", "{}", "[\"authorized\"]", "\"authorized\"",
         "authorized", "", "   ", "{\"decision\": \"authorized\"}{\"decision\": \"authorized\"}", "<think>no close {\"decision\": \"authorized\"}",
