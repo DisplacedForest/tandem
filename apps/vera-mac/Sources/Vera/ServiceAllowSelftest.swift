@@ -245,6 +245,17 @@ enum ServiceAllowSelftest {
         try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["close_update"] }.allSatisfy { $0.target == tag },
                     "The offer's wide allow carries the service's binding")
 
+        let (stale, staleMessage, staleOffer) = try await reach("post_update")
+        let servers = manager.servers.map(\.configuration)
+        let retired = manager.applyConfigurationSynchronously([])
+        await manager.retireConfiguration(retired)
+        let held = store.ruleRecords.count
+        store.answerRuleOffer(.allow, messageID: staleMessage, blockID: staleOffer.blockID, everywhere: { _ in false })
+        try require(shown(stale).first?.1.state == .closed && store.ruleRecords.count == held,
+                    "An offer answered after its service is gone saves nothing and closes")
+        _ = manager.applyConfigurationSynchronously(servers)
+        for id in Set(servers.map(\.id)) { await manager.connect(id) }
+
         let (off, offMessage, offOffer) = try await reach("move_update")
         store.answerRuleOffer(.neverOffer, messageID: offMessage, blockID: offOffer.blockID, everywhere: { _ in false })
         let key = RuleOfferSubject.toolName + ":" + (ids["move_update"] ?? "")

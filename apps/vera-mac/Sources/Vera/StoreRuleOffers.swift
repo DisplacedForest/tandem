@@ -133,6 +133,7 @@ extension ChatStore {
         guard offer.open else { show(.closed); return }
         guard (try? store.state(conversationID: conversationID, key: subject.key).answered) == false else { show(.closed); return }
         let binding = subject.toolID.flatMap { ruleServiceBindings()[$0] }
+        if subject.toolID != nil, binding == nil, answer == .allow || answer == .allowEverywhere { show(.closed); return }
         let wanted = RuleOffer.record(subject, conversationID: conversationID, binding: binding)
         let held = ruleRecords.first { RuleOffer.same($0, wanted) }
         func withdrawn() -> Bool {

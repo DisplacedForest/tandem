@@ -6,6 +6,13 @@ struct NativeMCPDeparture: Equatable, Sendable {
     let toolIDs: Set<String>
 }
 
+struct NativeMCPDepartures: Equatable, Sendable {
+    var services: [NativeMCPDeparture]
+    var sweep: Bool
+
+    var isEmpty: Bool { services.isEmpty && !sweep }
+}
+
 extension NativeMCPServerConfiguration {
     var binding: String { NativeMCPStandingPermission.binding(id: id, endpoint: endpoint) }
     var declaredToolIDs: Set<String> { Set(readTools.union(actTools).map(toolID)) }
@@ -90,7 +97,10 @@ extension ChatStore {
 
 extension ChatStore {
     func followServiceRemovals(of config: ConfigStore) {
-        config.nativeMCPServicesLeft = { [weak self] departures in self?.forgetServiceRules(departures) }
+        config.nativeMCPServicesLeft = { [weak self, weak config] departures in
+            self?.forgetServiceRules(departures.services)
+            if departures.sweep, let bindings = config?.nativeMCPBindings { self?.sweepServiceRules(keeping: bindings) }
+        }
         if let bindings = config.nativeMCPBindings { sweepServiceRules(keeping: bindings) }
     }
 }

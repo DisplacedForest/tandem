@@ -287,7 +287,9 @@ enum ServiceRulesSelftest {
         let parsed = NativeServiceConditions.rule(made.value)
         try require(parsed?.free == ["area", "label"] && parsed?.pinned["category"] == .string("Beacon"), "Conditions read back as written")
         let shuffled = "  {\"pinned\":{\"zone\":\"Café ✓\",\"category\":\"Beacon\"},\"free\":[\"label\",\"area\"],\"binding\":\"\(binding)\"} "
-        try require(NativeRuleTarget.make(.conditions, shuffled) == made, "Conditions have one canonical form")
+        try require(NativeRuleTarget.make(.conditions, shuffled) == nil, "Conditions in another key order or spacing are refused")
+        try require(NativeRuleTarget.make(.conditions, made.value) == made, "Conditions in their own canonical form are kept")
+        try canonicalOnly()
         let empty = NativeServiceConditions.rule(binding: binding, pinned: [:], free: ["label"])
         let overlap = NativeServiceConditions.rule(binding: binding, pinned: ["label": .string("x")], free: ["label"])
         let doubled = NativeServiceConditions.rule(binding: binding, pinned: ["category": .null], free: ["label", "label"])
@@ -340,6 +342,31 @@ enum ServiceRulesSelftest {
         try require(decided([rule], arguments: ["category": .string("siren")]) == .ask, "A call outside the conditions falls back to the setting")
         let other = record(.allow, tool: toolB, target: try conditions(["category": .string("beacon")], free: ["label"]))
         try require(decided([other]) == .ask, "Conditions saved on one tool don't cover another")
+    }
+
+    static func canonicalOnly() throws {
+        let prefix = "{\"binding\":\"" + binding + "\","
+        func refused(_ text: String) -> Bool {
+            NativeRuleTarget.make(.conditions, text) == nil && NativeServiceConditions.rule(text) == nil
+        }
+        let valid = prefix + "\"free\":[],\"pinned\":{\"mode\":\"safe\"}}"
+        try require(!refused(valid), "A canonical conditions value is accepted")
+        try require(refused(prefix + "\"free\":[],\"pinned\":{\"mode\":\"safe\",\"mode\":\"danger\"}}"), "A pinned name given twice is refused")
+        try require(refused(prefix + "\"free\":[],\"free\":[],\"pinned\":{\"mode\":\"safe\"}}"), "A top-level field given twice is refused")
+        try require(refused(prefix + "\"free\":[],\"pinned\":{\"mode\":{\"a\":1,\"a\":2}}}"), "A nested name given twice is refused")
+        try require(refused(prefix + "\"free\":[],\"pinned\":{\"mode\": \"safe\"}}"), "Extra spacing is refused")
+        try require(refused(prefix + "\"free\":[],\"pinned\":{\"id\":9007199254740993}}"), "A number that can't be held exactly is refused")
+        try require(NativeServiceConditions.rule(binding: binding, pinned: ["id": .number(9_007_199_254_740_992)], free: []) == nil
+                    && NativeServiceConditions.rule(binding: binding, pinned: ["id": .number(.infinity)], free: []) == nil
+                    && NativeServiceConditions.rule(binding: binding, pinned: ["id": .array([.number(-9_007_199_254_740_992)])], free: []) == nil,
+                    "A pin at 2^53 or beyond, or not finite, is refused")
+        let largest = try conditions(["id": .number(9_007_199_254_740_991)])
+        try require(decided([record(.allow, target: largest)], arguments: ["id": .number(9_007_199_254_740_991)]) == .act(.grant),
+                    "The largest exact number still matches itself")
+        try require(decided([record(.allow, target: largest)], arguments: ["id": .number(9_007_199_254_740_992)]) == .ask,
+                    "A call number at 2^53 matches nothing")
+        try require(!NativeServiceConditions.same(.number(9_007_199_254_740_992), .number(9_007_199_254_740_992))
+                    && !NativeServiceConditions.same(.number(.infinity), .number(.infinity)), "A number past exact range never matches, even itself")
     }
 
     static func valueTypes() throws {
