@@ -31,6 +31,12 @@ enum SectionTextFixture {
         ("empty note and no brace", "Dust",
          "{\"text\":\"Run the extractor while cutting.\",\"note\":\"\"",
          "Run the extractor while cutting."),
+        ("text as pairs with an indented code body", "Shell",
+         "{\"text\":{\"heading\":\"Example\",\"body\":\"    echo ready\\n    echo done\"}}",
+         "### Example\n\n    echo ready\n    echo done"),
+        ("text as pairs whose heading repeats the section's, then an indented code body", "Example",
+         "{\"text\":{\"heading\":\"Example\",\"body\":\"\\n    echo ready\\n    echo done\\n\"}}",
+         "    echo ready\n    echo done"),
         ("note before text", "Storage",
          "{\n \"note\": \"I grouped the boxes by size.\",\n \"text\": \"**Storage**\\n\\nSmall parts go in the drawers.\"\n}",
          "Small parts go in the drawers."),
@@ -141,8 +147,11 @@ extension SelfTest {
     private static func sectionTextPlainKept() async throws {
         let require = NativeTaskFixture.require
         let plain = SectionTextFixture.plain
-        try require(NativeDocumentWorker.parseSectionText("\n\n  " + plain + "  \n", heading: "Tools") == .accepted(plain),
-                    "Plain Markdown with a table, quotes, braces and line breaks is kept as written apart from trimming")
+        try require(NativeDocumentWorker.parseSectionText("\n \n" + plain + "  \n\n", heading: "Tools") == .accepted(plain),
+                    "Plain Markdown with a table, quotes, braces and line breaks is kept as written apart from blank lines and trailing spaces at its edges")
+        try require(NativeDocumentWorker.parseSectionText("\n    echo ready\n    echo done\n") == .accepted("    echo ready\n    echo done")
+                    && NativeDocumentWorker.parseSectionText("```\n\n    echo ready\n```") == .accepted("    echo ready"),
+                    "An indented code block at the start of a section keeps its indentation")
         try require(NativeDocumentWorker.parseSectionText("First paragraph.\r\n\r\nSecond paragraph.") == .accepted("First paragraph.\n\nSecond paragraph."),
                     "A section is kept as written apart from trimming and line endings, which become LF")
         try require(NativeDocumentWorker.parseSectionText("{\"title\": \"not a section key\"}\n\nBody.") == .accepted("{\"title\": \"not a section key\"}\n\nBody."),

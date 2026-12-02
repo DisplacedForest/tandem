@@ -583,12 +583,14 @@ enum NativeDocumentWorker {
     }
 
     static func parseSectionText(_ response: String, heading: String? = nil) -> NativeDocumentParsed<String> {
-        var body = SectionReply.unwrapped(response.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+        let normalized = response.replacingOccurrences(of: "\r\n", with: "\n")
+        let trimmed = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = SectionReply.unwrapped(trimmed)
+        var text = body == trimmed ? SectionReply.blankLinesTrimmed(normalized) : body
         if SectionReply.opensObject(body) {
-            guard let text = SectionReply.text(in: body) else { return .rejected("not_json") }
-            body = text
+            guard let inner = SectionReply.text(in: body) else { return .rejected("not_json") }
+            text = SectionReply.blankLinesTrimmed(inner.replacingOccurrences(of: "\r\n", with: "\n"))
         }
-        var text = body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if let heading { text = SectionReply.withoutHeading(text, heading: heading) }
         guard !text.isEmpty else { return .rejected("empty") }
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
@@ -895,7 +897,7 @@ enum SectionReply {
         guard ["", "markdown", "md"].contains(label) else { return text }
         let inside = lines.dropFirst().dropLast()
         guard !inside.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }) else { return text }
-        return inside.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return blankLinesTrimmed(inside.joined(separator: "\n"))
     }
 
     static func opensObject(_ text: String) -> Bool {
@@ -913,6 +915,13 @@ enum SectionReply {
         if let walked = walk(Array(reply.unicodeScalars)) { return walked }
         guard let data = reply.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["text"] as? String
+    }
+
+    static func blankLinesTrimmed(_ text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        return lines.joined(separator: "\n").replacingOccurrences(of: "[ \t]+$", with: "", options: .regularExpression)
     }
 
     static func withoutHeading(_ text: String, heading: String) -> String {
@@ -933,7 +942,7 @@ enum SectionReply {
         }
         guard folded(bare) == folded(heading), !folded(heading).isEmpty else { return text }
         lines.removeFirst()
-        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return blankLinesTrimmed(lines.joined(separator: "\n"))
     }
 
     private static func folded(_ text: String) -> String {
@@ -1001,10 +1010,9 @@ enum SectionReply {
             index = skip(scalars, index + 1)
             guard index < scalars.count, scalars[index] == "\"", let (value, afterValue) = string(scalars, index + 1) else { return nil }
             index = afterValue
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             switch key {
-            case "heading", "title": pieces.append("### " + trimmed)
-            case "body", "content", "text": pieces.append(trimmed)
+            case "heading", "title": pieces.append("### " + value.trimmingCharacters(in: .whitespacesAndNewlines))
+            case "body", "content", "text": pieces.append(blankLinesTrimmed(value))
             default: return nil
             }
             index = skip(scalars, index)
