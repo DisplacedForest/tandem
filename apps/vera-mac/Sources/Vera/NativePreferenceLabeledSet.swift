@@ -36,7 +36,7 @@ enum NativePreferenceLabeledSet {
         NativePreferenceExample(text: "Plain text is better for me than markdown formatting.", label: .standing, kind: .preference, heldOut: false),
         NativePreferenceExample(text: "Tell me when you're unsure instead of sounding confident.", label: .standing, kind: .preference, heldOut: false),
         NativePreferenceExample(text: "Answers that open with a long preamble make me tune out.", label: .standing, kind: .preference, heldOut: false),
-        NativePreferenceExample(text: "Actually go back to miles and pounds.", label: .remove(2), kind: .removal, heldOut: false, saved: ["Call the person Sam", "Use metric units", "Cite sources for facts"]),
+        NativePreferenceExample(text: "Actually go back to miles and pounds.", label: .change(2), kind: .removal, heldOut: false, saved: ["Call the person Sam", "Use metric units", "Cite sources for facts"]),
         NativePreferenceExample(text: "American spelling is fine again, drop that one.", label: .remove(2), kind: .removal, heldOut: false, saved: ["Never use em dashes", "Answer in British English"]),
         NativePreferenceExample(text: "You can stop leading with the conclusion.", label: .remove(2), kind: .removal, heldOut: false, saved: ["Don't use emoji", "Give the answer first, reasoning after", "Use tables for comparisons"]),
         NativePreferenceExample(text: "Forget the bullets thing.", label: .remove(1), kind: .removal, heldOut: false, saved: ["Prefers bullet points", "Dates in day-month-year order"]),

@@ -166,10 +166,11 @@ extension SelfTest {
     private static func uncappedUnusableOnce() async throws {
         let require = NativeTaskFixture.require
         let cases: [(String, String, String)] = [
-            ("draft-0", "This is not the object.", NativeDocumentWorker.notJSONReason),
-            ("revise-0", "Revised, but not as JSON.", NativeDocumentWorker.notJSONReason),
+            ("draft-0", "\t \t", NativeDocumentWorker.emptyReason),
+            ("revise-0", "{\"text\":\"Revised, but the text never closes", NativeDocumentWorker.sectionShapeReason),
             ("outline", "{\"sections\":[]}", NativeDocumentWorker.emptyReason),
             ("condense-0", "{\"text\":\"\"}", NativeDocumentWorker.emptyReason),
+            ("condense-0", "I will summarize the supplied material next.", NativeDocumentWorker.notJSONReason),
         ]
         for (phase, bad, reason) in cases {
             let repository = try LocalChatRepository(inMemory: true)
@@ -208,7 +209,7 @@ extension SelfTest {
             await recorder.record(job)
             if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
             let released: Int = await release.count("retry")
-            if job.phase == "draft-1", released == 0 { return .text("Plain words, not the object.") }
+            if job.phase == "draft-1", released == 0 { return .text("\t \t") }
             return UncappedFixture.ordinary(job)
         }
         try await harness.start()
@@ -230,40 +231,40 @@ extension SelfTest {
         try require(after.count == 4, "Retry asked once more and was answered: \(after.count)")
         let firstSystem: String = UncappedFixture.system(after[0])
         let retried: String = UncappedFixture.system(after[3])
-        try require(retried != firstSystem && retried.contains(NativeDocumentWorker.notJSONReason), "Retry sends a request that differs from the first")
+        try require(retried != firstSystem && retried.contains(NativeDocumentWorker.emptyReason), "Retry sends a request that differs from the first")
         await harness.stop()
     }
 
     private static func uncappedMalformed() async throws {
         let require = NativeTaskFixture.require
-        let bad: [String] = [
-            "Short.",
-            "```markdown\nA fenced section body.\n```",
-            "{\"body\":\"No text field here.\"}",
-            "{\"text\":\"First line\nsecond line\"}",
-            String(repeating: "Long raw words. ", count: 4_000),
+        let kept: [(String, String)] = [
+            ("Short.", "Short."),
+            ("```markdown\nA fenced section body.\n```", "A fenced section body."),
+            ("{\"body\":\"No text field here.\"}", "{\"body\":\"No text field here.\"}"),
+            ("{\"text\":\"First line\nsecond line\"}", "First line\nsecond line"),
+            (String(repeating: "Long raw words. ", count: 4_000), String(repeating: "Long raw words. ", count: 4_000).trimmingCharacters(in: .whitespaces)),
         ]
-        for reply in bad {
+        for (reply, expected) in kept {
             let parsed = NativeDocumentWorker.parseSectionText(reply)
-            try require(parsed == .rejected("not_json"), "A malformed reply is rejected: \(reply.prefix(40))")
+            try require(parsed == .accepted(expected), "A reply in another shape is kept as its section: \(reply.prefix(40))")
         }
-        for reply in bad {
+        for (reply, expected) in kept {
             let repository = try LocalChatRepository(inMemory: true)
             let counter = NativeTaskEngineCounter()
             let recorder = NativeTaskJobRecorder()
             let harness = try uncappedHarness(repository, counter) { job in
                 await recorder.record(job)
                 if job.phase == "outline" { return UncappedFixture.plan(["Layout"]) }
-                let seen: Int = await counter.count("generate:\(job.phase)")
-                if job.phase == "draft-0", seen == 1 { return .text(reply) }
+                if job.phase == "draft-0" { return .text(reply) }
+                if job.phase == "revise-0" { return .text(expected) }
                 return UncappedFixture.ordinary(job)
             }
             try await harness.start()
-            let reference = try await harness.submitDocument(title: "Malformed", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
-            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A malformed draft is asked for again and finishes")
+            let reference = try await harness.submitDocument(title: "Shapes", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
+            try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A draft in another shape finishes")
             let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "draft-0" }
-            let second: String = tries.count == 2 ? UncappedFixture.system(tries[1]) : ""
-            try require(second.contains(NativeDocumentWorker.notJSONReason), "The second request says the reply was not the JSON asked for")
+            try require(tries.count == 1, "The draft was asked once: \(tries.count)")
+            try require(try uncappedReport(repository, reference).contains(expected), "The section is in the document as written")
             await harness.stop()
         }
     }
@@ -393,7 +394,7 @@ extension SelfTest {
             await recorder.record(job)
             if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
             if job.phase == "revise-0" { return try await TaskReplyCauseWire.complete("length", job: job) }
-            if job.phase == "revise-1" { return .text("Plain revision words.") }
+            if job.phase == "revise-1" { return .text("{\"text\":\"A revision whose text never closes") }
             return UncappedFixture.ordinary(job)
         }
         try await harness.start()
@@ -408,7 +409,7 @@ extension SelfTest {
         try require(cut.count == 3 && plain.count == 3, "Each revision was asked three times: \(cut.count) \(plain.count)")
         let cutLast: String = UncappedFixture.system(cut[2])
         let plainLast: String = UncappedFixture.system(plain[2])
-        try require(cutLast.contains(NativeDocumentWorker.reviseCutOffReason) && plainLast.contains(NativeDocumentWorker.notJSONReason),
+        try require(cutLast.contains(NativeDocumentWorker.reviseCutOffReason) && plainLast.contains(NativeDocumentWorker.sectionShapeReason),
                     "Each revision was asked again with its reason")
         try require(!(try uncappedAsked(harness, reference)), "No card was shown for a revision")
         await harness.stop()
@@ -606,7 +607,7 @@ extension SelfTest {
         let harness = try uncappedHarness(repository, counter) { job in
             if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
             let released: Int = await release.count("retry")
-            if job.phase == "draft-1", released == 0 { return .text("Not usable.") }
+            if job.phase == "draft-1", released == 0 { return .text("\t \t") }
             return UncappedFixture.ordinary(job)
         }
         try await harness.start()
@@ -655,22 +656,27 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let section: String = "{\"text\":\"A good section.\"}"
         let plan: String = "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Cover the layout\"}]}"
-        let wrappedSections: [String] = ["[" + section + ",", "[" + section + "]", "```json\n[" + section + "]\n```"]
-        let looseSections: [String] = [section + ",", "Here is the section: " + section + " Hope that helps.", "```json\n" + section, "```json\n" + section + ",\n```", section + section,
-                                      "```json\n" + section + "\nHope that helps.```", "```json and more\n" + section + "\n```", "```{}\n" + section + "\n```"]
-        let badSections: [String] = wrappedSections + looseSections
-        for reply in badSections {
-            try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "A wrapped section is rejected: \(reply)")
+        let unreadable: [String] = [section + section, "{\"text\":\"A good section.\"} Hope that helps.", "{\"text\":\"Never closes", "{\"text\":12}",
+                                    "{\"text\":\"A good section.\",\"extra\":true,\"more\":", "```\n" + section + section + "\n```"]
+        for reply in unreadable {
+            try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "An object that can't be read is asked for again: \(reply)")
+        }
+        let asWritten: [String] = ["[" + section + ",", "[" + section + "]", "Here is the section: " + section + " Hope that helps.",
+                                   "```json\n" + section + "\nHope that helps.```", "```json and more\n" + section + "\n```", "```{}\n" + section + "\n```",
+                                   "```json\n" + section + "\n```", "```json\n" + section, "```json\n" + section + ",\n```", "Here it is.\n" + section,
+                                   "```json\n" + section + section + "\n```"]
+        for reply in asWritten {
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted(reply), "A reply that doesn't open as the object is kept as written: \(reply)")
+        }
+        let goodSections: [String] = ["\n  " + section + "\n", section, section + ",", "```\n" + section + "\n```", "```markdown\n" + section + ",\n```"]
+        for reply in goodSections {
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A section object, alone or in a wrapper fence, is accepted: \(reply)")
         }
         let wrappedPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
         let loosePlans: [String] = [plan + ",", "Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan, "```\n" + plan + "\nDone.```"]
         let badPlans: [String] = wrappedPlans + loosePlans
         for reply in badPlans {
             try require(NativeDocumentWorker.parseOutline(reply) == .rejected("not_json"), "A wrapped plan is rejected: \(reply)")
-        }
-        let goodSections: [String] = ["```json\n" + section + "\n```", "\n  " + section + "\n", section]
-        for reply in goodSections {
-            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A whole section object, fenced or not, is accepted: \(reply)")
         }
         let expected: [NativeDocumentSection] = [NativeDocumentSection(heading: "Layout", instructions: "Cover the layout")]
         let goodPlans: [String] = [plan, "```\n" + plan + "\n```"]
@@ -689,7 +695,7 @@ extension SelfTest {
             if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
             if job.phase == "draft-1" {
                 let seen: Int = await counter.count("generate:draft-1")
-                if seen < 3 { return .text("Not the object.") }
+                if seen < 3 { return .text("{\"text\":\"Never closes") }
                 return try await TaskReplyCauseWire.complete("empty", job: job)
             }
             return UncappedFixture.ordinary(job)
@@ -789,7 +795,7 @@ extension SelfTest {
         let harness = try uncappedHarness(repository, counter) { job in
             if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
             let released: Int = await release.count("retry")
-            if job.phase == "draft-1", released == 0 { return .text("Not usable.") }
+            if job.phase == "draft-1", released == 0 { return .text("\t \t") }
             return UncappedFixture.ordinary(job)
         }
         try await harness.start()

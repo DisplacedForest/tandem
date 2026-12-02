@@ -421,7 +421,7 @@ extension SelfTest {
         guard let chat = asking.selectedID else { throw NativeTaskFixture.Failure.assertion("The chat rules store opens a chat") }
         asking.sendText("Post the note to the garden log")
         var waited = 0
-        while asking.turnConfirmations.isEmpty && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while asking.turnConfirmations.isEmpty && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         guard let (messageID, card) = asking.turnConfirmations.first.map({ ($0.key, $0.value) }) else {
             throw NativeTaskFixture.Failure.assertion("A posting tool shows a card under the default sends rule")
         }

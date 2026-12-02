@@ -170,7 +170,7 @@ enum IconShot {
                         HStack(spacing: 12) {
                             JumpToLatestButton {}
                             InfoTip(text: "Shown on hover")
-                            TranscriptMarkerRow(marker: .preferenceSaved)
+                            TranscriptMarkerRow(marker: .preferenceSaved("Keep answers short"))
                         }
                         ConversationResultRow(title: "Quiet reading spaces")
                     }

@@ -139,6 +139,31 @@ struct NativePreferenceCaptureRecord: Equatable, Sendable {
     let userMessageID: String
     let outcome: NativePreferenceCaptureOutcomeKind
     let preferenceID: String?
+    var before: String? = nil
+    var after: String? = nil
+    var held: NativePreferenceHeld? = nil
+}
+
+struct NativePreferenceHeld: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case declined
+        case ask
+    }
+
+    var kind: Kind
+    var candidates: [String] = []
+    var saved: [String] = []
+
+    func encodedJSON() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    static func decodedJSON(_ raw: String?) -> NativePreferenceHeld? {
+        guard let raw else { return nil }
+        return try? JSONDecoder().decode(NativePreferenceHeld.self, from: Data(raw.utf8))
+    }
 }
 
 struct NativePreferenceStoreError: Error, LocalizedError, Equatable {
@@ -162,6 +187,7 @@ struct NativePreferenceStore: Sendable {
     static let maximumStatementCharacters = 300
     static let maximumActive = 40
     static let maximumQuoteCharacters = 2_000
+    static let wordsMigration = "nativePreferenceCaptureWordsV47"
 
     let database: DatabaseQueue
 
@@ -194,6 +220,14 @@ struct NativePreferenceStore: Sendable {
                 created_at DOUBLE NOT NULL
             );
             CREATE INDEX native_preference_captures_conversation ON native_preference_captures(conversation_id, created_at);
+            """)
+    }
+
+    static func migrateWords(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE native_preference_captures ADD COLUMN before_statement TEXT;
+            ALTER TABLE native_preference_captures ADD COLUMN after_statement TEXT;
+            ALTER TABLE native_preference_captures ADD COLUMN held_json TEXT;
             """)
     }
 
@@ -278,6 +312,13 @@ struct NativePreferenceStore: Sendable {
         return stored
     }
 
+    private static func prior(_ existing: Row) throws -> String {
+        let fields: [String: Any] = ["statement": existing["statement"] as String? ?? "", "kind": existing["kind"] as String? ?? "other",
+                                     "strength": existing["strength"] as String? ?? "standing",
+                                     "check_spec": (existing["check_spec"] as String?) ?? NSNull(), "quote": (existing["quote"] as String?) ?? NSNull()]
+        return String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), as: UTF8.self)
+    }
+
     private static func upsert(_ db: Database, statement: String, kind: NativePreferenceKind, strength: NativePreferenceStrength,
                                check: NativePreferenceCheck?, quote: String?, sourceTurnID: String?, now: Date) throws -> (id: String, prior: String?) {
         let key = normalized(statement)
@@ -287,10 +328,7 @@ struct NativePreferenceStore: Sendable {
             SELECT id, statement, kind, strength, check_spec, quote FROM native_preferences WHERE status = 'active' ORDER BY created_at, id
             """)
         if let existing = rows.first(where: { normalized($0["statement"] ?? "") == key }), let id: String = existing["id"] {
-            let fields: [String: Any] = ["statement": existing["statement"] as String? ?? "", "kind": existing["kind"] as String? ?? "other",
-                                         "strength": existing["strength"] as String? ?? "standing",
-                                         "check_spec": (existing["check_spec"] as String?) ?? NSNull(), "quote": (existing["quote"] as String?) ?? NSNull()]
-            let prior = String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), as: UTF8.self)
+            let prior = try Self.prior(existing)
             try db.execute(sql: """
                 UPDATE native_preferences
                 SET statement = ?, kind = ?, strength = ?, check_spec = COALESCE(?, check_spec), quote = COALESCE(?, quote), updated_at = ?
@@ -345,8 +383,8 @@ struct NativePreferenceStore: Sendable {
     func capture(turnID: String, userMessageID: String) throws -> NativePreferenceCaptureRecord? {
         try database.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id FROM native_preference_captures
-                WHERE turn_id = ? OR user_message_id = ?
+                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement, after_statement, held_json
+                FROM native_preference_captures WHERE turn_id = ? OR user_message_id = ?
                 """, arguments: [turnID, userMessageID]).flatMap(Self.decodeCapture)
         }
     }
@@ -354,8 +392,8 @@ struct NativePreferenceStore: Sendable {
     func capture(conversationID: String, userMessageID: String) throws -> NativePreferenceCaptureRecord? {
         try database.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id FROM native_preference_captures
-                WHERE conversation_id = ? AND user_message_id = ?
+                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement, after_statement, held_json
+                FROM native_preference_captures WHERE conversation_id = ? AND user_message_id = ?
                 """, arguments: [conversationID, userMessageID]).flatMap(Self.decodeCapture)
         }
     }
@@ -363,16 +401,28 @@ struct NativePreferenceStore: Sendable {
     func captureMarkers(conversationID: String) throws -> [UUID: TranscriptMarker] {
         try database.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT user_message_id, outcome FROM native_preference_captures
+                SELECT user_message_id, outcome, before_statement, after_statement FROM native_preference_captures
                 WHERE conversation_id = ? AND outcome IN ('saved', 'removed')
                 """, arguments: [conversationID])
             var markers: [UUID: TranscriptMarker] = [:]
             for row in rows {
                 guard let raw: String = row["user_message_id"], let id = UUID(uuidString: raw),
                       let outcome = NativePreferenceCaptureOutcomeKind(rawValue: row["outcome"] ?? "") else { continue }
+                let before: String? = row["before_statement"]
+                let after: String? = row["after_statement"]
                 switch outcome {
-                case .saved: markers[id] = .preferenceSaved
-                case .removed: markers[id] = .preferenceRemoved
+                case .saved:
+                    guard let words = after else {
+                        markers[id] = .preferencesUpdated
+                        continue
+                    }
+                    if let before, before != words {
+                        markers[id] = .preferenceChanged(before, words)
+                    } else {
+                        markers[id] = .preferenceSaved(words)
+                    }
+                case .removed:
+                    markers[id] = before.map(TranscriptMarker.preferenceRemoved) ?? .preferenceRemovedUnnamed
                 case .none: break
                 }
             }
@@ -385,18 +435,20 @@ struct NativePreferenceStore: Sendable {
               let message: String = row["user_message_id"],
               let outcome = NativePreferenceCaptureOutcomeKind(rawValue: row["outcome"] ?? "") else { return nil }
         return NativePreferenceCaptureRecord(turnID: turn, conversationID: conversation, userMessageID: message,
-                                             outcome: outcome, preferenceID: row["preference_id"])
+                                             outcome: outcome, preferenceID: row["preference_id"], before: row["before_statement"],
+                                             after: row["after_statement"], held: NativePreferenceHeld.decodedJSON(row["held_json"]))
     }
 
     private static func insertCapture(_ db: Database, _ key: NativePreferenceCaptureKey, outcome: NativePreferenceCaptureOutcomeKind,
                                       preferenceID: String?, createdNew: Bool = false, prior: String? = nil, written: Bool = true,
-                                      now: Date) throws {
+                                      before: String? = nil, after: String? = nil, held: NativePreferenceHeld? = nil, now: Date) throws {
         try db.execute(sql: """
             INSERT INTO native_preference_captures(turn_id, conversation_id, user_message_id, outcome, preference_id, created_new, prior_json,
-                                                   written_at, created_at)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                   written_at, created_at, before_statement, after_statement, held_json)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [key.turnID, key.conversationID, key.userMessageID, outcome.rawValue, preferenceID, createdNew, prior,
-                             preferenceID == nil || !written ? nil : now.timeIntervalSince1970, now.timeIntervalSince1970])
+                             preferenceID == nil || !written ? nil : now.timeIntervalSince1970, now.timeIntervalSince1970, before, after,
+                             held?.encodedJSON()])
     }
 
     @discardableResult
@@ -439,9 +491,11 @@ struct NativePreferenceStore: Sendable {
         }
     }
 
-    func recordNoCapture(_ key: NativePreferenceCaptureKey, now: Date = Date()) throws {
+    func recordNoCapture(_ key: NativePreferenceCaptureKey, held: NativePreferenceHeld? = nil, now: Date = Date(),
+                         stillCurrent: (Database) throws -> Bool = { _ in true }) throws {
         try database.write { db in
-            try Self.insertCapture(db, key, outcome: .none, preferenceID: nil, now: now)
+            guard try stillCurrent(db) else { throw NativePreferenceStoreError(reason: .stopped) }
+            try Self.insertCapture(db, key, outcome: .none, preferenceID: nil, held: held, now: now)
         }
     }
 
@@ -452,8 +506,38 @@ struct NativePreferenceStore: Sendable {
             guard try stillCurrent(db) else { throw NativePreferenceStoreError(reason: .stopped) }
             let saved = try Self.upsert(db, statement: clean, kind: proposal.kind, strength: proposal.strength, check: proposal.check,
                                         quote: quote, sourceTurnID: key.turnID, now: now)
-            try Self.insertCapture(db, key, outcome: .saved, preferenceID: saved.id, createdNew: saved.prior == nil, prior: saved.prior, now: now)
+            try Self.insertCapture(db, key, outcome: .saved, preferenceID: saved.id, createdNew: saved.prior == nil, prior: saved.prior,
+                                   after: clean, now: now)
             return saved.id
+        }
+    }
+
+    func changeCaptured(preferenceID: String, statement: String, to proposal: NativePreferenceProposal, quote: String,
+                        key: NativePreferenceCaptureKey, now: Date = Date(),
+                        stillCurrent: (Database) throws -> Bool = { _ in true }) throws -> String {
+        guard let clean = Self.cleanStatement(proposal.statement) else { throw NativePreferenceStoreError(reason: .empty) }
+        let spec = proposal.check.flatMap { $0.isValid ? $0.encodedJSON() : nil }
+        return try database.write { db in
+            guard try stillCurrent(db) else { throw NativePreferenceStoreError(reason: .stopped) }
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, statement, kind, strength, check_spec, quote, status FROM native_preferences WHERE id = ?",
+                                             arguments: [preferenceID]) else { throw NativePreferenceStoreError(reason: .missing) }
+            guard (row["status"] as String?) == NativePreferenceStatus.active.rawValue, (row["statement"] as String?) == statement else {
+                throw NativePreferenceStoreError(reason: .changed)
+            }
+            let others = try String.fetchAll(db, sql: "SELECT statement FROM native_preferences WHERE status = 'active' AND id != ?",
+                                             arguments: [preferenceID])
+            guard !others.contains(where: { Self.normalized($0) == Self.normalized(clean) }) else {
+                throw NativePreferenceStoreError(reason: .failed)
+            }
+            let prior = try Self.prior(row)
+            try db.execute(sql: """
+                UPDATE native_preferences SET statement = ?, kind = ?, strength = ?, check_spec = ?, quote = ?, updated_at = ?
+                WHERE id = ? AND status = 'active'
+                """, arguments: [clean, proposal.kind.rawValue, proposal.strength.rawValue, spec, String(quote.prefix(Self.maximumQuoteCharacters)),
+                                 now.timeIntervalSince1970, preferenceID])
+            guard db.changesCount == 1 else { throw NativePreferenceStoreError(reason: .missing) }
+            try Self.insertCapture(db, key, outcome: .saved, preferenceID: preferenceID, prior: prior, before: statement, after: clean, now: now)
+            return clean
         }
     }
 
@@ -469,13 +553,13 @@ struct NativePreferenceStore: Sendable {
                 guard !active.contains(where: { Self.normalized($0) == Self.normalized(statement) }) else {
                     throw NativePreferenceStoreError(reason: .changed)
                 }
-                try Self.insertCapture(db, key, outcome: .removed, preferenceID: preferenceID, written: false, now: now)
+                try Self.insertCapture(db, key, outcome: .removed, preferenceID: preferenceID, written: false, before: statement, now: now)
                 return
             }
             try db.execute(sql: "UPDATE native_preferences SET status = 'removed', updated_at = ? WHERE id = ? AND status = 'active'",
                            arguments: [now.timeIntervalSince1970, preferenceID])
             guard db.changesCount == 1 else { throw NativePreferenceStoreError(reason: .missing) }
-            try Self.insertCapture(db, key, outcome: .removed, preferenceID: preferenceID, now: now)
+            try Self.insertCapture(db, key, outcome: .removed, preferenceID: preferenceID, before: statement, now: now)
         }
     }
 }
@@ -678,17 +762,17 @@ enum NativePreferenceRecognizer {
 enum NativePreferenceClassifier {
     static let marker = "standing preference classifier"
     static let excerptLimit = 2_000
-    static let unclear = "unclear"
 
     static let instructions = """
-        You are a \(marker). You read one message a person typed to their assistant, together with the standing preferences they have already saved, and decide whether the message changes those preferences.
+        You are a \(marker). You read one message a person typed to their assistant, together with the standing preferences they have already saved, and decide whether the message adds to, changes or removes those preferences.
         A standing preference is how the person wants the assistant to write or behave with them in general, from now on: tone, length, formatting, wording, characters, how to address them, how to structure answers. The person can put it any way at all: an instruction, a like or a dislike, a complaint about how the assistant has been answering, or a description of what suits them. Judge what they mean, not which words they use.
         It is not a standing preference when the wish only covers the current answer, request or moment, when the person is asking a question, when they are quoting or passing on what someone else said or wrote, or when they are describing themselves or the world rather than telling the assistant how to treat them. If the message could be read either way, prefer the reading a careful person would take, and when it is still unsure, do not save it.
         Reply with one JSON object and nothing else, in exactly one of these forms.
-        {"preference": null} when the message neither sets nor removes a standing preference.
-        {"preference": {"statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person sets a standing preference.
-        {"remove": N} when the person wants one of their saved preferences dropped and it is clear which one. N is that preference's number in the saved list.
-        {"remove": "\(unclear)"} when the person wants a saved preference dropped but it is not clear which one, or none of the saved ones matches.
+        {"preference": null} when the message neither sets, changes nor removes a standing preference.
+        {"preference": {"statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person sets a new standing preference.
+        {"change": {"from": [N], "statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person wants one of their saved preferences replaced by a different one, such as switching it back or to its opposite. statement, kind, strength and check describe the new preference.
+        {"remove": [N]} when the person wants one of their saved preferences dropped.
+        For change and remove, the list holds the number in the saved list of every saved preference the message could mean. Give one number only when it is clear which one. Give every number that could fit when more than one could, and an empty list when none of the saved ones clearly fits.
         {"permission": true} when the message asks to change what the assistant may do on the person's behalf, such as acting without asking first or being allowed to send, delete, pay for or connect something. Those are permissions, not preferences, and are never saved here.
         statement: one short sentence addressed to the assistant in plain words that keeps the person's meaning and makes clear it applies from now on.
         kind: "style" for tone, formatting, wording or characters. "action" for habits in how the assistant answers or works, such as always citing sources. "other" for anything else.
@@ -721,11 +805,22 @@ enum NativePreferenceClassifier {
     enum Classification: Equatable, Sendable {
         case preference(NativePreferenceProposal)
         case rejected
-        case remove(Int)
-        case removeUnclear
+        case remove([Int])
+        case change([Int], NativePreferenceProposal)
         case permission
         case tooLong
         case invalid
+    }
+
+    static func numbers(_ value: Any?, savedCount: Int) -> [Int]? {
+        guard let list = value as? [Any] else { return nil }
+        var found: [Int] = []
+        for item in list {
+            guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let index = Int(exactly: number.doubleValue), index >= 1, index <= savedCount, !found.contains(index) else { return nil }
+            found.append(index)
+        }
+        return found
     }
 
     static func classify(_ raw: String?, savedCount: Int = 0) -> Classification {
@@ -733,10 +828,17 @@ enum NativePreferenceClassifier {
               let value = object[key] else { return .invalid }
         switch key {
         case "remove":
-            if let word = value as? String { return word == unclear ? .removeUnclear : .invalid }
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                  let index = Int(exactly: number.doubleValue), index >= 1, index <= savedCount else { return .invalid }
-            return .remove(index)
+            guard let found = numbers(value, savedCount: savedCount) else { return .invalid }
+            return .remove(found)
+        case "change":
+            guard var change = value as? [String: Any], let found = numbers(change.removeValue(forKey: "from"), savedCount: savedCount) else {
+                return .invalid
+            }
+            switch proposal(change) {
+            case .preference(let proposal): return .change(found, proposal)
+            case .tooLong: return .tooLong
+            default: return .invalid
+            }
         case "permission":
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else { return .invalid }
             return .permission
@@ -746,6 +848,10 @@ enum NativePreferenceClassifier {
             return .invalid
         }
         if value is NSNull { return .rejected }
+        return proposal(value)
+    }
+
+    private static func proposal(_ value: Any) -> Classification {
         guard let fields = fields(value) else { return .invalid }
         guard let clean = NativePreferenceStore.cleanStatement(fields.statement) else {
             return NativePreferenceStore.collapsed(fields.statement).count > NativePreferenceStore.maximumStatementCharacters ? .tooLong : .invalid
@@ -813,37 +919,185 @@ enum NativePreferenceClassifier {
 enum NativePreferenceCaptureOutcome: Equatable, Sendable {
     case none
     case saved(String)
+    case changed(from: String, to: String)
     case failed
     case full
     case tooLong
     case unavailable
+    case declined
     case removed(String)
     case removalFailed
-    case removalUnclear
+    case changeFailed
+    case unclear(candidates: [String], saved: [String])
+    case unchanged(saved: [String])
     case permission
+
+    static func listed(_ statements: [String]) -> String {
+        let quoted = statements.map(NativePreferencePrompt.quoted)
+        guard let last = quoted.last else { return "" }
+        return quoted.count == 1 ? last : quoted.dropLast().joined(separator: ", ") + " or " + last
+    }
 
     var note: String? {
         switch self {
         case .none: return nil
         case .saved(let statement):
             return "The person just set a preference and it is saved: \(NativePreferencePrompt.sentence(statement)) Follow it from now on. Acknowledge it in a few words."
+        case .changed(let before, let after):
+            return "The person's preference \(NativePreferencePrompt.quoted(before)) was changed at their request and is now: \(NativePreferencePrompt.sentence(after)) Follow it from now on. Acknowledge it in a few words."
         case .failed:
             return "The person asked for a preference but it could not be saved. Tell them plainly it was not saved."
         case .full:
-            return "The person asked for a preference but it was not saved because their preference list is full. Tell them the list is full and they can remove one in Settings."
+            return "The person asked for a preference but it was not saved because their preference list was full. Tell them it wasn't saved because the list was full and they can remove one in Settings."
         case .tooLong:
             return "The person asked for a preference but it was too long to save as one. Tell them it was not saved and suggest saying it more briefly or adding it in Settings."
         case .unavailable:
-            return "The person's saved preferences were not changed by this message, because it couldn't be checked right now. Only if the message asked to set or remove a standing preference, tell them plainly it didn't go through and they can try again or change it in Settings. Otherwise don't mention it."
+            return "The person's saved preferences were not changed by this message, because it couldn't be checked right now. Only if the message asked to set, change or remove a standing preference, tell them plainly it didn't go through and they can try again or change it in Settings. Otherwise don't mention it."
+        case .declined:
+            return "Nothing about the person's saved preferences changed with this message. Don't say that a preference was saved, changed or removed."
         case .removed(let statement):
             return "The preference \(NativePreferencePrompt.quoted(statement)) was removed at the person's request. Confirm briefly."
         case .removalFailed:
-            return "The person asked to remove a preference but it could not be removed. Tell them plainly it is still saved."
-        case .removalUnclear:
-            return "The person seems to want a saved preference removed, but it isn't clear which one, so nothing was removed. Ask which preference they mean."
+            return "The person asked to remove a preference but this message could not remove it. Tell them plainly it wasn't removed."
+        case .changeFailed:
+            return "The person asked to change a preference but this message could not change it. Tell them plainly it wasn't changed."
+        case .unclear(let candidates, let saved):
+            let opening = "The person seems to want a saved preference removed or changed, but "
+            if candidates.count > 1 {
+                return opening + "more than one fits, so nothing was changed. Ask which one they mean: \(Self.listed(candidates))."
+            }
+            if saved.isEmpty {
+                return opening + "they have no saved preferences, so nothing was changed. Tell them plainly."
+            }
+            return opening + "none of their saved preferences clearly fits, so nothing was changed. Ask which one they mean. Their saved preferences are: \(Self.listed(saved))."
+        case .unchanged(let saved):
+            let opening = "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed."
+            return saved.isEmpty ? opening + " They have no saved preferences now." : opening + " Their saved preferences are now: \(Self.listed(saved))."
         case .permission:
             return "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules."
         }
+    }
+}
+
+enum NativePreferenceDecision: Equatable, Sendable {
+    case nothing
+    case save(NativePreferenceProposal)
+    case change(id: String, from: String, to: NativePreferenceProposal)
+    case remove(id: String, statement: String)
+    case ask(candidates: [String], saved: [String])
+    case declined
+    case permission
+    case tooLong
+    case unavailable
+    case cancelled
+}
+
+enum NativePreferenceCheckState: String, Equatable, Sendable {
+    case answered
+    case failed
+    case skipped
+}
+
+struct NativePreferenceCheckTrace: Equatable, Sendable {
+    let state: NativePreferenceCheckState
+    let reply: String?
+
+    static let skipped = NativePreferenceCheckTrace(state: .skipped, reply: nil)
+}
+
+struct NativePreferenceGateResult: Equatable, Sendable {
+    let decision: NativePreferenceDecision
+    let first: NativePreferenceCheckTrace
+    let second: NativePreferenceCheckTrace
+}
+
+enum NativePreferenceGate {
+    typealias Classify = @Sendable (String) async -> String?
+
+    static func saveAction(_ statement: String) -> String {
+        "Keep " + NativeActionDescription.quoted(statement)
+            + " as the person's own standing preference, a wish they stated about how the assistant replies to them, and follow it in every reply to this person from now on"
+    }
+
+    static func changeAction(from before: String, to after: String) -> String {
+        "Stop following the person's standing preference " + NativeActionDescription.quoted(before) + " and follow "
+            + NativeActionDescription.quoted(after) + " in every reply to this person from now on instead"
+    }
+
+    static func removeAction(_ statement: String) -> String {
+        "Stop following the person's standing preference " + NativeActionDescription.quoted(statement) + " from now on"
+    }
+
+    static func decide(transport: any NativeChatTransport, model: String, message: String,
+                       saved: [NativePreferenceClassifier.Saved]) async -> NativePreferenceGateResult {
+        await decide(message: message, saved: saved,
+                     classify: { body in await NativePreferenceClassifier.request(transport: transport, model: model, body: body) },
+                     authorizer: NativeRequestAuthorizer(transport: NativeRequestAuthorizer.chat(transport: transport, model: model)))
+    }
+
+    static func decide(message: String, saved: [NativePreferenceClassifier.Saved], classify: Classify,
+                       authorizer: NativeRequestAuthorizer) async -> NativePreferenceGateResult {
+        let raw = await classify(NativePreferenceClassifier.body(text: message, saved: saved))
+        let classification = NativePreferenceClassifier.classify(raw, savedCount: saved.count)
+        let readable = classification != .invalid
+        let first = NativePreferenceCheckTrace(state: readable ? .answered : .failed, reply: raw)
+        func finished(_ decision: NativePreferenceDecision) -> NativePreferenceGateResult {
+            NativePreferenceGateResult(decision: decision, first: first, second: .skipped)
+        }
+        func single(_ numbers: [Int]) -> NativePreferenceClassifier.Saved? {
+            guard numbers.count == 1, let target = numbers.first.map({ saved[$0 - 1] }),
+                  saved.filter({ $0.id == target.id }).count == 1 else { return nil }
+            return target
+        }
+        if Task.isCancelled { return finished(.cancelled) }
+        let action: String
+        let proposed: NativePreferenceDecision
+        switch classification {
+        case .preference(let classified):
+            let proposal = checked(classified)
+            action = saveAction(proposal.statement)
+            proposed = .save(proposal)
+        case .change(let numbers, let classified):
+            guard let target = single(numbers) else {
+                return finished(.ask(candidates: numbers.map { saved[$0 - 1].statement }, saved: saved.map(\.statement)))
+            }
+            let proposal = checked(classified)
+            action = changeAction(from: target.statement, to: proposal.statement)
+            proposed = .change(id: target.id, from: target.statement, to: proposal)
+        case .remove(let numbers):
+            guard let target = single(numbers) else {
+                return finished(.ask(candidates: numbers.map { saved[$0 - 1].statement }, saved: saved.map(\.statement)))
+            }
+            action = removeAction(target.statement)
+            proposed = .remove(id: target.id, statement: target.statement)
+        case .rejected:
+            return finished(.nothing)
+        case .permission:
+            return finished(.permission)
+        case .tooLong:
+            return finished(.tooLong)
+        case .invalid:
+            return finished(.unavailable)
+        }
+        guard await CompanionTalkTools.checkable(message, action: action, earlier: nil, authorizer: authorizer) else {
+            return NativePreferenceGateResult(decision: .unavailable, first: first, second: NativePreferenceCheckTrace(state: .failed, reply: nil))
+        }
+        let answer: NativeConfirmation
+        do {
+            answer = try await authorizer.confirmation(said: message, action: action, earlier: nil)
+        } catch {
+            return NativePreferenceGateResult(decision: .cancelled, first: first, second: NativePreferenceCheckTrace(state: .failed, reply: nil))
+        }
+        let second = NativePreferenceCheckTrace(state: answer.source == .model ? .answered : .failed, reply: answer.reply)
+        let decision: NativePreferenceDecision = answer.authorizes ? proposed : (answer.refuses ? .declined : .unavailable)
+        return NativePreferenceGateResult(decision: decision, first: first, second: second)
+    }
+
+    static func checked(_ classified: NativePreferenceProposal) -> NativePreferenceProposal {
+        var proposal = classified
+        proposal.check = NativePreferenceCheck.merge(
+            deterministic: NativePreferenceRecognizer.check(for: classified.statement, settings: true), classifier: classified.check)
+        return proposal
     }
 }
 
@@ -854,45 +1108,70 @@ struct NativePreferenceCaptureRequest: Sendable {
 }
 
 enum NativePreferenceCapture {
+    static func saved(_ request: NativePreferenceCaptureRequest, store: NativePreferenceStore) -> [NativePreferenceClassifier.Saved]? {
+        guard let active = try? store.active() else { return nil }
+        var justSaved: String?
+        if let previous = request.previousUserMessageID,
+           let earlier = try? store.capture(conversationID: request.key.conversationID, userMessageID: previous), earlier.outcome == .saved {
+            justSaved = earlier.preferenceID
+        }
+        return active.map { NativePreferenceClassifier.Saved(id: $0.id, statement: $0.statement, fromPreviousMessage: $0.id == justSaved) }
+    }
+
     static func run(_ request: NativePreferenceCaptureRequest, store: NativePreferenceStore,
-                    classify: @Sendable (String) async -> String?,
+                    classify: NativePreferenceGate.Classify,
+                    authorizer: NativeRequestAuthorizer,
                     isCurrent: @Sendable () async -> Bool = { true },
                     stillCurrent: @escaping @Sendable (Database) throws -> Bool = { _ in true }) async -> NativePreferenceCaptureOutcome {
         let key = request.key
         if let existing = try? store.capture(turnID: key.turnID, userMessageID: key.userMessageID) {
             return replayed(existing, store: store)
         }
-        guard let active = try? store.active() else { return .unavailable }
-        var justSaved: String?
-        if let previous = request.previousUserMessageID,
-           let earlier = try? store.capture(conversationID: key.conversationID, userMessageID: previous), earlier.outcome == .saved {
-            justSaved = earlier.preferenceID
-        }
-        let saved = active.map { NativePreferenceClassifier.Saved(id: $0.id, statement: $0.statement, fromPreviousMessage: $0.id == justSaved) }
-        let raw = await classify(NativePreferenceClassifier.body(text: request.text, saved: saved))
+        guard let saved = saved(request, store: store) else { return .unavailable }
+        let result = await NativePreferenceGate.decide(message: request.text, saved: saved, classify: classify, authorizer: authorizer)
         guard !Task.isCancelled, await isCurrent() else { return .none }
-        var proposal: NativePreferenceProposal
-        switch NativePreferenceClassifier.classify(raw, savedCount: saved.count) {
-        case .preference(let classified):
-            proposal = classified
-            proposal.check = NativePreferenceCheck.merge(
-                deterministic: NativePreferenceRecognizer.check(for: classified.statement, settings: true), classifier: classified.check)
-        case .rejected:
-            try? store.recordNoCapture(key)
+        return apply(result.decision, request: request, store: store, stillCurrent: stillCurrent)
+    }
+
+    static func apply(_ decision: NativePreferenceDecision, request: NativePreferenceCaptureRequest, store: NativePreferenceStore,
+                      stillCurrent: @escaping @Sendable (Database) throws -> Bool) -> NativePreferenceCaptureOutcome {
+        let key = request.key
+        switch decision {
+        case .save(let proposal):
+            return save(proposal, request: request, store: store, stillCurrent: stillCurrent)
+        case .change(let id, let before, let proposal):
+            return change(NativePreferenceClassifier.Saved(id: id, statement: before, fromPreviousMessage: false), to: proposal,
+                          request: request, store: store, stillCurrent: stillCurrent)
+        case .remove(let id, let statement):
+            return remove(NativePreferenceClassifier.Saved(id: id, statement: statement, fromPreviousMessage: false), key: key,
+                          store: store, stillCurrent: stillCurrent)
+        case .ask(let candidates, let saved):
+            guard (try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .ask, candidates: candidates, saved: saved),
+                                              stillCurrent: stillCurrent)) != nil else { return .none }
+            return .unclear(candidates: candidates, saved: saved)
+        case .nothing:
+            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .none
+        case .declined:
+            guard (try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .declined), stillCurrent: stillCurrent)) != nil else {
+                return .none
+            }
+            return .declined
         case .permission:
-            try? store.recordNoCapture(key)
+            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .permission
-        case .removeUnclear:
-            try? store.recordNoCapture(key)
-            return .removalUnclear
-        case .remove(let number):
-            return remove(saved[number - 1], key: key, store: store, stillCurrent: stillCurrent)
         case .tooLong:
             return .tooLong
-        case .invalid:
+        case .unavailable:
             return .unavailable
+        case .cancelled:
+            return .none
         }
+    }
+
+    private static func save(_ proposal: NativePreferenceProposal, request: NativePreferenceCaptureRequest, store: NativePreferenceStore,
+                             stillCurrent: @escaping @Sendable (Database) throws -> Bool) -> NativePreferenceCaptureOutcome {
+        let key = request.key
         let id: String
         do {
             id = try store.saveCaptured(proposal, quote: request.text, key: key, stillCurrent: stillCurrent)
@@ -910,6 +1189,28 @@ enum NativePreferenceCapture {
         return .saved(stored.statement)
     }
 
+    private static func change(_ target: NativePreferenceClassifier.Saved, to proposal: NativePreferenceProposal,
+                               request: NativePreferenceCaptureRequest, store: NativePreferenceStore,
+                               stillCurrent: @escaping @Sendable (Database) throws -> Bool) -> NativePreferenceCaptureOutcome {
+        let key = request.key
+        let written: String
+        do {
+            written = try store.changeCaptured(preferenceID: target.id, statement: target.statement, to: proposal, quote: request.text,
+                                               key: key, stillCurrent: stillCurrent)
+        } catch let error as NativePreferenceStoreError where error.reason == .stopped {
+            return .none
+        } catch let error as NativePreferenceStoreError where error.reason == .changed {
+            return .unclear(candidates: [], saved: store.activeStatements())
+        } catch {
+            if let existing = try? store.capture(turnID: key.turnID, userMessageID: key.userMessageID) {
+                return replayed(existing, store: store)
+            }
+            return .changeFailed
+        }
+        guard let stored = store.readBack(id: target.id, statement: written) else { return .changeFailed }
+        return .changed(from: target.statement, to: stored.statement)
+    }
+
     private static func remove(_ target: NativePreferenceClassifier.Saved, key: NativePreferenceCaptureKey, store: NativePreferenceStore,
                                stillCurrent: @escaping @Sendable (Database) throws -> Bool) -> NativePreferenceCaptureOutcome {
         do {
@@ -917,7 +1218,7 @@ enum NativePreferenceCapture {
         } catch let error as NativePreferenceStoreError where error.reason == .stopped {
             return .none
         } catch let error as NativePreferenceStoreError where error.reason == .changed {
-            return .removalUnclear
+            return .unclear(candidates: [], saved: store.activeStatements())
         } catch {
             if let existing = try? store.capture(turnID: key.turnID, userMessageID: key.userMessageID) {
                 return replayed(existing, store: store)
@@ -928,13 +1229,55 @@ enum NativePreferenceCapture {
         return .removed(after.statement)
     }
 
-    private static func replayed(_ record: NativePreferenceCaptureRecord, store: NativePreferenceStore) -> NativePreferenceCaptureOutcome {
+    static func replayed(_ record: NativePreferenceCaptureRecord, store: NativePreferenceStore) -> NativePreferenceCaptureOutcome {
+        if record.outcome == .none, let held = record.held {
+            switch held.kind {
+            case .declined: return .declined
+            case .ask: return refreshed(candidates: held.candidates, active: store.activeStatements())
+            }
+        }
         guard let id = record.preferenceID, let stored = try? store.preference(id: id) else { return .none }
         switch record.outcome {
         case .none: return .none
-        case .saved: return stored.status == .active ? .saved(stored.statement) : .none
-        case .removed: return stored.status == .removed ? .removed(stored.statement) : .none
+        case .saved:
+            guard stored.status == .active else { return .none }
+            guard let after = record.after else { return .saved(stored.statement) }
+            guard stored.statement == after else { return .none }
+            if let before = record.before, before != after {
+                return .changed(from: before, to: after)
+            }
+            return .saved(after)
+        case .removed:
+            guard stored.status == .removed, record.before.map({ $0 == stored.statement }) ?? true,
+                  !store.activeStatements().contains(stored.statement) else { return .none }
+            return .removed(record.before ?? stored.statement)
         }
+    }
+
+    static func promptNote(_ outcome: NativePreferenceCaptureOutcome, record: NativePreferenceCaptureRecord?,
+                           store: NativePreferenceStore) -> String? {
+        switch outcome {
+        case .saved, .changed, .removed:
+            guard let record, record.outcome != .none else { return nil }
+            let current = replayed(record, store: store)
+            switch current {
+            case .saved, .changed, .removed: return current.note
+            case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .unclear, .unchanged, .permission:
+                return nil
+            }
+        case .unclear(let candidates, _):
+            return refreshed(candidates: candidates, active: store.activeStatements()).note
+        case .unchanged:
+            return NativePreferenceCaptureOutcome.unchanged(saved: store.activeStatements()).note
+        case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .permission:
+            return outcome.note
+        }
+    }
+
+    static func refreshed(candidates: [String], active: [String]) -> NativePreferenceCaptureOutcome {
+        guard !candidates.isEmpty else { return .unclear(candidates: [], saved: active) }
+        let remaining = candidates.filter { active.contains($0) }
+        return remaining.count > 1 ? .unclear(candidates: remaining, saved: active) : .unchanged(saved: active)
     }
 }
 

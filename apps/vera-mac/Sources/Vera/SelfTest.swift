@@ -362,6 +362,11 @@ enum SelfTest {
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_PROMISE_SELFTEST"] == "1" {
+            do { try await runNativeCompanionPromise(); print("COMPANION PROMISE SELFTEST OK") }
+            catch { print("COMPANION PROMISE SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
             do { try await runNativeCompanionRuleAsk(); print("COMPANION RULE ASK SELFTEST OK") }
             catch { print("COMPANION RULE ASK SELFTEST FAILED: \(error)"); exit(1) }
@@ -498,6 +503,8 @@ enum SelfTest {
         do { try await runNativeCardChoiceStore() } catch { print("SELFTEST ERROR: native card choice store \(error)"); exit(1) }
         do { try runRuleOfferModel() } catch { print("SELFTEST ERROR: rule offer model \(error)"); exit(1) }
         do { try runRuleOfferCopy() } catch { print("SELFTEST ERROR: rule offer copy \(error)"); exit(1) }
+        do { try await runDocumentSectionText() }
+        catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         SelfTestGroup.finished(1) }
         if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
@@ -533,6 +540,7 @@ enum SelfTest {
         do { try await runNativeDot() } catch { print("SELFTEST ERROR: dot \(error)"); exit(1) }
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
+        do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await runNativeCompanionFinish() } catch { print("SELFTEST ERROR: companion finish \(error)"); exit(1) }
@@ -5303,6 +5311,7 @@ enum SelfTestGroup {
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
+        "\"VERA_PROMISE_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {
