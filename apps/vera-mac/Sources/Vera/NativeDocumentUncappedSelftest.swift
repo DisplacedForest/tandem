@@ -643,22 +643,26 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let section: String = "{\"text\":\"A good section.\"}"
         let plan: String = "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Cover the layout\"}]}"
-        let badSections: [String] = ["[" + section + ",", "[" + section + "]", "```json\n[" + section + "]\n```"]
+        let wrappedSections: [String] = ["[" + section + ",", "[" + section + "]", "```json\n[" + section + "]\n```"]
+        let looseSections: [String] = [section + ",", "Here is the section: " + section + " Hope that helps.", "```json\n" + section, "```json\n" + section + ",\n```", section + section]
+        let badSections: [String] = wrappedSections + looseSections
         for reply in badSections {
             try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "A wrapped section is rejected: \(reply)")
         }
-        let badPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
+        let wrappedPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
+        let loosePlans: [String] = [plan + ",", "Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan]
+        let badPlans: [String] = wrappedPlans + loosePlans
         for reply in badPlans {
             try require(NativeDocumentWorker.parseOutline(reply) == .rejected("not_json"), "A wrapped plan is rejected: \(reply)")
         }
-        let goodSections: [String] = ["Here is the section: " + section + " Hope that helps.", "```json\n" + section + "\n```", section]
+        let goodSections: [String] = ["```json\n" + section + "\n```", "\n  " + section + "\n", section]
         for reply in goodSections {
-            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A section with prose or a fence is accepted: \(reply)")
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A whole section object, fenced or not, is accepted: \(reply)")
         }
         let expected: [NativeDocumentSection] = [NativeDocumentSection(heading: "Layout", instructions: "Cover the layout")]
-        let goodPlans: [String] = ["Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan + "\n```"]
+        let goodPlans: [String] = [plan, "```\n" + plan + "\n```"]
         for reply in goodPlans {
-            try require(NativeDocumentWorker.parseOutline(reply) == .accepted(expected), "A plan with prose or a fence is accepted: \(reply)")
+            try require(NativeDocumentWorker.parseOutline(reply) == .accepted(expected), "A whole plan object, fenced or not, is accepted: \(reply)")
         }
     }
 
@@ -779,10 +783,14 @@ extension SelfTest {
         let reference = try await harness.submitDocument(title: "Upgrade", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
         try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
         let remote: String = reference.remoteTaskID!
-        let attempt: String = try uncappedCheckpoint(harness, reference).attempt
+        var saved: NativeDocumentCheckpoint = try uncappedCheckpoint(harness, reference)
+        let attempt: String = saved.attempt
+        saved.automaticRetryStep = saved.stepKey
+        let stored: String = String(decoding: try saved.encoded(), as: UTF8.self)
         let key: String = "\(remote):draft-1:\(attempt)-0"
         let request: String = reference.id.uuidString
         try await repository.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ? WHERE id = ?", arguments: [stored, remote])
             try db.execute(sql: """
                 INSERT INTO native_task_generations(request_id, generation_key, messages_digest, reserved_until, state, response)
                 VALUES (?, ?, 'sent-by-an-earlier-version', 0, 'completed', '{"text":"Old reply."}')

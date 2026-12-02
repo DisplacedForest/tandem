@@ -38,6 +38,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
     var nativeUnavailable: String?
     var failureReason: String?
     var automaticRetryStep: String?
+    var conflictStep: String?
     var note: NativeTaskNote?
     var pauseCause: String?
     var shrinkStep: String?
@@ -63,6 +64,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         case nativeUnavailable = "native_unavailable"
         case failureReason = "failure_reason"
         case automaticRetryStep = "automatic_retry_step"
+        case conflictStep = "conflict_step"
         case pauseCause = "pause_cause"
         case shrinkStep = "shrink_step"
         case condenseBrief = "condense_brief"
@@ -103,6 +105,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         nativeUnavailable = try container.decodeIfPresent(String.self, forKey: .nativeUnavailable)
         failureReason = try container.decodeIfPresent(String.self, forKey: .failureReason)
         automaticRetryStep = try container.decodeIfPresent(String.self, forKey: .automaticRetryStep)
+        conflictStep = try container.decodeIfPresent(String.self, forKey: .conflictStep)
         note = try? container.decodeIfPresent(NativeTaskNote.self, forKey: .note)
         pauseCause = try container.decodeIfPresent(String.self, forKey: .pauseCause)
         shrinkStep = try container.decodeIfPresent(String.self, forKey: .shrinkStep)
@@ -162,8 +165,8 @@ enum NativeDocumentWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue writing this document."]))
         } catch let failure as NativeTaskGenerationFailure {
-            if failure.code == "request_conflict", checkpoint.automaticRetryStep != checkpoint.stepKey {
-                checkpoint.automaticRetryStep = checkpoint.stepKey
+            if failure.code == "request_conflict", checkpoint.conflictStep != checkpoint.stepKey {
+                checkpoint.conflictStep = checkpoint.stepKey
                 checkpoint.attempt = freshAttempt()
                 return try progress(checkpoint)
             }
@@ -505,12 +508,7 @@ enum NativeDocumentWorker {
 
     private static func jsonObject(in response: String) -> [String: Any]? {
         let body = unfenced(response.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let start = body.firstIndex(of: "{"), let end = body.lastIndex(of: "}"), start < end else { return nil }
-        let marks: Set<Character> = ["{", "}", "[", "]"]
-        let before: Substring = body[..<start]
-        let after: Substring = body[body.index(after: end)...]
-        guard !before.contains(where: marks.contains), !after.contains(where: marks.contains) else { return nil }
-        guard let data = String(body[start...end]).data(using: .utf8) else { return nil }
+        guard body.hasPrefix("{"), body.hasSuffix("}"), let data = body.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
