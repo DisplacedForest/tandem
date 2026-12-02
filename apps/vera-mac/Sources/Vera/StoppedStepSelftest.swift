@@ -104,11 +104,18 @@ extension SelfTest {
         declining.model.classifier { .text("{\"keep\": true}") }
         _ = try declining.create()
         try declining.reply(try await declining.runUntilSettled(), "decline")
-        let declinedResult = try declining.result(try await declining.runUntilSettled())
+        let carriedOn = try declining.result(try await declining.runUntilSettled())
+        try require(carriedOn["stop"] == nil && (carriedOn["report"] as? String ?? "").hasPrefix("Finished the assignment."),
+                    "A decline no longer stops the work: it carries on to the model's own answer")
+        var olderCheckpoint = NativeCompanionCheckpoint()
+        olderCheckpoint.note("Water a bed", "declined")
+        let olderStep = try NativeCompanionWorker.report(olderCheckpoint, assignment: "Water the north bed", text: "Stopped because you declined: Water a bed.",
+                                                         keep: true, stop: NativeTaskStop(reason: NativeTaskStop.declined, step: "Water a bed\n" + card, earlier: nil))
+        let declinedResult = try NativeTaskStore.object(olderStep.result ?? NativeTaskStore.emptyObject)
         let declined = try shown(declinedResult)
         try require(declinedResult["shape"] as? String == NativeCompanionShape.document
                         && (declinedResult["report"] as? String ?? "").hasPrefix("Stopped because you declined: Water a bed."),
-                    "The declined run still ends as before and the classifier said keep")
+                    "A declined stop saved by an older build keeps its report and the classifier's keep")
         try require(declined.card.stop == NativeTaskStop(reason: NativeTaskStop.declined, step: "Water a bed\n" + card, earlier: nil) && declined.artifact == nil
                         && declined.card.answer == nil && declined.card.milestone.isEmpty,
                     "A declined step shows the step with no document, even when the classifier would keep one")
