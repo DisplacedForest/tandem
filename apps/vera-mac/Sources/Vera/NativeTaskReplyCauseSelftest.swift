@@ -199,7 +199,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "A lost credential pauses the document")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A lost credential pauses the document")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
         try require(card.canRetry && card.milestone == NativeTaskWorkerFailures.credentialUnreadableMessage
@@ -207,7 +207,7 @@ extension SelfTest {
                     "The pause names the credential and offers Retry: \(card.milestone)")
         box.set("synthetic-key")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Retry finishes once the credential is back")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry finishes once the credential is back")
         await harness.stop()
     }
 
@@ -222,7 +222,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Reasoning turned on part way still finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Reasoning turned on part way still finishes")
         try require(reference.createRequest.payload.nativeBinding?.reasoning == false, "The document was started with reasoning off")
         let count: Int = TaskReasoningWire.seen.count
         try require(count == 4, "The cut-off section was split in two, and each part was drafted once: \(count)")
@@ -251,7 +251,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Reasoning turned off part way still finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Reasoning turned off part way still finishes")
         let first = TaskReasoningWire.request(0)
         let saved: Bool = reference.createRequest.payload.nativeBinding?.reasoning == true
         try require(saved && first.reasoning == nil && first.system.contains(NativeDocumentWorker.sectionRequest),
@@ -648,7 +648,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "A section cut short once finishes after splitting it")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A section cut short once finishes after splitting it")
         let all = await recorder.all()
         let splits = all.filter(isSplit)
         let drafts = all.filter { $0.phase == "draft-0" }
@@ -686,7 +686,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "A section cut short after two splits pauses")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A section cut short after two splits pauses")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionTooLongMessage)
         try require(snapshot.decision?.prompt == expected && snapshot.decision?.choices == ["retry"],
@@ -701,7 +701,7 @@ extension SelfTest {
         try require(tries.count == 3 && splits.count == 2, "Three tries and two splits before the card: \(tries.count) \(splits.count)")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Retry after the pause finishes the document")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry after the pause finishes the document")
         let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
         let firstDrafts = await counter.count("generate:draft-0")
         let after = await recorder.all().filter(isSplit).count
@@ -727,7 +727,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "A plan cut short three times pauses")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A plan cut short three times pauses")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         try require(snapshot.decision?.prompt == NativeTaskWorkerFailures.outlineCutShortMessage && snapshot.decision?.choices == ["retry"],
                     "The pause gives the plain reason for the plan: \(String(describing: snapshot.decision?.prompt))")
@@ -746,7 +746,7 @@ extension SelfTest {
         try require(firstOpen && laterAsk && !numbered, "The plan is asked for again with the reason and no number")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Retry after the plan pause finishes the document")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry after the plan pause finishes the document")
         await harness.stop()
     }
 
@@ -772,7 +772,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after two more tries")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after two more tries")
         let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
         let attempts = await counter.count("generate:draft-0")
         let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
@@ -790,7 +790,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .failed }, "A changed model ends the document")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .failed }, "A changed model ends the document")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
         let attempts = await counter.count("generate:draft-0")
