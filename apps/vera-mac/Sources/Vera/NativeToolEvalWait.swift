@@ -64,6 +64,7 @@ struct NativeToolEvalWaitWork: Codable, Equatable, Sendable {
     var aloneWindow: Double? = nil
     var aloneStarted: Int? = nil
     var aloneLoaded: Bool? = nil
+    var aloneFullSeconds: Double? = nil
 
     static func rate(_ turns: Int, _ seconds: Double) -> String {
         guard seconds > 0 else { return "not measured" }
@@ -71,6 +72,11 @@ struct NativeToolEvalWaitWork: Codable, Equatable, Sendable {
     }
 
     var aloneRate: String { aloneLoaded == false ? "not measured" : Self.rate(turnsAlone, aloneSeconds) }
+
+    var fullLoad: String {
+        guard let aloneFullSeconds else { return "not recorded" }
+        return String(format: "%.0f s of %.0f s", aloneFullSeconds, aloneSeconds)
+    }
 }
 
 struct NativeToolEvalWindowReading: Equatable, Sendable {
@@ -78,6 +84,13 @@ struct NativeToolEvalWindowReading: Equatable, Sendable {
     let turns: Int
     let started: Int
     let held: Bool
+    let fullSeconds: Double
+}
+
+enum NativeToolEvalReplacement: Equatable, Sendable {
+    case started
+    case cutOff
+    case failed
 }
 
 struct NativeToolEvalWaitRow: Codable, Equatable, Sendable {
@@ -106,9 +119,13 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
     let work: [NativeToolEvalWaitWork]
     var levelsDone: [Int]? = nil
 
-    var measuredLevels: [Int] { Self.levels.filter { (levelsDone ?? Self.levels).contains($0) } }
+    var attemptedLevels: [Int] { Self.levels.filter { (levelsDone ?? Self.levels).contains($0) } }
 
-    var partial: Bool { measuredLevels != Self.levels }
+    var partial: Bool { attemptedLevels != Self.levels }
+
+    func measured(_ level: Int) -> Bool { attemptedLevels.contains(level) && !counted(level).isEmpty }
+
+    static func running(_ level: Int) -> String { "with \(load(level)) running" }
 
     static func listed(_ items: [String]) -> String {
         guard let last = items.last else { return "nothing" }
@@ -117,8 +134,14 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
 
     var partialLine: String? {
         guard partial else { return nil }
-        let left = Self.levels.filter { !measuredLevels.contains($0) }.map(Self.load)
-        return "Partial: " + Self.listed(measuredLevels.map(Self.load)) + " measured so far, " + Self.listed(left) + " still to run."
+        let measuredNames = attemptedLevels.filter(measured).map(Self.load)
+        let failed = attemptedLevels.filter { !measured($0) }
+        let left = Self.levels.filter { !attemptedLevels.contains($0) }.map(Self.load)
+        var line = "Partial: " + Self.listed(measuredNames) + " measured so far, " + Self.listed(left) + " still to run."
+        if !failed.isEmpty { line += " Nothing could be measured " + Self.listed(failed.map(Self.running)) + "." }
+        let unloaded = attemptedLevels.filter { level in measured(level) && work.contains { $0.level == level && $0.aloneLoaded == false } }
+        if !unloaded.isEmpty { line += " The no-chat window lost its load " + Self.listed(unloaded.map(Self.running)) + ", so it has no rate." }
+        return line
     }
 
     func counted(_ level: Int, _ arrival: NativeToolEvalArrival? = nil) -> [NativeToolEvalWaitSample] {
@@ -132,7 +155,7 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
     }
 
     var rows: [NativeToolEvalWaitRow] {
-        measuredLevels.flatMap { level -> [NativeToolEvalWaitRow] in
+        attemptedLevels.flatMap { level -> [NativeToolEvalWaitRow] in
             level == 0 ? [row(level)] : [row(level), row(level, .during), row(level, .between)]
         }
     }
@@ -147,7 +170,7 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
     }
 
     var barMet: Bool? {
-        guard timersHeld, measuredLevels.contains(Self.barLevel) else { return nil }
+        guard timersHeld, attemptedLevels.contains(Self.barLevel) else { return nil }
         guard let figures = row(Self.barLevel).firstWord, counted(Self.barLevel, .during).count >= needed,
               counted(Self.barLevel, .between).count >= needed else { return nil }
         return figures.median <= Self.barMedian && figures.worst <= Self.barWorst
@@ -180,7 +203,10 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
         guard timersHeld else {
             return "Not a scored run: short waits on this Mac were running \(Int(((timerLate ?? 0) * 1000).rounded())) ms late, so its timing can't be trusted. The bar (\(bar)) is not judged."
         }
-        guard measuredLevels.contains(Self.barLevel) else { return "The bar (\(bar)) is judged once \(Self.load(Self.barLevel)) has been measured." }
+        guard attemptedLevels.contains(Self.barLevel) else { return "The bar (\(bar)) is judged once \(Self.load(Self.barLevel)) has been measured." }
+        if partial, !measured(Self.barLevel) {
+            return "The bar (\(bar)) could not be judged because nothing could be measured \(Self.running(Self.barLevel))."
+        }
         guard let barMet else { return "The bar (\(bar)) could not be judged: too few samples were kept." }
         let figures = row(Self.barLevel).firstWord
         let measured = "median \(Self.seconds(figures?.median)), worst \(Self.seconds(figures?.worst)) over \(figures?.samples ?? 0) samples"
@@ -204,15 +230,15 @@ struct NativeToolEvalWaitReport: Codable, Equatable, Sendable {
                 + "\(Self.seconds(row.firstWord?.worst)) | \(Self.seconds(row.complete?.median)) | \(Self.seconds(row.complete?.worst)) |")
         }
         lines += ["", "## What the work lost", "",
-                  "| Load | Pieces started | Finished | Failed | Still running at the end | Retries asked for | Retries the work made itself | Left stopped after too many retries | Model turns with no chat | Pieces started during the no-chat window | Model turns while chat was sampled | Longest gap between turns |",
-                  "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+                  "| Load | Pieces started | Finished | Failed | Still running at the end | Retries asked for | Retries the work made itself | Left stopped after too many retries | Model turns with no chat | Time at full load in the no-chat window | Pieces started during the no-chat window | Model turns while chat was sampled | Longest gap between turns |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for entry in work where entry.level > 0 {
             lines.append("| \(Self.load(entry.level)) | \(entry.started) | \(entry.finished) | \(entry.failed) | \(entry.unfinished) | \(entry.retries) | \(entry.automaticRetries) | \(entry.gaveUp) | "
-                + "\(entry.aloneRate) | \(entry.aloneStarted.map(String.init) ?? "not counted") | \(NativeToolEvalWaitWork.rate(entry.turnsSampled, entry.sampledSeconds)) | "
+                + "\(entry.aloneRate) | \(entry.fullLoad) | \(entry.aloneStarted.map(String.init) ?? "not counted") | \(NativeToolEvalWaitWork.rate(entry.turnsSampled, entry.sampledSeconds)) | "
                 + "\(Self.seconds(entry.longestGap)) |")
         }
         if let window = work.compactMap(\.aloneWindow).first {
-            lines += ["", "Turns with no chat are counted over a fixed \(Self.span(window)) window at each load, and work that ends inside it is replaced so the load holds. "
+            lines += ["", "Turns with no chat are counted over a fixed \(Self.span(window)) window at each load, and work that ends inside it is replaced so the load holds, with the time the window spent at full load shown beside it. "
                 + "Both rates are model turns divided by the seconds they were counted over."]
         }
         let dropped = samples.filter { !$0.counted }
@@ -612,7 +638,7 @@ enum NativeToolEvalWait {
         !bench.store.isSchedulingTurns && bench.store.turnExecutions.isEmpty
     }
 
-    static func say(_ text: String, _ bench: inout Bench, armed: Bool) async -> (settled: Bool, whole: Bool) {
+    static func say(_ text: String, _ bench: inout Bench, armed: Bool, limit: Duration? = nil) async -> (settled: Bool, whole: Bool) {
         let store = bench.store
         let threadID = bench.threadID
         if armed { bench.timed.arm() }
@@ -622,7 +648,7 @@ enum NativeToolEvalWait {
         var answered: Set<String> = []
         let automatic = bench.automatic
         let repository = bench.repository
-        let settled = await NativeToolEvalRunner.wait(bench.deadline) {
+        let settled = await NativeToolEvalRunner.wait(limit.map { min($0, bench.deadline) } ?? bench.deadline) {
             automatic.scan(((try? repository.taskReferences(conversationID: threadID)) ?? []).filter { $0.request.workerType == "companion" },
                            repository: repository)
             for (messageID, request) in store.turnConfirmations where !answered.contains(request.id) {
@@ -782,37 +808,53 @@ enum NativeToolEvalWait {
         work.declined += bench.declined
     }
 
-    static func more(_ bench: inout Bench) async -> Bool {
-        guard await settle(&bench, seconds: conditionSeconds) else { return false }
+    static func more(_ bench: inout Bench, until deadline: Double) async -> NativeToolEvalReplacement {
+        func ended() -> NativeToolEvalReplacement { wall() >= deadline ? .cutOff : .failed }
+        guard deadline - wall() > 0 else { return .cutOff }
+        guard await settle(&bench, seconds: min(conditionSeconds, deadline - wall())) else { return ended() }
         let before = pieces(bench).count
-        _ = await say(jobs[before % jobs.count], &bench, armed: false)
-        let end = wall() + 30
+        let left = deadline - wall()
+        guard left > 0 else { return .cutOff }
+        _ = await say(jobs[before % jobs.count], &bench, armed: false, limit: .milliseconds(Int(left * 1000)))
+        let end = min(wall() + 30, deadline)
         while wall() < end, pieces(bench).count == before {
             tend(&bench)
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return pieces(bench).count > before
+        guard pieces(bench).count > before, wall() <= deadline else { return ended() }
+        return .started
     }
 
-    static func hold(level: Int, seconds: Double, now: () -> Double, unsettled: () async -> Int, start: () async -> Bool,
+    static func hold(level: Int, seconds: Double, now: () -> Double, unsettled: () async -> Int, start: (Double) async -> NativeToolEvalReplacement,
                      pause: () async -> Void, turns: (Double, Double) -> Int) async -> NativeToolEvalWindowReading {
         let from = now()
         let end = from + seconds
         var started = 0
         var held = true
+        var full = 0.0
         while now() < end {
             if await unsettled() < level {
-                guard await start() else {
-                    held = false
-                    break
+                let outcome = await start(end)
+                if outcome == .started, now() <= end {
+                    started += 1
+                    continue
                 }
-                started += 1
-                continue
+                if outcome == .failed, now() < end { held = false }
+                break
             }
+            let before = now()
             await pause()
+            full += max(0, min(now(), end) - before)
         }
         let to = min(now(), end)
-        return NativeToolEvalWindowReading(seconds: to - from, turns: turns(from, to), started: started, held: held)
+        return NativeToolEvalWindowReading(seconds: to - from, turns: turns(from, to), started: started, held: held, fullSeconds: full)
+    }
+
+    static func quiet(_ bench: inout Bench) {
+        for turn in bench.store.conversationTurns where bench.store.turnExecutions[turn.id] != nil {
+            bench.store.stopAnswer(turn.assistantMessageID)
+        }
+        tend(&bench)
     }
 
     static func alone(level: Int, driver: NativeToolEvalLiveDriver, work: inout NativeToolEvalWaitWork, window: Double = aloneWindow) async -> String? {
@@ -829,7 +871,7 @@ enum NativeToolEvalWait {
                 continue
             }
             let log = bench.turns
-            let reading = await hold(level: level, seconds: window, now: wall, unsettled: { unsettled(bench) }, start: { await more(&bench) },
+            let reading = await hold(level: level, seconds: window, now: wall, unsettled: { unsettled(bench) }, start: { await more(&bench, until: $0) },
                                      pause: {
                                          tend(&bench)
                                          try? await Task.sleep(for: .milliseconds(100))
@@ -839,6 +881,8 @@ enum NativeToolEvalWait {
             work.turnsAlone = reading.turns
             work.aloneStarted = reading.started
             work.aloneLoaded = reading.held
+            work.aloneFullSeconds = reading.fullSeconds
+            quiet(&bench)
             await opened.close()
             return reading.held ? nil : "the no-chat window could not be kept at \(NativeToolEvalWaitReport.load(level)) because work that ended could not be replaced, so it has no rate"
         }
@@ -1170,8 +1214,8 @@ enum NativeToolEvalWait {
             + "left a side request and leading blank space out of the first word, counted the check the app makes before an answer inside the wait, filed a message as arriving during a work request only when that request had held the model for three quarters of a second before and half a second after, timed a second sample from its own start, and its report holds the bar at "
             + "\(Int(NativeToolEvalWaitReport.barMedian)) seconds median and \(Int(NativeToolEvalWaitReport.barWorst)) seconds worst case, "
             + "leaving out handed-off questions, judging the bar only with enough samples from both arrival conditions, ending incomplete when samples are short, and refusing to score a run whose short waits ran late; "
-            + "a report written after each load says it is partial, names what is done and what is left, judges the bar only once one piece of work is measured and rewrites the same two files in place; "
-            + "the no-chat window keeps its load for a fixed length, replacing work that ends, and counts turns only inside it"
+            + "a report written after each load says it is partial, names what is done and what is left, names a load that could not be measured, judges the bar only once one piece of work is measured and rewrites the same two files in place; "
+            + "the no-chat window keeps its load for a fixed length, replacing work that ends, keeps its rate when it ends while a replacement is starting, gives no rate when work that ended could not be replaced, and counts turns only inside it"
     }
 
     static func partialChecks(_ whole: NativeToolEvalWaitReport) async throws {
@@ -1195,6 +1239,33 @@ enum NativeToolEvalWait {
               secondText.contains("The bar is met"), !secondText.contains("| 3 pieces of work |") else {
             throw NativeToolEvalError.check("a report after the one-piece load did not judge the bar or did not say what was left: \(secondText)")
         }
+        let noThread = NativeToolEvalWaitReport(model: whole.model, host: whole.host, revision: whole.revision, started: whole.started, needed: whole.needed,
+                                                samples: [], work: [NativeToolEvalWaitWork(level: 0, problem: "the companion thread could not be made")],
+                                                levelsDone: [0])
+        let noThreadText = noThread.markdown
+        guard noThread.partialLine == "Partial: nothing measured so far, one piece of work and 3 pieces of work still to run. Nothing could be measured with no work running.",
+              noThreadText.contains("is judged once one piece of work has been measured"), noThread.exitStatus == 4, noThread.barMet == nil,
+              !noThreadText.contains("The bar is met"), !noThreadText.contains("The bar is missed") else {
+            throw NativeToolEvalError.check("a report whose first load failed before any sample said it was measured: \(noThreadText)")
+        }
+        let noPiece = NativeToolEvalWaitReport(model: whole.model, host: whole.host, revision: whole.revision, started: whole.started, needed: whole.needed,
+                                               samples: whole.samples.filter { $0.level == 0 },
+                                               work: whole.work.filter { $0.level == 0 }
+                                                   + [NativeToolEvalWaitWork(level: 1, problem: "the companion did not start a piece of work in three tries")],
+                                               levelsDone: [0, 1])
+        let noPieceText = noPiece.markdown
+        guard noPiece.partialLine == "Partial: no work measured so far, 3 pieces of work still to run. Nothing could be measured with one piece of work running.",
+              noPieceText.contains("The bar (first word within 3 seconds at the median and 10 seconds worst case with one piece of work running) could not be judged because nothing could be measured with one piece of work running."),
+              noPiece.exitStatus == 4, noPiece.barMet == nil, !noPieceText.contains("The bar is met"), !noPieceText.contains("The bar is missed") else {
+            throw NativeToolEvalError.check("a report whose one-piece load failed before its window started said it was measured or judged the bar: \(noPieceText)")
+        }
+        var unloadedWork = whole.work.filter { $0.level <= 1 }
+        if let index = unloadedWork.firstIndex(where: { $0.level == 1 }) { unloadedWork[index].aloneLoaded = false }
+        let unloaded = NativeToolEvalWaitReport(model: whole.model, host: whole.host, revision: whole.revision, started: whole.started, needed: whole.needed,
+                                                samples: whole.samples.filter { $0.level <= 1 }, work: unloadedWork, levelsDone: [0, 1])
+        guard unloaded.partialLine == "Partial: no work and one piece of work measured so far, 3 pieces of work still to run. The no-chat window lost its load with one piece of work running, so it has no rate." else {
+            throw NativeToolEvalError.check("a partial report did not say the no-chat window lost its load: \(String(describing: unloaded.partialLine))")
+        }
         guard !whole.partial, whole.partialLine == nil, !whole.markdown.contains("Partial:"), whole.complete, whole.levelsDone == nil else {
             throw NativeToolEvalError.check("the final report still read as partial")
         }
@@ -1217,30 +1288,32 @@ enum NativeToolEvalWait {
         let moments: [Double] = [99, 102, 106, 109, 111]
         var settles: [Double] = [104]
         let reading = await hold(level: 1, seconds: 10, now: { clock.now }, unsettled: { settles.filter { $0 > clock.now }.count },
-                                 start: {
+                                 start: { _ in
                                      clock.advance(1)
                                      settles.append(clock.now + 100)
-                                     return true
+                                     return .started
                                  }, pause: { clock.advance(1) }, turns: { from, to in moments.filter { $0 >= from && $0 <= to }.count })
         var loaded = NativeToolEvalWaitWork(level: 1)
         loaded.turnsAlone = reading.turns
         loaded.aloneSeconds = reading.seconds
         loaded.aloneStarted = reading.started
         loaded.aloneLoaded = reading.held
+        loaded.aloneFullSeconds = reading.fullSeconds
         loaded.aloneWindow = 10
         loaded.turnsSampled = 6
         loaded.sampledSeconds = 20
         guard reading.held, reading.started == 1, reading.turns == 3, abs(reading.seconds - 10) < 0.000001, settles.count == 2,
+              abs(reading.fullSeconds - 9) < 0.000001, loaded.fullLoad == "9 s of 10 s",
               loaded.aloneRate == NativeToolEvalWaitWork.rate(3, 10), loaded.aloneRate == "18.0 a minute",
               NativeToolEvalWaitWork.rate(loaded.turnsSampled, loaded.sampledSeconds) == "18.0 a minute" else {
             throw NativeToolEvalError.check("the no-chat window did not replace work that ended, or counted turns outside it: \(reading)")
         }
         let stuck = NativeToolEvalSetClock()
         var tries = 0
-        let lost = await hold(level: 1, seconds: 10, now: { stuck.now }, unsettled: { 0 }, start: {
+        let lost = await hold(level: 1, seconds: 10, now: { stuck.now }, unsettled: { 0 }, start: { _ in
             tries += 1
             stuck.advance(2)
-            return false
+            return .failed
         }, pause: { stuck.advance(1) }, turns: { _, _ in 4 })
         var unloaded = NativeToolEvalWaitWork(level: 1)
         unloaded.turnsAlone = lost.turns
@@ -1250,16 +1323,61 @@ enum NativeToolEvalWait {
         let shown = NativeToolEvalWaitReport(model: "scripted", host: "localhost", revision: "selftest", started: "now", needed: 1, samples: [],
                                              work: [NativeToolEvalWaitWork(level: 0), loaded, unloaded]).markdown
         guard !lost.held, tries == 1, unloaded.aloneRate == "not measured",
-              shown.contains("| 18.0 a minute | 1 |"), shown.contains("| not measured | not counted |"),
+              shown.contains("| 18.0 a minute | 9 s of 10 s | 1 |"), shown.contains("| not measured | not recorded | not counted |"),
+              shown.contains("Time at full load in the no-chat window"),
               shown.contains("Turns with no chat are counted over a fixed 10 second window at each load"),
               NativeToolEvalWaitReport.span(180) == "3 minute" else {
             throw NativeToolEvalError.check("a no-chat window that could not keep its load still gave a rate, or the table did not name the window: \(shown)")
+        }
+        let late = NativeToolEvalSetClock()
+        late.advance(100)
+        var lateSettles: [Double] = [104]
+        var lateTries = 0
+        let lateTurns: [Double] = [102, 106, 111, 112]
+        let crossed = await hold(level: 1, seconds: 10, now: { late.now }, unsettled: { lateSettles.filter { $0 > late.now }.count },
+                                 start: { deadline in
+                                     lateTries += 1
+                                     var spent = 0.0
+                                     while late.now < deadline, spent < 10 {
+                                         late.advance(1)
+                                         spent += 1
+                                     }
+                                     guard spent >= 10, late.now <= deadline else { return .cutOff }
+                                     lateSettles.append(late.now + 100)
+                                     return .started
+                                 }, pause: { late.advance(1) }, turns: { from, to in lateTurns.filter { $0 >= from && $0 <= to }.count })
+        var crossedWork = NativeToolEvalWaitWork(level: 1)
+        crossedWork.turnsAlone = crossed.turns
+        crossedWork.aloneSeconds = crossed.seconds
+        crossedWork.aloneLoaded = crossed.held
+        crossedWork.aloneFullSeconds = crossed.fullSeconds
+        guard crossed.held, crossed.started == 0, lateTries == 1, late.now <= 111, crossed.turns == 2, abs(crossed.seconds - 10) < 0.000001,
+              abs(crossed.fullSeconds - 4) < 0.000001, crossedWork.aloneRate == "12.0 a minute", crossedWork.fullLoad == "4 s of 10 s" else {
+            throw NativeToolEvalError.check("a replacement cut off by the end of the no-chat window was counted, ran past it, dropped the rate or misread the time at full load: \(crossed) at \(late.now)")
+        }
+        let over = NativeToolEvalSetClock()
+        over.advance(100)
+        var overSettles: [Double] = [104]
+        let overrun = await hold(level: 1, seconds: 10, now: { over.now }, unsettled: { overSettles.filter { $0 > over.now }.count },
+                                 start: { _ in
+                                     over.advance(30)
+                                     overSettles.append(over.now + 100)
+                                     return .started
+                                 }, pause: { over.advance(1) }, turns: { _, _ in 0 })
+        guard overrun.held, overrun.started == 0, abs(overrun.seconds - 10) < 0.000001, abs(overrun.fullSeconds - 4) < 0.000001 else {
+            throw NativeToolEvalError.check("a replacement established after the no-chat window ended was counted as started: \(overrun)")
+        }
+        let steady = NativeToolEvalSetClock()
+        let full = await hold(level: 3, seconds: 10, now: { steady.now }, unsettled: { 3 }, start: { _ in .failed }, pause: { steady.advance(1) },
+                              turns: { _, _ in 5 })
+        guard full.held, full.started == 0, abs(full.fullSeconds - 10) < 0.000001, abs(full.seconds - 10) < 0.000001 else {
+            throw NativeToolEvalError.check("a no-chat window with no gaps did not report full load for the whole window: \(full)")
         }
         var older = try JSONSerialization.jsonObject(with: JSONEncoder().encode(NativeToolEvalWaitReport(model: "scripted", host: "localhost", revision: "selftest",
             started: "now", needed: 1, samples: [], work: [loaded], levelsDone: [0, 1]))) as? [String: Any] ?? [:]
         older.removeValue(forKey: "levelsDone")
         older["work"] = (older["work"] as? [[String: Any]] ?? []).map { entry in
-            entry.filter { !["aloneWindow", "aloneStarted", "aloneLoaded"].contains($0.key) }
+            entry.filter { !["aloneWindow", "aloneStarted", "aloneLoaded", "aloneFullSeconds"].contains($0.key) }
         }
         let decoded = try JSONDecoder().decode(NativeToolEvalWaitReport.self, from: JSONSerialization.data(withJSONObject: older))
         guard decoded.levelsDone == nil, decoded.work.first?.aloneWindow == nil, decoded.work.first?.aloneLoaded == nil,
