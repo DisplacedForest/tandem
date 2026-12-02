@@ -41,6 +41,8 @@ final class ConfigStore: ObservableObject {
     @Published var companionActiveShortcut: CompanionShortcut?
     private var nativeMCPReplacement: Task<Void, Never>?
     var nativeMCPServicesLeft: (@MainActor ([NativeMCPDeparture]) -> Void)?
+    var nativeMCPServicesLeaving: (@MainActor ([String]) throws -> [String])?
+    var nativeMCPServicesStayed: (@MainActor ([String]) -> Void)?
     private var nativeMCPListRead = false
     private var nativeMCPListWritten = false
     static let tokenLost = "The change couldn't be saved, and the service's token couldn't be put back in your keychain. The service needs its token again."
@@ -294,26 +296,34 @@ final class ConfigStore: ObservableObject {
             nativeChat["enabledToolIDs"] = saved.filter { !stale.contains($0) }
             updated["native_chat"] = nativeChat
         }
-        let addresses: [String: String?]
-        do { addresses = try nativeMCPAddresses.saveAddresses(rows) }
-        catch { throw NativeToolError.failed("The service's address couldn't be saved in your keychain, so nothing was changed. Try again.") }
-        let removed: [String: String]
-        do { removed = try nativeMCP.tokens(leaving: servers) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            throw NativeToolError.failed("The saved token couldn't be read from your keychain, so nothing was changed. Disconnect the service first, then try again.")
-        }
-        do { try nativeMCP.forgetTokens(leaving: servers) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
-            throw NativeToolError.failed("The saved token couldn't be removed from your keychain, so nothing was changed. Try again.")
-        }
-        do { try writeConfiguration(updated) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
-            throw NativeToolError.failed("The connected services could not be saved. Try again.")
+        let recorded: [String]
+        do { recorded = try nativeMCPServicesLeaving?(departing.map(\.serviceID)) ?? [] }
+        catch { throw NativeToolError.failed("The change couldn't be prepared, so nothing was changed. Try again.") }
+        do {
+            let addresses: [String: String?]
+            do { addresses = try nativeMCPAddresses.saveAddresses(rows) }
+            catch { throw NativeToolError.failed("The service's address couldn't be saved in your keychain, so nothing was changed. Try again.") }
+            let removed: [String: String]
+            do { removed = try nativeMCP.tokens(leaving: servers) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                throw NativeToolError.failed("The saved token couldn't be read from your keychain, so nothing was changed. Disconnect the service first, then try again.")
+            }
+            do { try nativeMCP.forgetTokens(leaving: servers) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
+                throw NativeToolError.failed("The saved token couldn't be removed from your keychain, so nothing was changed. Try again.")
+            }
+            do { try writeConfiguration(updated) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
+                throw NativeToolError.failed("The connected services could not be saved. Try again.")
+            }
+        } catch {
+            nativeMCPServicesStayed?(recorded)
+            throw error
         }
         raw = updated
         nativeMCPListRead = true

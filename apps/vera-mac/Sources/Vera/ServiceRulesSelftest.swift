@@ -199,6 +199,7 @@ enum ServiceRulesSelftest {
             let repository = try LocalChatRepository(url: url, artifactDirectory: artifacts, projectsDirectory: projects)
             try repository.database.write { db in
                 try db.execute(sql: "DROP TABLE native_rule_records")
+                try db.execute(sql: "DROP TABLE native_service_rule_departures")
                 let old = NativeRuleRecordStore.tableSQL(name: "native_rule_records", actions: NativeRuleRecordStore.storedActions, cards: true)
                 try db.execute(sql: old)
                 try db.execute(sql: NativeRuleRecordStore.cardIndexSQL)
@@ -225,6 +226,7 @@ enum ServiceRulesSelftest {
         try require(after.1 == version, "The migration leaves the rules version alone")
         try require(after.2 == ["native_rule_records_status_action", "native_rule_records_origin_message"], "Both indexes exist after the migration")
         try require(after.4.contains("'conditions'"), "The rebuilt table knows the conditions kind")
+        try require(try reopened.database.read { try $0.tableExists("native_service_rule_departures") }, "The migration adds the record of services leaving")
         let store = NativeRuleRecordStore(database: reopened.database)
         try require(try store.all().count == everyKind.count, "Every migrated row still reads back")
 

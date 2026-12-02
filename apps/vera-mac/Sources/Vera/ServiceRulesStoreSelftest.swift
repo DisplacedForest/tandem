@@ -22,6 +22,7 @@ enum ServiceRulesStoreSelftest {
         try mismatchRelaunched()
         try mismatchThenOrigin()
         try lockedRoundTrip()
+        try crashRecovery()
         print("SERVICE RULES STORE SELFTEST OK")
     }
 
@@ -310,13 +311,19 @@ enum ServiceRulesStoreSelftest {
 
     static func serviceTag(_ id: String, _ url: String) -> String { NativeServiceRuleTag.make(id: id, endpoint: URL(string: url)!) }
 
+    static func write(_ next: [String: Any], to disk: NativeMCPInstallSelftest.Disk) throws {
+        if disk.failing?(next) == true { throw NativeToolError.failed("Synthetic save failure") }
+        disk.contents = next
+    }
+
     @MainActor
     final class World {
         let disk: NativeMCPInstallSelftest.Disk
         let keys: NativeCredentialFixtureStore
-        let config: ConfigStore
-        let store: ChatStore
+        var config: ConfigStore
+        var store: ChatStore
         let records: NativeRuleRecordStore
+        let repository: LocalChatRepository
 
         init(_ rows: [[String: Any]], keys: NativeCredentialFixtureStore = NativeCredentialFixtureStore(), tags: [String]) throws {
             self.keys = keys
@@ -324,13 +331,14 @@ enum ServiceRulesStoreSelftest {
             disk.contents = ["native_mcp_servers": rows]
             self.disk = disk
             let repository = try LocalChatRepository(inMemory: true)
+            self.repository = repository
             records = NativeRuleRecordStore(database: repository.database, now: { ServiceRulesStoreSelftest.start })
             for tag in tags {
                 _ = try records.add(ServiceRulesStoreSelftest.record(.forbid, tool: "mcp_" + tag.prefix(8), target: try ServiceRulesStoreSelftest.tag(tag)))
             }
             config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
                                  nativeMCP: NativeMCPManager(servers: NativeMCPServerConfiguration.load(disk.contents).0, tokens: keys),
-                                 writeConfiguration: { disk.contents = $0 })
+                                 writeConfiguration: { next in try ServiceRulesStoreSelftest.write(next, to: disk) })
             store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
             store.followServiceRemovals(of: config)
         }
@@ -349,10 +357,19 @@ enum ServiceRulesStoreSelftest {
             }
         }
 
+        func restart() {
+            let disk = disk
+            config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
+                                 nativeMCP: NativeMCPManager(servers: NativeMCPServerConfiguration.load(disk.contents).0, tokens: keys),
+                                 writeConfiguration: { next in try ServiceRulesStoreSelftest.write(next, to: disk) })
+            store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
+            store.followServiceRemovals(of: config)
+        }
+
         func relaunch() -> ConfigStore {
             let disk = disk
             let next = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
-                                   nativeMCP: NativeMCPManager(servers: [], tokens: keys), writeConfiguration: { disk.contents = $0 })
+                                   nativeMCP: NativeMCPManager(servers: [], tokens: keys), writeConfiguration: { next in try ServiceRulesStoreSelftest.write(next, to: disk) })
             store.followServiceRemovals(of: next)
             return next
         }
@@ -463,5 +480,59 @@ enum ServiceRulesStoreSelftest {
         try require(world.status(cellarReal) == .active, "A name change on a locked service keeps its rules")
         try world.config.removeNativeMCPServer(id: cellarID)
         try require(world.status(cellarReal) == .revoked, "Removing a locked service removes its rules in the same session")
+    }
+
+    static func crashRecovery() throws {
+        let origin = "https://fixture-hub.example"
+        let bare = hubRow(url: origin)
+        let bareTag = serviceTag(hubID, origin)
+        let relayTag = serviceTag(relayID, relayAddress)
+        let world = try World([bare, relayRow()], tags: [bareTag, relayTag])
+        world.config.nativeMCPServicesLeft = nil
+        try world.config.updateNativeMCPServer(hubRow(url: hubAddress))
+        try require(world.status(bareTag) == .active, "With the hook missing, as after a crash, the rule is still there")
+        try require(try world.records.leaving() == [hubID], "The service is recorded as leaving before the settings are written")
+        world.keys.values[NativeMCPAddressBook.account(hubID)] = "https://elsewhere.example/mcp"
+        world.restart()
+        try require(!NativeMCPAddressBook.unresolved(world.row(hubID)) && (world.row(hubID)["url"] as? String) == origin,
+                    "After relaunch the address falls back to the bare origin, unlocked")
+        try require(world.status(bareTag) == .revoked, "Launch recovery removes the rule the interrupted change owed")
+        try require(world.status(relayTag) == .active, "Launch recovery leaves another service's rules")
+        try require(try world.records.leaving().isEmpty, "Recovery clears the record")
+        try world.config.updateNativeMCPServer(typed(world.row(hubID), origin))
+        let live = NativeMCPServerConfiguration.load(["native_mcp_servers": [world.row(hubID)]]).0[0]
+        let query = NativeRuleQuery(action: .serviceChanges, toolID: "mcp_" + bareTag.prefix(8),
+                                    subjects: [NativeRuleTarget.serviceSubject(tag: live.ruleTag, arguments: [:])])
+        let active = world.store.ruleRecords.filter { $0.status == .active }
+        try require(live.ruleTag == bareTag && NativeRuleMatcher.resolve(active, query: query, context: nil, at: start, honoringLimitedUse: true) == nil,
+                    "Typing the shown origin and connecting finds no rule to match")
+
+        let lostTag = serviceTag(hubID, hubAddress)
+        let lost = try World([hubRow(), relayRow()], tags: [lostTag, relayTag])
+        _ = try lost.config.nativeMCPServicesLeaving?([hubID])
+        lost.restart()
+        try require(lost.status(lostTag) == .revoked && lost.config.nativeMCPServiceIDs == [hubID, relayID],
+                    "A crash between the record and the write loses the rule, and the service asks again")
+        try require(lost.status(relayTag) == .active, "That recovery leaves another service's rules")
+
+        let failing = try World([hubRow(), relayRow()], tags: [lostTag])
+        failing.disk.failing = { _ in true }
+        var refused = false
+        do { try failing.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/other")) } catch { refused = true }
+        try require(refused && (try failing.records.leaving()).isEmpty, "A failed write clears the record")
+        try require(failing.status(lostTag) == .active, "A failed write keeps the rule")
+        _ = try failing.records.markLeaving([relayID])
+        refused = false
+        do { try failing.config.removeNativeMCPServer(id: relayID) } catch { refused = true }
+        try require(refused && (try failing.records.leaving()) == [relayID], "A failed write keeps a record an earlier change left")
+        failing.disk.failing = nil
+
+        let second = serviceTag(hubID, "https://fixture-hub.example/second")
+        let quick = try World([hubRow(), relayRow()], tags: [lostTag])
+        try quick.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/second"))
+        try quick.add(second)
+        try quick.config.updateNativeMCPServer(hubRow(url: hubAddress))
+        try require(quick.status(lostTag) == .revoked && quick.status(second) == .revoked && (try quick.records.leaving()).isEmpty,
+                    "Two changes in a row each remove the service's rules and leave no record")
     }
 }

@@ -572,6 +572,7 @@ struct NativeRuleRecordStore: Sendable {
             ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
             """)
         try db.execute(sql: cardIndexSQL)
+        try db.execute(sql: "CREATE TABLE native_service_rule_departures (service_id TEXT PRIMARY KEY NOT NULL)")
     }
 
     static func migratePrefixes(_ db: Database) throws {
@@ -747,6 +748,36 @@ struct NativeRuleRecordStore: Sendable {
                 tagged += db.changesCount
             }
             return tagged
+        }
+    }
+
+    @discardableResult
+    func markLeaving(_ serviceIDs: [String]) throws -> [String] {
+        let unique = Array(Set(serviceIDs.map { $0.lowercased() })).sorted()
+        guard !unique.isEmpty else { return [] }
+        return try database.write { db in
+            var added: [String] = []
+            for id in unique {
+                try db.execute(sql: "INSERT OR IGNORE INTO native_service_rule_departures(service_id) VALUES(?)", arguments: [id])
+                if db.changesCount == 1 { added.append(id) }
+            }
+            return added
+        }
+    }
+
+    func clearLeaving(_ serviceIDs: [String]) throws {
+        let unique = Array(Set(serviceIDs.map { $0.lowercased() })).sorted()
+        guard !unique.isEmpty else { return }
+        try database.write { db in
+            for id in unique {
+                try db.execute(sql: "DELETE FROM native_service_rule_departures WHERE service_id = ?", arguments: [id])
+            }
+        }
+    }
+
+    func leaving() throws -> [String] {
+        try database.read { db in
+            try String.fetchAll(db, sql: "SELECT service_id FROM native_service_rule_departures ORDER BY service_id")
         }
     }
 

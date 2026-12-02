@@ -77,21 +77,44 @@ extension ChatStore {
     @discardableResult
     func forgetServiceRules(_ departures: [NativeMCPDeparture]) -> Int {
         guard let store = nativeRuleRecordStore, !departures.isEmpty, let records = try? store.all() else { return 0 }
-        return revokeServiceRules(Self.departed(records, departures), store: store)
+        guard let revoked = revokeServiceRules(Self.departed(records, departures), store: store) else { return 0 }
+        clearLeaving(departures.map(\.serviceID), store: store)
+        return revoked
+    }
+
+    @discardableResult
+    func recoverDepartedServices() -> Int {
+        guard let store = nativeRuleRecordStore else { return 0 }
+        let pending: [String]
+        do { pending = try store.leaving() } catch {
+            Self.rulesLog.error("service_rules_recovery_failed \(error.localizedDescription, privacy: .public)")
+            return 0
+        }
+        guard !pending.isEmpty, let records = try? store.all() else { return 0 }
+        let departures = pending.map { NativeMCPDeparture(serviceID: $0, toolIDs: []) }
+        guard let revoked = revokeServiceRules(Self.departed(records, departures), store: store) else { return 0 }
+        clearLeaving(pending, store: store)
+        return revoked
+    }
+
+    private func clearLeaving(_ serviceIDs: [String], store: NativeRuleRecordStore) {
+        do { try store.clearLeaving(serviceIDs) } catch {
+            Self.rulesLog.error("service_rules_clear_failed \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     @discardableResult
     func sweepServiceRules(keeping serviceIDs: Set<String>) -> Int {
         guard let store = nativeRuleRecordStore, let records = try? store.all() else { return 0 }
-        return revokeServiceRules(Self.unbound(records, keeping: serviceIDs), store: store)
+        return revokeServiceRules(Self.unbound(records, keeping: serviceIDs), store: store) ?? 0
     }
 
-    private func revokeServiceRules(_ ids: [String], store: NativeRuleRecordStore) -> Int {
+    private func revokeServiceRules(_ ids: [String], store: NativeRuleRecordStore) -> Int? {
         guard !ids.isEmpty else { return 0 }
         let revoked: Int
         do { revoked = try store.revoke(ids: ids) } catch {
             Self.rulesLog.error("service_rules_revoke_failed \(error.localizedDescription, privacy: .public)")
-            return 0
+            return nil
         }
         guard revoked > 0 else { return 0 }
         reloadRuleRecords()
@@ -103,6 +126,14 @@ extension ChatStore {
 extension ChatStore {
     func followServiceRemovals(of config: ConfigStore) {
         config.nativeMCPServicesLeft = { [weak self] departures in self?.forgetServiceRules(departures) }
+        config.nativeMCPServicesLeaving = { [weak self] serviceIDs in
+            guard let store = self?.nativeRuleRecordStore else { return [] }
+            return try store.markLeaving(serviceIDs)
+        }
+        config.nativeMCPServicesStayed = { [weak self] serviceIDs in
+            guard let store = self?.nativeRuleRecordStore else { return }
+            self?.clearLeaving(serviceIDs, store: store)
+        }
         if let serviceIDs = config.nativeMCPServiceIDs { sweepServiceRules(keeping: serviceIDs) }
     }
 }

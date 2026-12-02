@@ -380,6 +380,7 @@ final class ChatStore: ObservableObject {
         chatConfigurationError = repositoryError
         selectedID = conversations.first?.id
         prepareRuleRecords()
+        recoverDepartedServices()
         loadArtifacts()
         if artifactPersistenceEnabled, let artifactRepository, let local = repository as? LocalChatRepository,
            local.database.path == LocalChatRepository.defaultURL.path,
