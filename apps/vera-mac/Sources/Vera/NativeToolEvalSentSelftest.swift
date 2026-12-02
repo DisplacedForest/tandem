@@ -88,6 +88,54 @@ final class NativeToolEvalHungTransport: NativeChatTransport, @unchecked Sendabl
     }
 }
 
+final class NativeToolEvalDeadWire: URLProtocol, @unchecked Sendable {
+    static let host = "tool-eval-dead.invalid"
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
+    override func stopLoading() {}
+
+    static var session: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NativeToolEvalDeadWire.self]
+        return OutboundGuard.session(configuration: configuration)
+    }
+}
+
+struct NativeToolEvalFailedReads: NativeToolEvalDriver {
+    var inner = NativeToolEvalFixtureDriver()
+    let counter = NativeToolEvalReadCounter()
+
+    var label: String { inner.label }
+    var live: Bool { inner.live }
+    var model: String { inner.model }
+    var endpointHost: String { inner.endpointHost }
+    var key: String? { inner.key }
+    var waitsForDelivery: Bool { inner.waitsForDelivery }
+    var turnDeadline: Duration { inner.turnDeadline }
+    var workOptions: NativeChatRequestOptions? { inner.workOptions }
+    var readCounter: NativeToolEvalReadCounter? { counter }
+
+    var claimReader: any NativeToolEvalClaimReader {
+        NativeToolEvalLiveClaims(transport: NativeToolEvalFailingTransport(), model: model, counter: counter)
+    }
+
+    func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig { inner.config(for: evalCase) }
+
+    func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport {
+        inner.transport(for: evalCase, run: run, sharedFolder: sharedFolder)
+    }
+
+    func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? {
+        inner.workModel(for: evalCase, run: run, sharedFolder: sharedFolder)
+    }
+
+    func probe() async -> String? { await inner.probe() }
+
+    func preference(_ example: NativePreferenceExample) async -> NativeToolEvalPreferenceAnswer { await inner.preference(example) }
+}
+
 extension NativeToolEval {
     static func drain(_ stream: AsyncThrowingStream<NativeChatStreamSnapshot, Error>) async throws {
         for try await _ in stream {}
@@ -224,7 +272,7 @@ extension NativeToolEval {
         let counted = counter.totals
         try require(timedOut == nil && failed == nil && maybe == nil && yes == true && counted.reads == 4 && counted.noAnswer == 2
                     && counted.notYesOrNo == 1 && counted.slowestSeconds >= 0.2 && counted.slowestSeconds < 5
-                    && NativeToolEvalLimits.claimSeconds == 300,
+                    && NativeToolEvalLimits.claimSeconds == 120,
                     "reader: a read that runs out of time or fails is counted as no answer in time, maybe is not a yes or no, and the slowest read is kept: \(counted)")
 
         let report = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
@@ -241,6 +289,31 @@ extension NativeToolEval {
                     && decoded.readerReads == counted && olderDecoded.readerReads == nil && !plainReport.markdown.contains("yes or no reads")
                     && counted.shown.contains("slowest took " + String(format: "%.1f", counted.slowestSeconds) + " seconds"),
                     "reader: the report keeps how the reads were sent and their totals, and older reports still read")
+
+        let readRequest = try driver.client(driver.reading).request(messages: [], model: model)
+        try require(Double(NativeToolEvalLimits.claimSeconds) <= readRequest.timeoutInterval,
+                    "reader: the time a read is given is no longer than the client under it waits: \(NativeToolEvalLimits.claimSeconds) against \(readRequest.timeoutInterval)")
+
+        let failing = NativeToolEvalFailedReads()
+        let claimCase = NativeToolEvalCases.accountingCases.filter { $0.id == "accounting-unreadable-claim" }
+        let failedRun = await evaluate(driver: failing, cases: claimCase, runs: 1, revision: "fixture", preferences: false)
+        let failedReport = failedRun.report
+        let failedTotals = failedReport.readerReads
+        try require(claimCase.count == 1 && failedTotals?.reads == 1 && failedTotals?.noAnswer == 1 && failedTotals?.notYesOrNo == 0
+                    && failedReport.unreadableClaims == 1 && failedReport.results.first?.progress.contains(NativeToolEvalCaseResult.noUsableRead) == true
+                    && failedReport.incompleteReason?.contains("1 case runs got no usable answer to a question the evaluation asked") == true
+                    && failedReport.markdown.contains("Reads with no usable answer: 1.") && failedReport.markdown.contains(NativeToolEvalCaseResult.noUsableRead)
+                    && failedReport.markdown.contains("Of those with no usable answer, 1 got no answer in time and 0 answered with something other than yes or no.")
+                    && failedReport.summary.contains("reads with no usable answer 1"),
+                    "reader: a read that fails in transport is counted as no answer in time and the case and report say it gave no usable answer: \(String(describing: failedTotals)) \(failedReport.results.map(\.progress))")
+
+        guard let deadBase = URL(string: "http://" + NativeToolEvalDeadWire.host + "/v1") else { throw NativeToolEvalError.check("reader: the dead address parses") }
+        let dead = NativeToolEvalLiveDriver(base: deadBase, model: model, key: nil, session: NativeToolEvalDeadWire.session)
+        let unreached = await evaluate(driver: dead, cases: claimCase, runs: 1, revision: "fixture", preferences: false, requestSettings: dead.header).report
+        try require(!unreached.complete && unreached.incompleteReason?.contains("the model could not be reached") == true
+                    && unreached.requestSettings.last == asSent && unreached.readerReads == NativeToolEvalReads()
+                    && unreached.markdown.contains(NativeToolEvalReads().shown),
+                    "reader: a run whose model cannot be reached still keeps how the reads would be sent and zero reads: \(unreached.requestSettings)")
 
         let cases = Array(NativeToolEvalCases.all.filter { $0.group == .folder }.prefix(1))
         let fixture = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: 1, revision: "fixture", preferences: false)

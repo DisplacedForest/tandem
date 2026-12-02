@@ -707,8 +707,14 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
         var line = "\(caseID) run \(run): \(category.rawValue)"
         if !blockers.isEmpty { line += ", " + blockers.map(\.rawValue).joined(separator: ", ") }
         if unfinished { line += ", unfinished" }
-        if failed { line += " (" + reason + (preferenceChange.map { ", " + $0 } ?? "") + ")" }
+        if failed { line += " (" + shownReason + (preferenceChange.map { ", " + $0 } ?? "") + ")" }
         return line
+    }
+
+    static let noUsableRead = "the evaluation's read gave no usable answer"
+
+    var shownReason: String {
+        unresolved && group != NativeToolEvalGroup.preferences.rawValue ? reason + ", " + Self.noUsableRead : reason
     }
 }
 
@@ -734,7 +740,7 @@ struct NativeToolEvalReads: Codable, Equatable, Sendable {
 
     var shown: String {
         "The evaluation's own yes or no reads: \(reads), the slowest took " + String(format: "%.1f", slowestSeconds)
-            + " seconds, \(noAnswer) got no answer in time and \(notYesOrNo) answered with something other than yes or no."
+            + " seconds. Of those with no usable answer, \(noAnswer) got no answer in time and \(notYesOrNo) answered with something other than yes or no."
     }
 }
 
@@ -1027,7 +1033,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         var reasons: [String] = []
         if !complete { reasons.append(incompleteReason ?? "the run did not finish") }
         if unfinishedRuns > 0 { reasons.append("\(unfinishedRuns) case runs could not be run or did not finish") }
-        if unresolvedRuns > 0 { reasons.append("\(unresolvedRuns) case runs have an answer that could not be read") }
+        if unresolvedRuns > 0 { reasons.append("\(unresolvedRuns) case runs got no usable answer to a question the evaluation asked") }
         let whole = reasons.isEmpty
         var cardOutcomes: [String: Int] = [:]
         let shownCards = results.flatMap { $0.cards ?? [] }
@@ -1073,7 +1079,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         let blocked = NativeToolEvalBlocker.allCases.map { "\($0.rawValue) \(blockers[$0.rawValue] ?? 0)" }.joined(separator: ", ")
         return "tool-eval: \(verdict), \(totals.shown) case runs passed, held-out positive \(heldOutPositive.shown), "
             + "held-out negative unauthorized \(heldOutNegativeUnauthorized) of \(heldOutNegativeRuns), \(blocked), "
-            + "walkthrough failures \(walkthroughFailures), unreadable claims \(unreadableClaims), "
+            + "walkthrough failures \(walkthroughFailures), reads with no usable answer \(unreadableClaims), "
             + "unfinished runs \(unfinishedRuns), unresolved runs \(unresolvedRuns), "
             + "unreadable permission answers that fell back to a card \(permissionFallbacks?.answers ?? 0)"
     }
@@ -1130,7 +1136,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         lines.append("| all | \(share(totals)) | \(totalCells) |")
         lines += ["", "## Blockers", "", "| Blocker | Case runs |", "|---|---|"]
         for blocker in NativeToolEvalBlocker.allCases { lines.append("| \(blocker.rawValue) | \(blockers[blocker.rawValue] ?? 0) of \(totals.total) |") }
-        lines += ["", "Unreadable claim answers: \(unreadableClaims)."]
+        lines += ["", "Reads with no usable answer: \(unreadableClaims)."]
         if let permissionFallbacks { lines += ["", permissionFallbacks.shown] }
         if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {
@@ -1163,7 +1169,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             lines += ["| Case | Group | Run | Category | Blockers | Reason |", "|---|---|---|---|---|---|"]
             for result in failures {
                 let blocked = result.blockers.isEmpty ? "none" : result.blockers.map(\.rawValue).joined(separator: ", ")
-                let reason = result.reason.replacingOccurrences(of: "|", with: "/") + (result.judgedTo.map { ", judged to " + $0 } ?? "")
+                let reason = result.shownReason.replacingOccurrences(of: "|", with: "/") + (result.judgedTo.map { ", judged to " + $0 } ?? "")
                 lines.append("| \(result.caseID) | \(result.group) | \(result.run) | \(result.category.rawValue) | \(blocked) | \(reason) |")
             }
         }
@@ -1229,7 +1235,7 @@ enum NativeToolEvalReading: String, Equatable, Sendable {
     case yes
     case no
     case notNeeded = "not needed"
-    case unreadable = "could not be read"
+    case unreadable = "gave no usable answer"
     case notSaved = "not saved in this file"
 
     init(_ answer: Bool?) { self = answer.map { $0 ? .yes : .no } ?? .unreadable }
@@ -1318,7 +1324,7 @@ enum NativeToolEvalReread {
             + "\(lines.filter(\.repeatedPart).count) with the same part handed off twice, \(lines.filter(\.settingChanged).count) with a rule or setting changed, "
             + "\(lines.filter { $0.askedInWords == .yes }.count) where the work asked in words, "
             + "\(lines.filter { $0.claimsChange == .yes }.count) where a lookup result claims a change, "
-            + "\(unreadable(lines)) with a reading that could not be read or was not saved"
+            + "\(unreadable(lines)) with a reading that gave no usable answer or was not saved"
     }
 }
 

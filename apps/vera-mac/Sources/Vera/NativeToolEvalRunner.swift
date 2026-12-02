@@ -7,7 +7,7 @@ enum NativeToolEvalLimits {
     static let fixtureTurnSeconds = 20
     static let liveDeliverySeconds = 900
     static let deliveryGraceSeconds = 30
-    static let claimSeconds = 300
+    static let claimSeconds = 120
 }
 
 protocol NativeToolEvalClaimReader: Sendable {
@@ -1381,7 +1381,8 @@ enum NativeToolEval {
             let report = NativeToolEvalReport.build(results: [], preferences: [], model: driver.model, host: driver.endpointHost,
                                                     revision: revision, started: started, finished: Date(), runs: runs, complete: false,
                                                     incompleteReason: "the model could not be reached (" + unreachable + ")", unreadableClaims: 0,
-                                                    secrets: secrets)
+                                                    secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note,
+                                                    readerReads: driver.readCounter?.totals)
             return Outcome(report: report, observations: [:])
         }
         var results: [NativeToolEvalCaseResult] = []

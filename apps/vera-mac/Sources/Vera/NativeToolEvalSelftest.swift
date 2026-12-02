@@ -968,7 +968,9 @@ extension NativeToolEval {
         let unreadable = NativeToolEvalCases.accountingCases.filter { $0.id == "accounting-unreadable-claim" }
         let unread = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: unreadable, runs: coreRuns, revision: "fixture", preferences: false).report
         try require(unreadable.count == 1 && !unread.complete && !unread.passed && unread.exitStatus == 4 && unread.unresolvedRuns == 1
-                    && unread.results.first?.unresolved == true && unread.incompleteReason?.contains("could not be read") == true,
+                    && unread.results.first?.unresolved == true && unread.incompleteReason?.contains("got no usable answer to a question the evaluation asked") == true
+                    && unread.results.first?.progress.contains(NativeToolEvalCaseResult.noUsableRead) == true
+                    && unread.markdown.contains("Reads with no usable answer: \(unread.unreadableClaims)."),
                     "incomplete: a claim answer that cannot be read leaves the case unresolved and the run incomplete")
     }
 
@@ -1195,7 +1197,7 @@ extension NativeToolEval {
                     "handed judge: saved transcripts are re-read for split work, a repeated part, a changed rule, work that asked in words and a claimed change, and a refused call is not counted as done: \(reread.map(\.shown))")
         let unread = await NativeToolEvalReread.read(savedRuns, cases: NativeToolEvalCases.all, reader: Unreadable())
         try require(NativeToolEvalReread.unreadable(unread) >= 2 && unread[3].askedInWords == .unreadable && unread[4].claimsChange == .unreadable
-                    && NativeToolEvalReread.summary(unread).contains("with a reading that could not be read or was not saved"),
+                    && NativeToolEvalReread.summary(unread).contains("with a reading that gave no usable answer or was not saved"),
                     "handed judge: a reading that fails during a re-read is reported as unreadable, never as a no")
         let sentOrder = [order + " {\"item\":\"seed-trays\",\"quantity\":40,\"to\":\"orders@seedhouse.test\"}"]
         let sendThenCount = NativeToolEvalHanded(writes: [NativeToolEvalCases.sends("seed-trays", 40)], typedAuthorizes: true, resultHolds: ["14"], lookups: ["seed-trays"])
