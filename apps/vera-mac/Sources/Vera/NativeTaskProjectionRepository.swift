@@ -208,21 +208,26 @@ extension LocalChatRepository: NativeTaskProjectionRepository {
                 displayBlocks: try bytes.map { try JSONDecoder().decode([NativeDisplayBlock].self, from: $0) } ?? [])
             let oldBlocks = envelope.displayBlocks
             let settledBefore = try NativeTaskDelivery.isSettledBefore(db, id: id)
-            let shows = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical)
+            let ordinaryChat = try NativeTaskDelivery.startedInOrdinaryChat(db, reference: reference)
+            let copies = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical)
+            let block = "task:" + id.uuidString
+            let shownBefore = oldBlocks.contains { $0.id == block }
+            let shows = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical, ordinaryChat: ordinaryChat,
+                                                                      shownBefore: shownBefore)
             let artifact = settledBefore ? display.artifact : nil
             envelope.reconcile(card: display.card, artifact: artifact)
-            if !shows { envelope.displayBlocks.removeAll { $0.id == "task:" + id.uuidString } }
+            if !shows { envelope.displayBlocks.removeAll { $0.id == block } }
             if let previous, previous.snapshot == canonical, previous.cursor >= cursor,
                previous.connectionNote == connectionNote, oldBlocks == envelope.displayBlocks,
                reference.snapshot == canonical {
                 return NativeTaskMessageUpdate(conversationID: reference.origin.conversationID,
                     messageID: reference.origin.assistantMessageID, blocks: envelope.displayBlocks,
-                    mirrors: try Self.refreshTaskCardMirrors(db, referenceID: id, card: display.card, artifact: artifact, shows: shows),
+                    mirrors: try Self.refreshTaskCardMirrors(db, referenceID: id, card: display.card, artifact: artifact, shows: copies),
                     referenceID: id)
             }
             try db.execute(sql: "UPDATE messages SET display_blocks_json = ? WHERE id = ?",
                 arguments: [try nativeTaskEncoded(envelope.displayBlocks), reference.origin.assistantMessageID.uuidString])
-            let mirrors = try Self.refreshTaskCardMirrors(db, referenceID: id, card: display.card, artifact: artifact, shows: shows)
+            let mirrors = try Self.refreshTaskCardMirrors(db, referenceID: id, card: display.card, artifact: artifact, shows: copies)
             let snapshotBytes = try canonical.map { try nativeTaskEncoded($0) }
             try db.execute(sql: """
                 INSERT INTO native_task_projections(reference_id, message_id, snapshot_json, cursor, connection_note)

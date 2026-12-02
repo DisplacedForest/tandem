@@ -7,22 +7,28 @@ extension SelfTest {
         let here = "ongoing-here"
         let there = "ongoing-there"
         let fixture = OngoingWorkFixture.self
-        let cases: [(NativeTaskReference, OngoingWorkItem.Glyph, String)] = [
-            (try fixture.reference(conversationID: here, title: "Preparing", state: nil), .running, "Starting research"),
-            (try fixture.reference(conversationID: here, title: "Queued", state: "queued"), .running, "Ready to continue"),
-            (try fixture.reference(conversationID: here, title: "Working", state: "running"), .running, "Researching"),
-            (try fixture.reference(conversationID: here, title: "Writing", workerType: "document", state: "running"), .running, "Writing"),
-            (try fixture.reference(conversationID: here, title: "Stopping", state: "running", cancelRequested: true), .running, "Stopping research"),
-            (try fixture.reference(conversationID: here, title: "Stopped", state: "canceled"), .problem, "Research stopped"),
-            (try fixture.reference(conversationID: here, title: "Failed", state: "failed"), .problem, "Couldn't finish"),
-            (try fixture.reference(conversationID: here, title: "Decision", state: "needs_decision", decision: fixture.decision), .waiting, "Couldn't finish"),
+        let cases: [(NativeTaskReference, OngoingWorkItem.Glyph, String, String?)] = [
+            (try fixture.reference(conversationID: here, title: "Preparing", state: nil), .running, "Starting research", "Stop research"),
+            (try fixture.reference(conversationID: here, title: "Queued", state: "queued"), .running, "Ready to continue", "Stop research"),
+            (try fixture.reference(conversationID: here, title: "Working", state: "running"), .running, "Researching", "Stop research"),
+            (try fixture.reference(conversationID: here, title: "Writing", workerType: "document", state: "running"), .running, "Writing", "Stop writing"),
+            (try fixture.reference(conversationID: here, title: "Stopping", state: "running", cancelRequested: true), .running, "Stopping research", nil),
+            (try fixture.reference(conversationID: here, title: "Stopped", state: "canceled"), .problem, "Research stopped", nil),
+            (try fixture.reference(conversationID: here, title: "Failed", state: "failed"), .problem, "Couldn't finish", nil),
+            (try fixture.reference(conversationID: here, title: "Decision", state: "needs_decision", decision: fixture.decision), .waiting, "Couldn't finish", nil),
             (try fixture.reference(conversationID: here, title: "Plan", workerType: "document", state: "completed",
-                                   result: fixture.documentResult("Plan")), .done, "Ready to open"),
+                                   result: fixture.documentResult("Plan")), .done, "Ready to open", nil),
         ]
-        for (reference, glyph, state) in cases {
+        for (reference, glyph, state, stopTitle) in cases {
             let item = OngoingWork.item(reference)
             try require(item.glyph == glyph && item.state == state,
                         "\(reference.request.displayTitle) maps to its glyph and state line, got \(item.state)")
+            let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
+            let going = card.canCancel && [.preparing, .queued, .working].contains(card.status)
+            try require(item.stopTitle == stopTitle && item.stopTitle == (going ? card.stopTitle : nil),
+                        "\(reference.request.displayTitle) offers Stop only while it is starting, queued or running, with the card's title: \(item.stopTitle ?? "none")")
+            try require(OngoingWork.item(reference, connected: []).stopTitle == nil,
+                        "\(reference.request.displayTitle) offers no Stop while its work can't be reached")
             try require(item.title == reference.request.displayTitle, "The card title is the task title")
             try require((item.artifact != nil) == (state == OngoingWork.readyToOpen), "Only a finished result opens")
         }
@@ -82,6 +88,9 @@ extension SelfTest {
         try require(!OngoingWork.revealApplies(origin: shotConversation, selectedConversationID: store.selectedID,
                                                generation: firstGeneration, latestGeneration: store.taskRevealGeneration),
                     "The first chat's delayed reveal no longer applies after switching")
+        let rows = OngoingWork.items(store.nativeTaskReferences, conversationID: shotConversation, connected: store.connectedNativeTaskIDs)
+        try require(rows.map(\.stopTitle) == [nil, "Stop research", nil],
+                    "The panel offers Stop on the running row and none on the finished document or the row waiting for an answer")
         let unknownGeneration = store.taskRevealGeneration
         store.revealOngoingWork(orphan)
         try require(store.taskRevealGeneration == unknownGeneration && store.selectedID == there,
