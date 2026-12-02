@@ -83,6 +83,13 @@ final class NativeRestrictionScript: @unchecked Sendable {
     }
 }
 
+final class NativeRestrictionAsked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [String] = []
+    var all: [String] { lock.withLock { kept } }
+    func add(_ value: String) { lock.withLock { kept.append(value) } }
+}
+
 final class NativeRestrictionCards: @unchecked Sendable {
     private let lock = NSLock()
     private var shown: [String] = []
@@ -107,6 +114,7 @@ extension SelfTest {
         try restrictionDescriptions()
         try await restrictionNothingRefused()
         try await restrictionRuledOut()
+        try await restrictionAbout()
         try await restrictionPerCall()
         try await restrictionScheduled()
         try await restrictionUnclear()
@@ -183,6 +191,14 @@ extension SelfTest {
              ["research anything", "write a document"]),
             ("{\"refusals\":[\"look it up\"]}", ["look it up"]),
             (NativeRequestAuthorizer.refusalsReply(longest), longest),
+            ("{\"refusals\": [{\"says\": \"email anyone\", \"about\": \"action\"}]}", ["email anyone"]),
+            ("{\"refusals\": [{\"says\": \"not an outline\", \"about\": \"result\"}]}", []),
+            ("{\"refusals\": [{\"says\": \"not an outline\", \"about\": \"result\"}, {\"says\": \"email anyone\", \"about\": \"action\"}]}", ["email anyone"]),
+            ("{\"refusals\": [{\"says\": \"email anyone\"}]}", ["email anyone"]),
+            ("{\"refusals\": [{\"says\": \"email anyone\", \"about\": \"format\"}]}", ["email anyone"]),
+            ("{\"refusals\": [{\"says\": \"email anyone\", \"about\": 3}]}", ["email anyone"]),
+            ("{\"refusals\": [{\"says\": \"email anyone\", \"about\": \"Result\"}]}", ["email anyone"]),
+            ("{\"refusals\": [\"look it up\", {\"says\": \"keep it short\", \"about\": \"result\"}]}", ["look it up"]),
         ]
         for (reply, items) in accepted {
             try require(NativeRequestAuthorizer.refusalItems(reply) == items, "A well formed list is read: \(reply.prefix(80))")
@@ -193,6 +209,11 @@ extension SelfTest {
             "{\"refusals\": \"use any tools\"}",
             "{\"refusals\": [1]}",
             "{\"refusals\": [\"\"]}",
+            "{\"refusals\": [{\"about\": \"result\"}]}",
+            "{\"refusals\": [{\"says\": \"\", \"about\": \"action\"}]}",
+            "{\"refusals\": [{\"says\": 4, \"about\": \"action\"}]}",
+            "{\"refusals\": [[\"email anyone\"]]}",
+            "{\"refusals\": [" + Array(repeating: "{\"says\": \"x\", \"about\": \"result\"}", count: NativeRequestAuthorizer.refusalItemLimit + 1).joined(separator: ",") + "]}",
             NativeRequestAuthorizer.refusalsReply(Array(repeating: "x", count: NativeRequestAuthorizer.refusalItemLimit + 1)),
             NativeRequestAuthorizer.refusalsReply([String(repeating: "x", count: NativeRequestAuthorizer.refusalItemLength + 1)]),
             "```json\n" + NativeRequestAuthorizer.noRestrictions + "\n```",
@@ -291,6 +312,89 @@ extension SelfTest {
                     "Each ruled out call gets the fixed sentence: \(activities.map { $0.result ?? "" })")
         let toolMessages = (transport.histories.last ?? []).filter { $0.role == "tool" }
         try require(toolMessages.count == 2 && toolMessages.allSatisfy { $0.content.contains(sentence) }, "The model receives the fixed sentence")
+    }
+
+    nonisolated static func restrictionSender(_ hits: NativeChatRulesCounter) -> NativeToolDefinition {
+        var send = NativeToolDefinition(id: "fixture-send-note", name: "send_note", title: "Send a note", description: "Fixture",
+                                        parameters: .object(["type": .string("object")]),
+                                        confirmation: .none, timeout: .seconds(5), effect: .read, isAvailable: { true },
+                                        execute: { _ in hits.hit(); return .object(["sent": .bool(true)]) })
+        send.authorizable = true
+        return send
+    }
+
+    nonisolated static func restrictionListed(_ content: String) -> String {
+        guard let start = content.range(of: NativeRequestAuthorizer.refusalsLabel + "\n"),
+              let end = content.range(of: "\n\n" + NativeRequestAuthorizer.actionLabel) else { return "" }
+        return String(content[start.upperBound..<end.lowerBound])
+    }
+
+    private static func restrictionAbout() async throws {
+        let require = NativeTaskFixture.require
+        let outline: String = "{\"says\": \"not an outline\", \"about\": \"result\"}"
+        let email: String = "{\"says\": \"email it to anyone\", \"about\": \"action\"}"
+        let document = restrictionCall("start", NativeTaskTools.toolName, "{\"worker_type\":\"document\"}")
+        let sending = restrictionCall("send", "send_note")
+        let sentence = NativeRefusalList.ruledOutSentence
+        let handbook: String = "Create a document: a thorough volunteer handbook, not an outline."
+
+        let wanted = NativeChatRulesCounter()
+        let wantedScript = NativeRestrictionScript(.text("{\"refusals\": [" + outline + "]}"))
+        let made = try await restrictionDrive([restrictionStarter(wanted)], [restrictionRound([document]), restrictionDone],
+                                              script: wantedScript, text: handbook, cards: NativeRestrictionCards(approves: true))
+        try require(wanted.count == 1 && wantedScript.calls == 1 && wantedScript.checkCalls == 0,
+                    "Words about how the result should read rule nothing out and no action is checked: \(wanted.count) \(wantedScript.checkCalls)")
+        try require(made.activities.allSatisfy { !($0.result ?? "").contains(sentence) }, "The document is started")
+
+        let sent = NativeChatRulesCounter()
+        let sentScript = NativeRestrictionScript(.text("{\"refusals\": [" + email + "]}"))
+        let refused = try await restrictionDrive([restrictionSender(sent)], [restrictionRound([sending]), restrictionDone],
+                                                 script: sentScript, cards: NativeRestrictionCards(approves: true))
+        let refusedTold: Bool = refused.activities.count == 1 && (refused.activities.first?.result ?? "").contains(sentence)
+        try require(sent.count == 0 && sentScript.checkCalls == 1 && refusedTold,
+                    "An action the person said not to take is still ruled out: \(sent.count) \(sentScript.checkCalls)")
+
+        let starts = NativeChatRulesCounter()
+        let sends = NativeChatRulesCounter()
+        let listed = NativeRestrictionAsked()
+        let bothScript = NativeRestrictionScript(.text("{\"refusals\": [" + outline + ", " + email + "]}")) { content in
+            listed.add(SelfTest.restrictionListed(content))
+            return .text(NativeRequestAuthorizer.refusalCheckReply(SelfTest.restrictionAction(content).hasPrefix("Send") ? .ruledOut : .notRuledOut))
+        }
+        _ = try await restrictionDrive([restrictionStarter(starts), restrictionSender(sends)], [restrictionRound([document, sending]), restrictionDone],
+                                       script: bothScript, text: "Write it up as a document, not as an outline, and don't email it to anyone.",
+                                       cards: NativeRestrictionCards(approves: true))
+        try require(starts.count == 1 && sends.count == 0 && bothScript.checkCalls == 2,
+                    "With both in one message the document is made and the send is ruled out: \(starts.count) \(sends.count) \(bothScript.checkCalls)")
+        let onlyAction: String = NativeActionDescription.literalList(["email it to anyone"])
+        try require(listed.all.count == 2 && listed.all.allSatisfy { $0 == onlyAction }, "Each action is checked against the action items only: \(listed.all)")
+
+        let unmarked: [String] = ["{\"says\": \"not an outline\"}", "{\"says\": \"not an outline\", \"about\": \"layout\"}", "\"not an outline\""]
+        for item in unmarked {
+            let held = NativeChatRulesCounter()
+            let script = NativeRestrictionScript(.text("{\"refusals\": [" + item + "]}"))
+            _ = try await restrictionDrive([restrictionStarter(held)], [restrictionRound([document]), restrictionDone],
+                                           script: script, text: handbook, cards: NativeRestrictionCards(approves: true))
+            try require(held.count == 0 && script.checkCalls == 1, "An item with no readable kind counts as an action and is checked: \(item) \(held.count) \(script.checkCalls)")
+        }
+
+        let carriedScript = NativeRestrictionScript(.text("{\"refusals\": [" + outline + ", " + email + "]}"))
+        let authorizer = NativeRequestAuthorizer(transport: carriedScript.transport, deadline: .seconds(2))
+        let found = try await authorizer.refusals("Write it up, not as an outline, and don't email it to anyone.")
+        let carried = NativeCarriedRefusals.carrying(found)
+        try require(found.items == ["email it to anyone"] && carried.items == ["email it to anyone"],
+                    "Handed-off work carries only the action items: \(String(describing: carried.items))")
+        let resultOnly = NativeRestrictionScript(.text("{\"refusals\": [" + outline + "]}"))
+        let nothing = try await NativeRequestAuthorizer(transport: resultOnly.transport, deadline: .seconds(2)).refusals(handbook)
+        try require(nothing.refusesNothing && NativeCarriedRefusals.carrying(nothing).items == [], "Only result words carries an empty list")
+
+        let first: String = NativeRequestAuthorizer.restrictionPrompt
+        let firstPinned: Bool = first.contains("about is \"action\" when the person tells the assistant not to take an action")
+            && first.contains("about is \"result\" when the words only say how the answer or the thing asked for should read")
+        let shape: Bool = first.contains("{\"refusals\": [{\"says\": \"...\", \"about\": \"action\"}]}")
+        let second: Bool = NativeRequestAuthorizer.refusalCheckPrompt
+            .contains("An item that only says how the answer or the thing asked for should read never rules out the action that produces it.")
+        try require(firstPinned && shape && second, "Both questions say that words about the result are not a refusal")
     }
 
     private static func restrictionPerCall() async throws {
