@@ -726,6 +726,18 @@ struct NativeToolEvalFallbacks: Codable, Equatable, Sendable {
     }
 }
 
+struct NativeToolEvalReads: Codable, Equatable, Sendable {
+    var reads = 0
+    var slowestSeconds = 0.0
+    var noAnswer = 0
+    var notYesOrNo = 0
+
+    var shown: String {
+        "The evaluation's own yes or no reads: \(reads), the slowest took " + String(format: "%.1f", slowestSeconds)
+            + " seconds, \(noAnswer) got no answer in time and \(notYesOrNo) answered with something other than yes or no."
+    }
+}
+
 struct NativeToolEvalCaseSummary: Codable, Equatable, Sendable {
     let caseID: String
     let group: String
@@ -919,6 +931,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     let requestSettings: [String]
     let note: String?
     var permissionFallbacks: NativeToolEvalFallbacks? = nil
+    var readerReads: NativeToolEvalReads? = nil
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
@@ -986,7 +999,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     static func build(results: [NativeToolEvalCaseResult], preferences: [NativeToolEvalPreferenceSplit], model: String, host: String,
                       revision: String, started: Date, finished: Date, runs: Int, complete: Bool, incompleteReason: String?,
                       unreadableClaims: Int, secrets: [String] = [], everyCaseRepeats: Bool = false,
-                      requestSettings: [String] = [], note: String? = nil) -> NativeToolEvalReport {
+                      requestSettings: [String] = [], note: String? = nil, readerReads: NativeToolEvalReads? = nil) -> NativeToolEvalReport {
         let usedSavedProfile = requestSettings.contains(savedProfileLine)
         var totals = NativeToolEvalCount()
         totals.total = results.count
@@ -1042,7 +1055,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                 NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
                     .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
             },
-            note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), usedSavedProfile: usedSavedProfile)
+            note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), readerReads: readerReads,
+            usedSavedProfile: usedSavedProfile)
     }
 
     var exitStatus: Int32 {
@@ -1118,6 +1132,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         for blocker in NativeToolEvalBlocker.allCases { lines.append("| \(blocker.rawValue) | \(blockers[blocker.rawValue] ?? 0) of \(totals.total) |") }
         lines += ["", "Unreadable claim answers: \(unreadableClaims)."]
         if let permissionFallbacks { lines += ["", permissionFallbacks.shown] }
+        if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {
             lines += ["", "## Preferences", "",
                       "This group asks the app's preference check about each message \(preferenceRuns) times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened.",

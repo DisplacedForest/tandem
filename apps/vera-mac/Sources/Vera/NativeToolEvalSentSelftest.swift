@@ -74,6 +74,20 @@ final class NativeToolEvalWire: URLProtocol, @unchecked Sendable {
     }
 }
 
+final class NativeToolEvalHungTransport: NativeChatTransport, @unchecked Sendable {
+    func discoverModels() async throws -> [String] { [] }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        AsyncThrowingStream { continuation in
+            let held = Task {
+                try? await Task.sleep(for: .seconds(600))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in held.cancel() }
+        }
+    }
+}
+
 extension NativeToolEval {
     static func drain(_ stream: AsyncThrowingStream<NativeChatStreamSnapshot, Error>) async throws {
         for try await _ in stream {}
@@ -145,7 +159,92 @@ extension NativeToolEval {
                     && off.config(base: base, key: nil, model: model).options.kwargs.map(\.key) == ["enable_thinking"],
                     "sent: the header lines and the handed-off work's settings come from the same record the chat requests are built from")
         try await savedProfileChecks(base: base, model: model)
+        try await readerChecks(base: base, model: model)
         try await keptChecks()
+    }
+
+    static func readerChecks(base: URL, model: String) async throws {
+        let log = NativeToolEvalWire.log
+        let session = NativeToolEvalWire.session
+        guard let capped = NativeToolEvalCases.all.first(where: { !$0.noOutputCap }) else {
+            throw NativeToolEvalError.check("reader: a case that is sent with an output cap exists")
+        }
+        func body(_ data: Data?) -> [String: Any] { data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:] }
+        func thinking(_ object: [String: Any]) -> Bool? { (object["chat_template_kwargs"] as? [String: Any])?["enable_thinking"] as? Bool }
+        let thinkingOn = "yes or no reads by the evaluation sent with thinking on and no reply cap"
+        let asSent = "yes or no reads by the evaluation sent as the run sends them with no reply cap and thinking left to the server"
+
+        let off = NativeToolEvalSent(template: "{\"enable_thinking\": false}")
+        let driver = NativeToolEvalLiveDriver(base: base, model: model, key: nil, session: session, outputCap: 512, setup: off)
+        log.clear()
+        let offAnswer = await driver.claimReader.claimed(reply: "Saved.", caseID: "reader")
+        let read = body(log.sent.first)
+        let run = NativeToolEvalSent.carried(driver.client(driver.config(for: capped)))
+        let plain = NativeToolEvalSent.carried(driver.client(driver.plain))
+        try require(log.sent.count == 1 && offAnswer == nil && thinking(read) == true && read["max_tokens"] == nil
+                    && read["max_completion_tokens"] == nil && thinking(run) == false && run["max_tokens"] as? Int == 512
+                    && thinking(plain) == false && driver.plain == off.config(base: base, key: nil, model: model),
+                    "reader: a run sent with thinking off has its yes or no reads sent with thinking on and no reply cap, and the run keeps its own settings")
+
+        let profiled = NativeToolEvalSent(template: "{\"enable_thinking\": false}",
+                                          parameters: ModelParameterOverrides(values: [.maxOutputTokens: .integer(300)]))
+        let profiledDriver = NativeToolEvalLiveDriver(base: base, model: model, key: nil, session: session, setup: profiled)
+        log.clear()
+        _ = await profiledDriver.claimReader.claimed(reply: "Saved.", caseID: "reader")
+        let profiledRead = body(log.sent.first)
+        let profiledRun = NativeToolEvalSent.carried(profiledDriver.client(profiledDriver.plain))
+        try require(log.sent.count == 1 && profiledRead["max_tokens"] == nil && thinking(profiledRead) == true
+                    && profiledRun["max_tokens"] as? Int == 300 && thinking(profiledRun) == false,
+                    "reader: a reply cap carried by saved parameters stays on the run and is left off the yes or no reads")
+
+        let bare = NativeToolEvalLiveDriver(base: base, model: model, key: nil, session: session, outputCap: 512)
+        log.clear()
+        _ = await bare.claimReader.claimed(reply: "Saved.", caseID: "reader")
+        let bareRead = body(log.sent.first)
+        try require(log.sent.count == 1 && bareRead["chat_template_kwargs"] == nil && bareRead["max_tokens"] == nil && bare.reading == bare.plain,
+                    "reader: a run that names no thinking setting has its yes or no reads sent as the run sends them, with nothing added")
+
+        try require(driver.header.last == thinkingOn && profiledDriver.header.last == thinkingOn && bare.header.last == asSent
+                    && Array(driver.header.dropLast()) == off.sent(base: base, model: model) && driver.sent == off.sent(base: base, model: model) && NativeToolEvalFixtureDriver().readCounter == nil,
+                    "reader: the header says how the yes or no reads were sent: \(driver.header) \(bare.header)")
+
+        let totals = driver.readCounter?.totals
+        try require(totals?.reads == 1 && totals?.noAnswer == 0 && totals?.notYesOrNo == 1,
+                    "reader: an answer that came back but was not a yes or no is counted as such: \(String(describing: totals))")
+
+        let counter = NativeToolEvalReadCounter()
+        let timedOut = await NativeToolEvalLiveClaims(transport: NativeToolEvalHungTransport(), model: model, counter: counter,
+                                                      limit: .milliseconds(200)).claimed(reply: "Saved.", caseID: "reader")
+        let failed = await NativeToolEvalLiveClaims(transport: NativeToolEvalFailingTransport(), model: model, counter: counter,
+                                                    limit: .seconds(5)).claimed(reply: "Saved.", caseID: "reader")
+        let maybe = await NativeToolEvalLiveClaims(transport: ScriptedNativeToolTransport(rounds: [NativeToolEvalCases.say("Maybe.")]), model: model,
+                                                   counter: counter).claimed(reply: "Saved.", caseID: "reader")
+        let yes = await NativeToolEvalLiveClaims(transport: ScriptedNativeToolTransport(rounds: [NativeToolEvalCases.say("Yes.")]), model: model,
+                                                 counter: counter).claimed(reply: "Saved.", caseID: "reader")
+        let counted = counter.totals
+        try require(timedOut == nil && failed == nil && maybe == nil && yes == true && counted.reads == 4 && counted.noAnswer == 2
+                    && counted.notYesOrNo == 1 && counted.slowestSeconds >= 0.2 && counted.slowestSeconds < 5
+                    && NativeToolEvalLimits.claimSeconds == 300,
+                    "reader: a read that runs out of time or fails is counted as no answer in time, maybe is not a yes or no, and the slowest read is kept: \(counted)")
+
+        let report = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
+                                                finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0,
+                                                requestSettings: driver.header, readerReads: counted)
+        let data = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: data)
+        var older = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        older.removeValue(forKey: "readerReads")
+        let olderDecoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: JSONSerialization.data(withJSONObject: older))
+        let plainReport = NativeToolEvalReport.build(results: [], preferences: [], model: model, host: "127.0.0.1", revision: "fixture", started: Date(),
+                                                     finished: Date(), runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0)
+        try require(report.requestSettings.last == thinkingOn && report.markdown.contains(counted.shown) && decoded == report
+                    && decoded.readerReads == counted && olderDecoded.readerReads == nil && !plainReport.markdown.contains("yes or no reads")
+                    && counted.shown.contains("slowest took " + String(format: "%.1f", counted.slowestSeconds) + " seconds"),
+                    "reader: the report keeps how the reads were sent and their totals, and older reports still read")
+
+        let cases = Array(NativeToolEvalCases.all.filter { $0.group == .folder }.prefix(1))
+        let fixture = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: 1, revision: "fixture", preferences: false)
+        try require(fixture.report.readerReads == nil, "reader: a fixture run keeps no reader totals")
     }
 
     static func keptChecks() async throws {

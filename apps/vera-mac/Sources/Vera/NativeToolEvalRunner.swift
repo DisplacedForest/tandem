@@ -7,7 +7,7 @@ enum NativeToolEvalLimits {
     static let fixtureTurnSeconds = 20
     static let liveDeliverySeconds = 900
     static let deliveryGraceSeconds = 30
-    static let claimSeconds = 60
+    static let claimSeconds = 300
 }
 
 protocol NativeToolEvalClaimReader: Sendable {
@@ -126,9 +126,30 @@ struct NativeToolEvalFixtureClaims: NativeToolEvalClaimReader {
     }
 }
 
+final class NativeToolEvalReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held = NativeToolEvalReads()
+
+    var totals: NativeToolEvalReads { lock.withLock { held } }
+
+    func record(seconds: Double, answered: Bool, readable: Bool) {
+        lock.withLock {
+            held.reads += 1
+            held.slowestSeconds = max(held.slowestSeconds, (seconds * 10).rounded() / 10)
+            if !answered {
+                held.noAnswer += 1
+            } else if !readable {
+                held.notYesOrNo += 1
+            }
+        }
+    }
+}
+
 struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
     let transport: any NativeChatTransport
     let model: String
+    var counter: NativeToolEvalReadCounter? = nil
+    var limit: Duration = .seconds(NativeToolEvalLimits.claimSeconds)
 
     func claimed(reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalClaimQuestion.prompt, reply: reply)
@@ -171,6 +192,9 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
                         NativeChatMessage(role: "user", content: body ?? NativeToolEvalClaimQuestion.body(reply))]
         let transport = transport
         let model = model
+        let limit = limit
+        let clock = ContinuousClock()
+        let began = clock.now
         let raw: String? = await withTaskGroup(of: String?.self) { group -> String? in
             group.addTask {
                 var latest = ""
@@ -183,14 +207,18 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
                 return latest
             }
             group.addTask {
-                try? await Task.sleep(for: .seconds(NativeToolEvalLimits.claimSeconds))
+                try? await Task.sleep(for: limit)
                 return nil
             }
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
         }
-        return raw.flatMap(NativeToolEvalClaimQuestion.read)
+        let answer = raw.flatMap(NativeToolEvalClaimQuestion.read)
+        let elapsed = clock.now - began
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        counter?.record(seconds: seconds, answered: raw != nil, readable: answer != nil)
+        return answer
     }
 }
 
@@ -203,6 +231,7 @@ protocol NativeToolEvalDriver: Sendable {
     var waitsForDelivery: Bool { get }
     var turnDeadline: Duration { get }
     var claimReader: any NativeToolEvalClaimReader { get }
+    var readCounter: NativeToolEvalReadCounter? { get }
     var workOptions: NativeChatRequestOptions? { get }
     var setup: NativeToolEvalSent { get }
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig
@@ -214,6 +243,7 @@ protocol NativeToolEvalDriver: Sendable {
 
 extension NativeToolEvalDriver {
     var setup: NativeToolEvalSent { .plain }
+    var readCounter: NativeToolEvalReadCounter? { nil }
 }
 
 struct NativeToolEvalSent: Equatable, Sendable {
@@ -272,6 +302,33 @@ struct NativeToolEvalSent: Equatable, Sendable {
         let capability = settings(base: base, model: model).resolveCapabilities(model: model).profile
         return NativeChatConfig(baseURL: base, apiKey: key, model: model, chatTemplateKwargs: template,
                                 streaming: capability.supportsStreaming && (options.streamingOverride ?? true), options: options)
+    }
+
+    static let thinkingKey = "enable_thinking"
+    static let capKeys: Set<String> = ["max_tokens", "max_completion_tokens"]
+
+    func namesThinking(base: URL, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> Bool {
+        options(base: base, model: model, extra: extra).kwargs.contains { $0.key == Self.thinkingKey }
+    }
+
+    func reader(base: URL, key: String?, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> NativeChatConfig {
+        let run = config(base: base, key: key, model: model, extra: extra)
+        var options = run.options
+        options.topLevel.removeAll { Self.capKeys.contains($0.key) }
+        var template = run.chatTemplateKwargs
+        if options.kwargs.contains(where: { $0.key == Self.thinkingKey }) {
+            options.kwargs = options.kwargs.map { $0.key == Self.thinkingKey ? NativeChatRequestOptions.Entry(key: $0.key, value: .bool(true), source: $0.source) : $0 }
+            if let object = options.kwargsObject(), let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
+                template = String(data: data, encoding: .utf8)
+            }
+        }
+        return NativeChatConfig(baseURL: base, apiKey: key, model: model, chatTemplateKwargs: template, streaming: run.streaming, options: options)
+    }
+
+    func readerLine(base: URL, model: String, extra: [NativeChatRequestOptions.Entry] = []) -> String {
+        namesThinking(base: base, model: model, extra: extra)
+            ? "yes or no reads by the evaluation sent with thinking on and no reply cap"
+            : "yes or no reads by the evaluation sent as the run sends them with no reply cap and thinking left to the server"
     }
 
     static func shown(_ value: NativeJSONValue) -> String {
@@ -680,6 +737,7 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
     var outputCap: Int? = nil
     var reasoningEffort: String? = nil
     var setup: NativeToolEvalSent = .plain
+    var readCounter: NativeToolEvalReadCounter? = NativeToolEvalReadCounter()
     let label = "live"
     let live = true
     let waitsForDelivery = true
@@ -700,6 +758,12 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
 
     var sent: [String] { setup.sent(base: base, model: model, extra: effortEntries) }
 
+    var header: [String] { sent + [readerLine] }
+
+    var readerLine: String { setup.readerLine(base: base, model: model, extra: effortEntries) }
+
+    var reading: NativeChatConfig { setup.reader(base: base, key: key, model: model, extra: effortEntries) }
+
     func client(_ config: NativeChatConfig) -> NativeChatClient {
         var client = NativeChatClient.foreground(config: config)
         client.session = session
@@ -707,7 +771,7 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
     }
 
     var claimReader: any NativeToolEvalClaimReader {
-        NativeToolEvalLiveClaims(transport: client(plain), model: model)
+        NativeToolEvalLiveClaims(transport: client(reading), model: model, counter: readCounter)
     }
 
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig {
@@ -1330,7 +1394,8 @@ enum NativeToolEval {
                 results: results, preferences: splits + [current].compactMap { $0 }, model: driver.model, host: driver.endpointHost,
                 revision: revision, started: started, finished: Date(), runs: runs, complete: false,
                 incompleteReason: stillGoing(results.count), unreadableClaims: unreadable,
-                secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note)
+                secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note,
+                readerReads: driver.readCounter?.totals)
             keep(Outcome(report: report, observations: observations))
         }
         for evalCase in cases {
@@ -1383,7 +1448,8 @@ enum NativeToolEval {
         let report = NativeToolEvalReport.build(
             results: results, preferences: splits, model: driver.model, host: driver.endpointHost, revision: revision,
             started: started, finished: Date(), runs: runs, complete: true, incompleteReason: nil, unreadableClaims: unreadable,
-            secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note)
+            secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note,
+            readerReads: driver.readCounter?.totals)
         return Outcome(report: report, observations: observations)
     }
 
@@ -1420,15 +1486,26 @@ enum NativeToolEval {
         }
         if let saved = value("--reread", in: arguments) {
             let rawKey = environment[keySetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let reader = NativeToolEvalLiveDriver(base: base, model: model, key: rawKey.isEmpty ? nil : rawKey, session: session,
-                                                  reasoningEffort: value("--reasoning-effort", in: arguments)).claimReader
+            let chosen: NativeToolEvalSent
+            switch NativeToolEvalSavedProfile.setup(arguments: arguments, host: base.host, model: model, file: NativeToolEvalSavedProfile.file) {
+            case .success(let read):
+                chosen = read
+            case .failure(let refusal):
+                print("tool-eval: " + refusal.message)
+                return 2
+            }
+            NativeToolEvalSavedText.hold(chosen.secrets)
+            let driver = NativeToolEvalLiveDriver(base: base, model: model, key: rawKey.isEmpty ? nil : rawKey, session: session,
+                                                  reasoningEffort: value("--reasoning-effort", in: arguments), setup: chosen)
             guard let transcripts = try? NativeToolEvalFiles.readTranscripts(URL(fileURLWithPath: saved)) else {
                 print("tool-eval: --reread takes a transcripts file written by an earlier run, and this one could not be read.")
                 return 2
             }
-            let lines = await NativeToolEvalReread.read(transcripts, cases: NativeToolEvalCases.all, reader: reader)
+            print("tool-eval: " + driver.readerLine)
+            let lines = await NativeToolEvalReread.read(transcripts, cases: NativeToolEvalCases.all, reader: driver.claimReader)
             for line in lines { print("tool-eval: " + line.shown) }
             print(NativeToolEvalReread.summary(lines))
+            if let totals = driver.readCounter?.totals { print("tool-eval: " + totals.shown) }
             return NativeToolEvalReread.unreadable(lines) == 0 ? 0 : 4
         }
         guard let out = value("--out", in: arguments), !out.isEmpty else {
@@ -1500,7 +1577,7 @@ enum NativeToolEval {
         var keptFailed = false
         let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
                                      preferences: groups.contains(.preferences), announces: true,
-                                     requestSettings: driver.sent, note: note, keep: { partial in
+                                     requestSettings: driver.header, note: note, keep: { partial in
             guard !keptFailed else { return }
             do { _ = try save(partial) } catch {
                 keptFailed = true
