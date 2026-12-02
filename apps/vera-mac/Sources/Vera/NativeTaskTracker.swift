@@ -251,7 +251,7 @@ actor NativeTaskTracker {
             if ((try? repository.taskProjection(id: id)) ?? nil) == nil {
                 _ = try? repository.projectTask(id: id, snapshot: nil, cursor: 0, connectionNote: nil, lease: nil, generation: nil)
             }
-            _ = try repository.beginTaskRefresh(id: id, lease: lease)
+            do { _ = try repository.beginTaskRefresh(id: id, lease: lease) } catch NativeTaskError.persistenceUnavailable {}
             _ = try repository.requestTaskCancellation(id: id)
             if let update = try repository.projectTask(id: id, snapshot: nil, cursor: 0,
                 connectionNote: nil, lease: lease, generation: nil) { await onUpdate([update]) }

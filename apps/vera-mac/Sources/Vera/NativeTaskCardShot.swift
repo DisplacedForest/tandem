@@ -178,7 +178,7 @@ struct NativeTaskCardShotSurface: View {
                 result.milestone = NativeTaskWorkerFailures.modelChangedMessage
                 result.canCancel = false
             case "shorter":
-                let saved = "{\"phase\":\"draft\",\"outline\":[{\"heading\":\"Layout\",\"instructions\":\"Bench\"},{\"heading\":\"Tools\",\"instructions\":\"Saws\"}],\"drafts\":[\"Bench along the wall.\"],\"revisions\":[],\"shrink_step\":\"draft:1:0\"}"
+                let saved = "{\"phase\":\"draft\",\"outline\":[{\"heading\":\"Layout\",\"instructions\":\"Bench\"},{\"heading\":\"Tools\",\"instructions\":\"Saws\"}],\"drafts\":[\"Bench along the wall.\"],\"revisions\":[],\"shrink_step\":\"draft:1:0\",\"splitting\":true}"
                 if let checkpoint = try? JSONDecoder().decode(NativeTaskCheckpoint.self, from: Data(saved.utf8)) {
                     result.milestone = NativeTaskProjection.documentMilestone(checkpoint)
                 }
@@ -190,11 +190,11 @@ struct NativeTaskCardShotSurface: View {
                 result.canCancel = false
             case "too-large":
                 result.status = .failed
-                result.milestone = NativeResourcePolicy.tooLarge(301_250, limit: NativeResourcePolicy.documentCharacters, document: true)
+                result.milestone = NativeResourcePolicy.tooLarge(301_250, limit: 240_000, document: true)
                 result.canCancel = false
             case "plan-too-large":
                 result.status = .failed
-                result.milestone = NativeResourcePolicy.planTooLarge(needed: 288_720, room: NativeResourcePolicy.documentCharacters)
+                result.milestone = NativeResourcePolicy.planTooLarge(needed: 288_720, room: 240_000)
                 result.canCancel = false
             case "outline-cut-short":
                 result.status = .needsInput
@@ -206,8 +206,10 @@ struct NativeTaskCardShotSurface: View {
                 result.canRetry = true
             default:
                 result.status = .needsInput
-                result.milestone = documentState[1] == "cut-short" ? NativeTaskWorkerFailures.sectionCutShortMessage
-                    : documentState[1] == "empty" ? NativeTaskWorkerFailures.sectionEmptyMessage : NativeTaskWorkerFailures.sectionUnusableMessage
+                let tooLong: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionTooLongMessage)
+                let unusable: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
+                result.milestone = documentState[1] == "cut-short" ? tooLong
+                    : documentState[1] == "empty" ? NativeTaskWorkerFailures.sectionEmptyMessage : unusable
                 result.canRetry = true
             }
         }

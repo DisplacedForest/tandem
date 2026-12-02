@@ -214,7 +214,7 @@ enum NativeTaskProjection {
             }
             if document {
                 guard result.kind == "document_report", result.sources.isEmpty,
-                      result.report.unicodeScalars.count <= NativeResourcePolicy.savedResultBytes else {
+                      result.report.utf8.count <= NativeTaskStore.maximumResultBytes else {
                     throw NativeTaskHTTPError.invalidResponse
                 }
                 card.status = .completed
@@ -293,7 +293,9 @@ enum NativeTaskProjection {
         let phase = checkpoint.phase.flatMap(NativeDocumentPhase.init(rawValue:))
         if let phase, [.draft, .revise].contains(phase),
            checkpoint.shrinkStep == "\(phase.rawValue):\(checkpoint.drafts.count):\(checkpoint.revisions.count)" {
-            return NativeTaskWorkerFailures.shorterSectionNote
+            let splitting: Bool = phase == .draft && checkpoint.splitting == true
+            if splitting { return NativeTaskWorkerFailures.splittingNote }
+            if checkpoint.reaskReason != nil { return NativeTaskWorkerFailures.askingAgainNote }
         }
         switch phase {
         case .condense: return condensingLine

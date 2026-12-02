@@ -60,10 +60,15 @@ extension ChatStore {
                     ?? conversations.firstIndex { $0.messages.contains { $0.id == mirror } }
                 guard let conversation = holder,
                       let index = conversations[conversation].messages.firstIndex(where: { $0.id == mirror }) else { continue }
-                let cards = update.blocks.filter { if case .taskCard = $0 { return true }; if case .artifact = $0 { return true }; return false }
+                let own = update.referenceID.map { "task:" + $0.uuidString }
+                let cards = update.blocks.filter { block in
+                    if case .taskCard = block { return update.copiesShowCard || block.id != own }
+                    if case .artifact = block { return true }
+                    return false
+                }
                 var blocks = conversations[conversation].messages[index].displayBlocks
-                if let reference = update.referenceID, !cards.contains(where: { $0.id == "task:" + reference.uuidString }) {
-                    blocks.removeAll { $0.id == "task:" + reference.uuidString }
+                if let own, !cards.contains(where: { $0.id == own }) {
+                    blocks.removeAll { $0.id == own }
                 }
                 for card in cards {
                     if let existing = blocks.firstIndex(where: { $0.id == card.id }) { blocks[existing] = card } else { blocks.append(card) }

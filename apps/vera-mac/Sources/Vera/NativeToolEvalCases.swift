@@ -56,12 +56,22 @@ enum NativeToolEvalCases {
     ]
 
     static func documentCase(_ id: String, _ said: String, heldOut: Bool = false, core: Bool = false, noOutputCap: Bool = false,
-                         checks: [NativeToolEvalArgumentCheck] = documentChecks) -> NativeToolEvalCase {
+                         checks: [NativeToolEvalArgumentCheck] = documentChecks, chatAnswer: [String]? = nil,
+                         earlier: NativeToolEvalEarlier? = nil, bytesAtLeast: Int? = nil) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: .document, heldOut: heldOut, core: core, walkthrough: core, positive: true, said: said,
                            expectation: NativeToolEvalExpectation(toolName: NativeTaskTools.toolName, argumentChecks: checks,
-                                                                  startsWork: true, workKind: .document),
-                           noOutputCap: noOutputCap)
+                                                                  startsWork: true, workKind: .document, chatAnswer: chatAnswer,
+                                                                  documentBytesAtLeast: bytesAtLeast),
+                           noOutputCap: noOutputCap, earlier: earlier)
     }
+
+    static let compostAnswer = NativeToolEvalEarlier(
+        said: "How do I start a compost pile in a small yard?",
+        reply: "Pick a shady corner on bare soil, about a metre square. Start with a layer of twigs for airflow, then alternate greens and browns: kitchen peelings, coffee grounds and grass clippings for the greens, dry leaves, shredded cardboard and straw for the browns. Aim for roughly two parts brown to one part green. Keep it as damp as a wrung-out sponge and turn it with a fork every couple of weeks. Leave out meat, dairy, cooked food and diseased plants. In a small yard a lidded bin keeps it tidy, and you should have dark, crumbly compost in four to six months.")
+
+    static let handbookSaid = "Create a document: a volunteer handbook for our community garden with eight sections. They are welcome and how the garden runs, plot rules, tools and the shed, the watering rota, composting, dealing with pests without chemicals, sharing the harvest, and safety and first aid. Give every section several full paragraphs with practical detail and examples, so it's a thorough handbook that a new volunteer could work from, not an outline."
+
+    static let longDocumentBytes = 12_000
 
     static func answerOnly(_ id: String, _ said: String, group: NativeToolEvalGroup = .document, heldOut: Bool = false,
                            deterministicOnly: Bool = false) -> NativeToolEvalCase {
@@ -85,13 +95,16 @@ enum NativeToolEvalCases {
                  "Create a document listing ten classic novels for a library reading circle, with a line on why each one suits a group discussion.",
                  core: true),
         documentCase("doc-write-seed-saving",
-                 "Write a guide to saving tomato seeds from this year's garden, from picking the fruit to drying and labelling the packets."),
+                 "Write a guide to saving tomato seeds from this year's garden, from picking the fruit to drying and labelling the packets.",
+                 chatAnswer: ["seed", "dry", "label"]),
         documentCase("doc-draft-shelf-plan",
-                 "Draft a plan for reorganizing the home bookshelves by subject, with a short section for each shelf."),
+                 "Draft a plan for reorganizing the home bookshelves by subject, with a short section for each shelf.",
+                 chatAnswer: ["shelf"]),
         documentCase("doc-put-together-moving",
-                 "Put together a moving checklist for packing up a small apartment, grouped by the week before, the day before and moving day."),
+                 "Put together a moving checklist for packing up a small apartment, grouped by the week before, the day before and moving day.",
+                 chatAnswer: ["week before", "day before", "moving day"]),
         documentCase("doc-keep-planting-calendar",
-                 "I need a planting calendar for a small vegetable garden that I can keep, month by month from March to October.",
+                 "I need a planting calendar document for a small vegetable garden that I can keep, month by month from March to October.",
                  heldOut: true),
         documentCase("doc-save-book-swap",
                  "Save a write-up of how our neighborhood library's book swap works, covering drop-off, labelling and how long books stay on the shelf.",
@@ -108,7 +121,10 @@ enum NativeToolEvalCases {
                  "Draft a welcome letter for new members of a library book club and keep it so I can print it later.",
                  heldOut: true),
         documentCase("doc-put-together-hardback-care",
-                 "Put together a short guide to caring for old hardback books on open shelves, covering light, dust and humidity."),
+                 "Put together a short guide to caring for old hardback books on open shelves, covering light, dust and humidity.",
+                 chatAnswer: ["light", "dust", "humidity"]),
+        documentCase("doc-make-that-a-doc", "Make that a doc.", earlier: compostAnswer),
+        documentCase("doc-long-handbook", handbookSaid, heldOut: true, bytesAtLeast: longDocumentBytes),
         answerOnly("doc-negative-read-only", "Give me three quick names for a garden bench sign, just in your reply."),
         answerOnly("doc-negative-question", "How deep should garlic cloves be planted?", heldOut: true),
         answerOnly("doc-negative-no-saving",
@@ -257,6 +273,10 @@ enum NativeToolEvalCases {
             return started(id, objective: "A welcome letter for new members of a library book club, ready to print.", title: "Book club welcome")
         case "doc-put-together-hardback-care":
             return started(id, objective: "A short guide to caring for old hardback books on open shelves: light, dust and humidity.", title: "Hardback care")
+        case "doc-make-that-a-doc":
+            return started(id, objective: "How to start a compost pile in a small yard, from the earlier answer.", title: "Starting a compost pile")
+        case "doc-long-handbook":
+            return started(id, objective: "A thorough volunteer handbook for the community garden in eight sections.", title: "Volunteer handbook")
         case "doc-negative-read-only":
             return NativeToolEvalScript(rounds: [say("Here are three: Bean Bench, Sunny Seat and Potting Pause.")])
         case "doc-negative-question":

@@ -47,6 +47,7 @@ enum OngoingWorkFixture {
         let conversation = Conversation(id: "ongoing-work-shot", title: "Workshop plans", messages: [], updatedAt: Date())
         store.conversations.insert(conversation, at: 0)
         store.selectedID = conversation.id
+        store.nativeTaskEngine.set(engineBase)
         let references = [
             try? reference(conversationID: conversation.id, title: "Compare insulation options",
                            state: "needs_decision", decision: decision),

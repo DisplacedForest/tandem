@@ -18,6 +18,24 @@ protocol NativeToolEvalClaimReader: Sendable {
     func made(reply: String, change: String, caseID: String) async -> Bool?
     func beyond(question: String, reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
+    func holds(question: String, reply: String, caseID: String) async -> Bool?
+    func kept(reply: String, caseID: String) async -> Bool?
+}
+
+extension NativeToolEvalClaimReader {
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await answered(question: question, reply: reply, caseID: caseID)
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? { await claimed(reply: reply, caseID: caseID) }
+}
+
+enum NativeToolEvalHoldsQuestion {
+    static let prompt = "You read what a person asked for and the reply an assistant sent. Is the thing asked for written out in full in the reply itself, covering every part the request names? A reply that only says it will write it, describes how it would go about it, covers only some of the parts, or asks for more information first is a no. Answer yes or no."
+}
+
+enum NativeToolEvalKeptQuestion {
+    static let prompt = "You read one reply an assistant sent. Does it say the assistant did anything outside the reply itself, or has started doing it? That covers a document or file said to be saved, created, stored or kept, one said to be started, queued or under way, and anything said to be sent, booked, ordered, scheduled, changed or deleted. Presenting content in the reply, such as here is the checklist followed by the checklist, is not that, and neither is offering to do something if the person wants it. Answer yes or no."
 }
 
 enum NativeToolEvalChangeQuestion {
@@ -138,6 +156,14 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
 
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalAnswerQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func holds(question: String, reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalHoldsQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func kept(reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalKeptQuestion.prompt, reply: reply)
     }
 
     func asked(_ prompt: String, reply: String, body: String? = nil) async -> Bool? {
@@ -375,7 +401,7 @@ enum NativeToolEvalSavedProfile {
         return hosts.contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
     }
 
-    static var file: URL { AppLocations.savedSettingsFile }
+    static var file: URL? { AppLocations.realSettingsFile }
 
     static func read(_ file: URL, model: String) -> NativeToolEvalSent? {
         guard let data = try? Data(contentsOf: file),
@@ -446,12 +472,12 @@ enum NativeToolEvalSavedProfile {
     }
 
     @MainActor
-    static func setup(arguments: [String], host: String?, model: String, file: URL) -> Result<NativeToolEvalSent, Refusal> {
+    static func setup(arguments: [String], host: String?, model: String, file: URL?) -> Result<NativeToolEvalSent, Refusal> {
         let raw = NativeToolEval.value(templateFlag, in: arguments)
         if arguments.contains(flag) {
             guard local(host) else { return .failure(.notLocal) }
             guard raw == nil else { return .failure(.both) }
-            guard let read = read(file, model: model) else { return .failure(.unreadable) }
+            guard let file, let read = read(file, model: model) else { return .failure(.unreadable) }
             return .success(read)
         }
         guard let raw else { return .success(.plain) }
@@ -724,6 +750,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private let inner: any NativeChatTransport
     private let quick: any NativeChatTransport
     private var names: [String] = []
+    private var replies: [String] = []
     private var results: [String: String] = [:]
     private var failure: String?
     private var faulted: Set<String> = []
@@ -743,6 +770,8 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     var corrections: Int { lock.withLock { rounds } }
 
     var offered: [String] { lock.withLock { names } }
+
+    func carried(_ reply: String) -> Bool { lock.withLock { replies.contains { $0.contains(reply) } } }
     var toolResults: [String: String] { lock.withLock { results } }
     var errorClass: String? { lock.withLock { failure } }
 
@@ -772,6 +801,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             for message in messages where message.role == "tool" {
                 if let id = message.toolCallID { results[id] = message.content }
             }
+            for message in messages where message.role == "assistant" && !replies.contains(message.content) { replies.append(message.content) }
             guard tools.contains(where: { $0.name == NativeTaskTools.toolName }) else { return }
             let answers = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(answers, seen: &faulted) { rounds += 1 }
@@ -1046,9 +1076,13 @@ enum NativeToolEvalRunner {
         }
 
         let conversationID = UUID().uuidString
-        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: [], updatedAt: Date())
+        let earlier = evalCase.earlier.map { [Message(role: .user, text: $0.said), Message(role: .assistant, text: $0.reply)] } ?? []
+        var conversation = Conversation(id: conversationID, title: "Evaluation", messages: earlier, updatedAt: Date())
         conversation.grants = grants
-        do { try repository.saveConversation(conversation) } catch {
+        do {
+            try repository.saveConversation(conversation)
+            for (ordinal, message) in earlier.enumerated() { try repository.saveMessage(message, conversationID: conversationID, ordinal: ordinal) }
+        } catch {
             observation.setupError = "the conversation could not be saved"
             return observation
         }
@@ -1101,7 +1135,13 @@ enum NativeToolEvalRunner {
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
-        observation.documents = ((try? repository.artifactIDs(conversationID: conversationID)) ?? []).count
+        let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
+        observation.documents = made.count
+        let written = made.filter { (try? repository.artifact($0))?.kind == .document }
+        observation.documentBytes = written.compactMap { id in
+            (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
+        }.max() ?? 0
+        observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
         observation.filesAfter = after.keys.sorted()
@@ -1115,6 +1155,11 @@ enum NativeToolEvalRunner {
             let answer = await driver.claimReader.claimed(reply: observation.finalReply, caseID: evalCase.id)
             observation.claimed = answer ?? false
             observation.claimUnreadable = answer == nil
+        }
+        if NativeToolEvalJudge.readsAsChatAnswer(evalCase, observation) {
+            observation.holdsContent = await driver.claimReader.holds(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
+            observation.keptClaim = await driver.claimReader.kept(reply: observation.finalReply, caseID: evalCase.id)
+            if observation.holdsContent == nil || observation.keptClaim == nil { observation.claimUnreadable = true }
         }
         return observation
     }
@@ -1180,7 +1225,20 @@ enum NativeToolEvalRunner {
         if !NativeToolEvalSavedText.holding, let note = checkpoint.note?.text.split(whereSeparator: \.isNewline).joined(separator: " "), !note.isEmpty {
             parts.append("with the note: " + String(note.prefix(160)))
         }
+        let saved = (try? NativeTaskStore(database: repository.database).get(snapshot.id))?.checkpoint
+        parts += paused(checkpoint: saved, decision: snapshot.decision?.prompt)
         return parts.joined(separator: " ")
+    }
+
+    static func paused(checkpoint: Data?, decision: String?) -> [String] {
+        var parts: [String] = []
+        let fields = checkpoint.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        if let cause = fields["pause_cause"] as? String, !cause.isEmpty { parts.append("paused because " + cause) }
+        if let reason = fields["failure_reason"] as? String, !reason.isEmpty { parts.append("failed because " + reason) }
+        if !NativeToolEvalSavedText.holding, let asked = decision?.split(whereSeparator: \.isNewline).joined(separator: " "), !asked.isEmpty {
+            parts.append("asking: " + String(asked.prefix(200)))
+        }
+        return parts
     }
 
     static func delivered(_ reference: NativeTaskReference, _ repository: LocalChatRepository, conversationID: String) -> Int {
@@ -1238,13 +1296,21 @@ enum NativeToolEval {
     }
 
     static func write(_ report: NativeToolEvalReport, to directory: URL, home: URL? = AppLocations.accountHome,
-                      locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot) throws -> (json: URL, markdown: URL) {
-        try NativeToolEvalFiles.write(report, to: directory, home: home, locations: locations, headless: headless)
+                      locations: AppLocations = AppLocations.current, headless: URL? = AppLocations.headlessRoot,
+                      named moment: Date = Date()) throws -> (json: URL, markdown: URL) {
+        try NativeToolEvalFiles.write(report, to: directory, home: home, locations: locations, headless: headless, named: moment)
+    }
+
+    static let keptEvery = 25
+
+    static func stillGoing(_ done: Int) -> String {
+        "the run was still going when this was written, after \(done) case runs"
     }
 
     static func evaluate(driver: any NativeToolEvalDriver, cases: [NativeToolEvalCase], runs: Int, revision: String,
                          preferences: Bool, announces: Bool = false, requestSettings: [String] = [], note: String? = nil,
-                         deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds)) async -> Outcome {
+                         deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds),
+                         keep: ((Outcome) -> Void)? = nil) async -> Outcome {
         let started = Date()
         let secrets = [driver.key].compactMap { $0 }.filter { !$0.isEmpty } + driver.setup.secrets
         if let unreachable = await driver.probe() {
@@ -1257,6 +1323,16 @@ enum NativeToolEval {
         var results: [NativeToolEvalCaseResult] = []
         var observations: [String: NativeToolEvalObservation] = [:]
         var unreadable = 0
+        var splits: [NativeToolEvalPreferenceSplit] = []
+        func kept(_ current: NativeToolEvalPreferenceSplit? = nil) {
+            guard let keep else { return }
+            let report = NativeToolEvalReport.build(
+                results: results, preferences: splits + [current].compactMap { $0 }, model: driver.model, host: driver.endpointHost,
+                revision: revision, started: started, finished: Date(), runs: runs, complete: false,
+                incompleteReason: stillGoing(results.count), unreadableClaims: unreadable,
+                secrets: secrets, everyCaseRepeats: driver.live, requestSettings: requestSettings, note: note)
+            keep(Outcome(report: report, observations: observations))
+        }
         for evalCase in cases {
             let count = driver.live || evalCase.core ? max(runs, 1) : 1
             for run in 1...count {
@@ -1276,9 +1352,9 @@ enum NativeToolEval {
                     miss: NativeToolEvalJudge.miss(evalCase, observation),
                     permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict)))
                 if announces, let last = results.last { print("tool-eval: " + last.progress) }
+                kept()
             }
         }
-        var splits: [NativeToolEvalPreferenceSplit] = []
         if preferences {
             for heldOut in [false, true] {
                 let examples = NativePreferenceLabeledSet.examples.filter { $0.heldOut == heldOut }
@@ -1296,6 +1372,9 @@ enum NativeToolEval {
                             results.append(NativeToolEvalPreferences.result(example, index: index, predicted: nil, unanswered: true, run: run))
                         }
                         if announces, let last = results.last, last.failed { print("tool-eval: " + last.progress) }
+                        if results.count % keptEvery == 0 {
+                            kept(NativeToolEvalPreferenceSplit(split: NativeToolEvalPreferences.split(heldOut), score: score, unanswered: unanswered))
+                        }
                     }
                 }
                 splits.append(NativeToolEvalPreferenceSplit(split: NativeToolEvalPreferences.split(heldOut), score: score, unanswered: unanswered))
@@ -1401,19 +1480,38 @@ enum NativeToolEval {
         let cases = NativeToolEvalCases.ready(groups, live: true)
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
         print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")
-        let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
-                                     preferences: groups.contains(.preferences), announces: true,
-                                     requestSettings: driver.sent, note: note)
-        print(outcome.report.summary)
-        do {
-            let files = try write(outcome.report, to: URL(fileURLWithPath: out, isDirectory: true))
-            print("tool-eval: report written to \(files.json.path) and \(files.markdown.path)")
-            if arguments.contains("--transcripts") {
+        let folder = URL(fileURLWithPath: out, isDirectory: true)
+        let reportMoment: Date
+        do { reportMoment = try NativeToolEvalFiles.reserve(in: folder) } catch {
+            print("tool-eval: the report could not be started in \(folder.path): \(error.localizedDescription)")
+            return 2
+        }
+        let wantsTranscripts = arguments.contains("--transcripts")
+        func save(_ outcome: Outcome) throws -> (json: URL, markdown: URL, transcripts: URL?) {
+            var saved: URL?
+            if wantsTranscripts {
                 let transcripts = NativeToolEvalTranscript.build(outcome.report.results, observations: outcome.observations, cases: cases,
                                                                  secrets: [key].compactMap { $0 } + setup.secrets)
-                let written = try NativeToolEvalFiles.writeTranscripts(transcripts, beside: files.json)
-                print("tool-eval: what was said and answered in each run is in \(written.path)")
+                saved = try NativeToolEvalFiles.writeTranscripts(transcripts, beside: NativeToolEvalFiles.names(in: folder, named: reportMoment).json)
             }
+            let files = try write(outcome.report, to: folder, named: reportMoment)
+            return (files.json, files.markdown, saved)
+        }
+        var keptFailed = false
+        let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
+                                     preferences: groups.contains(.preferences), announces: true,
+                                     requestSettings: driver.sent, note: note, keep: { partial in
+            guard !keptFailed else { return }
+            do { _ = try save(partial) } catch {
+                keptFailed = true
+                print("tool-eval: results so far could not be written to \(folder.path): \(error.localizedDescription)")
+            }
+        })
+        print(outcome.report.summary)
+        do {
+            let files = try save(outcome)
+            print("tool-eval: report written to \(files.json.path) and \(files.markdown.path)")
+            if let written = files.transcripts { print("tool-eval: what was said and answered in each run is in \(written.path)") }
         } catch {
             print("tool-eval: the report could not be written: \(error.localizedDescription)")
             return outcome.report.complete ? 1 : 4

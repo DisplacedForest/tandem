@@ -354,6 +354,11 @@ enum SelfTest {
             catch { print("RULES WORDING SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_DOCUMENT_UNCAPPED_SELFTEST"] == "1" {
+            do { try await runDocumentUncapped(); print("DOCUMENT UNCAPPED SELFTEST OK") }
+            catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
             do { try await runNativeCompanionRuleAsk(); print("COMPANION RULE ASK SELFTEST OK") }
             catch { print("COMPANION RULE ASK SELFTEST FAILED: \(error)"); exit(1) }
@@ -593,6 +598,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: composer mentions \(error)"); exit(1) }
         do { try await runTaskEngine() }
         catch { print("SELFTEST ERROR: task engine \(error)"); exit(1) }
+        do { try await runDocumentUncapped() }
+        catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
