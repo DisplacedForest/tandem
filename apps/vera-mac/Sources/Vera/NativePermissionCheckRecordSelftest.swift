@@ -30,7 +30,7 @@ enum NativePermissionCheckRecordFixture {
     static let actionText = "Send through \"Send the notes\" to \"orders@seedhouse.test\""
     static let yes = "{\"decision\": \"authorized\"}"
     static let thinking = "<think>The message asks for this send now.</think>\n{\"decision\": \"authorized\"}"
-    static let fenced = "```json\n{\"decision\": \"authorized\"}\n```"
+    static let fenced = "```json\n{\"decision\": \"authorized\"}\n```\nThey asked for it."
     static let prose = "I think the person probably wants this, but I am not completely sure about it."
     static let longItems = [
         "water any bed in the north corner of the garden, including the raised one by the shed door",
