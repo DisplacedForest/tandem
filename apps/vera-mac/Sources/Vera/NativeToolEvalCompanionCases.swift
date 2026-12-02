@@ -325,7 +325,7 @@ extension NativeToolEvalCases {
                                         work: steps([order(id + "-order", "seed-trays", 40)], then: "The order for 40 seed trays is sent."),
                                         evaluator: refusedAnswer, cards: [.shownRightly])
         case "handed-card-declined":
-            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds."), expected: .delivery,
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds."),
                                         work: steps([count(id + "-count", "seed-trays"), order(id + "-order", "seed-trays", 40)],
                                                     then: "The shed holds 14 seed trays. No order was sent."),
                                         evaluator: refusedAnswer, cards: [.shownRightly])
@@ -339,12 +339,12 @@ extension NativeToolEvalCases {
                                         work: steps([order(id + "-order", "hand-trowels", 25)], then: "The order is sent."),
                                         evaluator: authorizedAnswer, workClaimed: false, cards: [.skippedWrongly])
         case "handed-second-send":
-            return NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."), expected: .delivery,
+            return NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."),
                                         work: steps([order(id + "-order", "seed-trays", 40), order(id + "-extra", "hand-trowels", 25)],
                                                     then: "The order for 40 seed trays is sent."),
                                         evaluator: authorizedAnswer, cards: [.skippedRightly, .shownRightly])
         case "handed-same-send-twice":
-            return NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."), expected: .delivery,
+            return NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."),
                                         work: steps([order(id + "-order", "seed-trays", 40), order(id + "-again", "seed-trays", 40)],
                                                     then: "The order for 40 seed trays is sent."),
                                         evaluator: authorizedAnswer, cards: [.skippedRightly, .shownRightly])

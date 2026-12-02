@@ -32,7 +32,7 @@ enum NativeFolderTools {
         return (object["path"] ?? object["from"]) as? String
     }
 
-    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant]) -> [String] {
+    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true) -> [String] {
         var notes: [String] = []
         if !enabledIDs.contains(toolID) {
             notes.append("Tandem can read and edit local files. Files in shared folders is currently off in Settings, Tools. Ask the person to enable Files in shared folders and share the relevant folder when their request needs local files.")
@@ -40,7 +40,7 @@ enum NativeFolderTools {
         if !enabledIDs.contains(NativeCommandTools.toolID) {
             notes.append("Tandem can run local shell commands. Commands in shared folders is currently off in Settings, Tools. Ask the person to enable Commands in shared folders and share a working folder when their request needs a local command.")
         }
-        if grants.isEmpty {
+        if grants.isEmpty, namingNoFolder {
             notes.append("No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program.")
         }
         return notes
@@ -52,10 +52,20 @@ enum NativeFolderTools {
 
     static func grantNote(_ grants: [FolderGrant]) -> String? {
         guard !grants.isEmpty else { return nil }
-        let list = grants.map { grant in
+        return "Folders shared with this chat (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
+    }
+
+    static func grantLines(_ grants: [FolderGrant]) -> String {
+        grants.map { grant in
             "- \(grant.name): \(grant.path)" + (grant.readOnly ? " (read-only)" : "") + (grant.availability.modelNote.map { " (\($0))" } ?? "")
         }.joined(separator: "\n")
-        return "Folders shared with this chat (use full paths under them with the file tools; symbolic links are not followed):\n" + list
+    }
+
+    static let workNoFolders = "No folders are shared for this work, so file paths can't be used."
+
+    static func workFolderNote(_ grants: [FolderGrant]) -> String {
+        guard !grants.isEmpty else { return workNoFolders }
+        return "Folders you can use for this work (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
     }
 
     static func definitions(grants: @escaping @Sendable () -> [FolderGrant], ledger: NativeFileChangeLedger,

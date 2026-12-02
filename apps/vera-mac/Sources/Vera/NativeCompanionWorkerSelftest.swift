@@ -1122,7 +1122,9 @@ extension SelfTest {
         let ended = try await declining.runUntilSettled()
         try require(ended.state == .completed && declining.service.count("water_bed") == 0
                     && (try declining.effects(declineID)).first?.state == .declined, "A decline ends the run without the effect")
-        try require((try declining.result(ended)["report"] as? String)?.contains("declined") == true, "The report says it was declined")
+        try require((try declining.result(ended)["effects"] as? [[String: Any]])?.first?["outcome"] as? String == "declined"
+                        && (try declining.result(ended)["report"] as? String)?.hasPrefix("Finished the assignment.") == true,
+                    "The work carries on to its own answer and records the step as declined")
     }
 
     private static func companionHandOff() async throws {
@@ -1287,9 +1289,13 @@ extension SelfTest {
         _ = try await harness.stepWithoutCommit()
         try require((try harness.effects(id)).first?.state == .declined, "The decline was recorded before the crash")
         _ = try harness.store.recover()
+        let asked = try await harness.runUntilSettled()
+        try require(asked.state == .needsDecision && harness.service.count("water_bed") == 0 && harness.service.count("pull_weeds") == 0,
+                    "A decline recovered after a crash goes on, and the next step from the same tool asks before it runs")
+        try harness.reply(asked, "decline")
         let after = try await harness.runUntilSettled()
         try require(after.state == .completed && harness.service.count("water_bed") == 0 && harness.service.count("pull_weeds") == 0,
-                    "A decline recovered after a crash still stops the run before any later action")
+                    "Declining that one too finishes the work with neither step run")
 
         var checkpoint = NativeCompanionCheckpoint()
         checkpoint.note("Run a command: make build", "failed")

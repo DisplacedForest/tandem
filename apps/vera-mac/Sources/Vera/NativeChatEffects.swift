@@ -26,12 +26,20 @@ enum NativeChatEffects {
     }
 
     static func settlement(for error: Error, boundary: NativeEffectBoundary, marks: Bool) -> NativeChatEffectOutcome {
-        if error is CancellationError { return .uncertain("stopped") }
+        if error is CancellationError || error is NativeCompanionStopped { return .uncertain("stopped") }
         if case .invalidArguments? = error as? NativeToolError { return .absent("refused") }
+        if error is NativeCompanionDeadline { return .uncertain("timeout") }
         if case .failed(let detail)? = error as? NativeToolError, detail == NativeToolLoop.timedOutMessage { return .uncertain("timeout") }
         if boundary.reached { return .uncertain("no_receipt") }
-        if marks || NativeCompanionWorker.definite(error) || error is NativeRuleRefusal { return .absent("refused") }
+        if marks || NativeCompanionWorker.definite(error) || error is NativeRuleRefusal || locating(error) { return .absent("refused") }
         return .uncertain("no_receipt")
+    }
+
+    static func locating(_ error: Error) -> Bool {
+        switch error as? NativeFolderAccessError {
+        case .noGrants?, .relativeWithoutAnchor?, .outsideGrants?, .invalidPath?: return true
+        default: return false
+        }
     }
 
     static func settlement(for value: NativeJSONValue, toolName: String) -> NativeChatEffectOutcome {
