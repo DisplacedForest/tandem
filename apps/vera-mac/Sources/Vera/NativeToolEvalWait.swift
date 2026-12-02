@@ -639,7 +639,8 @@ enum NativeToolEvalWait {
         !bench.store.isSchedulingTurns && bench.store.turnExecutions.isEmpty
     }
 
-    static func say(_ text: String, _ bench: inout Bench, armed: Bool, limit: Duration? = nil) async -> (settled: Bool, whole: Bool) {
+    static func say(_ text: String, _ bench: inout Bench, armed: Bool, until deadline: Double? = nil,
+                    observe: () async -> Void = {}) async -> (settled: Bool, whole: Bool) {
         let store = bench.store
         let threadID = bench.threadID
         if armed { bench.timed.arm() }
@@ -649,7 +650,7 @@ enum NativeToolEvalWait {
         var answered: Set<String> = []
         let automatic = bench.automatic
         let repository = bench.repository
-        let settled = await NativeToolEvalRunner.wait(limit.map { min($0, bench.deadline) } ?? bench.deadline) {
+        func finished() -> Bool {
             automatic.scan(((try? repository.taskReferences(conversationID: threadID)) ?? []).filter { $0.request.workerType == "companion" },
                            repository: repository)
             for (messageID, request) in store.turnConfirmations where !answered.contains(request.id) {
@@ -659,6 +660,13 @@ enum NativeToolEvalWait {
             guard !store.isSchedulingTurns, store.turnExecutions[turn.id] == nil,
                   let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
+        }
+        let settled: Bool
+        if let deadline {
+            let turnSeconds = Double(bench.deadline.components.seconds) + Double(bench.deadline.components.attoseconds) / 1e18
+            settled = await waitUntil(min(deadline, wall() + turnSeconds), poll: 0.01, now: wall, sleep: nap, each: observe, done: finished)
+        } else {
+            settled = await NativeToolEvalRunner.wait(bench.deadline, finished)
         }
         if !settled { store.stopAnswer(replyID) }
         let reply = ((try? bench.repository.messages(conversationID: threadID)) ?? []).first { $0.id == replyID }
@@ -671,14 +679,31 @@ enum NativeToolEvalWait {
         await NativeInferenceArbiter.shared.activeCounts(resource: resource).background
     }
 
-    static func settle(_ bench: inout Bench, seconds: Double) async -> Bool {
-        let end = wall() + seconds
-        while wall() < end {
+    static func settle(_ bench: inout Bench, seconds: Double, until deadline: Double = .infinity, observe: () async -> Void = {}) async -> Bool {
+        await waitUntil(min(wall() + seconds, deadline), poll: 0.05, now: wall, sleep: nap, each: observe) {
             tend(&bench)
-            if idle(bench) { return true }
-            try? await Task.sleep(for: .milliseconds(50))
+            return idle(bench)
         }
-        return false
+    }
+
+    static func pace(_ poll: Double, until deadline: Double, now: Double) -> Double {
+        max(0, min(poll, deadline - now))
+    }
+
+    static func nap(_ seconds: Double) async {
+        guard seconds > 0 else { return }
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    static func waitUntil(_ deadline: Double, poll: Double, now: () -> Double, sleep: (Double) async -> Void, each: () async -> Void = {},
+                          done: () -> Bool) async -> Bool {
+        while true {
+            await each()
+            if done() { return true }
+            let step = pace(poll, until: deadline, now: now())
+            guard step > 0 else { return false }
+            await sleep(step)
+        }
     }
 
     static func begin(_ bench: inout Bench, level: Int) async -> Bool {
@@ -809,33 +834,41 @@ enum NativeToolEvalWait {
         work.declined += bench.declined
     }
 
-    static func more(_ bench: inout Bench, until deadline: Double) async -> NativeToolEvalReplacement {
+    static func more(_ bench: inout Bench, until deadline: Double, observe: () async -> Void) async -> NativeToolEvalReplacement {
         func ended() -> NativeToolEvalReplacement { wall() >= deadline ? .cutOff : .failed }
-        guard deadline - wall() > 0 else { return .cutOff }
-        guard await settle(&bench, seconds: min(conditionSeconds, deadline - wall())) else { return ended() }
+        guard deadline > wall() else { return .cutOff }
+        guard await settle(&bench, seconds: conditionSeconds, until: deadline, observe: observe) else { return ended() }
         let before = pieces(bench).count
-        let left = deadline - wall()
-        guard left > 0 else { return .cutOff }
-        _ = await say(jobs[before % jobs.count], &bench, armed: false, limit: .milliseconds(Int(left * 1000)))
-        let end = min(wall() + 30, deadline)
-        while wall() < end, pieces(bench).count == before {
+        guard deadline > wall() else { return .cutOff }
+        _ = await say(jobs[before % jobs.count], &bench, armed: false, until: deadline, observe: observe)
+        let appeared = await waitUntil(min(wall() + 30, deadline), poll: 0.1, now: wall, sleep: nap, each: observe) {
             tend(&bench)
-            try? await Task.sleep(for: .milliseconds(100))
+            return pieces(bench).count > before
         }
-        guard pieces(bench).count > before, wall() <= deadline else { return ended() }
+        guard appeared, wall() <= deadline else { return ended() }
         return .started
     }
 
-    static func hold(level: Int, seconds: Double, now: () -> Double, unsettled: () async -> Int, start: (Double) async -> NativeToolEvalReplacement,
-                     pause: () async -> Void, turns: (Double, Double) -> Int) async -> NativeToolEvalWindowReading {
+    static func hold(level: Int, seconds: Double, now: @escaping () -> Double, unsettled: @escaping () async -> Int,
+                     start: (Double, () async -> Void) async -> NativeToolEvalReplacement,
+                     pause: (Double) async -> Void, turns: (Double, Double) -> Int) async -> NativeToolEvalWindowReading {
         let from = now()
         let end = from + seconds
         var started = 0
         var held = true
         var full = 0.0
+        var mark = from
+        var count = await unsettled()
+        func observe() async {
+            let moment = min(now(), end)
+            if count >= level { full += max(0, moment - mark) }
+            mark = max(mark, moment)
+            count = await unsettled()
+        }
         while now() < end {
-            if await unsettled() < level {
-                let outcome = await start(end)
+            if count < level {
+                let outcome = await start(end, observe)
+                await observe()
                 if outcome == .started, now() <= end {
                     started += 1
                     continue
@@ -843,9 +876,8 @@ enum NativeToolEvalWait {
                 if outcome == .failed, now() < end { held = false }
                 break
             }
-            let before = now()
-            await pause()
-            full += max(0, min(now(), end) - before)
+            await pause(end)
+            await observe()
         }
         let to = min(now(), end)
         return NativeToolEvalWindowReading(seconds: to - from, turns: turns(from, to), started: started, held: held, fullSeconds: full)
@@ -872,10 +904,11 @@ enum NativeToolEvalWait {
                 continue
             }
             let log = bench.turns
-            let reading = await hold(level: level, seconds: window, now: wall, unsettled: { unsettled(bench) }, start: { await more(&bench, until: $0) },
-                                     pause: {
+            let reading = await hold(level: level, seconds: window, now: wall, unsettled: { unsettled(bench) },
+                                     start: { deadline, observe in await more(&bench, until: deadline, observe: observe) },
+                                     pause: { end in
                                          tend(&bench)
-                                         try? await Task.sleep(for: .milliseconds(100))
+                                         await nap(pace(0.1, until: end, now: wall()))
                                      }, turns: { log.turns(from: $0, to: $1).count })
             work.aloneWindow = window
             work.aloneSeconds = reading.seconds
@@ -1289,11 +1322,11 @@ enum NativeToolEvalWait {
         let moments: [Double] = [99, 102, 106, 109, 111]
         var settles: [Double] = [104]
         let reading = await hold(level: 1, seconds: 10, now: { clock.now }, unsettled: { settles.filter { $0 > clock.now }.count },
-                                 start: { _ in
+                                 start: { _, _ in
                                      clock.advance(1)
                                      settles.append(clock.now + 100)
                                      return .started
-                                 }, pause: { clock.advance(1) }, turns: { from, to in moments.filter { $0 >= from && $0 <= to }.count })
+                                 }, pause: { _ in clock.advance(1) }, turns: { from, to in moments.filter { $0 >= from && $0 <= to }.count })
         var loaded = NativeToolEvalWaitWork(level: 1)
         loaded.turnsAlone = reading.turns
         loaded.aloneSeconds = reading.seconds
@@ -1311,11 +1344,11 @@ enum NativeToolEvalWait {
         }
         let stuck = NativeToolEvalSetClock()
         var tries = 0
-        let lost = await hold(level: 1, seconds: 10, now: { stuck.now }, unsettled: { 0 }, start: { _ in
+        let lost = await hold(level: 1, seconds: 10, now: { stuck.now }, unsettled: { 0 }, start: { _, _ in
             tries += 1
             stuck.advance(2)
             return .failed
-        }, pause: { stuck.advance(1) }, turns: { _, _ in 4 })
+        }, pause: { _ in stuck.advance(1) }, turns: { _, _ in 4 })
         var unloaded = NativeToolEvalWaitWork(level: 1)
         unloaded.turnsAlone = lost.turns
         unloaded.aloneSeconds = lost.seconds
@@ -1336,7 +1369,7 @@ enum NativeToolEvalWait {
         var lateTries = 0
         let lateTurns: [Double] = [102, 106, 111, 112]
         let crossed = await hold(level: 1, seconds: 10, now: { late.now }, unsettled: { lateSettles.filter { $0 > late.now }.count },
-                                 start: { deadline in
+                                 start: { deadline, _ in
                                      lateTries += 1
                                      var spent = 0.0
                                      while late.now < deadline, spent < 10 {
@@ -1346,7 +1379,7 @@ enum NativeToolEvalWait {
                                      guard spent >= 10, late.now <= deadline else { return .cutOff }
                                      lateSettles.append(late.now + 100)
                                      return .started
-                                 }, pause: { late.advance(1) }, turns: { from, to in lateTurns.filter { $0 >= from && $0 <= to }.count })
+                                 }, pause: { _ in late.advance(1) }, turns: { from, to in lateTurns.filter { $0 >= from && $0 <= to }.count })
         var crossedWork = NativeToolEvalWaitWork(level: 1)
         crossedWork.turnsAlone = crossed.turns
         crossedWork.aloneSeconds = crossed.seconds
@@ -1360,16 +1393,61 @@ enum NativeToolEvalWait {
         over.advance(100)
         var overSettles: [Double] = [104]
         let overrun = await hold(level: 1, seconds: 10, now: { over.now }, unsettled: { overSettles.filter { $0 > over.now }.count },
-                                 start: { _ in
-                                     over.advance(30)
+                                 start: { deadline, _ in
+                                     while over.now < deadline { over.advance(1) }
+                                     over.advance(0.25)
                                      overSettles.append(over.now + 100)
                                      return .started
-                                 }, pause: { over.advance(1) }, turns: { _, _ in 0 })
-        guard overrun.held, overrun.started == 0, abs(overrun.seconds - 10) < 0.000001, abs(overrun.fullSeconds - 4) < 0.000001 else {
-            throw NativeToolEvalError.check("a replacement established after the no-chat window ended was counted as started: \(overrun)")
+                                 }, pause: { _ in over.advance(1) }, turns: { _, _ in 0 })
+        guard overrun.held, overrun.started == 0, abs(overrun.seconds - 10) < 0.000001, abs(over.now - 110.25) < 0.000001 else {
+            throw NativeToolEvalError.check("a replacement reported as started just after the no-chat window ended was counted: \(overrun)")
+        }
+        let early = NativeToolEvalSetClock()
+        early.advance(100)
+        var earlySettles: [Double] = [104]
+        let inside = await hold(level: 1, seconds: 10, now: { early.now }, unsettled: { earlySettles.filter { $0 > early.now }.count },
+                                start: { _, observe in
+                                    early.advance(1)
+                                    earlySettles.append(early.now + 100)
+                                    await observe()
+                                    while early.now < 108 {
+                                        early.advance(1)
+                                        await observe()
+                                    }
+                                    return .started
+                                }, pause: { _ in early.advance(1) }, turns: { _, _ in 0 })
+        let cut = NativeToolEvalSetClock()
+        cut.advance(100)
+        var cutSettles: [Double] = [104]
+        let reachedEnd = await hold(level: 1, seconds: 10, now: { cut.now }, unsettled: { cutSettles.filter { $0 > cut.now }.count },
+                                    start: { deadline, observe in
+                                        cut.advance(1)
+                                        cutSettles.append(cut.now + 100)
+                                        await observe()
+                                        while cut.now < deadline {
+                                            cut.advance(1)
+                                            await observe()
+                                        }
+                                        return .cutOff
+                                    }, pause: { _ in cut.advance(1) }, turns: { _, _ in 0 })
+        guard inside.held, inside.started == 1, abs(inside.fullSeconds - 9) < 0.000001,
+              reachedEnd.held, reachedEnd.started == 0, abs(reachedEnd.fullSeconds - 9) < 0.000001, cut.now <= 110 else {
+            throw NativeToolEvalError.check("time at full load left out a replacement that was running before its request finished: \(inside) \(reachedEnd)")
+        }
+        let budget = NativeToolEvalSetClock()
+        let deadline = 50.0
+        budget.advance(deadline - 0.03)
+        var naps: [Double] = []
+        let met = await waitUntil(deadline, poll: 0.1, now: { budget.now }, sleep: { step in
+            naps.append(step)
+            budget.advance(step)
+        }, done: { false })
+        guard !met, naps.count == 1, abs((naps.first ?? 0) - 0.03) < 0.000001, budget.now <= deadline + 0.000001,
+              pace(0.1, until: 10, now: 10.5) == 0, pace(0.1, until: 10, now: 9) == 0.1 else {
+            throw NativeToolEvalError.check("a wait with less than one poll step left slept past its deadline: \(naps) at \(budget.now)")
         }
         let steady = NativeToolEvalSetClock()
-        let full = await hold(level: 3, seconds: 10, now: { steady.now }, unsettled: { 3 }, start: { _ in .failed }, pause: { steady.advance(1) },
+        let full = await hold(level: 3, seconds: 10, now: { steady.now }, unsettled: { 3 }, start: { _, _ in .failed }, pause: { _ in steady.advance(1) },
                               turns: { _, _ in 5 })
         guard full.held, full.started == 0, abs(full.fullSeconds - 10) < 0.000001, abs(full.seconds - 10) < 0.000001 else {
             throw NativeToolEvalError.check("a no-chat window with no gaps did not report full load for the whole window: \(full)")
