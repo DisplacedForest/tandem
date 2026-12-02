@@ -182,25 +182,27 @@ extension SelfTest {
         let repository = try LocalChatRepository(inMemory: true)
         let counter = NativeTaskEngineCounter()
         let recorder = NativeTaskJobRecorder()
-        let many = NativeResourcePolicy.sectionsThatFit + 4
+        let many = 78
         let sections = (1...many).map { ["heading": "Part \($0)", "instructions": "Cover part \($0)"] }
         let plan = String(decoding: try JSONSerialization.data(withJSONObject: ["sections": sections]), as: UTF8.self)
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter) { job in
             await recorder.record(job)
-            return job.phase == "outline" ? .text(plan) : ResourcePolicyFixture.text("Written.")
+            return job.phase == "outline" ? .text(plan) : ResourcePolicyFixture.text("Written for \(job.phase).")
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Everything", brief: "Write about everything.", inputs: [])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .failed }, "A plan larger than one document can hold stops at the plan")
+        try require(try await harness.wait(seconds: 90) { try harness.state(reference) == .completed },
+                    "A plan past the old section count is written in full: \(String(describing: try harness.state(reference)))")
         let outlinePrompt = await recorder.all().first { $0.phase == "outline" }?.messages.first?.content ?? ""
-        try require(outlinePrompt.contains("at most \(NativeResourcePolicy.sectionsThatFit)"), "The plan is asked to fit what one document can hold")
-        try require(await counter.count(prefix: "generate:draft") == 0, "No section is written for a plan that can't be saved")
-        let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
-        let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
-        let expected = NativeResourcePolicy.planTooLarge(needed: many * NativeResourcePolicy.sectionShare,
-                                                         room: NativeResourcePolicy.documentCharacters)
+        try require(outlinePrompt.contains(NativeDocumentWorker.planRequest) && !outlinePrompt.contains("at most"), "The plan is asked for with no section count")
+        let drafted: Int = await counter.count(prefix: "generate:draft")
+        try require(drafted == many, "Every planned section was drafted: \(drafted)")
+        let failed = try OngoingWorkFixture.reference(conversationID: "old-plan", title: "Everything", workerType: "document", state: "failed",
+                                                      checkpoint: ["failure_reason": "plan_too_large", "oversize": [288_720, 240_000]])
+        let card = try NativeTaskProjection.display(reference: failed, snapshot: failed.snapshot).card
+        let expected = NativeResourcePolicy.planTooLarge(needed: 288_720, room: 240_000)
         try require(card.status == .failed && card.milestone == expected && expected.hasSuffix("Ask for it as two documents."),
-                    "The card says how much the plan needs, what one document holds and what to do: \(card.milestone)")
+                    "A plan that already failed for its size still says how much it needed: \(card.milestone)")
         await harness.stop()
     }
 
@@ -209,12 +211,12 @@ extension SelfTest {
         typealias Policy = NativeResourcePolicy
         let named: Set<String> = [
             "defaultContextTokens", "charactersPerToken", "replyShareDivisor", "reasoningShareDivisor", "wrapperReserveTokens",
-            "messageOverheadBytes", "shortestSectionCharacters", "maximumShrinks", "fullSectionCharacters", "headingCharacters",
+            "messageOverheadBytes", "shortestSectionCharacters", "maximumShrinks", "headingCharacters",
             "instructionCharacters", "titleCharacters", "condenseShrinkPercent", "materialShareDivisor", "condenseInputMultiple",
-            "legacyMaximumSections", "legacyMaximumSources", "searchResultsPerQuestion", "pageCharacters", "reviewCharacters", "urlBytes",
-            "noteLineCharacters", "keptNoteLines", "progressSources", "noteQuestionCharacters", "shortestPlanCharacters",
-            "maximumPlanAttempts", "maximumRequestedBullets", "wireEncodingMultiple", "jobBytes", "jobFrameBytes", "sectionFrameCharacters", "roundingStep", "batchJoinBytes", "minimumPartBytes", "contextLookupSeconds",
-            "legacyPromptBytes", "legacyOutputTokens", "legacyReportCharacters", "legacyResearchReportCharacters", "legacySourceCharacters",
+            "legacyMaximumSources", "searchResultsPerQuestion", "pageCharacters", "reviewCharacters", "urlBytes",
+            "noteLineCharacters", "keptNoteLines", "progressSources", "noteQuestionCharacters",
+            "maximumRequestedBullets", "wireEncodingMultiple", "jobBytes", "jobFrameBytes", "roundingStep", "batchJoinBytes", "minimumPartBytes", "contextLookupSeconds",
+            "legacyPromptBytes", "legacyResearchReportCharacters", "legacySourceCharacters",
             "companionReportScalars", "companionNoteScalars", "companionStepScalars", "summaryCharacters",
             "companionCheckpointReserveBytes", "companionUnknownMessageBytes", "companionSeparatorBytes", "companionMarkerBytes",
             "companionEffects", "companionDecisionScalars", "companionLabelScalars", "companionArgumentCharacters",
@@ -228,15 +230,14 @@ extension SelfTest {
         let unknown = Policy(contextTokens: Policy.defaultContextTokens, outputTokens: nil, reasoning: false)
         let small = Policy(contextTokens: 4_000, outputTokens: nil, reasoning: false)
         let huge = Policy(contextTokens: 2_000_000, outputTokens: nil, reasoning: false)
-        try require(!unknown.legacy && unknown.promptBytes == 72_000 && unknown.sectionCharacters == Policy.fullSectionCharacters,
-                    "With the default context, prompts get three quarters of it and sections ask for full size")
+        try require(!unknown.legacy && unknown.promptBytes == 72_000, "With the default context, prompts get three quarters of it")
         try require(small.promptBytes == 9_000 && small.promptBytes < unknown.promptBytes, "A small reported context gives a smaller prompt room")
         try require(huge.promptBytes == Policy.jobBytes / Policy.wireEncodingMultiple - Policy.jobFrameBytes,
                     "A very large context is still kept inside one request's size")
         let legacy = Policy(nil)
-        try require(legacy.legacy && legacy.promptBytes == Policy.legacyPromptBytes && legacy.sectionCharacters == Policy.fullSectionCharacters
-                    && legacy.reportCharacters == Policy.legacyReportCharacters && legacy.sourceCharacters == Policy.legacySourceCharacters,
-                    "Work saved before the policy keeps the sizes it started with")
+        try require(legacy.legacy && legacy.promptBytes == Policy.legacyPromptBytes && legacy.sourceCharacters == Policy.legacySourceCharacters,
+                    "Work saved before the policy keeps the prompt size it started with")
+        try materialPinned()
         try require(NativeTaskGenerationBudget.forWorker("document").maximumBytes == NativeTaskGenerationBudget.standard.maximumBytes
                     && NativeTaskGenerationBudget.forWorker("document", binding: NativeTaskAdmissionBinding(id: "b", admissionBase: URL(string: "https://a.test")!,
                         enrollmentDigest: "d", contextTokens: 200_000)).maximumBytes > NativeTaskGenerationBudget.standard.maximumBytes,
@@ -244,14 +245,14 @@ extension SelfTest {
         let list = Data(#"{"data":[{"id":"big/model","context_length":200000},{"id":"routed/model","top_provider":{"context_length":131072}},{"id":"plain"},{"id":"odd","context_length":true}]}"#.utf8)
         try require(NativeChatClient.modelContexts(from: list) == ["big/model": 200_000, "routed/model": 131_072],
                     "The model list's context sizes are read, and anything that isn't a positive whole number is ignored")
-        try require(Policy.tooLarge(300_001, limit: Policy.documentCharacters, document: true)
+        try require(Policy.tooLarge(300_001, limit: 240_000, document: true)
                     == "The finished document is 300,001 characters, and Tandem can save up to about 240,000 in one document. Ask for it as two documents."
                     && Policy.tooLarge(300_001, limit: 251_234, document: false)
                     == "The finished report is 300,001 characters, and Tandem can save up to about 250,000 in one report. Ask for a narrower report.",
                     "A result too large to save says both numbers and what to do next")
-        try require(Policy.documentCharacters == 240_000 && Policy.planTooLarge(needed: 288_720, room: Policy.documentCharacters)
+        try require(Policy.planTooLarge(needed: 288_720, room: 240_000)
                     == "This document would need about 290,000 characters, and Tandem can save up to about 240,000 in one document. Ask for it as two documents.",
-                    "A plan too large for one document says both numbers before anything is written")
+                    "A plan that already failed for its size says both numbers")
         try require(NativeTaskProjection.unrevisedLine(1) == "One section wasn't revised."
                     && NativeTaskProjection.unrevisedLine(3) == "3 sections weren't revised."
                     && NativeTaskProjection.condensingLine == "Condensing the material so it fits."
@@ -264,6 +265,21 @@ extension SelfTest {
                     "A long objective gives a short derived title")
         let untitled = try NativeResearchTaskRequest(objective: "Compare quiet reading spaces.\nUse each library's own page.", deliverables: [], workerType: "document")
         try require(untitled.displayTitle == "Compare quiet reading spaces", "With no title given, the shown title is derived from the first line")
+    }
+
+    private static func materialPinned() throws {
+        let require = NativeTaskFixture.require
+        let expected: [(Int, Int?, Int)] = [
+            (3_000, nil, 6_750), (3_000, 4_096, 4_500),
+            (32_000, nil, 72_000), (32_000, 4_096, 83_712),
+            (200_000, nil, 450_000), (200_000, 4_096, 507_904),
+            (1_000_000, nil, 507_904), (1_000_000, 4_096, 507_904),
+        ]
+        for (context, output, bytes) in expected {
+            let policy = NativeResourcePolicy(contextTokens: context, outputTokens: output, reasoning: false)
+            let material: Int = policy.materialBytes
+            try require(material == bytes, "The material room for \(context) tokens is unchanged: \(material)")
+        }
     }
 
     private static func longDocumentCondensed(context: Int?) async throws -> Int {

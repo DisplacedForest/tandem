@@ -195,7 +195,7 @@ extension SelfTest {
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter()) { job in
             if job.phase == "outline" { return sectionOutline() }
             try await MainActor.run { _ = try configuration.load(binding) }
-            return job.phase.hasPrefix("draft") ? .text("{\"text\":\"Draft for \(job.phase).\"}") : .text("Revised \(job.phase).")
+            return job.phase.hasPrefix("draft") ? .text("{\"text\":\"Draft for \(job.phase).\"}") : revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
@@ -218,23 +218,23 @@ extension SelfTest {
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter(), profileOutputLimit: 1024) { job in
             if job.phase == "outline" { return sectionOutline() }
             if job.phase.hasPrefix("draft") { return try await TaskReasoningWire.complete(job: job, liveReasoning: true) }
-            return .text("Revised \(job.phase).")
+            return revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
         try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Reasoning turned on part way still finishes")
         try require(reference.createRequest.payload.nativeBinding?.reasoning == false, "The document was started with reasoning off")
-        let first = TaskReasoningWire.request(0)
-        let second = TaskReasoningWire.request(1)
-        let next = TaskReasoningWire.request(2)
-        try require(TaskReasoningWire.seen.count == 3 && first.reasoning == true && second.reasoning == true && next.reasoning == true,
-                    "Every request carried the live reasoning setting")
-        try require(first.system.contains("at most 2496 characters") && second.system.contains("at most 1248 characters")
-                    && next.system.contains("at most 2496 characters"), "The cut-short section was asked for again at half the size")
+        let count: Int = TaskReasoningWire.seen.count
+        try require(count == 4, "The cut-off section was split in two, and each part was drafted once: \(count)")
+        for index in 0..<count {
+            let sent = TaskReasoningWire.request(index)
+            try require(sent.reasoning == true, "Every request carried the live reasoning setting")
+            try require(!sent.system.contains("at most") && !sent.system.contains(" characters"), "No section request names a size")
+        }
         let checkpoint = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: try harness.engine.store.get(reference.remoteTaskID!).checkpoint)
         let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
-        try require(checkpoint.drafts == ["", ""] && checkpoint.revisions.count == 2
-                    && !checkpoint.revisions.joined().contains(TaskReplyCauseWire.partial) && !report.contains(TaskReplyCauseWire.partial),
+        let kept: Bool = checkpoint.revisions.joined().contains(TaskReplyCauseWire.partial) || report.contains(TaskReplyCauseWire.partial)
+        try require(checkpoint.drafts == ["", "", ""] && checkpoint.revisions.count == 3 && !kept,
                     "No cut-short text was kept, and each draft is cleared once its section is revised")
         await harness.stop()
     }
@@ -247,14 +247,15 @@ extension SelfTest {
                                                             profileOutputLimit: 1024) { job in
             if job.phase == "outline" { return sectionOutline() }
             if job.phase.hasPrefix("draft") { return try await TaskReasoningWire.complete(job: job, liveReasoning: false) }
-            return .text("Revised \(job.phase).")
+            return revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
         try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Reasoning turned off part way still finishes")
         let first = TaskReasoningWire.request(0)
-        try require(reference.createRequest.payload.nativeBinding?.reasoning == true && first.reasoning == nil
-                    && first.system.contains("at most 1248 characters"), "The request completes at the size saved when the document started")
+        let saved: Bool = reference.createRequest.payload.nativeBinding?.reasoning == true
+        try require(saved && first.reasoning == nil && first.system.contains(NativeDocumentWorker.sectionRequest),
+                    "The request completes with the plain section request")
         await harness.stop()
     }
 
@@ -313,6 +314,21 @@ extension SelfTest {
         }
         try require(Words.outlineCutShortMessage == "The plan for this document was cut off before it finished, even after asking for a shorter one. Try this step again?"
                     && Words.replySentences.contains(Words.outlineCutShortMessage), "The plan line reads exactly as agreed")
+        let agreed: [(String, String)] = [
+            (Words.sectionUnusableAgainMessage, "The model's replies for this section weren't in a form Tandem could use, even after asking again. The sections already written are kept."),
+            (Words.sectionTooLongMessage, "This section is too long for the model to write in one reply. The sections already written are kept."),
+            (Words.planUnusableMessage, "The model's replies for the plan weren't in a form Tandem could use, even after asking again."),
+            (Words.planTooLongMessage, "The plan is too long for the writing model to carry with each section, even after asking for a shorter one."),
+            (Words.planGrewMessage, "The plan grew too long for the writing model to carry with this section. The sections already written are kept."),
+            (Words.notesUnusableMessage, "The model's replies for the material weren't in a form Tandem could use, even after asking again."),
+            (Words.askingAgainNote, "Asking for that again."),
+            (Words.splittingNote, "Splitting a long section."),
+        ]
+        for (actual, expected) in agreed {
+            try require(actual == expected && Words.replySentences.contains(actual), "The card line reads exactly as agreed: \(actual)")
+            let prompt: String = Words.retryPrompt(actual)
+            try require(prompt.hasSuffix("?"), "The card ends with the Retry question: \(prompt)")
+        }
         let forbidden = ["provider_", "response_", "finish_reason", "finish reason", "model request", "\u{2014}"] + CompanionTalkControlFixture.banned
         for sentence in Words.replySentences {
             let lowered = sentence.lowercased()
@@ -348,51 +364,52 @@ extension SelfTest {
             NativeTaskAdmissionBinding(id: "binding-1", admissionBase: URL(string: "https://provider.test/v1")!,
                                        enrollmentDigest: String(repeating: "a", count: 64), outputTokens: tokens, reasoning: reasoning)
         }
-        let first = NativeDocumentWorker.firstSectionCharacters
-        try require(first(binding(1024, false)) == 2496 && first(binding(1024, true)) == 1248
-                    && first(binding(8192, false)) == 3000 && first(binding(8192, true)) == 3000
-                    && first(binding(1, false)) == 400 && first(binding(9000, false)) == 3000
-                    && first(binding(nil, nil)) == 3000 && first(nil) == 3000,
-                    "The first section asks for what the real cap holds, and 3000 when the cap was never saved")
         let request = try NativeResearchTaskRequest(objective: "Workshop notes", deliverables: ["Bench"], workerType: "document", title: "Plan")
         var checkpoint = NativeDocumentCheckpoint()
         checkpoint.phase = "draft"
         checkpoint.outline = [NativeDocumentSection(heading: "A", instructions: "B")]
         let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
-        for (saved, size) in [(binding(1024, false), 2496), (binding(1024, true), 1248), (binding(nil, nil), 3000)] {
+        for saved in [binding(1024, false), binding(1024, true), binding(nil, nil), binding(1, false)] {
             let payload = NativeResearchTaskPayload(request: request, nativeBinding: saved)
             let prompt = NativeDocumentWorker.messages(payload: payload, checkpoint: checkpoint, identity: identity).first?.content ?? ""
-            try require(prompt.contains("at most \(size) characters"), "The section request names \(size) characters")
+            try require(prompt.contains(NativeDocumentWorker.sectionRequest) && !prompt.contains("at most"), "The section request names no size")
         }
         let old = try JSONDecoder().decode(NativeTaskAdmissionBinding.self, from: Data(
             "{\"admission_base\":\"https://provider.test/v1\",\"enrollment_digest\":\"\(String(repeating: "a", count: 64))\",\"id\":\"binding-1\"}".utf8))
         let oldWire = String(decoding: try nativeTaskEncoded(old), as: UTF8.self)
         try require(old.outputTokens == nil && old.reasoning == nil && !oldWire.contains("output_tokens") && !oldWire.contains("reasoning"),
                     "A binding saved before the cap was carried reads and writes exactly as before")
+        var notes = NativeDocumentCheckpoint()
+        notes.phase = "condense"
         let normal = binding(1024, false)
-        try require(NativeDocumentWorker.sectionAllowance(checkpoint, binding: normal) == 2496, "An unshrunk step asks for the first size")
-        checkpoint.shrinkStep = checkpoint.stepKey
-        checkpoint.shrinks = 1
-        try require(NativeDocumentWorker.sectionAllowance(checkpoint, binding: normal) == 1248
-                    && NativeDocumentWorker.sectionAllowance(checkpoint, binding: nil) == 1500, "One shrink halves whatever was asked first")
-        checkpoint.shrinks = 2
-        try require(NativeDocumentWorker.sectionAllowance(checkpoint, binding: normal) == 624
-                    && NativeDocumentWorker.sectionAllowance(checkpoint, binding: binding(1024, true)) == 400, "The size never drops under its floor")
-        checkpoint.drafts = ["Done"]
-        try require(checkpoint.currentShrinks == 0 && NativeDocumentWorker.sectionAllowance(checkpoint, binding: normal) == 2496, "Moving on resets the shrink count")
+        let full: Int = NativeResourcePolicy(normal).replyCharacters
+        try require(NativeDocumentWorker.condenseAllowance(notes, binding: normal) == full, "Notes ask for the reply room first")
+        notes.shrinkStep = notes.stepKey
+        notes.shrinks = 1
+        try require(NativeDocumentWorker.condenseAllowance(notes, binding: normal) == full / 2, "Asking again for notes halves the size")
+        notes.shrinks = 2
+        let floor: Int = NativeResourcePolicy.shortestSectionCharacters
+        try require(NativeDocumentWorker.condenseAllowance(notes, binding: normal) == max(floor, full / 4)
+                    && NativeDocumentWorker.condenseAllowance(notes, binding: binding(1024, true)) == floor, "Notes never drop under their floor")
+        checkpoint.reaskReason = "not_json"
         let shrinking = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try checkpoint.encoded())
-        checkpoint.shrinkStep = "draft:0:0"
+        checkpoint.shrinkStep = checkpoint.stepKey
+        let asking = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try checkpoint.encoded())
+        checkpoint.splitting = true
+        let splitting = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try checkpoint.encoded())
+        checkpoint.drafts = ["Done"]
+        checkpoint.outline.append(NativeDocumentSection(heading: "C", instructions: "D"))
         let movedOn = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try checkpoint.encoded())
-        try require(NativeTaskProjection.documentMilestone(movedOn) == "Drafting section 1 of 1."
-                    && NativeTaskProjection.documentMilestone(shrinking) == "Drafting section 1 of 1.",
-                    "A card only says it is asking for less while that step is the current one")
-        checkpoint.drafts = []
-        let current = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try checkpoint.encoded())
-        try require(NativeTaskProjection.documentMilestone(current) == NativeTaskWorkerFailures.shorterSectionNote,
-                    "The card says it is asking for a shorter section while it does")
-        let longest = String(repeating: "a", count: NativeResourcePolicy.fullSectionCharacters)
-        try require(NativeDocumentWorker.parseSectionText(longest) == longest
-                    && NativeDocumentWorker.parseSectionText(longest + "a") == nil, "The section maximum is unchanged")
+        try require(NativeTaskProjection.documentMilestone(shrinking) == "Drafting section 1 of 1."
+                    && NativeTaskProjection.documentMilestone(movedOn) == "Drafting section 2 of 2.",
+                    "A card only says it is asking again while that step is the current one")
+        try require(NativeTaskProjection.documentMilestone(asking) == NativeTaskWorkerFailures.askingAgainNote
+                    && NativeTaskProjection.documentMilestone(splitting) == NativeTaskWorkerFailures.splittingNote,
+                    "The card says it is asking again, or splitting, while it does")
+        let longest = String(repeating: "a", count: 50_000)
+        let wrapped = String(decoding: try JSONSerialization.data(withJSONObject: ["text": longest]), as: UTF8.self)
+        try require(NativeDocumentWorker.parseSectionText(wrapped) == .accepted(longest)
+                    && NativeDocumentWorker.parseSectionText(longest) == .rejected("not_json"), "A section has no size limit, and must be the JSON asked for")
     }
 
     private static func sizingFieldsSaved() throws {
@@ -423,11 +440,12 @@ extension SelfTest {
         }
         let local = try saved(NativeTaskLocalEngine.identity, document)
         try require(local?.outputTokens == 2048 && local?.reasoning == true
-                    && NativeDocumentWorker.firstSectionCharacters(local) == 2784, "A local document saves the limit the person set and reasoning")
+                    && NativeResourcePolicy(local).replyCharacters == 2784, "A local document saves the limit the person set and reasoning")
         let free = try repository.prepareTaskReference(origin: try NativeTaskFixture.origin(repository), engine: NativeTaskLocalEngine.identity,
                                                        request: document, profile: unlimited).createRequest.payload.nativeBinding
-        try require(free?.outputTokens == nil && NativeDocumentWorker.firstSectionCharacters(free) == NativeResourcePolicy.fullSectionCharacters,
-                    "With no output limit set, a document asks for full-size sections")
+        let quarter: Int = NativeResourcePolicy.defaultContextTokens / NativeResourcePolicy.replyShareDivisor
+        try require(free?.outputTokens == nil && NativeResourcePolicy(free).replyTokens == quarter,
+                    "With no output limit set, a quarter of the context is left for the reply")
         func limit(_ value: NativeJSONValue?) -> Int? {
             var options = NativeChatRequestOptions.none
             if let value { options.topLevel.append(.init(key: "max_tokens", value: value, source: .saved)) }
@@ -595,12 +613,22 @@ extension SelfTest {
         .text("{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Describe the bench layout\"},{\"heading\":\"Tools\",\"instructions\":\"List the tools\"}]}")
     }
 
-    private static func asksFor(_ job: NativeTaskGenerationJob, _ characters: Int) -> Bool {
-        job.messages.first?.content.contains("at most \(characters) characters") == true
-    }
-
     private static func documentShorterSection() async throws {
         for scenario in ["length", "lengthtools"] { try await documentShorterSection(scenario) }
+    }
+
+    nonisolated static func isSplit(_ job: NativeTaskGenerationJob) -> Bool {
+        job.phase == "outline" && job.messages.first?.content.contains("Replace it with two or more narrower sections") == true
+    }
+
+    nonisolated static func splitReply(_ tag: String) -> NativeTaskGenerationCompletion {
+        let sections: [[String: String]] = [["heading": "First \(tag)", "instructions": "The first half"], ["heading": "Second \(tag)", "instructions": "The second half"]]
+        let data = (try? JSONSerialization.data(withJSONObject: ["sections": sections])) ?? Data()
+        return .text(String(decoding: data, as: UTF8.self))
+    }
+
+    nonisolated static func revisedReply(_ job: NativeTaskGenerationJob) -> NativeTaskGenerationCompletion {
+        .text("{\"text\":\"Revised \(job.phase).\"}")
     }
 
     private static func documentShorterSection(_ scenario: String) async throws {
@@ -610,31 +638,30 @@ extension SelfTest {
         let recorder = NativeTaskJobRecorder()
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter) { job in
             await recorder.record(job)
+            if isSplit(job) { return splitReply("part") }
             if job.phase == "outline" { return sectionOutline() }
             if job.phase == "draft-0", await counter.count("generate:draft-0") == 1 {
                 return try await TaskReplyCauseWire.complete(scenario, job: job)
             }
             if job.phase.hasPrefix("draft") { return .text("{\"text\":\"Draft for \(job.phase).\"}") }
-            return .text("Revised \(job.phase).")
+            return revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "A section cut short once finishes after asking for less")
-        let drafts = await recorder.all().filter { $0.phase == "draft-0" }
-        let saved = reference.createRequest.payload.nativeBinding
-        let full = NativeDocumentWorker.firstSectionCharacters(saved)
-        try require(saved?.outputTokens == nil && saved?.reasoning == false && full == NativeResourcePolicy.fullSectionCharacters,
-                    "A new document with no output limit set asks for full-size sections")
-        try require(drafts.count == 2 && asksFor(drafts[0], full) && asksFor(drafts[1], full / 2) && drafts[0].attempt != drafts[1].attempt,
-                    "The second request asks for a shorter section under a fresh attempt")
-        let later = await recorder.all().filter { $0.phase == "draft-1" }
-        try require(later.count == 1 && asksFor(later[0], full), "The next section asks for the full size again")
+        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "A section cut short once finishes after splitting it")
+        let all = await recorder.all()
+        let splits = all.filter(isSplit)
+        let drafts = all.filter { $0.phase == "draft-0" }
+        try require(splits.count == 1 && drafts.count == 2 && drafts[0].attempt != splits[0].attempt, "The cut-off section is split under a fresh attempt")
         let events = try harness.engine.store.events(taskID: reference.remoteTaskID!)
         let messages = events.compactMap { (try? NativeTaskStore.object($0.data))?["message"] as? String }
-        try require(messages.contains(NativeTaskWorkerFailures.shorterSectionNote), "The progress line says it is asking for less: \(messages)")
+        try require(messages.contains(NativeTaskWorkerFailures.splittingNote), "The progress line says it is splitting: \(messages)")
         try require(!events.contains { $0.kind == "decision_received" }, "Nothing was asked of the person")
         let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
-        try require(report.contains("Revised revise-0.") && !report.contains(TaskReplyCauseWire.partial), "No cut-short text is kept: \(report)")
+        let order: [String] = ["## First part", "## Second part", "## Tools"]
+        let positions: [Int] = order.compactMap { report.range(of: $0).map { report.distance(from: report.startIndex, to: $0.lowerBound) } }
+        try require(positions.count == 3 && positions == positions.sorted() && !report.contains("## Layout"), "The split sections take the old one's place in order: \(report)")
+        try require(!report.contains(TaskReplyCauseWire.partial), "No cut-short text is kept: \(report)")
         await harness.stop()
     }
 
@@ -646,36 +673,40 @@ extension SelfTest {
         let release = NativeTaskEngineCounter()
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter) { job in
             await recorder.record(job)
+            if isSplit(job) {
+                let asked: Int = await counter.count("generate:outline")
+                return splitReply(String(asked))
+            }
             if job.phase == "outline" { return sectionOutline() }
             if job.phase == "draft-1", await release.count("retry") == 0 {
                 return try await TaskReplyCauseWire.complete("length", job: job)
             }
             if job.phase.hasPrefix("draft") { return .text("{\"text\":\"Draft for \(job.phase).\"}") }
-            return .text("Revised \(job.phase).")
+            return revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "A section cut short three times pauses")
+        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "A section cut short after two splits pauses")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
-        try require(snapshot.decision?.prompt == NativeTaskWorkerFailures.sectionCutShortMessage && snapshot.decision?.choices == ["retry"],
-                    "The pause asks the cut-short question once: \(String(describing: snapshot.decision?.prompt))")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionTooLongMessage)
+        try require(snapshot.decision?.prompt == expected && snapshot.decision?.choices == ["retry"],
+                    "The pause gives the too-long line once: \(String(describing: snapshot.decision?.prompt))")
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
-        try require(card.milestone == NativeTaskWorkerFailures.sectionCutShortMessage && card.canRetry, "The card shows the cut-short line with Retry")
+        try require(card.milestone == expected && card.canRetry, "The card shows the too-long line with Retry")
         let checkpoint = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: try harness.engine.store.get(reference.remoteTaskID!).checkpoint)
-        try require(checkpoint.drafts == ["Draft for draft-0."] && checkpoint.pauseCause == "response_cut_short" && checkpoint.currentShrinks == 2,
+        try require(checkpoint.drafts == ["Draft for draft-0."] && checkpoint.pauseCause == "section_too_long" && checkpoint.currentShrinks == 2,
                     "The earlier section is kept and the cause is saved")
-        let full = NativeDocumentWorker.firstSectionCharacters(reference.createRequest.payload.nativeBinding)
         let tries = await recorder.all().filter { $0.phase == "draft-1" }
-        try require(tries.count == 3 && asksFor(tries[0], full) && asksFor(tries[1], full / 2)
-                    && asksFor(tries[2], max(NativeResourcePolicy.shortestSectionCharacters, full / 4)),
-                    "Each try asks for less, never below the floor")
+        let splits = await recorder.all().filter(isSplit)
+        try require(tries.count == 3 && splits.count == 2, "Three tries and two splits before the card: \(tries.count) \(splits.count)")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
         try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Retry after the pause finishes the document")
         let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
         let firstDrafts = await counter.count("generate:draft-0")
-        try require(firstDrafts == 1 && report.contains("Revised revise-0.") && report.contains("Revised revise-1.")
-                    && !report.contains(TaskReplyCauseWire.partial), "Retry reuses the failed step and keeps the earlier section")
+        let after = await recorder.all().filter(isSplit).count
+        try require(firstDrafts == 1 && after == 3 && report.contains("Revised revise-0.") && !report.contains(TaskReplyCauseWire.partial),
+                    "Retry splits again and keeps the earlier section")
         await harness.stop()
     }
 
@@ -692,7 +723,7 @@ extension SelfTest {
             }
             if job.phase == "outline" { return sectionOutline() }
             if job.phase.hasPrefix("draft") { return .text("{\"text\":\"Draft for \(job.phase).\"}") }
-            return .text("Revised \(job.phase).")
+            return revisedReply(job)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
@@ -707,14 +738,12 @@ extension SelfTest {
         try require(checkpoint.failureReason == nil && checkpoint.pauseCause == "response_cut_short", "The cause is saved and nothing blames the brief")
         let tries = await recorder.all().filter { $0.phase == "outline" }
         let systems: [String] = tries.map { $0.messages.first?.content ?? "" }
-        let full: String = "under \(NativeResourcePolicy.fullSectionCharacters) characters"
-        let half: String = "under \(NativeResourcePolicy.fullSectionCharacters / 2) characters"
         try require(systems.count == 3, "The plan was asked for three times")
-        let firstMessage: String? = tries[0].messages.first?.content
-        let firstOpen: Bool = firstMessage.map { !$0.contains("under") } ?? false
-        let secondFull: Bool = systems[1].contains(full)
-        let thirdHalf: Bool = systems[2].contains(half)
-        try require(firstOpen && secondFull && thirdHalf, "The plan is asked for again shorter twice before pausing")
+        let reason: String = NativeDocumentWorker.planCutOffReason
+        let firstOpen: Bool = !systems[0].contains(reason)
+        let laterAsk: Bool = systems[1].contains(reason) && systems[2].contains(reason)
+        let numbered: Bool = systems.contains { $0.contains("under") }
+        try require(firstOpen && laterAsk && !numbered, "The plan is asked for again with the reason and no number")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
         try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "Retry after the plan pause finishes the document")
@@ -743,10 +772,11 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after one more try")
+        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after two more tries")
         let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
         let attempts = await counter.count("generate:draft-0")
-        try require(prompt == NativeTaskWorkerFailures.sectionEmptyMessage && attempts == 2, "The empty answer gets one automatic retry and its own words: \(attempts)")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
+        try require(prompt == expected && attempts == 3, "An empty answer shares the asking-again tries and ends at the unusable card: \(attempts)")
         await harness.stop()
     }
 
