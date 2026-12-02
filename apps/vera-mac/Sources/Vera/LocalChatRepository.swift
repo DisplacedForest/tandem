@@ -287,6 +287,7 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         migrator.registerMigration(NativeTaskStore.pauseMigration) { db in try NativeTaskStore.migratePause(db) }
         migrator.registerMigration(Self.generationDetailMigration) { db in try Self.migrateGenerationDetail(db) }
         migrator.registerMigration("dshSnapshotsV45") { db in try NativeDSHStateStore.migrate(db) }
+        migrator.registerMigration(NativePreferenceStore.wordsMigration) { db in try NativePreferenceStore.migrateWords(db) }
         return migrator
     }
 

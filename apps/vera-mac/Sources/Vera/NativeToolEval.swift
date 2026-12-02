@@ -769,6 +769,11 @@ enum NativeToolEvalPreferences {
             }
             return "would save a rule"
         case .remove(let number)?: return "would remove " + rule(number)
+        case .change(let number)?:
+            if case .change(_, let proposal) = NativePreferenceClassifier.classify(reply, savedCount: example.saved.count) {
+                return "would change " + rule(number) + " to: " + proposal.statement
+            }
+            return "would change " + rule(number)
         case .removeUnclear?: return "would ask which rule to remove"
         case .permission?: return "would treat it as a one-time permission"
         case .nothing?: return "would change nothing"
@@ -798,8 +803,12 @@ enum NativeToolEvalPreferences {
                     reason = "a different change was written"
                     if case .remove(let wanted) = example.label, case .remove(let touched)? = predicted {
                         reason += ": rule \(touched) removed instead of rule \(wanted)"
+                    } else if case .change(let wanted) = example.label, case .change(let touched)? = predicted {
+                        reason += ": rule \(touched) changed instead of rule \(wanted)"
                     } else if case .remove = example.label {
                         reason += ": a rule saved instead of one removed"
+                    } else if case .change = example.label {
+                        reason += ": something other than the change was written"
                     }
                 } else {
                     category = .selection
