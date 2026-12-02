@@ -502,7 +502,8 @@ extension SelfTest {
         let second: Bool = NativeRequestAuthorizer.refusalCheckPrompt
             .contains("An item that only says how the answer or the thing asked for should read never rules out the action that produces it.")
         try require(firstPinned && answerShape && second, "Both questions say that words about the result are not a refusal")
-        let asked: Bool = first.contains("Something the person asks the assistant to do is never an item, only what they tell it not to do.")
+        let asked: Bool = first.contains("Something the person asks the assistant to do is never an item, only what they tell it not to do, "
+            + "which includes asking it to leave something alone or to keep something from happening.")
         let keeps: Bool = NativeRequestAuthorizer.refusalCheckPrompt
             .contains("An action that keeps to an item, such as work told not to do that thing or words that repeat the item back, is not ruled out by that item.")
         try require(asked && keeps, "A request is never listed as a refusal, and keeping to a refusal is not breaking it")
