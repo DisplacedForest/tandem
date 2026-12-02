@@ -416,7 +416,7 @@ struct NativePreferenceStore: Sendable {
                         markers[id] = .preferencesUpdated
                         continue
                     }
-                    if let before, Self.normalized(before) != Self.normalized(words) {
+                    if let before, before != words {
                         markers[id] = .preferenceChanged(before, words)
                     } else {
                         markers[id] = .preferenceSaved(words)
@@ -491,8 +491,10 @@ struct NativePreferenceStore: Sendable {
         }
     }
 
-    func recordNoCapture(_ key: NativePreferenceCaptureKey, held: NativePreferenceHeld? = nil, now: Date = Date()) throws {
+    func recordNoCapture(_ key: NativePreferenceCaptureKey, held: NativePreferenceHeld? = nil, now: Date = Date(),
+                         stillCurrent: (Database) throws -> Bool = { _ in true }) throws {
         try database.write { db in
+            guard try stillCurrent(db) else { throw NativePreferenceStoreError(reason: .stopped) }
             try Self.insertCapture(db, key, outcome: .none, preferenceID: nil, held: held, now: now)
         }
     }
@@ -927,6 +929,7 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
     case removalFailed
     case changeFailed
     case unclear(candidates: [String], saved: [String])
+    case unchanged(saved: [String])
     case permission
 
     static func listed(_ statements: [String]) -> String {
@@ -967,6 +970,9 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
                 return opening + "they have no saved preferences, so nothing was changed. Tell them plainly."
             }
             return opening + "none of their saved preferences clearly fits, so nothing was changed. Ask which one they mean. Their saved preferences are: \(Self.listed(saved))."
+        case .unchanged(let saved):
+            let opening = "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed."
+            return saved.isEmpty ? opening + " They have no saved preferences now." : opening + " Their saved preferences are now: \(Self.listed(saved))."
         case .permission:
             return "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules."
         }
@@ -1140,16 +1146,19 @@ enum NativePreferenceCapture {
             return remove(NativePreferenceClassifier.Saved(id: id, statement: statement, fromPreviousMessage: false), key: key,
                           store: store, stillCurrent: stillCurrent)
         case .ask(let candidates, let saved):
-            try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .ask, candidates: candidates, saved: saved))
+            guard (try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .ask, candidates: candidates, saved: saved),
+                                              stillCurrent: stillCurrent)) != nil else { return .none }
             return .unclear(candidates: candidates, saved: saved)
         case .nothing:
-            try? store.recordNoCapture(key)
+            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .none
         case .declined:
-            try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .declined))
+            guard (try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .declined), stillCurrent: stillCurrent)) != nil else {
+                return .none
+            }
             return .declined
         case .permission:
-            try? store.recordNoCapture(key)
+            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .permission
         case .tooLong:
             return .tooLong
@@ -1224,7 +1233,7 @@ enum NativePreferenceCapture {
         if record.outcome == .none, let held = record.held {
             switch held.kind {
             case .declined: return .declined
-            case .ask: return .unclear(candidates: held.candidates, saved: held.saved)
+            case .ask: return refreshed(candidates: held.candidates, active: store.activeStatements())
             }
         }
         guard let id = record.preferenceID, let stored = try? store.preference(id: id) else { return .none }
@@ -1233,13 +1242,22 @@ enum NativePreferenceCapture {
         case .saved:
             guard stored.status == .active else { return .none }
             guard let after = record.after else { return .saved(stored.statement) }
-            guard NativePreferenceStore.normalized(stored.statement) == NativePreferenceStore.normalized(after) else { return .none }
-            if let before = record.before, NativePreferenceStore.normalized(before) != NativePreferenceStore.normalized(after) {
+            guard stored.statement == after else { return .none }
+            if let before = record.before, before != after {
                 return .changed(from: before, to: after)
             }
             return .saved(after)
-        case .removed: return stored.status == .removed ? .removed(record.before ?? stored.statement) : .none
+        case .removed:
+            guard stored.status == .removed, record.before.map({ $0 == stored.statement }) ?? true,
+                  !store.activeStatements().contains(stored.statement) else { return .none }
+            return .removed(record.before ?? stored.statement)
         }
+    }
+
+    static func refreshed(candidates: [String], active: [String]) -> NativePreferenceCaptureOutcome {
+        guard !candidates.isEmpty else { return .unclear(candidates: [], saved: active) }
+        let remaining = candidates.filter { active.contains($0) }
+        return remaining.count > 1 ? .unclear(candidates: remaining, saved: active) : .unchanged(saved: active)
     }
 }
 

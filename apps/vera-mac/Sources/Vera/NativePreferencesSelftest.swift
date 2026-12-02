@@ -242,6 +242,7 @@ enum NativePreferencesSelftest {
         try await gate(require)
         try await ownWish(require)
         try await changes(require)
+        try await retryTruth(require)
         try await permission(require)
         try scope(require)
         try prompts(require)
@@ -734,9 +735,9 @@ enum NativePreferencesSelftest {
                     "Stopping that turn never restores what was removed elsewhere")
         try store.add(statement: "Answer in metric")
         let replayed = await NativePreferenceCapture.run(racedRequest, store: store, classify: raced.classify, authorizer: agrees)
-        try require(replayed == .removed("Answer in metric") && raced.calls == 1
+        try require(replayed == .none && raced.calls == 1
                     && store.active().map(\.statement) == ["Call me Sam", "Answer in metric"],
-                    "Replaying that message after the preference is added again removes nothing and doesn't classify again")
+                    "Replaying that message after the preference is added again removes nothing, claims no removal and doesn't classify again")
 
         let edited = NativePreferenceStore(database: try tracked().database)
         let units = try edited.add(statement: "Use metric units")
@@ -1078,6 +1079,67 @@ enum NativePreferencesSelftest {
             }
             try require(after.map(\.statement) == expected, "The capture path applies exactly the entry point's decision: \(text)")
         }
+    }
+
+    private static func retryTruth(_ require: (Bool, String) throws -> Void) async throws {
+        let check = NativePreferenceConfirmCounter(.yes)
+        let separators = NativePreferenceStore(database: try tracked().database)
+        let separator = try separators.add(statement: "Use a comma as the separator")
+        let colon = #"{"change": {"from": [1], "statement": "Use \":\" as the separator", "kind": "style", "strength": "standing", "check": null}}"#
+        let colonRequest = request("Use a colon as the separator instead", turn: "colon", conversation: "colon-c")
+        let changed = await NativePreferenceCapture.run(colonRequest, store: separators, classify: NativePreferenceClassifierCounter(colon).classify,
+                                                        authorizer: check.authorizer)
+        try require(changed == .changed(from: "Use a comma as the separator", to: "Use \":\" as the separator"), "The colon change applies")
+        try separators.updateStatement(id: separator.id, statement: "Use \";\" as the separator")
+        let retried = await NativePreferenceCapture.run(colonRequest, store: separators, classify: NativePreferenceClassifierCounter(colon).classify,
+                                                        authorizer: check.authorizer)
+        let record = try separators.capture(turnID: "colon", userMessageID: colonRequest.key.userMessageID)
+        try require(retried == .none && record.map { NativePreferenceCapture.replayed($0, store: separators) } == NativePreferenceCaptureOutcome.none,
+                    "A rule whose punctuation changed since is no longer the recorded wording, on retry and before the prompt")
+        let punctuation = NativePreferenceStore(database: try tracked().database)
+        let punctuated = try punctuation.add(statement: "Use \";\" as the separator")
+        let toColon = #"{"change": {"from": [1], "statement": "Use \":\" as the separator", "kind": "style", "strength": "standing", "check": null}}"#
+        _ = await NativePreferenceCapture.run(request("Use a colon instead", conversation: "punct-c"), store: punctuation,
+                                              classify: NativePreferenceClassifierCounter(toColon).classify, authorizer: check.authorizer)
+        try require(try punctuation.preference(id: punctuated.id)?.statement == "Use \":\" as the separator"
+                    && punctuation.captureMarkers(conversationID: "punct-c").values.map(\.text)
+                    == ["Changed your preference \"Use \";\" as the separator\" to \"Use \":\" as the separator\"."],
+                    "A change that only differs in punctuation shows as a change")
+
+        let asked = NativePreferenceStore(database: try tracked().database)
+        let first = try asked.add(statement: "No emoji")
+        let second = try asked.add(statement: "No exclamation marks")
+        try asked.add(statement: "No hashtags")
+        let askRequest = request("Drop the rule about the little extras.", conversation: "ask-c")
+        let askClassifier = NativePreferenceClassifierCounter(#"{"remove": [1, 2, 3]}"#)
+        let initial = await NativePreferenceCapture.run(askRequest, store: asked, classify: askClassifier.classify, authorizer: check.authorizer)
+        try require(initial == .unclear(candidates: ["No emoji", "No exclamation marks", "No hashtags"], saved: ["No emoji", "No exclamation marks", "No hashtags"]),
+                    "Three candidates ask which")
+        try asked.remove(id: first.id)
+        let fewer = await NativePreferenceCapture.run(askRequest, store: asked, classify: askClassifier.classify, authorizer: check.authorizer)
+        try require(fewer == .unclear(candidates: ["No exclamation marks", "No hashtags"], saved: ["No exclamation marks", "No hashtags"]),
+                    "A retry asks only about the rules still saved")
+        try asked.remove(id: second.id)
+        let single = await NativePreferenceCapture.run(askRequest, store: asked, classify: askClassifier.classify, authorizer: check.authorizer)
+        try require(single == .unchanged(saved: ["No hashtags"]) && askClassifier.calls == 1,
+                    "With fewer than two left, a retry doesn't ask which and lists what is saved now")
+        try require(single.note == "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed. Their saved preferences are now: \"No hashtags\".",
+                    "The reply says plainly nothing was changed")
+        try require(NativePreferenceCapture.refreshed(candidates: ["No emoji", "No hashtags"], active: []).note
+                    == "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed. They have no saved preferences now.",
+                    "With nothing saved the reply says so")
+
+        let fenced = NativePreferenceStore(database: try tracked().database)
+        try fenced.add(statement: "No emoji")
+        try fenced.add(statement: "No exclamation marks")
+        let refused = await NativePreferenceCapture.run(request("My friend wants metric"), store: fenced,
+                                                        classify: NativePreferenceClassifierCounter(proposal("Use metric units")).classify,
+                                                        authorizer: NativePreferenceConfirmCounter(.no).authorizer, stillCurrent: { _ in false })
+        let unsure = await NativePreferenceCapture.run(request("Drop the little extras"), store: fenced,
+                                                       classify: NativePreferenceClassifierCounter(#"{"remove": [1, 2]}"#).classify,
+                                                       authorizer: check.authorizer, stillCurrent: { _ in false })
+        let rows = try await fenced.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_preference_captures") ?? 0 }
+        try require(refused == .none && unsure == .none && rows == 0, "A stopped or replaced turn records no refusal or ask for a retry to replay")
     }
 
     private static func permission(_ require: (Bool, String) throws -> Void) async throws {

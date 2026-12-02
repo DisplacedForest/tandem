@@ -72,22 +72,25 @@ extension ChatStore {
         case .saved, .changed, .removed:
             preferencesRevision += 1
             refreshPreferenceMarkers(conversationID: turn.conversationID)
-        case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .unclear, .permission: break
+        case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .unclear, .unchanged, .permission: break
         }
         return outcome
     }
 
     func currentPreferenceNote(_ outcome: NativePreferenceCaptureOutcome, turn: NativeConversationTurn) -> String? {
         switch outcome {
-        case .saved, .changed: break
+        case .saved, .changed, .removed: break
+        case .unclear(let candidates, _):
+            guard let store = nativePreferenceStore else { return outcome.note }
+            return NativePreferenceCapture.refreshed(candidates: candidates, active: store.activeStatements()).note
         default: return outcome.note
         }
         guard let store = nativePreferenceStore,
               let record = try? store.capture(turnID: turn.id.uuidString, userMessageID: turn.userMessageID.uuidString),
-              record.outcome == .saved else { return nil }
+              record.outcome != .none else { return nil }
         let current = NativePreferenceCapture.replayed(record, store: store)
         switch current {
-        case .saved, .changed: return current.note
+        case .saved, .changed, .removed: return current.note
         default: return nil
         }
     }
