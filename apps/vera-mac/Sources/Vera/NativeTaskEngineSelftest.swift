@@ -32,8 +32,10 @@ struct NativeTaskEngineHarness {
                      search customSearch: NativeResearchSearch? = nil,
                      onUpdate: @escaping @MainActor @Sendable ([NativeTaskMessageUpdate]) -> Void = { _ in },
                      identity customIdentity: (@Sendable (NativeTaskRecord) -> NativeWorkerIdentity)? = nil,
+                     brokerRepository: (any NativeTaskGenerationRepository)? = nil,
                      generate: @escaping @Sendable (NativeTaskGenerationJob) async throws -> String) throws -> NativeTaskEngineHarness {
-        try makeTurns(repository: repository, counter: counter, search: customSearch, onUpdate: onUpdate, identity: customIdentity) { job in
+        try makeTurns(repository: repository, counter: counter, search: customSearch, onUpdate: onUpdate, identity: customIdentity,
+                      brokerRepository: brokerRepository) { job in
             .text(try await generate(job))
         }
     }
@@ -46,6 +48,7 @@ struct NativeTaskEngineHarness {
                           profileReasoning: Bool? = nil,
                           profileOutputLimit: Int? = nil,
                           profileContextTokens: Int? = nil,
+                          brokerRepository: (any NativeTaskGenerationRepository)? = nil,
                           complete: @escaping @Sendable (NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) throws -> NativeTaskEngineHarness {
         let arbiter = NativeInferenceArbiter(cooldown: 0)
         let search = customSearch ?? NativeResearchSearch { query, _ in
@@ -71,7 +74,7 @@ struct NativeTaskEngineHarness {
             provider: try NativeTaskEngineIdentity(URL(string: "https://provider.test/v1")!),
             savedModel: "fixture-model", executionModel: "fixture-model", limits: try NativeTaskGenerationLimits(), reasoning: profileReasoning,
             outputLimit: profileOutputLimit, contextTokens: profileContextTokens)
-        let broker = NativeTaskGenerationBroker(repository: repository, client: engine.client, configuredBase: base,
+        let broker = NativeTaskGenerationBroker(repository: brokerRepository ?? repository, client: engine.client, configuredBase: base,
             isProfileAvailable: { _ in true }, complete: { _, job in
                 await counter.bump("generate:\(job.phase)")
                 if let index = NativeRequestShape.lateSystemIndex(job.messages) {
