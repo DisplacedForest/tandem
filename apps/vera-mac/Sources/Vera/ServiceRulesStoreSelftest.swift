@@ -752,9 +752,13 @@ enum ServiceRulesStoreSelftest {
         let saved = try allow(world)
         let source = world.store.nativeRuleSource
         var seen: [(failed: Bool, status: NativeRuleStatus?)] = []
+        var confirmed: [NativeRuleRecordStore.Authorization?] = []
         world.disk.failing = { _ in
             _ = source.resolver(for: "fixture", requestText: "")
             seen.append((source.hasFailed, try? world.records.record(id: saved.id)?.status))
+            ChatStore.reloadRules(source, from: world.records)
+            let revision = source.resolver(for: "fixture", requestText: "").revision
+            confirmed.append(try? world.records.confirm(revision: revision, authorizing: [saved.id]))
             return false
         }
         try world.config.updateNativeMCPServer(hubRow(url: "https://fixture-hub.example/new"))
@@ -762,6 +766,8 @@ enum ServiceRulesStoreSelftest {
         try require(seen.count == 1, "The fixture resolved a rule while the service list was being written")
         try require(seen.first?.failed == false, "A rule resolution during a service list write doesn't fail the rule source")
         try require(seen.first?.status == .active, "A rule resolution during the write doesn't revoke before the write lands")
+        try require(confirmed.count == 1 && confirmed.first == .some(.stale),
+                    "A rule of the leaving service can't authorize during the write, even after the rules are reloaded at the new version")
         try require(!source.hasFailed && (try world.records.record(id: saved.id)?.status) == .revoked && (try world.records.leaving()).isEmpty,
                     "Once the write lands, the departure completes and the rule source stays healthy")
     }

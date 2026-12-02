@@ -862,9 +862,18 @@ struct NativeRuleRecordStore: Sendable {
         guard let record = try fetch(db, id: id) else { return .spent }
         guard record.status == .active, record.effect == .allow else { return .stale }
         if let expires = record.expiresAt, expires <= date { return .stale }
+        if try leaving(db).contains(id) { return .stale }
         guard let uses = record.remainingUses else { return .authorized }
         guard uses > 0 else { return .spent }
         return try consume(db, id: id, at: date) ? .authorized : .spent
+    }
+
+    static func leaving(_ db: Database) throws -> Set<String> {
+        var ids: Set<String> = []
+        for encoded in try String.fetchAll(db, sql: "SELECT rule_ids FROM native_service_rule_departures") {
+            ids.formUnion(try JSONDecoder().decode([String].self, from: Data(encoded.utf8)))
+        }
+        return ids
     }
 
     static func version(_ db: Database) throws -> Int {
