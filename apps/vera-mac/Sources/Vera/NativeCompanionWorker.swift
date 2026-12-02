@@ -80,6 +80,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var refusals: [String]?
     var note: NativeTaskNote?
     var finishing: Bool?
+    var carriedOn: Bool?
     var repairs: NativeToolRepairs?
     var failureReason: String?
     var dshAttempt: String?
@@ -87,7 +88,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dsh: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, repairs, dshRevision, dsh, dshAttempt, weatherResult
+        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
         case refusals = "refusals_read"
@@ -1011,7 +1012,7 @@ struct NativeCompanionRun {
 
     func messages(_ checkpoint: NativeCompanionCheckpoint, finishing: Bool) -> [NativeTaskGenerationMessage] {
         NativeCompanionWorker.fitted([NativeTaskGenerationMessage(role: "system", content: systemPrompt(finishing: finishing, stoppedOnRepairs: checkpoint.stoppedOnRepairs)),
-         NativeTaskGenerationMessage(role: "user", content: "Assignment:\n\(dot.assignment)" + NativeCompanionWorker.carriedSection(dot.carried))] + checkpoint.transcript,
+         NativeTaskGenerationMessage(role: "user", content: "Assignment:\n\(dot.assignment)" + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint))] + checkpoint.transcript,
                                      room: resultRoom)
     }
 
@@ -1061,7 +1062,7 @@ struct NativeCompanionRun {
         checkpoint.rounds += 1
         checkpoint.automaticRetryRound = nil
         if completion.toolCalls.isEmpty {
-            return try await conclude(&checkpoint, text: completion.content)
+            return try await settle(&checkpoint, text: completion.content)
         }
         let ceiling = NativeTaskStore.maximumCheckpointBytes - NativeResourcePolicy.companionReplyReserveBytes
         func recordable(_ message: NativeTaskGenerationMessage) throws -> Bool {

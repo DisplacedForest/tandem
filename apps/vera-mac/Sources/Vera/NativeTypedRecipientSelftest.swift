@@ -75,7 +75,7 @@ extension SelfTest {
         var card = false
         var waited = 0
         try await Task.sleep(nanoseconds: 20_000_000)
-        while store.generating && waited < 500 {
+        while store.turnsUnsettled && waited < 12000 {
             if !store.turnConfirmations.isEmpty { card = true; break }
             try await Task.sleep(nanoseconds: 10_000_000)
             waited += 1
@@ -85,12 +85,18 @@ extension SelfTest {
         if let pending = store.turnConfirmations.first {
             store.resolveTurnConfirmation(pending.key, decision: .decline, requestID: pending.value.id, token: store.turnConfirmationTokens[pending.key])
             waited = 0
-            while store.generating && waited < 500 {
+            while store.turnsUnsettled && waited < 12000 {
                 try await Task.sleep(nanoseconds: 10_000_000)
                 waited += 1
             }
         }
         let activity = store.selected?.messages.last?.toolActivities.first
         return NativeTypedRecipientOutcome(card: card, sentBeforeCard: before, sent: sent.count, checks: check.calls, ranBecause: activity?.ranBecause)
+    }
+}
+
+extension ChatStore {
+    var turnsUnsettled: Bool {
+        generating || conversationTurns.contains { $0.state == .pending || $0.state == .running }
     }
 }
