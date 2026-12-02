@@ -51,8 +51,7 @@ enum NativeDSHWorker {
     static let failureReasons = ["unavailable": "execution_unavailable", "response_cut_short": "reply_cut_short",
                                  "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large"]
     static let failureMessages = ["execution_unavailable": unavailableMessage, "execution_failed": stoppedMessage, "reply_cut_short": cutShortMessage,
-                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage,
-                                  NativeCompanionPromise.nothingDoneReason: NativeCompanionPromise.nothingDone]
+                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage]
     typealias Driver = @Sendable (Data, @escaping @Sendable (Data) async throws -> Data) async throws -> Data
 
     static func generationAttempt(_ attempt: String, nonce: String) -> String {

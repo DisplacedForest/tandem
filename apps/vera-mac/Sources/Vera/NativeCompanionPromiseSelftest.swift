@@ -98,7 +98,7 @@ enum NativeCompanionPromiseFixture {
         try require(try delivered(harness, record) == 1, "\(label): one result says nothing was done")
         let shown = try shown(record)
         try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the conversation gets exactly the sentence: \(shown.message ?? "-")")
-        try require(shown.heading == "Couldn't finish" && shown.heading != "Work done" && shown.line == NativeCompanionPromise.nothingDone,
+        try require(shown.heading == "Couldn't finish" && shown.line == "I couldn't finish this.",
                     "\(label): the card reads as not finished: \(shown.heading) / \(shown.line)")
     }
 
