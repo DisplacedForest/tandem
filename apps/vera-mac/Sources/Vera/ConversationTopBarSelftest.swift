@@ -215,7 +215,7 @@ extension SelfTest {
         let failedRun = NativeCommandRun(id: "icons", command: "make check", directory: "", outcome: .ran, reason: .userApproved,
                                          exitCode: 2, stdout: "", durationMilliseconds: 1)
         try require(NativeCommandRunCard(run: failedRun).icon == .warning, "A command that failed shows the warning icon")
-        try require(NativeTaskCardPresentation.Status.completed.icon == .done && TranscriptMarker.preferenceSaved.icon == .done
+        try require(NativeTaskCardPresentation.Status.completed.icon == .done && TranscriptMarker.preferenceSaved("Keep answers short").icon == .done
                     && NativeTaskCardPresentation.Status.failed.icon == .failed
                     && NativeTaskCardPresentation.Status.working.icon(document: true) == .edit
                     && NativeTaskCardPresentation.Status.working.icon(document: false) == .research, "Work status icons follow their meaning")

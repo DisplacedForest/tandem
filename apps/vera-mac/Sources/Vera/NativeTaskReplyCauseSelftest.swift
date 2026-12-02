@@ -409,7 +409,7 @@ extension SelfTest {
         let longest = String(repeating: "a", count: 50_000)
         let wrapped = String(decoding: try JSONSerialization.data(withJSONObject: ["text": longest]), as: UTF8.self)
         try require(NativeDocumentWorker.parseSectionText(wrapped) == .accepted(longest)
-                    && NativeDocumentWorker.parseSectionText(longest) == .rejected("not_json"), "A section has no size limit, and must be the JSON asked for")
+                    && NativeDocumentWorker.parseSectionText(longest) == .accepted(longest), "A section has no size limit, written plainly or in the old object")
     }
 
     private static func sizingFieldsSaved() throws {
