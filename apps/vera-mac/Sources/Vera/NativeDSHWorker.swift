@@ -51,7 +51,8 @@ enum NativeDSHWorker {
     static let failureReasons = ["unavailable": "execution_unavailable", "response_cut_short": "reply_cut_short",
                                  "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large"]
     static let failureMessages = ["execution_unavailable": unavailableMessage, "execution_failed": stoppedMessage, "reply_cut_short": cutShortMessage,
-                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage]
+                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage,
+                                  NativeCompanionPromise.nothingDoneReason: NativeCompanionPromise.nothingDone]
     typealias Driver = @Sendable (Data, @escaping @Sendable (Data) async throws -> Data) async throws -> Data
 
     static func generationAttempt(_ attempt: String, nonce: String) -> String {
@@ -198,7 +199,7 @@ enum NativeDSHWorker {
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
                 systemPrompt: run.systemPrompt(finishing: closing, stoppedOnRepairs: checkpoint.stoppedOnRepairs),
-                prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried),
+                prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
             let attempt = checkpoint.attempt
@@ -239,7 +240,7 @@ enum NativeDSHWorker {
                 checkpoint.note = NativeTaskNote(text: NativeCompanionWorker.cut(content, scalars: NativeCompanionWorker.noteScalars), at: environment.now().timeIntervalSince1970)
             }
             if closing { return try await close(run, &checkpoint, text: boundary.content ?? "") }
-            if boundary.type == "final" { return try await run.conclude(&checkpoint, text: boundary.content ?? "") }
+            if boundary.type == "final" { return try await run.settle(&checkpoint, text: boundary.content ?? "") }
             return try run.progress(checkpoint)
         } catch is CancellationError where run.heldProbe() {
             var paused = prior

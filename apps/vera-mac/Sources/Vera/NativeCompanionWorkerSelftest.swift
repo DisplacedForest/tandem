@@ -35,6 +35,8 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
     private var classified: [String] = []
     private var classifierReply: @Sendable () throws -> NativeTaskGenerationCompletion = { .text("{\"keep\": false}") }
     private var checked: [(attempt: String, content: String)] = []
+    private var judged: [(phase: String, attempt: String, content: String)] = []
+    private var judgeReply: @Sendable () throws -> NativeTaskGenerationCompletion = { .text("{\"finished\": true}") }
     private var checkReply: @Sendable () throws -> NativeTaskGenerationCompletion = { .text("{\"decision\": \"not_authorized\"}") }
     let script: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion
 
@@ -48,6 +50,8 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
     var instructionChecks: [(attempt: String, content: String)] { lock.withLock { checked } }
     func checks(_ reply: @escaping @Sendable () throws -> NativeTaskGenerationCompletion) { lock.withLock { checkReply = reply } }
     var allRequests: [[NativeTaskGenerationMessage]] { lock.withLock { requests } }
+    var judgeCalls: [(phase: String, attempt: String, content: String)] { lock.withLock { judged } }
+    func judge(_ reply: @escaping @Sendable () throws -> NativeTaskGenerationCompletion) { lock.withLock { judgeReply = reply } }
     var allOffered: [[String]] { lock.withLock { offeredTools } }
 
     func complete(_ phase: String, _ attempt: String, _ messages: [NativeTaskGenerationMessage],
@@ -59,6 +63,13 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
             let reply = lock.withLock { () -> @Sendable () throws -> NativeTaskGenerationCompletion in
                 classified.append(messages.last?.content ?? "")
                 return classifierReply
+            }
+            return try reply()
+        }
+        if messages.first?.content == NativeCompanionPromise.judgePrompt {
+            let reply = lock.withLock { () -> @Sendable () throws -> NativeTaskGenerationCompletion in
+                judged.append((phase, attempt, messages.last?.content ?? ""))
+                return judgeReply
             }
             return try reply()
         }
