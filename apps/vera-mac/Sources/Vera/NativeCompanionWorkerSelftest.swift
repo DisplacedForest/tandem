@@ -1287,7 +1287,7 @@ extension SelfTest {
         let waiting = try await harness.runUntilSettled()
         try harness.reply(waiting, "decline")
         _ = try await harness.stepWithoutCommit()
-        try require((try harness.effects(id)).first?.state == .declined, "The decline was recorded before the crash")
+        try require((try harness.effects(id)).first { $0.proposal.function == "water_bed" }?.state == .declined, "The decline was recorded before the crash")
         _ = try harness.store.recover()
         let asked = try await harness.runUntilSettled()
         try require(asked.state == .needsDecision && harness.service.count("water_bed") == 0 && harness.service.count("pull_weeds") == 0,
