@@ -323,7 +323,7 @@ final class SelfTestMemoryService: NativeMemoryServing, @unchecked Sendable {
 @MainActor
 enum SelfTest {
     static func run() async {
-        SelfTestGroup.refuseMixedModes()
+        SelfTestGroup.prepare()
         if ProcessInfo.processInfo.environment["TANDEM_DSH_SELFTEST"] == "1" {
             do { try await NativeDSHSelftest.run() }
             catch { print("DSH SELFTEST FAILED: \(error)"); exit(1) }
@@ -539,8 +539,6 @@ enum SelfTest {
         do { try await runNativeChatLedger() } catch { print("SELFTEST ERROR: chat ledger \(error)"); exit(1) }
         do { try await runStoppedStep() } catch { print("SELFTEST ERROR: stopped step \(error)"); exit(1) }
         do { try await runOpenedStep() } catch { print("SELFTEST ERROR: opened step \(error)"); exit(1) }
-        SelfTestGroup.finished(2) }
-        if SelfTestGroup.runs(3) {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
@@ -561,6 +559,8 @@ enum SelfTest {
             try await NativeRuntimeMemorySelftest.run()
         }
         catch { print("SELFTEST ERROR: memory evidence \(error.localizedDescription)"); exit(1) }
+        SelfTestGroup.finished(2) }
+        if SelfTestGroup.runs(3) {
         do { try await NativeMemoryGate.selftest() }
         catch { print("SELFTEST ERROR: memory gate \(error.localizedDescription)"); exit(1) }
         await runNativeMemory()
@@ -5228,10 +5228,22 @@ enum SelfTestGroup {
         let description: String
     }
 
-    static func refuseMixedModes() {
+    static func prepare() {
         let environment = ProcessInfo.processInfo.environment
-        guard environment[setting] != nil,
-              let mode = dispatchSettings.first(where: { $0 != OwnSettingsSelftest.probeSetting && environment[$0] != nil }) else { return }
+        guard let raw = environment[setting] else { return }
+        if raw.trimmingCharacters(in: .whitespaces) == "check" {
+            do {
+                try checkReader()
+                let found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
+                let counts = (1...count).map { String(found.suites[$0] ?? 0) }.joined(separator: " + ")
+                print("selftest groups OK: \(counts) = \(found.suites.values.reduce(0, +)) suites, each in exactly one group")
+                exit(0)
+            } catch {
+                print("SELFTEST ERROR: selftest groups \(error)")
+                exit(1)
+            }
+        }
+        guard let mode = dispatchSettings.first(where: { $0 != OwnSettingsSelftest.probeSetting && environment[$0] != nil }) else { return }
         print("SELFTEST ERROR: \(setting) runs part of the full selftest and can't be combined with \(mode)")
         exit(2)
     }
@@ -5239,7 +5251,7 @@ enum SelfTestGroup {
     static func begin() {
         guard let raw = ProcessInfo.processInfo.environment[setting] else { return }
         guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
-            print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count)")
+            print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count), or check")
             exit(2)
         }
         selected = value
@@ -5290,7 +5302,7 @@ enum SelfTestGroup {
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
-        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"",
+        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {
@@ -5300,7 +5312,7 @@ enum SelfTestGroup {
     static func read(_ source: String) throws -> Layout {
         let opener = "if SelfTestGroup.runs("
         let closer = "SelfTestGroup.finished("
-        let outside: Set<String> = ["SelfTestGroup.refuseMixedModes()", "SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
+        let outside: Set<String> = ["SelfTestGroup.prepare()", "SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
         let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let owner = lines.firstIndex(of: "enum SelfTest {"),
               let header = lines[owner...].firstIndex(of: "static func run() async {") else {
@@ -5449,7 +5461,7 @@ enum SelfTestGroup {
         let sample = """
         enum SelfTest {
             static func run() async {
-                SelfTestGroup.refuseMixedModes()
+                SelfTestGroup.prepare()
                 if ProcessInfo.processInfo.environment["VERA_SHELL_SELFTEST"] == "1" {
                     do { try only() }
                     catch { exit(1) }
@@ -5510,7 +5522,7 @@ enum SelfTestGroup {
             sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        }\n        else {\n            runPure()\n        }\n" + end),
             sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        } else {\n            runPure()\n        }\n" + end),
             sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" { exit(0) }\n" + end),
-            sample.replacingOccurrences(of: "SelfTestGroup.refuseMixedModes()\n", with: ""),
+            sample.replacingOccurrences(of: "SelfTestGroup.prepare()\n", with: ""),
             sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)"),
             sample.replacingOccurrences(of: end, with: ""),
             sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"TANDEM_SELFTEST_GROUP\"] != nil {\n            runPure()\n        }\n" + end),
