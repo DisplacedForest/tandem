@@ -323,6 +323,7 @@ final class SelfTestMemoryService: NativeMemoryServing, @unchecked Sendable {
 @MainActor
 enum SelfTest {
     static func run() async {
+        SelfTestGroup.prepare()
         if ProcessInfo.processInfo.environment["TANDEM_DSH_SELFTEST"] == "1" {
             do { try await NativeDSHSelftest.run() }
             catch { print("DSH SELFTEST FAILED: \(error)"); exit(1) }
@@ -332,7 +333,9 @@ enum SelfTest {
             catch { print("DSH SELFTEST FAILED: handed-off declines \(error)"); exit(1) }
             exit(0)
         }
-        if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] { OwnSettingsSelftest.probe(probe) }
+        if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] {
+            OwnSettingsSelftest.probe(probe)
+        }
         if ProcessInfo.processInfo.environment["VERA_OWN_SETTINGS_SELFTEST"] == "1" {
             do { try AppLocationsSelftest.run(); try await OwnSettingsSelftest.run(); print("OWN SETTINGS SELFTEST OK") }
             catch { print("OWN SETTINGS SELFTEST FAILED: \(error)"); exit(1) }
@@ -356,6 +359,11 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["VERA_RULES_WORDING_SELFTEST"] == "1" {
             do { try await runRulesWording(); print("RULES WORDING SELFTEST OK") }
             catch { print("RULES WORDING SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["VERA_DOCUMENT_UNCAPPED_SELFTEST"] == "1" {
+            do { try await runDocumentUncapped(); print("DOCUMENT UNCAPPED SELFTEST OK") }
+            catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_RULE_ASK_SELFTEST"] == "1" {
@@ -399,8 +407,11 @@ enum SelfTest {
             do { try NativeCredentialLifecycleFixture.run(); exit(0) }
             catch { print("NATIVE CREDENTIAL LIFECYCLE FIXTURE FAILED: \(error)"); exit(1) }
         }
+        SelfTestGroup.begin()
+        if SelfTestGroup.runs(1) {
         do { try NativeCredentialLifecycleFixture.run() }
         catch { print("NATIVE CREDENTIAL LIFECYCLE FIXTURE FAILED: \(error)"); exit(1) }
+        SelfTestGroup.finished(1) }
         if let raw = ProcessInfo.processInfo.environment["VERA_SESSION_RESTART_FIXTURE"] {
             do { try await NativeSessionHTTPFixture.restart(raw); exit(0) }
             catch { print("SESSION_RESTART_ERROR: \(error)"); exit(1) }
@@ -437,6 +448,7 @@ enum SelfTest {
             }
             return
         }
+        if SelfTestGroup.runs(1) {
         do { try await NativeSessionFixture.run() }
         catch { print("NATIVE SESSION FIXTURE FAILED: \(error)"); exit(1) }
         do { try await NativeTaskDisplayFixture.run() }
@@ -490,6 +502,8 @@ enum SelfTest {
         do { try await runNativeCardChoiceStore() } catch { print("SELFTEST ERROR: native card choice store \(error)"); exit(1) }
         do { try runRuleOfferModel() } catch { print("SELFTEST ERROR: rule offer model \(error)"); exit(1) }
         do { try runRuleOfferCopy() } catch { print("SELFTEST ERROR: rule offer copy \(error)"); exit(1) }
+        SelfTestGroup.finished(1) }
+        if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
         do { try await runRuleOfferRelaunch() } catch { print("SELFTEST ERROR: rule offer relaunch \(error)"); exit(1) }
         do { try await runNativeChatRules() } catch { print("SELFTEST ERROR: native chat rules \(error)"); exit(1) }
@@ -551,6 +565,8 @@ enum SelfTest {
             try await NativeRuntimeMemorySelftest.run()
         }
         catch { print("SELFTEST ERROR: memory evidence \(error.localizedDescription)"); exit(1) }
+        SelfTestGroup.finished(2) }
+        if SelfTestGroup.runs(3) {
         do { try await NativeMemoryGate.selftest() }
         catch { print("SELFTEST ERROR: memory gate \(error.localizedDescription)"); exit(1) }
         await runNativeMemory()
@@ -597,6 +613,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: composer mentions \(error)"); exit(1) }
         do { try await runTaskEngine() }
         catch { print("SELFTEST ERROR: task engine \(error)"); exit(1) }
+        do { try await runDocumentUncapped() }
+        catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
@@ -606,6 +624,8 @@ enum SelfTest {
         await runCapabilityRouting()
         await runPulseContinuation()
         runKnowledge()
+        SelfTestGroup.finished(3) }
+        SelfTestGroup.end()
         print("SELFTEST OK")
         exit(0)
     }
@@ -5193,5 +5213,350 @@ extension SelfTest {
             print("SELFTEST ERROR: grounding persistence threw: \(error)"); exit(1)
         }
         print("selftest: knowledge OK")
+    }
+}
+
+@MainActor
+enum SelfTestGroup {
+    static let count = 3
+    static let setting = "TANDEM_SELFTEST_GROUP"
+    private static var selected: Int?
+    private static var layout: [Int] = []
+    private static var entered: [Int] = []
+    private static var completed: [Int] = []
+
+    struct Layout: Equatable {
+        var blocks: [Int]
+        var suites: [Int: Int]
+    }
+
+    struct LayoutError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    static func prepare() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let raw = environment[setting] else { return }
+        if raw.trimmingCharacters(in: .whitespaces) == "check" {
+            do {
+                try checkReader()
+                let found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
+                let counts = (1...count).map { String(found.suites[$0] ?? 0) }.joined(separator: " + ")
+                print("selftest groups OK: \(counts) = \(found.suites.values.reduce(0, +)) suites, each in exactly one group")
+                exit(0)
+            } catch {
+                print("SELFTEST ERROR: selftest groups \(error)")
+                exit(1)
+            }
+        }
+        guard let mode = dispatchSettings.first(where: { $0 != OwnSettingsSelftest.probeSetting && environment[$0] != nil }) else { return }
+        print("SELFTEST ERROR: \(setting) runs part of the full selftest and can't be combined with \(mode)")
+        exit(2)
+    }
+
+    static func begin() {
+        guard let raw = ProcessInfo.processInfo.environment[setting] else { return }
+        guard let value = Int(raw.trimmingCharacters(in: .whitespaces)), (1...count).contains(value) else {
+            print("SELFTEST ERROR: \(setting) must be a whole number from 1 to \(count), or check")
+            exit(2)
+        }
+        selected = value
+        if isatty(STDOUT_FILENO) == 0 { setlinebuf(stdout) }
+        let found: Layout
+        do {
+            try checkReader()
+            found = try read(String(contentsOf: URL(fileURLWithPath: #filePath), encoding: .utf8))
+        } catch {
+            print("SELFTEST ERROR: selftest groups \(error)")
+            exit(1)
+        }
+        layout = found.blocks
+        let total = found.suites.values.reduce(0, +)
+        print("selftest group \(value) of \(count): \(found.suites[value] ?? 0) of \(total) suites")
+    }
+
+    static func runs(_ group: Int) -> Bool {
+        guard selected == nil || selected == group else { return false }
+        entered.append(group)
+        return true
+    }
+
+    static func finished(_ group: Int) {
+        completed.append(group)
+    }
+
+    static func end() {
+        guard let selected else {
+            guard !entered.isEmpty, entered == completed else {
+                print("SELFTEST ERROR: selftest groups ran \(entered) and finished \(completed)")
+                exit(1)
+            }
+            return
+        }
+        let expected = layout.filter { $0 == selected }
+        guard !expected.isEmpty, entered == expected, completed == expected else {
+            print("SELFTEST ERROR: selftest groups ran \(entered) and finished \(completed), expected \(expected)")
+            exit(1)
+        }
+        print("selftest group \(selected) of \(count) finished")
+    }
+
+    static let dispatchKeys: Set<String> = [
+        "\"TANDEM_DSH_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
+        "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
+        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
+        "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
+        "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
+        "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
+        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
+    ]
+
+    static var dispatchSettings: [String] {
+        dispatchKeys.map { $0 == "OwnSettingsSelftest.probeSetting" ? OwnSettingsSelftest.probeSetting : $0.replacingOccurrences(of: "\"", with: "") }.sorted()
+    }
+
+    static func read(_ source: String) throws -> Layout {
+        let opener = "if SelfTestGroup.runs("
+        let closer = "SelfTestGroup.finished("
+        let outside: Set<String> = ["SelfTestGroup.prepare()", "SelfTestGroup.begin()", "SelfTestGroup.end()", "print(\"SELFTEST OK\")", "exit(0)"]
+        let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let owner = lines.firstIndex(of: "enum SelfTest {"),
+              let header = lines[owner...].firstIndex(of: "static func run() async {") else {
+            throw LayoutError(description: "the selftest entry point was not found")
+        }
+        var open: Int?
+        var blocks: [Int] = []
+        var suites: [Int: Int] = [:]
+        var dispatch: [String] = []
+        var depth = 0
+        var seen: Set<String> = []
+        var closed = false
+        for line in lines[(header + 1)...] {
+            if !dispatch.isEmpty {
+                dispatch.append(line)
+                depth += braces(line)
+                if depth == 0 {
+                    try checkDispatch(dispatch)
+                    dispatch = []
+                }
+                continue
+            }
+            if line.isEmpty { continue }
+            if line.hasPrefix(opener) {
+                guard open == nil, let group = number(line, after: opener), line.hasSuffix("{") else {
+                    throw LayoutError(description: "a group opens inside another group: \(line)")
+                }
+                open = group
+                blocks.append(group)
+                continue
+            }
+            if line.hasPrefix(closer) {
+                guard let group = number(line, after: closer), group == open, line.hasSuffix("}") else {
+                    throw LayoutError(description: "a group closes out of order: \(line)")
+                }
+                open = nil
+                continue
+            }
+            if let group = open {
+                if suite(line) { suites[group, default: 0] += 1 }
+                continue
+            }
+            if line == "}" {
+                closed = true
+                break
+            }
+            if outside.contains(line) {
+                seen.insert(line)
+                continue
+            }
+            if line.hasPrefix("if ") && line.contains("ProcessInfo.processInfo.environment") {
+                depth = braces(line)
+                if depth == 0 {
+                    try checkDispatch([line])
+                } else {
+                    dispatch = [line]
+                }
+                continue
+            }
+            throw LayoutError(description: "this line runs outside every group: \(line)")
+        }
+        guard dispatch.isEmpty, closed, open == nil else { throw LayoutError(description: "the suite list never closes") }
+        guard seen == outside else {
+            throw LayoutError(description: "the suite list is missing \(outside.subtracting(seen).sorted())")
+        }
+        guard Set(blocks) == Set(1...count) else {
+            throw LayoutError(description: "groups \(Set(blocks).sorted()) do not cover 1 to \(count)")
+        }
+        for group in 1...count where (suites[group] ?? 0) == 0 {
+            throw LayoutError(description: "group \(group) runs no suites")
+        }
+        return Layout(blocks: blocks, suites: suites)
+    }
+
+    static func checkDispatch(_ block: [String]) throws {
+        let first = block[0]
+        let unknown = LayoutError(description: "only a registered single-suite mode that ends the run may sit outside the groups; put this in a group or add its setting to SelfTestGroup.dispatchKeys: \(first)")
+        guard block.count >= 3, block.last == "}", !block.contains(where: mentionsElse) else { throw unknown }
+        let environment = "ProcessInfo.processInfo.environment["
+        var rest: Substring
+        let bound: Bool
+        if first.hasPrefix("if let "), let range = first.range(of: " = " + environment) {
+            let name = first[first.index(first.startIndex, offsetBy: 7)..<range.lowerBound]
+            guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber }) else { throw unknown }
+            rest = first[range.upperBound...]
+            bound = true
+        } else if first.hasPrefix("if " + environment) {
+            rest = first.dropFirst(("if " + environment).count)
+            bound = false
+        } else {
+            throw unknown
+        }
+        guard let end = rest.firstIndex(of: "]"), dispatchKeys.contains(String(rest[..<end])) else { throw unknown }
+        rest = rest[rest.index(after: end)...]
+        if !bound {
+            guard rest.hasPrefix(" == \""), let quote = rest.dropFirst(5).firstIndex(of: "\"") else { throw unknown }
+            rest = rest[rest.index(after: quote)...]
+        }
+        guard rest == " {" else { throw unknown }
+        var statements: [String] = []
+        var level = 0
+        for line in block.dropFirst().dropLast() where !line.isEmpty {
+            if level == 0 && line.hasPrefix("catch") && !statements.isEmpty {
+                statements[statements.count - 1] += "\n" + line
+            } else if level == 0 {
+                statements.append(line)
+            } else {
+                statements[statements.count - 1] += "\n" + line
+            }
+            level += braces(line)
+            guard level >= 0 else { throw unknown }
+        }
+        guard level == 0, let last = statements.last, ends(last) else {
+            throw LayoutError(description: "a single-suite mode can fall through into the suite list: \(first)")
+        }
+    }
+
+    private static func mentionsElse(_ line: String) -> Bool {
+        var code = ""
+        var quoted = false
+        var escaped = false
+        for character in line {
+            if escaped { escaped = false; continue }
+            if character == "\\" { escaped = true; continue }
+            if character == "\"" { quoted.toggle(); code.append(" "); continue }
+            code.append(quoted ? " " : character)
+        }
+        return code.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") }).contains("else")
+    }
+
+    private static func ends(_ statement: String) -> Bool {
+        if statement == "return" || statement.hasPrefix("exit(") || statement.hasPrefix("OwnSettingsSelftest.probe(") { return true }
+        guard statement.hasPrefix("do {"), let split = statement.range(of: "catch {") else { return false }
+        return [String(statement[..<split.lowerBound]), String(statement[split.upperBound...])].allSatisfy { part in
+            let inner = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "{}")).trimmingCharacters(in: .whitespacesAndNewlines)
+            let steps = inner.dropFirst(inner.hasPrefix("do {") ? 4 : 0)
+                .components(separatedBy: CharacterSet(charactersIn: ";\n"))
+                .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "{}"))) }
+                .filter { !$0.isEmpty }
+            return steps.last?.hasPrefix("exit(") == true
+        }
+    }
+
+    private static func checkReader() throws {
+        let sample = """
+        enum SelfTest {
+            static func run() async {
+                SelfTestGroup.prepare()
+                if ProcessInfo.processInfo.environment["VERA_SHELL_SELFTEST"] == "1" {
+                    do { try only() }
+                    catch { exit(1) }
+                    exit(0)
+                }
+                if let probe = ProcessInfo.processInfo.environment[OwnSettingsSelftest.probeSetting] {
+                    OwnSettingsSelftest.probe(probe)
+                }
+                SelfTestGroup.begin()
+                if SelfTestGroup.runs(1) {
+                do { try first() } catch { exit(1) }
+                SelfTestGroup.finished(1) }
+                if let raw = ProcessInfo.processInfo.environment["VERA_SESSION_HTTP_FIXTURE"] {
+                    do { try fixture(raw); exit(0) }
+                    catch { exit(1) }
+                }
+                if let raw = ProcessInfo.processInfo.environment["VERA_MEMORY_LIVE_BASE"] {
+                    do { try live(raw); exit(0) } catch {
+                        print("failed"); exit(1)
+                    }
+                }
+                if ProcessInfo.processInfo.environment["VERA_TASK_SELFTEST_CONFIG"] == "unit" {
+                    do {
+                        try unit()
+                    } catch {
+                        exit(1)
+                    }
+                    return
+                }
+                if SelfTestGroup.runs(2) {
+                do {
+                    try second()
+                    try third()
+                }
+                catch { exit(1) }
+                await runFourth()
+                SelfTestGroup.finished(2) }
+                if SelfTestGroup.runs(3) {
+                runFifth()
+                SelfTestGroup.finished(3) }
+                SelfTestGroup.end()
+                print("SELFTEST OK")
+                exit(0)
+            }
+        }
+        """
+        guard try read(sample) == Layout(blocks: [1, 2, 3], suites: [1: 1, 2: 3, 3: 1]) else {
+            throw LayoutError(description: "the group reader miscounts a known list")
+        }
+        let end = "        SelfTestGroup.end()\n"
+        let broken = [
+            sample.replacingOccurrences(of: "        SelfTestGroup.begin()\n", with: "        SelfTestGroup.begin()\n        runBefore()\n"),
+            sample.replacingOccurrences(of: end, with: end + "        runAfter()\n"),
+            sample.replacingOccurrences(of: "        print(\"SELFTEST OK\")\n", with: "        print(\"SELFTEST OK\")\n        await runLast()\n"),
+            sample.replacingOccurrences(of: "    static func run() async {\n", with: "    static func run() async {\n        runFirst()\n"),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" { exit(0) } else { runPure() }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if let raw = ProcessInfo.processInfo.environment[\"VERA_SESSION_HTTP_FIXTURE\"] { exit(0) } else { runPure() }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        }\n        else {\n            runPure()\n        }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" {\n            exit(0)\n        } else {\n            runPure()\n        }\n" + end),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"VERA_SHELL_SELFTEST\"] == \"1\" { exit(0) }\n" + end),
+            sample.replacingOccurrences(of: "SelfTestGroup.prepare()\n", with: ""),
+            sample.replacingOccurrences(of: "runs(3)", with: "runs(2)").replacingOccurrences(of: "finished(3)", with: "finished(2)"),
+            sample.replacingOccurrences(of: end, with: ""),
+            sample.replacingOccurrences(of: end, with: "        if ProcessInfo.processInfo.environment[\"TANDEM_SELFTEST_GROUP\"] != nil {\n            runPure()\n        }\n" + end),
+            sample.replacingOccurrences(of: "            exit(0)\n        }\n        if let probe", with: "        }\n        if let probe"),
+            sample.replacingOccurrences(of: "catch { exit(1) }\n        }\n        if let raw = ProcessInfo.processInfo.environment[\"VERA_MEMORY", with: "catch { print(\"failed\") }\n        }\n        if let raw = ProcessInfo.processInfo.environment[\"VERA_MEMORY"),
+            sample.replacingOccurrences(of: "            return\n", with: "            runPure()\n"),
+            sample.replacingOccurrences(of: "[\"VERA_TASK_SELFTEST_CONFIG\"] == \"unit\"", with: "[\"VERA_TASK_SELFTEST_CONFIG\"] != \"unit\""),
+            sample.replacingOccurrences(of: "[\"VERA_SHELL_SELFTEST\"] == \"1\" {", with: "[\"VERA_SHELL_SELFTEST\"] == \"1\" || true {"),
+        ]
+        for (index, variant) in broken.enumerated() {
+            guard variant != sample else { throw LayoutError(description: "broken sample \(index + 1) is unchanged") }
+            if (try? read(variant)) != nil {
+                throw LayoutError(description: "the group reader accepts broken sample \(index + 1)")
+            }
+        }
+    }
+
+    private static func number(_ line: String, after prefix: String) -> Int? {
+        Int(line.dropFirst(prefix.count).prefix { $0.isNumber })
+    }
+
+    private static func braces(_ line: String) -> Int {
+        line.reduce(0) { $0 + ($1 == "{" ? 1 : $1 == "}" ? -1 : 0) }
+    }
+
+    private static func suite(_ line: String) -> Bool {
+        if line.hasPrefix("do {") { return line.contains("try") }
+        if line.hasPrefix("try ") || line.hasPrefix("await ") { return true }
+        return line.hasPrefix("run") && line.contains("(")
     }
 }

@@ -101,14 +101,23 @@ enum NativeTaskDelivery {
             """, arguments: [id.uuidString, NativeDeliveredMessage.result]) ?? false
     }
 
-    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> Bool {
-        guard let snapshot else { return reference.deliveryState == .rejected }
-        if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return false }
+    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, ordinaryChat: Bool = false,
+                          shownBefore: Bool = false) -> Bool {
+        guard let snapshot else { return reference.deliveryState == .rejected || ordinaryChat }
+        if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return ordinaryChat }
         switch snapshot.state {
         case .needsDecision, .blocked: return true
         case .completed: return snapshot.result?.stop?.drawable == true
-        case .queued, .running, .failed, .canceled, .paused, .unknown: return false
+        case .queued, .running, .paused: return ordinaryChat
+        case .canceled: return ordinaryChat && shownBefore
+        case .failed, .unknown: return false
         }
+    }
+
+    static func startedInOrdinaryChat(_ db: Database, reference: NativeTaskReference) throws -> Bool {
+        guard reference.request.scheduleID == nil else { return false }
+        return try Bool.fetchOne(db, sql: "SELECT 1 FROM conversations WHERE id = ? AND origin_type = ? AND origin_id = ?",
+                                 arguments: [reference.origin.conversationID, ChatStore.veraThreadOriginType, ChatStore.veraThreadOriginID]) != true
     }
 
     static func shownTitle(_ value: String?) -> String? {

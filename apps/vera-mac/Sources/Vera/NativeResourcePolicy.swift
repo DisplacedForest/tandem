@@ -9,14 +9,12 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
     static let messageOverheadBytes = 32
     static let shortestSectionCharacters = 400
     static let maximumShrinks = 2
-    static let fullSectionCharacters = 3_000
     static let headingCharacters = 200
     static let instructionCharacters = 500
     static let titleCharacters = 120
     static let condenseShrinkPercent = 90
     static let materialShareDivisor = 2
     static let condenseInputMultiple = 4
-    static let legacyMaximumSections = 6
     static let legacyMaximumSources = 14
     static let searchResultsPerQuestion = 4
     static let pageCharacters = 2_000
@@ -26,7 +24,6 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
     static let keptNoteLines = 16
     static let progressSources = 6
     static let wireEncodingMultiple = 2
-    static let sectionFrameCharacters = 8
     static let roundingStep = 10_000
     static let batchJoinBytes = 8
     static let minimumPartBytes = 64
@@ -34,12 +31,8 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
     static let jobBytes = 1_048_576
     static let jobFrameBytes = 16_384
     static let noteQuestionCharacters = 40
-    static let shortestPlanCharacters = 50
-    static let maximumPlanAttempts = 3
     static let maximumRequestedBullets = 20
     static let legacyPromptBytes = 24_000
-    static let legacyOutputTokens = 8_192
-    static let legacyReportCharacters = 40_000
     static let legacyResearchReportCharacters = 16_000
     static let legacySourceCharacters = 1_500
     static let companionReportScalars = 40_000
@@ -70,18 +63,16 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
         "charactersPerToken": "A cautious count of characters per token, so a prompt sized from tokens still fits.",
         "replyShareDivisor": "With no Max output tokens set, a quarter of the context is left free for the reply.",
         "reasoningShareDivisor": "When reasoning is on, half of the reply room is left for the reasoning.",
-        "wrapperReserveTokens": "Room for the JSON wrapper around a section's text.",
+        "wrapperReserveTokens": "Room for the JSON wrapper around the text of a reply.",
         "messageOverheadBytes": "Bytes each message adds on the wire beyond its text.",
-        "shortestSectionCharacters": "Asking again shorter never asks for less than this, so a section stays useful.",
-        "maximumShrinks": "How many times one step is asked again shorter before the work pauses with Retry.",
-        "fullSectionCharacters": "The most one section asks for when the reply room allows more, so long documents use more sections instead of very long ones.",
+        "shortestSectionCharacters": "The reply room never counts as less than this, and asking again for shorter notes never asks for less, so the notes stay useful.",
+        "maximumShrinks": "How many times one step is asked again on its own, for any reason, before the work pauses with Retry.",
         "headingCharacters": "A section heading is one short line.",
         "instructionCharacters": "A section's scope note in the plan is a short description, not content.",
         "titleCharacters": "A derived title is one short line.",
         "condenseShrinkPercent": "Each condensing pass must bring the material under this share of its size, or the work pauses instead of looping.",
         "materialShareDivisor": "The brief and inputs may use half of the prompt room, leaving the rest for the plan, the section being written and its draft.",
         "condenseInputMultiple": "One part sent for condensing is at most four times the notes it may return, so the notes can keep everything that matters.",
-        "legacyMaximumSections": "Documents started before this policy keep the section count they started with.",
         "legacyMaximumSources": "Research started before this policy keeps the source count it started with.",
         "searchResultsPerQuestion": "How many search results are read for each sub-question. This sets how widely research looks, not how much it can write.",
         "pageCharacters": "How much of one fetched page is kept as a source, so a single long page doesn't crowd out the rest.",
@@ -92,19 +83,14 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
         "wireEncodingMultiple": "A prompt's text can take up to twice its size once encoded for sending, from escaped quotes and line breaks.",
         "jobBytes": "One model request travels inside the app as a job of at most this many bytes, so prompts stay under it even for models with very large context windows.",
         "jobFrameBytes": "Room in that job for everything around the prompt: ids, digests and the request settings.",
-        "sectionFrameCharacters": "The heading marks and blank lines each section adds to a finished document.",
-        "roundingStep": "Sizes told to the person are rounded to a figure read at a glance, and the document limit is rounded down so a saved document never exceeds what the card says.",
+        "roundingStep": "Sizes told to the person are rounded to a figure read at a glance.",
         "batchJoinBytes": "Room for the blank line that joins one source fragment to the next in a batch of notes.",
         "minimumPartBytes": "A part is never smaller than this, so one character and its source label always fit.",
         "contextLookupSeconds": "Starting work waits at most this long for the model list before using the setting or the default, well inside the time a start may take.",
         "progressSources": "A progress update names only the first few new sources, so it stays inside one update's size.",
         "noteQuestionCharacters": "A troubleshooting note quotes only the start of the search it is about.",
-        "shortestPlanCharacters": "Asking again for a shorter plan never asks for less than this.",
-        "maximumPlanAttempts": "How many times the plan is asked for before the work stops with the reason.",
         "maximumRequestedBullets": "A brief asking for an exact number of bullets is followed exactly up to this many. A larger list is written as a normal document.",
         "legacyPromptBytes": "Documents started before this policy keep the prompt size they started with.",
-        "legacyOutputTokens": "Documents started before this policy only sized sections from an output limit up to this many tokens.",
-        "legacyReportCharacters": "Documents started before this policy keep the report size they started with.",
         "legacyResearchReportCharacters": "Research started before this policy keeps the report size it started with.",
         "legacySourceCharacters": "Research started before this policy keeps the source size it started with.",
         "companionReportScalars": "The longest report companion work saves, kept well inside the local store's result size.",
@@ -126,7 +112,7 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
         "companionReplyReserveBytes": "Room kept free in saved progress for the model's next reply.",
         "companionAnswerBytes": "The most of one tool answer kept when the person's approval is replayed.",
         "summaryCharacters": "Finished work's one-line summary on its card and in the profile.",
-        "savedResultBytes": "The app's local store holds one result of at most this many bytes. A larger document fails with both numbers.",
+        "savedResultBytes": "The app's local store holds one research result of at most this many bytes. A larger report fails with both numbers.",
         "requestBytes": "One saved request, with its brief and everything to include, must fit the app's local store with room left for the rest of the request.",
         "savedSnapshotBytes": "The app's local store holds one snapshot of at most this many bytes.",
     ]
@@ -167,18 +153,6 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
         return max(Self.shortestSectionCharacters, room * Self.charactersPerToken)
     }
 
-    var sectionCharacters: Int {
-        var tokens = replyTokens
-        if legacy {
-            guard let saved = outputTokens, saved <= Self.legacyOutputTokens else { return Self.fullSectionCharacters }
-            tokens = saved
-        }
-        let room = max(0, tokens - Self.wrapperReserveTokens) / (reasoning ? Self.reasoningShareDivisor : 1)
-        return min(Self.fullSectionCharacters, max(Self.shortestSectionCharacters, room * Self.charactersPerToken))
-    }
-
-    var reportCharacters: Int { legacy ? Self.legacyReportCharacters : Self.savedResultBytes }
-
     var researchReportCharacters: Int { legacy ? Self.legacyResearchReportCharacters : Self.savedResultBytes }
 
     var sourceCharacters: Int? { legacy ? Self.legacySourceCharacters : nil }
@@ -206,7 +180,7 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
     }
 
     var materialBytes: Int {
-        let snapshotRoom = Self.savedSnapshotBytes - Self.requestBytes - 2 * Self.documentCharacters - 4 * Self.jobFrameBytes
+        let snapshotRoom = Self.savedSnapshotBytes - Self.requestBytes - 4 * Self.jobFrameBytes
         return max(1, min(wireBytes / Self.materialShareDivisor, snapshotRoom))
     }
 
@@ -268,12 +242,6 @@ struct NativeResourcePolicy: Equatable, Hashable, Sendable {
             return total + message.role.utf8.count + content.utf8.count + messageOverheadBytes
         }
     }
-
-    static var sectionShare: Int { fullSectionCharacters + headingCharacters + sectionFrameCharacters }
-
-    static var documentCharacters: Int { (savedResultBytes - jobFrameBytes) / roundingStep * roundingStep }
-
-    static var sectionsThatFit: Int { max(1, documentCharacters / sectionShare) }
 
     static func roundedUp(_ value: Int) -> Int { (value + roundingStep - 1) / roundingStep * roundingStep }
 

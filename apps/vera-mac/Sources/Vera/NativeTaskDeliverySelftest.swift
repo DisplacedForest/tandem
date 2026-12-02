@@ -58,7 +58,372 @@ enum NativeTaskDeliverySelftest {
         try memoryScanSkipsRuns()
         try laterTurn()
         try copySweep()
-        print("  result delivery OK (one line then the result, once, no card while running, lines, failed, companion, documents, scheduled, old history, reader left alone, model context, copy)")
+        try await cardWhileItRuns()
+        try cardGoesWithTheResult()
+        try await stopFromTheChat()
+        try await cardAfterReopening()
+        try await companionKeepsItsOwnControls()
+        try stoppedEarlierGrowsNoCard()
+        try scheduledRunKeepsNoCard()
+        try copyElsewhereKeepsNoRunningCard()
+        try await loadedCopyKeepsNoRunningCard()
+        try await stopAfterTheReplyIsDeleted()
+        print("  result delivery OK (one line then the result, once, card and Stop while running, stopped card, lines, failed, companion, documents, scheduled, old history, reader left alone, model context, copy)")
+    }
+
+    @MainActor final class StoreBox {
+        weak var store: ChatStore?
+    }
+
+    static func shownReply(_ store: ChatStore, _ origin: NativeTaskOrigin) -> Message? {
+        store.conversations.first { $0.id == origin.conversationID }?.messages.first { $0.id == origin.assistantMessageID }
+    }
+
+    static func engineStore(_ repository: LocalChatRepository, _ harness: NativeTaskEngineHarness) -> ChatStore {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                              attachmentStore: NativeAttachmentStore(directory: directory),
+                              nativeTaskClient: harness.engine.client, artifactPersistenceEnabled: false)
+        store.conversations = (try? repository.listConversations()) ?? []
+        store.nativeTaskTracker = harness.tracker
+        return store
+    }
+
+    static func slowDocument(_ repository: LocalChatRepository, counter: NativeTaskEngineCounter, box: StoreBox) throws -> NativeTaskEngineHarness {
+        try NativeTaskEngineHarness.make(repository: repository, counter: counter,
+            onUpdate: { updates in box.store?.applyNativeTaskUpdates(updates) }) { job in
+            if job.phase == "outline" {
+                return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
+            }
+            try await Task.sleep(for: .seconds(30))
+            return ""
+        }
+    }
+
+    static func writingCalls(_ counter: NativeTaskEngineCounter) async -> Int {
+        var total = await counter.count("generate:outline")
+        for index in 0..<2 {
+            total += await counter.count("generate:draft-\(index)")
+            total += await counter.count("generate:revise-\(index)")
+        }
+        return total
+    }
+
+    static func cardWhileItRuns() async throws {
+        for (workerType, stopTitle) in [("document", "Stop writing"), ("research", "Stop research")] {
+            let repository = try memoryRepository()
+            let work = try work(repository, workerType: workerType, title: "Winter reading plan")
+            let store = await store(repository)
+            store.select(work.conversationID)
+            let queued = card(try replyMessage(repository, work))
+            let queuedShown = card(shownReply(store, work.reference.origin))
+            try require(queued?.status == .queued && queued?.canCancel == true && queued?.stopTitle == stopTitle && queuedShown == queued,
+                        "Queued work shows its card with \(stopTitle) in the chat it started from")
+            let running = try snapshot(work.reference, remote: work.remote, state: "running")
+            if let update = try save(repository, work, running) { store.applyNativeTaskUpdates([update]) }
+            let saved = card(try replyMessage(repository, work))
+            let reply = shownReply(store, work.reference.origin)
+            let drawn = reply.map { NativeTaskTranscript.visibleBlocks(in: $0, companionThread: store.isVeraThread(work.conversationID)) } ?? []
+            try require(saved?.status == .working && saved?.canCancel == true && saved?.stopTitle == stopTitle
+                        && saved.map { [NativeDisplayBlock.taskCard($0)] } == drawn,
+                        "Running work shows its card with \(stopTitle) in the chat it started from")
+            let stopping = try snapshot(work.reference, remote: work.remote, state: "running", canceled: true)
+            if let update = try save(repository, work, stopping) { store.applyNativeTaskUpdates([update]) }
+            let pending = card(shownReply(store, work.reference.origin))
+            try require(pending?.status == .stopping && pending?.canCancel == false && pending?.milestone.hasPrefix("Stopping") == true,
+                        "While a stop is pending the card stays and offers no second Stop")
+        }
+        let repository = try memoryRepository()
+        let work = try work(repository)
+        let running = try snapshot(work.reference, remote: work.remote, state: "running")
+        let queued = try snapshot(work.reference, remote: work.remote, state: "queued")
+        for snapshot in [nil, queued, running] {
+            try require(NativeTaskDelivery.showsCard(reference: work.reference, snapshot: snapshot, ordinaryChat: true)
+                        && !NativeTaskDelivery.showsCard(reference: work.reference, snapshot: snapshot, ordinaryChat: false),
+                        "Work that is starting, queued or running draws its card in an ordinary chat and not in the companion's conversation")
+        }
+    }
+
+    static func cardGoesWithTheResult() throws {
+        for failing in [false, true] {
+            let repository = try memoryRepository()
+            let work = try work(repository)
+            _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running"))
+            try require(hasCard(try replyMessage(repository, work)), "The card is there while the work runs")
+            _ = try save(repository, work, failing ? try snapshot(work.reference, remote: work.remote, state: "failed") : try research(work))
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            for _ in 0..<5 {
+                _ = try repository.projectTask(id: work.reference.id, snapshot: nil)
+                _ = try repository.deliverTaskMessages(id: work.reference.id)
+            }
+            let results = try delivered(repository, work.conversationID).filter { $0.contentType == .deliveredResult }
+            try require(!hasCard(try replyMessage(repository, work)) && results.count == 1 && results.first?.delivery?.finished == !failing,
+                        "When work \(failing ? "fails" : "finishes") the card goes and the result message is there once: \(results.count)")
+        }
+    }
+
+    static func stopFromTheChat() async throws {
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let box = StoreBox()
+        let harness = try slowDocument(repository, counter: counter, box: box)
+        let conversationID = UUID().uuidString
+        let origins = [try origin(repository, conversationID: conversationID), try origin(repository, conversationID: conversationID)]
+        let store = engineStore(repository, harness)
+        box.store = store
+        store.select(conversationID)
+        try await harness.start()
+        for (index, origin) in origins.enumerated() {
+            let fromPanel = index == 1
+            let request = try NativeResearchTaskRequest(objective: "Winter reading notes \(index)", deliverables: ["One page"],
+                                                        workerType: "document", title: "Winter reading plan")
+            let reference = try await harness.service.submit(origin: origin, request: request, profile: harness.profile)
+            let started = try await harness.wait {
+                let shown = card(shownReply(store, origin))
+                return shown?.status == .working && shown?.milestone.hasPrefix("Drafting section 1 of 2") == true
+            }
+            let running = card(shownReply(store, origin))
+            try require(started && running?.canCancel == true && running?.stopTitle == "Stop writing",
+                        "Writing started from an ordinary chat shows its card with Stop writing: \(String(describing: running?.status))")
+            store.reloadNativeTaskReferences()
+            let row = OngoingWork.items(store.nativeTaskReferences, conversationID: conversationID).first { $0.id == reference.id.uuidString }
+            try require(row?.stopTitle == "Stop writing" && row?.state == "Writing", "The panel row for running work offers the card's Stop")
+            let writing = try await harness.waitAsync { await writingCalls(counter) == (index + 1) * 2 }
+            try require(writing, "The first section is being written when Stop is pressed")
+            let before = await writingCalls(counter)
+            if fromPanel, let row { store.stopOngoingWork(row) } else { store.cancelNativeTask(reference.id.uuidString) }
+            let ended = try await harness.wait(seconds: 5) { try harness.state(reference) == .canceled && card(shownReply(store, origin))?.status == .stopped }
+            try require(ended, "Stop from the \(fromPanel ? "panel row" : "card") ends the work")
+            try await Task.sleep(for: .milliseconds(400))
+            let after = await writingCalls(counter)
+            let stopped = card(try repository.messages(conversationID: conversationID).first { $0.id == origin.assistantMessageID })
+            try require(stopped?.status == .stopped && stopped?.canCancel == false && stopped?.milestone.hasPrefix("Stopped.") == true
+                        && card(shownReply(store, origin)) == stopped,
+                        "After Stop the card reads as stopped: \(stopped?.milestone ?? "none")")
+            try require(after == before, "Nothing more is written after Stop: \(before) \(after)")
+            let posted = try repository.deliverTaskMessages(id: reference.id)
+            try require(posted.isEmpty && (try delivered(repository, conversationID)).isEmpty
+                        && store.selected?.messages.contains { $0.delivery != nil } == false,
+                        "Stopped work delivers no result message")
+            store.reloadNativeTaskReferences()
+            let rowAfter = OngoingWork.items(store.nativeTaskReferences, conversationID: conversationID).first { $0.id == reference.id.uuidString }
+            try require(rowAfter != nil && rowAfter?.stopTitle == nil, "The panel row for stopped work offers no Stop")
+        }
+        await harness.stop()
+    }
+
+    static func cardAfterReopening() async throws {
+        let files = try fileRepositories(1)
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let before = files.repositories[0]
+        let work = try work(before, workerType: "document", title: "Winter reading plan")
+        _ = try save(before, work, try snapshot(work.reference, remote: work.remote, state: "running"))
+        let reopened = try LocalChatRepository(url: files.directory.appendingPathComponent("chat.sqlite"), artifactDirectory: scratch)
+        let store = await store(reopened)
+        store.select(work.conversationID)
+        if let update = try reopened.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        let saved = card(try replyMessage(reopened, work))
+        let shown = card(shownReply(store, work.reference.origin))
+        try require(saved?.status == .working && saved?.canCancel == true && saved?.stopTitle == "Stop writing" && shown == saved,
+                    "After reopening the saved history, work still running keeps its card and Stop")
+    }
+
+    static func companionKeepsItsOwnControls() async throws {
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let box = StoreBox()
+        let harness = try slowDocument(repository, counter: counter, box: box)
+        let store = engineStore(repository, harness)
+        box.store = store
+        store.companionDefaults = AppLocations.scratchPreferences()
+        store.ensureVeraThread()
+        guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion's conversation exists") }
+        let origin = try origin(repository, conversationID: thread)
+        store.select(thread)
+        try await harness.start()
+        let request = try NativeResearchTaskRequest(objective: "Winter reading notes", deliverables: ["One page"],
+                                                    workerType: "document", title: "Winter reading plan")
+        let reference = try await harness.service.submit(origin: origin, request: request, profile: harness.profile)
+        var cards = 0
+        let started = try await harness.wait {
+            let savedReply = try repository.messages(conversationID: thread).first { $0.id == origin.assistantMessageID }
+            if hasCard(shownReply(store, origin)) || hasCard(savedReply) { cards += 1 }
+            return try repository.taskProjection(id: reference.id)?.snapshot?.checkpoint.phase == "draft"
+        }
+        try require(started && cards == 0, "Work running in the companion's conversation draws no card there: \(cards)")
+        store.reloadNativeTaskReferences()
+        let item = store.companionOverviewModel().activity.first { $0.source == .task(reference.id) }
+        try require(item?.canStop == true, "The companion's own list still offers Stop for the running work")
+        if let item { store.stopCompanionWork(item) }
+        let ended = try await harness.wait(seconds: 5) {
+            if hasCard(shownReply(store, origin)) { cards += 1 }
+            return try harness.state(reference) == .canceled
+        }
+        _ = try repository.projectTask(id: reference.id, snapshot: nil)
+        let saved = try repository.messages(conversationID: thread).first { $0.id == origin.assistantMessageID }
+        try require(ended && cards == 0 && !hasCard(saved) && !hasCard(shownReply(store, origin)),
+                    "The companion's own Stop ends the work, and no card appears in the companion's conversation: \(cards)")
+        await harness.stop()
+    }
+
+    static func scheduledRunKeepsNoCard() throws {
+        let repository = try memoryRepository()
+        let work = try work(repository, scheduled: true, scheduleID: "morning-check")
+        let hidden = { () throws -> Bool in
+            let reply = try replyMessage(repository, work)
+            return !hasCard(reply) && reply.map(TranscriptVisibility.shows) == false
+        }
+        try require(try hidden(), "A queued scheduled run in an ordinary chat shows no card and no row")
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running"))
+        try require(try hidden(), "A running scheduled run in an ordinary chat shows no card and no row")
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running", canceled: true))
+        try require(try hidden(), "A scheduled run that is stopping shows no card and no row")
+        let other = try self.work(repository, scheduled: true, scheduleID: "morning-check")
+        _ = try save(repository, other, try snapshot(other.reference, remote: other.remote, state: "blocked", checkpoint: ["native_unavailable": "saved-profile"]))
+        let blocked = try replyMessage(repository, other)
+        try require(hasCard(blocked) && blocked.map(TranscriptVisibility.shows) == true, "A blocked scheduled run still shows its card")
+        _ = try save(repository, other, try snapshot(other.reference, remote: other.remote, state: "running"))
+        let resumed = try replyMessage(repository, other)
+        try require(!hasCard(resumed) && resumed.map(TranscriptVisibility.shows) == false, "Once it runs again the scheduled run's card goes and its row hides")
+        _ = try save(repository, other, try research(other))
+        let posted = try repository.deliverTaskMessages(id: other.reference.id)
+        let after = try replyMessage(repository, other)
+        try require(posted.count == 1 && !hasCard(after) && after.map(TranscriptVisibility.shows) == false,
+                    "A finished scheduled run delivers its result once with no card and no row")
+    }
+
+    static func copyElsewhereKeepsNoRunningCard() throws {
+        let repository = try memoryRepository()
+        let work = try work(repository)
+        let thread = Conversation(id: UUID().uuidString, title: "Companion", messages: [], updatedAt: start,
+                                  originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID)
+        try repository.saveConversation(thread)
+        let asking = try snapshot(work.reference, remote: work.remote, state: "needs_decision",
+                                  decision: ["id": "retry-1", "prompt": "The report didn't cite its sources correctly. Retry this step?", "choices": ["retry"]])
+        _ = try save(repository, work, asking)
+        var copy = Message(role: .assistant, text: "The research stopped to ask a question.", createdAt: start.addingTimeInterval(60), state: .complete)
+        copy.displayBlocks = [.taskCard(try NativeTaskProjection.display(reference: work.reference, snapshot: asking).card)]
+        try repository.saveMessage(copy, conversationID: thread.id, ordinal: 0)
+        try repository.database.write { db in
+            try db.execute(sql: "INSERT INTO native_task_card_mirrors(message_id, reference_id, conversation_id) VALUES(?, ?, ?)",
+                           arguments: [copy.id.uuidString, work.reference.id.uuidString, thread.id])
+        }
+        let copied = { () throws -> Message? in try repository.messages(conversationID: thread.id).first { $0.id == copy.id } }
+        _ = try repository.projectTask(id: work.reference.id, snapshot: nil)
+        try require(card(try copied())?.status == .needsInput && card(try replyMessage(repository, work))?.status == .needsInput,
+                    "While the work waits for an answer its card shows in the chat and in the copy posted elsewhere")
+        let update = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running"))
+        let origin = card(try replyMessage(repository, work))
+        try require(origin?.status == .working && origin?.canCancel == true && !hasCard(try copied()) && update?.mirrors == [copy.id],
+                    "Once the work runs again the chat it started from shows the card with Stop and the copy in the companion's conversation shows none")
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running", canceled: true))
+        try require(card(try replyMessage(repository, work))?.status == .stopping && !hasCard(try copied()),
+                    "While a stop is pending the copy still shows no card")
+    }
+
+    static func loadedCopyKeepsNoRunningCard() async throws {
+        let repository = try memoryRepository()
+        let work = try work(repository)
+        let thread = Conversation(id: UUID().uuidString, title: "Companion", messages: [], updatedAt: start,
+                                  originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID)
+        try repository.saveConversation(thread)
+        let asking = try snapshot(work.reference, remote: work.remote, state: "needs_decision",
+                                  decision: ["id": "retry-1", "prompt": "The report didn't cite its sources correctly. Retry this step?", "choices": ["retry"]])
+        _ = try save(repository, work, asking)
+        var copy = Message(role: .assistant, text: "The research stopped to ask a question.", createdAt: start.addingTimeInterval(60), state: .complete)
+        copy.displayBlocks = [.taskCard(try NativeTaskProjection.display(reference: work.reference, snapshot: asking).card)]
+        try repository.saveMessage(copy, conversationID: thread.id, ordinal: 0)
+        let copyID = copy.id
+        let referenceID = work.reference.id.uuidString
+        try await repository.database.write { db in
+            try db.execute(sql: "INSERT INTO native_task_card_mirrors(message_id, reference_id, conversation_id) VALUES(?, ?, ?)",
+                           arguments: [copyID.uuidString, referenceID, thread.id])
+        }
+        let store = await store(repository)
+        store.stopNativeTaskRecovery()
+        store.select(thread.id)
+        store.select(work.conversationID)
+        let loadedCopy = { () -> NativeTaskCardPresentation? in
+            let message = store.conversations.first { $0.id == thread.id }?.messages.first { $0.id == copyID }
+            return message?.displayBlocks.compactMap { block -> NativeTaskCardPresentation? in
+                if case .taskCard(let card) = block, card.id == referenceID { card } else { nil }
+            }.first
+        }
+        let loadedOrigin = { card(shownReply(store, work.reference.origin)) }
+        let copyLoaded = store.conversations.first { $0.id == thread.id }?.messages.contains { $0.id == copyID } == true
+        try require(store.isVeraThread(thread.id) && copyLoaded, "The copy's conversation is the companion's and is loaded")
+        if let update = try repository.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        try require(loadedCopy()?.status == .needsInput && loadedOrigin()?.status == .needsInput,
+                    "While the work waits for an answer the loaded copy shows its card, as the chat does")
+        if let update = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running")) {
+            store.applyNativeTaskUpdates([update])
+        }
+        try require(loadedOrigin()?.status == .working && loadedOrigin()?.canCancel == true && loadedCopy() == nil,
+                    "Once the work runs again the loaded chat shows the card with Stop and the loaded copy shows none")
+        _ = try repository.requestTaskCancellation(id: work.reference.id)
+        if let update = try repository.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        try require(loadedOrigin()?.status == .stopping && loadedCopy() == nil, "While a stop is pending the loaded copy still shows no card")
+        if let update = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "canceled", canceled: true)) {
+            store.applyNativeTaskUpdates([update])
+        }
+        let savedCopy = try repository.messages(conversationID: thread.id).first { $0.id == copyID }
+        try require(loadedOrigin()?.status == .stopped && loadedCopy() == nil && !hasCard(savedCopy),
+                    "After the stop the loaded chat shows the stopped card and the copy, loaded or saved, shows none")
+    }
+
+    static func stopAfterTheReplyIsDeleted() async throws {
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let box = StoreBox()
+        let harness = try slowDocument(repository, counter: counter, box: box)
+        let origin = try origin(repository)
+        let store = engineStore(repository, harness)
+        box.store = store
+        store.select(origin.conversationID)
+        try await harness.start()
+        let request = try NativeResearchTaskRequest(objective: "Winter reading notes", deliverables: ["One page"],
+                                                    workerType: "document", title: "Winter reading plan")
+        let reference = try await harness.service.submit(origin: origin, request: request, profile: harness.profile)
+        let started = try await harness.wait { try repository.taskProjection(id: reference.id)?.snapshot?.checkpoint.phase == "draft" }
+        try require(started, "The writing starts")
+        try await repository.database.write { db in
+            try db.execute(sql: "DELETE FROM messages WHERE id = ?", arguments: [origin.assistantMessageID.uuidString])
+        }
+        let remote = try repository.taskReference(id: reference.id)?.remoteTaskID ?? ""
+        try require(try repository.taskProjection(id: reference.id) == nil && !remote.isEmpty
+                    && (try repository.listConversations()).contains { $0.id == origin.conversationID },
+                    "Deleting the reply removes its saved progress and keeps the work and the chat")
+        store.reloadNativeTaskReferences()
+        let row = OngoingWork.items(store.nativeTaskReferences, conversationID: origin.conversationID).first { $0.id == reference.id.uuidString }
+        try require(row?.stopTitle == "Stop writing", "The panel row still offers Stop after the reply is deleted")
+        let before = await writingCalls(counter)
+        if let row { store.stopOngoingWork(row) }
+        let ended = try await harness.wait(seconds: 5) { try harness.engine.store.get(remote).state == .canceled }
+        let endState = try harness.engine.store.get(remote).state
+        try require(ended, "Stop from the panel row ends the work whose reply was deleted: \(endState)")
+        try await Task.sleep(for: .milliseconds(400))
+        let after = await writingCalls(counter)
+        try require(after == before, "Nothing more is written after that Stop: \(before) \(after)")
+        store.reloadNativeTaskReferences()
+        let rowAfter = OngoingWork.items(store.nativeTaskReferences, conversationID: origin.conversationID).first { $0.id == reference.id.uuidString }
+        try require(rowAfter != nil && rowAfter?.stopTitle == nil, "The row then offers no Stop")
+        await harness.stop()
+    }
+
+    static func stoppedEarlierGrowsNoCard() throws {
+        let repository = try memoryRepository()
+        let work = try work(repository)
+        try repository.database.write { db in
+            try db.execute(sql: "UPDATE messages SET display_blocks_json = ? WHERE id = ?",
+                           arguments: [try nativeTaskEncoded([NativeDisplayBlock]()), work.reference.origin.assistantMessageID.uuidString])
+        }
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "canceled", canceled: true))
+        for _ in 0..<3 { _ = try repository.projectTask(id: work.reference.id, snapshot: nil) }
+        let reference = try repository.taskReference(id: work.reference.id) ?? work.reference
+        try require(reference.snapshot?.state == .canceled && !hasCard(try replyMessage(repository, work))
+                    && (try repository.deliverTaskMessages(id: work.reference.id)).isEmpty,
+                    "Work stopped earlier, whose saved reply has no card, does not grow one when it is looked at again")
     }
 
     static let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-delivery-artifacts", isDirectory: true)
@@ -86,13 +451,13 @@ enum NativeTaskDeliverySelftest {
     }
 
     static func work(_ repository: LocalChatRepository, workerType: String = "research", title: String? = "Quiet reading spaces",
-                     scheduled: Bool = false, conversationID: String = UUID().uuidString) throws -> Work {
+                     scheduled: Bool = false, conversationID: String = UUID().uuidString, scheduleID: String? = nil) throws -> Work {
         let request: NativeResearchTaskRequest
         if workerType == "companion" {
             request = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Compare quiet reading spaces", mode: scheduled ? "scheduled" : "manual"))
         } else {
             request = try NativeResearchTaskRequest(objective: "Compare quiet reading spaces", deliverables: ["A short comparison"],
-                                                    workerType: workerType, title: title)
+                                                    workerType: workerType, title: title, scheduleID: scheduleID)
         }
         let engine = try NativeTaskEngineIdentity(URL(string: "https://engine.test/api")!)
         let origin = try origin(repository, scheduled: scheduled, conversationID: conversationID)
@@ -144,6 +509,10 @@ enum NativeTaskDeliverySelftest {
         message?.displayBlocks.contains { if case .taskCard = $0 { true } else { false } } ?? false
     }
 
+    static func card(_ message: Message?) -> NativeTaskCardPresentation? {
+        message?.displayBlocks.compactMap { block -> NativeTaskCardPresentation? in if case .taskCard(let card) = block { card } else { nil } }.first
+    }
+
     static func hasDocument(_ message: Message?) -> Bool {
         message?.displayBlocks.contains { if case .artifact = $0 { true } else { false } } ?? false
     }
@@ -170,9 +539,9 @@ enum NativeTaskDeliverySelftest {
         if let update = try save(repository, work, running) { store.applyNativeTaskUpdates([update]) }
         let whileRunning = try replyMessage(repository, work)
         let shownWhileRunning = store.selected?.messages.first { $0.id == work.reference.origin.assistantMessageID }
-        try require(whileRunning?.text == reply && !hasCard(whileRunning) && !hasCard(shownWhileRunning)
+        try require(whileRunning?.text == reply && card(whileRunning)?.canCancel == true && card(shownWhileRunning)?.canCancel == true
                     && store.selected?.messages.filter({ $0.delivery != nil }).isEmpty == true,
-                    "While research runs the reply stays one line with no card and nothing else is added")
+                    "While research runs the reply stays one line with its card and Stop, and nothing else is added")
         let finished = try research(work)
         guard let update = try save(repository, work, finished) else { throw NativeTaskFixture.Failure.assertion("The finished research projects") }
         store.applyNativeTaskUpdates([update])
@@ -208,8 +577,10 @@ enum NativeTaskDeliverySelftest {
         try require(hasCard(try replyMessage(repository, work)), "Work that needs an answer shows its card")
         let resumed = try snapshot(work.reference, remote: work.remote, state: "running")
         _ = try save(repository, work, resumed)
-        try require(!hasCard(try replyMessage(repository, work)) && (try delivered(repository, work.conversationID)).isEmpty,
-                    "The card goes once it is answered and the work runs again")
+        let again = card(try replyMessage(repository, work))
+        try require(again?.status == .working && again?.canCancel == true && (again?.choices ?? []).isEmpty
+                    && (try delivered(repository, work.conversationID)).isEmpty,
+                    "Once it is answered the card stops asking and shows the work running again, with Stop")
     }
 
     static func onceOnly() throws {
@@ -375,8 +746,9 @@ enum NativeTaskDeliverySelftest {
         let repository = try memoryRepository()
         let work = try work(repository)
         _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "canceled", canceled: true))
-        try require((try repository.deliverTaskMessages(id: work.reference.id)).isEmpty && !hasCard(try replyMessage(repository, work)),
-                    "Work he stopped gets no message and no card")
+        let stopped = card(try replyMessage(repository, work))
+        try require((try repository.deliverTaskMessages(id: work.reference.id)).isEmpty && stopped?.status == .stopped && stopped?.canCancel == false,
+                    "Work stopped from its card gets no message and its card reads as stopped")
         let gone = try self.work(repository)
         _ = try save(repository, gone, try research(gone))
         try repository.deleteConversation(gone.conversationID)
