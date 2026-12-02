@@ -598,6 +598,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: task engine \(error)"); exit(1) }
         do { try await runDocumentUncapped() }
         catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
+        do { try await runDocumentSectionText() }
+        catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
