@@ -172,6 +172,10 @@ enum ServiceRulesSelftest {
         return rows
     }
 
+    static func wordsTable(_ db: Database) throws -> String {
+        try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'native_preference_captures'") ?? ""
+    }
+
     static func indexes(_ db: Database) throws -> Set<String> {
         let sql = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'native_rule_records' AND sql IS NOT NULL"
         return Set(try String.fetchAll(db, sql: sql))
@@ -195,6 +199,7 @@ enum ServiceRulesSelftest {
         let tagged = Row(id: "tagged-early", action: "service_changes", tool: "mcp_fixture", kind: "service", value: binding, effect: "forbid")
         let before: [String: [String: DatabaseValue]]
         let version: Int
+        let words: String
         do {
             let repository = try LocalChatRepository(url: url, artifactDirectory: artifacts, projectsDirectory: projects)
             try repository.database.write { db in
@@ -214,6 +219,8 @@ enum ServiceRulesSelftest {
                         "The fixture file holds every existing kind of rule row and stops before the migration")
             before = state.0
             version = state.1
+            try require(state.2.contains(NativePreferenceStore.wordsMigration), "The fixture file already ran the migration registered after this one")
+            words = try repository.database.read { try wordsTable($0) }
         }
         let reopened = try LocalChatRepository(url: url, artifactDirectory: artifacts, projectsDirectory: projects)
         let after = try reopened.database.read { db in
@@ -229,6 +236,13 @@ enum ServiceRulesSelftest {
         try require(try reopened.database.read { try $0.tableExists("native_service_rule_departures") }, "The migration adds the record of services leaving")
         let store = NativeRuleRecordStore(database: reopened.database)
         try require(try store.all().count == everyKind.count, "Every migrated row still reads back")
+        let later = try reopened.database.read { db in
+            (try wordsTable(db), try db.columns(in: "native_preference_captures").map(\.name))
+        }
+        try require(after.3.filter { $0 == NativePreferenceStore.wordsMigration }.count == 1, "The later migration stays recorded once and isn't run again")
+        try require(later.0 == words && !words.isEmpty, "Running this migration after the later one leaves the later one's table as it was")
+        let added = ["before_statement", "after_statement", "held_json"]
+        try require(added.allSatisfy { later.1.contains($0) }, "The later migration's columns are still there")
 
         let queue = reopened.database
         try require(!rejects(queue, tagged), "After the migration a service tag on a service change with its tool is stored")
