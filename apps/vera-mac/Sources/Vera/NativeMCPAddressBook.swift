@@ -8,7 +8,6 @@ final class NativeMCPAddressBook {
     static let unmoved = "This service's address couldn't be moved to your keychain, so it's still in Tandem's settings file. Unlock your keychain and reopen Tandem."
     private let store: any NativeCredentialStore
     private(set) var known: [String: String] = [:]
-    private(set) var unread: Set<String> = []
 
     init(store: any NativeCredentialStore) { self.store = store }
 
@@ -40,22 +39,10 @@ final class NativeMCPAddressBook {
             }
             guard let address = try? store.readForStartup(for: Self.account(id)), !address.isEmpty else { return row }
             row.removeValue(forKey: Self.marker)
-            guard let shown = row["url"] as? String, Self.origin(shown) == Self.origin(address) else {
-                unread.insert(id)
-                return row
-            }
+            guard let shown = row["url"] as? String, Self.origin(shown) == Self.origin(address) else { return row }
             row["url"] = address
             known[id] = address
-            unread.remove(id)
             return row
-        }
-    }
-
-    func settle(_ previous: [[String: Any]], with rows: [[String: Any]]) {
-        for id in unread {
-            let before = previous.first { Self.identity($0) == id }?["url"] as? String
-            let after = rows.first { Self.identity($0) == id }?["url"] as? String
-            if after == nil || after != before { unread.remove(id) }
         }
     }
 

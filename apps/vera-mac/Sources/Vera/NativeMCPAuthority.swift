@@ -527,8 +527,8 @@ actor NativeMCPAuthority: NativeRuntimeToolServing {
                 definition.connectionPermission = {
                     self.access.allowed(record, scope: scope, revision: revision) && record.server.permissions.allows(record.remoteName)
                 }
-                let binding = NativeMCPStandingPermission.binding(id: record.server.id, endpoint: record.server.endpoint)
-                definition.ruleSubjects = { arguments in [NativeRuleTarget.serviceSubject(binding: binding, arguments: arguments)] }
+                let tag = record.server.ruleTag
+                definition.ruleSubjects = { arguments in [NativeRuleTarget.serviceSubject(tag: tag, arguments: arguments)] }
             }
             return definition
         }

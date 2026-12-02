@@ -113,8 +113,8 @@ struct NativeRuleTarget: Codable, Equatable, Hashable, Sendable {
         kind == .conditions || (kind == .service && action == .serviceChanges)
     }
 
-    static func serviceSubject(binding: String, arguments: [String: NativeJSONValue]) -> [NativeRuleTarget] {
-        guard let tag = make(.service, binding) else { return [] }
+    static func serviceSubject(tag value: String, arguments: [String: NativeJSONValue]) -> [NativeRuleTarget] {
+        guard let tag = make(.service, value) else { return [] }
         guard let call = NativeServiceConditions.call(binding: tag.value, arguments: arguments) else { return [tag] }
         return [tag, NativeRuleTarget(kind: .conditions, value: call)]
     }
@@ -330,7 +330,7 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
 
     var plainTarget: NativeRuleTarget? { serviceTagged ? nil : target }
 
-    var serviceBinding: String? {
+    var serviceTag: String? {
         guard action == .serviceChanges, let target else { return nil }
         switch target.kind {
         case .service: return target.value
@@ -732,18 +732,18 @@ struct NativeRuleRecordStore: Sendable {
     }
 
     @discardableResult
-    func tagServiceRules(_ bindings: [String: String]) throws -> Int {
-        let pairs = bindings.sorted { $0.key < $1.key }.compactMap { pair in
+    func tagServiceRules(_ tags: [String: String]) throws -> Int {
+        let pairs = tags.sorted { $0.key < $1.key }.compactMap { pair in
             NativeRuleTarget.make(.service, pair.value).map { (pair.key, $0.value) }
         }
         guard !pairs.isEmpty else { return 0 }
         return try database.write { db in
             var tagged = 0
-            for (tool, binding) in pairs {
+            for (tool, tag) in pairs {
                 try db.execute(sql: """
                     UPDATE native_rule_records SET target_kind = 'service', target_value = ?
                     WHERE action = 'service_changes' AND tool_id = ? AND target_kind IS NULL AND status IN ('active', 'disabled')
-                    """, arguments: [binding, tool])
+                    """, arguments: [tag, tool])
                 tagged += db.changesCount
             }
             return tagged

@@ -5,8 +5,9 @@ import GRDB
 enum ServiceRulesSelftest {
     nonisolated static let start = Date(timeIntervalSince1970: 1_800_000_000)
     nonisolated static let endpoint = URL(string: "https://fixture-hub.example/mcp")!
-    nonisolated static let binding = NativeMCPStandingPermission.binding(id: "Fixture-Hub", endpoint: endpoint)
-    static let otherBinding = NativeMCPStandingPermission.binding(id: "Fixture-Hub", endpoint: URL(string: "https://fixture-hub.example/other")!)
+    nonisolated static let pluginBinding = NativeMCPStandingPermission.binding(id: "Fixture-Hub", endpoint: endpoint)
+    nonisolated static let binding = NativeServiceRuleTag.make(id: "Fixture-Hub", endpoint: endpoint)
+    static let otherBinding = NativeServiceRuleTag.make(id: "Fixture-Hub", endpoint: URL(string: "https://fixture-hub.example/other")!)
     static let toolA = "fixture-tool-set"
     static let toolB = "fixture-tool-clear"
     static let sample: [String: NativeJSONValue] = ["category": .string("beacon"), "label": .string("Porch")]
@@ -44,7 +45,7 @@ enum ServiceRulesSelftest {
     }
 
     static func subject(_ arguments: [String: NativeJSONValue] = sample, binding value: String = binding) -> [[NativeRuleTarget]] {
-        [NativeRuleTarget.serviceSubject(binding: value, arguments: arguments)]
+        [NativeRuleTarget.serviceSubject(tag: value, arguments: arguments)]
     }
 
     static func record(_ effect: NativeRuleEffect, tool: String? = toolA, target: NativeRuleTarget? = nil, action: NativeActionClass? = .serviceChanges,
@@ -77,13 +78,21 @@ enum ServiceRulesSelftest {
     }
 
     static func bindingPin() throws {
-        try require(binding.count == 64 && binding.hasPrefix("df2d8592858ba72146d6c3e8"), "The binding of a fixed id and address is a fixed value")
+        try require(pluginBinding.count == 64 && pluginBinding.hasPrefix("df2d8592858ba72146d6c3e8"), "The binding of a fixed id and address is a fixed value")
         let spelled = "fixture-hub" + "\n" + "https://fixture-hub.example/mcp"
-        try require(binding == piHash(Data(spelled.utf8)), "The binding hashes the lowercased id, a newline and the address as written")
-        try require(binding == NativeMCPStandingPermission.binding(id: "fixture-hub", endpoint: endpoint), "The id's case makes no difference")
-        try require(binding != otherBinding, "Another address makes another binding")
-        try require(try tag().value == binding && tag().kind == .service, "The service tag holds the binding unchanged")
-        let pair = NativeRuleTarget.serviceSubject(binding: binding, arguments: sample)
+        try require(pluginBinding == piHash(Data(spelled.utf8)), "The binding hashes the lowercased id, a newline and the address as written")
+        try require(pluginBinding == NativeMCPStandingPermission.binding(id: "fixture-hub", endpoint: endpoint), "The id's case makes no difference")
+        try require(binding == "fixture-hub:" + pluginBinding, "A rule tag is the lowercased service id, a colon and the binding")
+        try require(NativeServiceRuleTag.serviceID(binding) == "fixture-hub", "The service id reads back from a tag")
+        let other = NativeServiceRuleTag.make(id: "Other-Hub", endpoint: endpoint)
+        try require(other != binding && binding != otherBinding, "Another id or another address makes another tag")
+        try require(NativeServiceRuleTag.serviceID(otherBinding) == "fixture-hub", "Another address of the same service keeps its id")
+        try require(NativeServiceRuleTag.serviceID("a:b:" + pluginBinding) == "a:b", "An id holding a colon reads back up to the last colon")
+        try require(NativeServiceRuleTag.serviceID(pluginBinding) == nil && NativeServiceRuleTag.serviceID(":" + pluginBinding) == nil,
+                    "A tag without an id gives none")
+        try require(NativeServiceRuleTag.make(id: "FIXTURE-HUB", endpoint: endpoint) == binding, "Ids differing only by case make one tag")
+        try require(try tag().value == binding && tag().kind == .service, "The service tag holds the tag unchanged")
+        let pair = NativeRuleTarget.serviceSubject(tag: binding, arguments: sample)
         try require(pair.count == 2 && pair[0] == (try tag()) && pair[1].kind == .conditions, "A service call's subject is its tag and its arguments together")
     }
 
@@ -469,7 +478,7 @@ enum ServiceRulesSelftest {
                                               action: .serviceChanges, isAvailable: { true }, execute: { _ in .null },
                                               service: NativeServiceTool(tool: "set_widget", service: "Fixture hub", detail: "Fixture", host: "fixture-hub.example"))
         var tagged = definition
-        tagged.ruleSubjects = { arguments in [NativeRuleTarget.serviceSubject(binding: binding, arguments: arguments)] }
+        tagged.ruleSubjects = { arguments in [NativeRuleTarget.serviceSubject(tag: binding, arguments: arguments)] }
         let worded = NativeActionDescription.describe(tagged, arguments: sample)
         try require(worded == NativeActionDescription.describe(definition, arguments: sample), "A tagged service change is worded as before")
         try require(!worded.contains("Send through") && !worded.contains(binding) && !worded.contains("Porch"),
@@ -565,7 +574,7 @@ enum ServiceRulesSelftest {
               let peek = definitions.first(where: { $0.id == server.toolID("peek_widget") }) else {
             throw NativeToolError.failed("The fixture tools are offered")
         }
-        let live = NativeMCPStandingPermission.binding(id: server.id, endpoint: server.endpoint)
+        let live = server.ruleTag
         let subjects = set.ruleSubjects?(sample) ?? []
         try require(subjects.count == 1 && subjects[0].count == 2, "A change call carries one subject")
         try require(subjects[0][0].kind == .service && subjects[0][0].value == live, "The subject's tag is the service's binding")
@@ -614,7 +623,7 @@ enum ServiceRulesSelftest {
     static func scheduled() async throws {
         let (manager, connection, server) = try await service(permissions: NativeMCPStandingPermission(all: true))
         let id = server.toolID("set_widget")
-        let live = NativeMCPStandingPermission.binding(id: server.id, endpoint: server.endpoint)
+        let live = server.ruleTag
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .act]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
                 ? NativeCompanionScriptedModel.call(id, "{\"category\":\"beacon\",\"label\":\"Porch\"}")

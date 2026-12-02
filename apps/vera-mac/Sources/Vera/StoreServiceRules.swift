@@ -2,47 +2,52 @@ import Combine
 import Foundation
 
 struct NativeMCPDeparture: Equatable, Sendable {
-    let binding: String
+    let serviceID: String
     let toolIDs: Set<String>
 }
 
-struct NativeMCPDepartures: Equatable, Sendable {
-    var services: [NativeMCPDeparture]
-    var sweep: Bool
+enum NativeServiceRuleTag {
+    static func make(id: String, endpoint: URL) -> String {
+        id.lowercased() + ":" + NativeMCPStandingPermission.binding(id: id, endpoint: endpoint)
+    }
 
-    var isEmpty: Bool { services.isEmpty && !sweep }
+    static func serviceID(_ tag: String) -> String? {
+        guard let colon = tag.lastIndex(of: ":") else { return nil }
+        let id = tag[..<colon]
+        return id.isEmpty ? nil : id.lowercased()
+    }
 }
 
 extension NativeMCPServerConfiguration {
-    var binding: String { NativeMCPStandingPermission.binding(id: id, endpoint: endpoint) }
+    var ruleTag: String { NativeServiceRuleTag.make(id: id, endpoint: endpoint) }
     var declaredToolIDs: Set<String> { Set(readTools.union(actTools).map(toolID)) }
 }
 
 extension ChatStore {
-    static func serviceBindings(_ servers: [NativeMCPServerState]) -> [String: String] {
-        var bindings: [String: String] = [:]
+    static func serviceTags(_ servers: [NativeMCPServerState]) -> [String: String] {
+        var tags: [String: String] = [:]
         for server in servers {
-            let binding = server.configuration.binding
-            for id in server.configuration.declaredToolIDs.union(server.tools.map(\.id)) { bindings[id] = binding }
+            let tag = server.configuration.ruleTag
+            for id in server.configuration.declaredToolIDs.union(server.tools.map(\.id)) { tags[id] = tag }
         }
-        return bindings
+        return tags
     }
 
-    func ruleServiceBindings() -> [String: String] {
-        Self.serviceBindings(nativeMCP?.servers ?? [])
+    func ruleServiceTags() -> [String: String] {
+        Self.serviceTags(nativeMCP?.servers ?? [])
     }
 
     func followServiceRuleTags() {
         serviceRuleTags = nativeMCP?.$servers.sink { [weak self] servers in
-            MainActor.assumeIsolated { _ = self?.tagServiceRules(Self.serviceBindings(servers)) }
+            MainActor.assumeIsolated { _ = self?.tagServiceRules(Self.serviceTags(servers)) }
         }
     }
 
     @discardableResult
-    func tagServiceRules(_ bindings: [String: String]) -> Int {
-        guard let store = nativeRuleRecordStore, !bindings.isEmpty else { return 0 }
+    func tagServiceRules(_ tags: [String: String]) -> Int {
+        guard let store = nativeRuleRecordStore, !tags.isEmpty else { return 0 }
         let tagged: Int
-        do { tagged = try store.tagServiceRules(bindings) } catch {
+        do { tagged = try store.tagServiceRules(tags) } catch {
             Self.rulesLog.error("service_rules_tag_failed \(error.localizedDescription, privacy: .public)")
             return 0
         }
@@ -56,16 +61,16 @@ extension ChatStore {
         records.filter { record in
             guard record.status != .revoked, record.action == .serviceChanges || (record.action == nil && record.toolID != nil) else { return false }
             return departures.contains { departure in
-                if let binding = record.serviceBinding, binding == departure.binding { return true }
+                if let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) { return id == departure.serviceID }
                 return record.toolID.map(departure.toolIDs.contains) ?? false
             }
         }.map(\.id)
     }
 
-    static func unbound(_ records: [NativeRuleRecord], keeping bindings: Set<String>) -> [String] {
+    static func unbound(_ records: [NativeRuleRecord], keeping serviceIDs: Set<String>) -> [String] {
         records.filter { record in
-            guard record.status != .revoked, let binding = record.serviceBinding else { return false }
-            return !bindings.contains(binding)
+            guard record.status != .revoked, let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) else { return false }
+            return !serviceIDs.contains(id)
         }.map(\.id)
     }
 
@@ -76,9 +81,9 @@ extension ChatStore {
     }
 
     @discardableResult
-    func sweepServiceRules(keeping bindings: Set<String>) -> Int {
+    func sweepServiceRules(keeping serviceIDs: Set<String>) -> Int {
         guard let store = nativeRuleRecordStore, let records = try? store.all() else { return 0 }
-        return revokeServiceRules(Self.unbound(records, keeping: bindings), store: store)
+        return revokeServiceRules(Self.unbound(records, keeping: serviceIDs), store: store)
     }
 
     private func revokeServiceRules(_ ids: [String], store: NativeRuleRecordStore) -> Int {
@@ -97,10 +102,7 @@ extension ChatStore {
 
 extension ChatStore {
     func followServiceRemovals(of config: ConfigStore) {
-        config.nativeMCPServicesLeft = { [weak self, weak config] departures in
-            self?.forgetServiceRules(departures.services)
-            if departures.sweep, let bindings = config?.nativeMCPBindings { self?.sweepServiceRules(keeping: bindings) }
-        }
-        if let bindings = config.nativeMCPBindings { sweepServiceRules(keeping: bindings) }
+        config.nativeMCPServicesLeft = { [weak self] departures in self?.forgetServiceRules(departures) }
+        if let serviceIDs = config.nativeMCPServiceIDs { sweepServiceRules(keeping: serviceIDs) }
     }
 }

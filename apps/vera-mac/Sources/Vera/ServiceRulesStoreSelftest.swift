@@ -17,8 +17,11 @@ enum ServiceRulesStoreSelftest {
         try offerRecords()
         try await lifecycle()
         try unreadSettings()
-        try lockedAddresses()
-        try unreadAddresses()
+        try departureTable()
+        try sweepWithLockedRows()
+        try mismatchRelaunched()
+        try mismatchThenOrigin()
+        try lockedRoundTrip()
         print("SERVICE RULES STORE SELFTEST OK")
     }
 
@@ -111,8 +114,8 @@ enum ServiceRulesStoreSelftest {
         let service = NativeServiceTool(tool: "set_widget", service: "Fixture hub", detail: "Fixture set_widget")
         let subject = RuleOfferSubject.tool(id: "mcp_set", service: service)
         let binding = ServiceRulesSelftest.binding
-        let here = RuleOffer.record(subject, conversationID: "c", binding: binding, now: start)
-        let wide = RuleOffer.record(subject, conversationID: "c", everywhere: true, binding: binding, now: start)
+        let here = RuleOffer.record(subject, conversationID: "c", tag: binding, now: start)
+        let wide = RuleOffer.record(subject, conversationID: "c", everywhere: true, tag: binding, now: start)
         try require(here.target == (try tag(binding)) && wide.target == (try tag(binding)), "The offer's records carry the binding")
         let unknown = RuleOffer.record(subject, conversationID: "c", now: start)
         try require(unknown.target == nil, "A record built without a binding has no tag")
@@ -160,8 +163,8 @@ enum ServiceRulesStoreSelftest {
 
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeMCP: manager, artifactPersistenceEnabled: false)
         func saved(_ id: String) -> NativeRuleRecord? { store.ruleRecords.first { $0.id == id } }
-        let hubTag = try tag(hub.binding)
-        let relayTag = try tag(relay.binding)
+        let hubTag = try tag(hub.ruleTag)
+        let relayTag = try tag(relay.ruleTag)
         try require(saved(never.id)?.target == hubTag && saved(off.id)?.target == hubTag,
                     "At launch rules for a service's declared tools get its binding, a switched-off one too")
         try require(saved(off.id)?.status == .disabled && saved(never.id)?.updatedAt == never.updatedAt, "Tagging changes nothing else")
@@ -174,24 +177,24 @@ enum ServiceRulesStoreSelftest {
         try require(saved(relayRule.id)?.target == relayTag, "When the service connects its rules get its binding")
         try require(try records.version() == version, "Tagging leaves the rules version alone, so an approved call isn't stopped")
         let before = store.ruleRecords
-        try require(store.tagServiceRules(ChatStore.serviceBindings(manager.servers)) == 0 && store.ruleRecords == before, "Tagging twice changes nothing")
+        try require(store.tagServiceRules(ChatStore.serviceTags(manager.servers)) == 0 && store.ruleRecords == before, "Tagging twice changes nothing")
 
         let config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents }, nativeMCP: manager, writeConfiguration: { next in
             if disk.failing?(next) == true { throw NativeToolError.failed("Synthetic save failure") }
             disk.contents = next
         })
         store.followServiceRemovals(of: config)
-        try require(config.nativeMCPBindings == [hub.binding, relay.binding], "Both services' bindings are configured")
+        try require(config.nativeMCPServiceIDs == [hubID, relayID], "Both services' ids are configured")
         try require(saved(never.id)?.status == .active && saved(relayRule.id)?.status == .active, "The launch sweep keeps rules of configured services")
 
-        let narrowText = NativeServiceConditions.rule(binding: hub.binding, pinned: ["category": .string("beacon")], free: [])
+        let narrowText = NativeServiceConditions.rule(binding: hub.ruleTag, pinned: ["category": .string("beacon")], free: [])
         guard let narrowTarget = narrowText.flatMap({ NativeRuleTarget.make(.conditions, $0) }),
               let narrow = store.addRuleRecord(record(.allow, tool: setID, target: narrowTarget)),
               let untagged = store.addRuleRecord(record(.allow, tool: hub.toolID("late_widget"))),
               let toolOnly = store.addRuleRecord(record(.forbid, tool: clearID, action: nil, statement: "Never use it")) else {
             throw NativeToolError.failed("The extra hub rules save")
         }
-        try require(store.tagServiceRules(ChatStore.serviceBindings(manager.servers)) == 0, "A tool the service doesn't list stays untagged")
+        try require(store.tagServiceRules(ChatStore.serviceTags(manager.servers)) == 0, "A tool the service doesn't list stays untagged")
 
         var renamed = config.nativeMCPServerRows.first { ($0["id"] as? String) == hubID } ?? [:]
         renamed["name"] = "Renamed hub"
@@ -217,47 +220,47 @@ enum ServiceRulesStoreSelftest {
         try require(!store.ruleRows().contains { hubRules.contains($0.id) }, "Removed rules show nowhere afterwards")
 
         let movedHub = NativeMCPServerConfiguration.load(["native_mcp_servers": [moved]]).0[0]
-        guard let fresh = store.addRuleRecord(record(.forbid, tool: movedHub.toolID("set_widget"), target: try tag(movedHub.binding))) else {
+        guard let fresh = store.addRuleRecord(record(.forbid, tool: movedHub.toolID("set_widget"), target: try tag(movedHub.ruleTag))) else {
             throw NativeToolError.failed("A rule for the new address saves")
         }
         try config.removeNativeMCPServer(id: relayID)
         try require(saved(relayRule.id)?.status == .revoked, "Removing a service removes its rules")
         try require(saved(fresh.id)?.status == .active, "Removing one service leaves another's rules")
 
-        config.nativeMCPServicesLeft = nil
-        var third = config.nativeMCPServerRows.first { ($0["id"] as? String) == hubID } ?? [:]
-        third["url"] = "https://fixture-hub.example/third"
-        try config.updateNativeMCPServer(third)
-        try require(saved(fresh.id)?.status == .active, "With the hook missing, as after a crash, the rule is still there")
-        let thirdHub = NativeMCPServerConfiguration.load(["native_mcp_servers": [third]]).0[0]
-        guard let current = store.addRuleRecord(record(.forbid, tool: thirdHub.toolID("set_widget"), target: try tag(thirdHub.binding))) else {
-            throw NativeToolError.failed("A rule for the current address saves")
+        let goneID = "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b"
+        guard let orphan = store.addRuleRecord(record(.forbid, tool: "mcp_gone_set",
+                                                      target: try tag(NativeServiceRuleTag.make(id: goneID, endpoint: URL(string: relayAddress)!)))) else {
+            throw NativeToolError.failed("A rule for a gone service saves")
         }
         func relaunch() -> ConfigStore {
             ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
                         nativeMCP: NativeMCPManager(servers: [], tokens: keys), writeConfiguration: { disk.contents = $0 })
         }
         let relaunched = relaunch()
-        try require(relaunched.nativeMCPBindings == [thirdHub.binding], "After relaunch the one configured service gives its binding")
+        try require(relaunched.nativeMCPServiceIDs == [hubID], "After relaunch the one configured service gives its id")
         store.followServiceRemovals(of: relaunched)
-        try require(saved(fresh.id)?.status == .revoked, "The launch sweep removes a rule tagged for a binding that isn't configured")
-        try require(saved(current.id)?.status == .active, "The launch sweep keeps a rule tagged for the configured service")
+        try require(saved(orphan.id)?.status == .revoked, "The launch sweep removes a rule tagged for a service that isn't configured")
+        try require(saved(fresh.id)?.status == .active, "The launch sweep keeps a rule tagged for a configured service")
         try require(saved(untagged.id)?.status == .active && saved(send.id)?.status == .active, "The sweep leaves untagged rules and other rules alone")
 
         relaunched.nativeMCPServicesLeft = nil
         try relaunched.removeNativeMCPServer(id: hubID)
+        try require(saved(fresh.id)?.status == .active, "With the hook missing, as after a crash, the rule is still there")
         let emptied = relaunch()
-        try require(emptied.nativeMCPBindings == nil, "With no service configured there is nothing to sweep by")
+        try require(emptied.nativeMCPServiceIDs == nil, "With no service configured there is nothing to sweep by")
         store.followServiceRemovals(of: emptied)
-        emptied.nativeMCPServicesLeft?(NativeMCPDepartures(services: [], sweep: true))
-        try require(saved(current.id)?.status == .active, "An empty service list never sweeps a saved rule")
+        try require(saved(fresh.id)?.status == .active, "An empty service list read at launch never sweeps a saved rule")
 
         let lockedRow: [String: Any] = ["id": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "name": "Fixture vault", "url": "https://fixture-vault.example",
                                         NativeMCPAddressBook.marker: true]
-        try require(ConfigStore.nativeMCPBindings([hubRow(), lockedRow]) == nil, "With an address that couldn't be read, the sweep doesn't run")
-        try require(ConfigStore.nativeMCPBindings([hubRow(), ["id": "bad"]]) == nil, "With a service that can't be read, the sweep doesn't run")
-        try require(ConfigStore.nativeMCPBindings([hubRow()]) == [hub.binding], "A readable list gives its bindings")
-        try require(ConfigStore.nativeMCPBindings([]) == nil, "An empty list gives nothing to sweep by")
+        try require(ConfigStore.nativeMCPServiceIDs([hubRow(), lockedRow]) == [hubID, "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"],
+                    "A locked address still gives its service id")
+        try require(ConfigStore.nativeMCPServiceIDs([hubRow(), ["id": "bad"]]) == nil, "With a row that has no usable id, the sweep doesn't run")
+        try require(ConfigStore.nativeMCPServiceIDs([hubRow(), ["name": "No id"]]) == nil, "With a row that has no id, the sweep doesn't run")
+        try require(ConfigStore.nativeMCPServiceIDs([]) == nil, "An empty list gives nothing to sweep by")
+        var upper = hubRow()
+        upper["id"] = hubID.uppercased()
+        try require(ConfigStore.nativeMCPServiceIDs([upper]) == [hubID], "Ids are compared without case")
     }
 
     static func unreadSettings() throws {
@@ -280,140 +283,183 @@ enum ServiceRulesStoreSelftest {
         for (read, name) in sources {
             let config = ConfigStore(credentialStore: keys, readConfiguration: read, nativeMCP: NativeMCPManager(servers: [], tokens: keys),
                                      writeConfiguration: { _ in })
-            try require(config.nativeMCPBindings == nil, "Settings \(name) give no list to sweep by")
+            try require(config.nativeMCPServiceIDs == nil, "Settings \(name) give no list to sweep by")
             store.followServiceRemovals(of: config)
-            config.nativeMCPServicesLeft?(NativeMCPDepartures(services: [], sweep: true))
             try require(store.ruleRecords.first { $0.id == tagged.id }?.status == .active, "Settings \(name) sweep nothing")
         }
         let empty = ConfigStore(credentialStore: keys, readConfiguration: { ["native_mcp_servers": [[String: Any]]()] },
                                 nativeMCP: NativeMCPManager(servers: [], tokens: keys), writeConfiguration: { _ in })
-        try require(empty.nativeMCPBindings == nil, "A list that was read and is empty is never trusted")
+        try require(empty.nativeMCPServiceIDs == nil, "A list that was read and is empty is never trusted")
         store.followServiceRemovals(of: empty)
-        empty.nativeMCPServicesLeft?(NativeMCPDepartures(services: [], sweep: true))
         try require(store.ruleRecords.first { $0.id == tagged.id }?.status == .active, "An empty list sweeps nothing")
     }
 
-    static func lockedAddresses() throws {
-        let vaultID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"
-        let cellarID = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"
-        func locked(_ id: String, _ host: String) -> [String: Any] {
-            ["id": id, "name": "Fixture " + host, "url": "https://" + host + ".example", "act_tools": ["set_widget"], NativeMCPAddressBook.marker: true]
-        }
-        let vaultRow = locked(vaultID, "vault")
-        let cellarRow = locked(cellarID, "cellar")
-        let (hubOnly, _) = NativeMCPServerConfiguration.load(["native_mcp_servers": [hubRow()]])
-        let hubBinding = hubOnly[0].binding
-        let removedLocked = ConfigStore.nativeMCPDepartures([hubRow(), vaultRow], leaving: hubOnly) { _ in [] }
-        try require(removedLocked.services.isEmpty && removedLocked.sweep, "Removing a service whose address can't be read owes a sweep")
-        let movedLocked = ConfigStore.nativeMCPDepartures([hubRow(), vaultRow], leaving: NativeMCPServerConfiguration.load(
-            ["native_mcp_servers": [hubRow(), ["id": vaultID, "name": "Fixture vault", "url": "https://vault.example/new", "act_tools": ["set_widget"]]]]).0) { _ in [] }
-        try require(movedLocked.services.isEmpty && movedLocked.sweep, "Changing an address that can't be read owes a sweep")
-        let lockedOnly = NativeMCPServerConfiguration.load(["native_mcp_servers": [vaultRow]]).0
-        let removedHub = ConfigStore.nativeMCPDepartures([hubRow(), vaultRow], leaving: lockedOnly) { _ in ["mcp_hub_tool"] }
-        try require(removedHub.services == [NativeMCPDeparture(binding: hubBinding, toolIDs: ["mcp_hub_tool"])] && !removedHub.sweep,
-                    "Removing a readable service lists it and owes nothing")
-        let all = NativeMCPServerConfiguration.load(["native_mcp_servers": [hubRow(), vaultRow]]).0
-        try require(ConfigStore.nativeMCPDepartures([hubRow(), vaultRow], leaving: all) { _ in [] }.isEmpty, "Nothing leaving owes nothing")
+    static let vaultID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"
+    static let cellarID = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"
 
-        let keys = NativeCredentialFixtureStore()
-        let disk = NativeMCPInstallSelftest.Disk()
-        disk.contents = ["native_mcp_servers": [hubRow(), vaultRow, cellarRow]]
-        let configured = NativeMCPServerConfiguration.load(disk.contents).0
-        let config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents }, nativeMCP: NativeMCPManager(servers: configured, tokens: keys),
-                                 writeConfiguration: { disk.contents = $0 })
-        try require(config.nativeMCPBindings == nil, "With addresses that can't be read there is no list to sweep by")
-        let vaultReal = NativeMCPStandingPermission.binding(id: vaultID, endpoint: URL(string: "https://vault.example/mcp")!)
-        let cellarAddress = "https://cellar.example/mcp"
-        let cellarReal = NativeMCPStandingPermission.binding(id: cellarID, endpoint: URL(string: cellarAddress)!)
-        let repository = try LocalChatRepository(inMemory: true)
-        let records = NativeRuleRecordStore(database: repository.database, now: { start })
-        let vaultRule = try records.add(record(.forbid, tool: "mcp_vault_set", target: try tag(vaultReal)))
-        let cellarRule = try records.add(record(.forbid, tool: "mcp_cellar_set", target: try tag(cellarReal)))
-        let hubRule = try records.add(record(.forbid, tool: "mcp_hub_set", target: try tag(hubBinding)))
-        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
-        func status(_ id: String) -> NativeRuleStatus? { store.ruleRecords.first { $0.id == id }?.status }
-        store.followServiceRemovals(of: config)
-        try require([vaultRule, cellarRule, hubRule].allSatisfy { status($0.id) == .active }, "The launch sweep waits while addresses can't be read")
-        try config.removeNativeMCPServer(id: vaultID)
-        try require(status(vaultRule.id) == .active, "While another address can't be read, the owed sweep waits")
-        keys.values[NativeMCPAddressBook.account(cellarID)] = cellarAddress
-        try require(config.unlockNativeMCP(cellarID), "The second address becomes readable")
-        try require(status(vaultRule.id) == .revoked, "Once every address can be read, the owed sweep removes the gone service's rules")
-        try require(status(cellarRule.id) == .active && status(hubRule.id) == .active, "The sweep keeps rules of services still there")
-
-        var readable = config.nativeMCPServerRows.first { ($0["id"] as? String) == cellarID } ?? [:]
-        readable["name"] = "Fixture cellar renamed"
-        try config.updateNativeMCPServer(readable)
-        try require(status(cellarRule.id) == .active, "A name change keeps the rules once the address is readable")
-
-        let lonelyDisk = NativeMCPInstallSelftest.Disk()
-        lonelyDisk.contents = ["native_mcp_servers": [vaultRow]]
-        let lonely = ConfigStore(credentialStore: keys, readConfiguration: { lonelyDisk.contents },
-                                 nativeMCP: NativeMCPManager(servers: NativeMCPServerConfiguration.load(lonelyDisk.contents).0, tokens: keys),
-                                 writeConfiguration: { lonelyDisk.contents = $0 })
-        let lonelyRepository = try LocalChatRepository(inMemory: true)
-        let lonelyRecords = NativeRuleRecordStore(database: lonelyRepository.database, now: { start })
-        let lonelyRule = try lonelyRecords.add(record(.forbid, tool: "mcp_vault_set", target: try tag(vaultReal)))
-        let lonelyStore = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: lonelyRepository, artifactPersistenceEnabled: false)
-        lonelyStore.followServiceRemovals(of: lonely)
-        try require(lonelyStore.ruleRecords.first { $0.id == lonelyRule.id }?.status == .active, "The launch sweep waits while the address can't be read")
-        try lonely.removeNativeMCPServer(id: vaultID)
-        try require(lonely.nativeMCPBindings == [], "An empty list this session wrote is trusted")
-        try require(lonelyStore.ruleRecords.first { $0.id == lonelyRule.id }?.status == .revoked,
-                    "Removing the only service, its address locked, removes its rules in the same session")
+    static func locked(_ id: String, _ host: String, name: String? = nil) -> [String: Any] {
+        ["id": id, "name": name ?? "Fixture " + host, "url": "https://" + host + ".example", "act_tools": ["set_widget"], NativeMCPAddressBook.marker: true]
     }
 
-    static func unreadAddresses() throws {
-        func shown(_ id: String, _ host: String) -> [String: Any] {
-            ["id": id, "name": "Fixture " + host, "url": "https://" + host + ".example", "act_tools": ["set_widget"], NativeMCPAddressBook.marker: true]
-        }
-        func setup(_ rows: [[String: Any]], keys: NativeCredentialFixtureStore, rule binding: String)
-            throws -> (ConfigStore, ChatStore, NativeRuleRecord) {
+    static func typed(_ row: [String: Any], _ url: String) -> [String: Any] {
+        var next = row
+        next.removeValue(forKey: NativeMCPAddressBook.marker)
+        next["url"] = url
+        return next
+    }
+
+    static func serviceTag(_ id: String, _ url: String) -> String { NativeServiceRuleTag.make(id: id, endpoint: URL(string: url)!) }
+
+    @MainActor
+    final class World {
+        let disk: NativeMCPInstallSelftest.Disk
+        let keys: NativeCredentialFixtureStore
+        let config: ConfigStore
+        let store: ChatStore
+        let records: NativeRuleRecordStore
+
+        init(_ rows: [[String: Any]], keys: NativeCredentialFixtureStore = NativeCredentialFixtureStore(), tags: [String]) throws {
+            self.keys = keys
             let disk = NativeMCPInstallSelftest.Disk()
             disk.contents = ["native_mcp_servers": rows]
-            let config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
-                                     nativeMCP: NativeMCPManager(servers: NativeMCPServerConfiguration.load(disk.contents).0, tokens: keys),
-                                     writeConfiguration: { disk.contents = $0 })
+            self.disk = disk
             let repository = try LocalChatRepository(inMemory: true)
-            let records = NativeRuleRecordStore(database: repository.database, now: { start })
-            let rule = try records.add(record(.forbid, tool: "mcp_fixture_set", target: try tag(binding)))
-            let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
+            records = NativeRuleRecordStore(database: repository.database, now: { ServiceRulesStoreSelftest.start })
+            for tag in tags {
+                _ = try records.add(ServiceRulesStoreSelftest.record(.forbid, tool: "mcp_" + tag.prefix(8), target: try ServiceRulesStoreSelftest.tag(tag)))
+            }
+            config = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
+                                 nativeMCP: NativeMCPManager(servers: NativeMCPServerConfiguration.load(disk.contents).0, tokens: keys),
+                                 writeConfiguration: { disk.contents = $0 })
+            store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
             store.followServiceRemovals(of: config)
-            return (config, store, rule)
         }
-        func status(_ store: ChatStore, _ id: String) -> NativeRuleStatus? { store.ruleRecords.first { $0.id == id }?.status }
 
-        let mismatchKeys = NativeCredentialFixtureStore()
-        mismatchKeys.values[NativeMCPAddressBook.account(hubID)] = "https://elsewhere.example/mcp"
-        let real = NativeMCPStandingPermission.binding(id: hubID, endpoint: URL(string: hubAddress)!)
-        let hubShown: [String: Any] = ["id": hubID, "name": "Fixture hub", "url": "https://fixture-hub.example", "act_tools": ["set_widget"],
-                                       NativeMCPAddressBook.marker: true]
-        let (mismatched, mismatchStore, mismatchRule) = try setup([hubShown], keys: mismatchKeys, rule: real)
-        try require(!NativeMCPAddressBook.unresolved(mismatched.nativeMCPServerRows[0]), "A keychain address for another place loses the mark")
-        try require(mismatched.nativeMCPBindings == nil, "An address that didn't match its settings row gives no bindings")
-        try require(status(mismatchStore, mismatchRule.id) == .active, "The launch sweep keeps the rule of an address that couldn't be read")
-        let departure = ConfigStore.nativeMCPDepartures(mismatched.nativeMCPServerRows, leaving: [], unread: [hubID]) { _ in [] }
-        try require(departure.services.isEmpty && departure.sweep, "Removing a service whose address didn't match owes a sweep")
+        func status(_ tag: String) -> NativeRuleStatus? {
+            store.ruleRecords.first { $0.target?.value == tag }?.status
+        }
 
-        let cellarID = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"
-        let cellarReal = NativeMCPStandingPermission.binding(id: cellarID, endpoint: URL(string: "https://cellar.example/mcp")!)
-        let (typedConfig, typedStore, typedRule) = try setup([hubRow(), shown(cellarID, "cellar")], keys: NativeCredentialFixtureStore(), rule: cellarReal)
-        try require(typedConfig.nativeMCPBindings == nil && status(typedStore, typedRule.id) == .active, "While the address is locked nothing is swept")
-        var typed = typedConfig.nativeMCPServerRows.first { ($0["id"] as? String) == cellarID } ?? [:]
-        typed.removeValue(forKey: NativeMCPAddressBook.marker)
-        typed["url"] = "https://cellar.example"
-        try typedConfig.updateNativeMCPServer(typed)
-        try require(status(typedStore, typedRule.id) == .revoked, "Typing the shown origin over a locked address removes the old address's rule")
+        func row(_ id: String) -> [String: Any] {
+            config.nativeMCPServerRows.first { ($0["id"] as? String) == id } ?? [:]
+        }
 
-        let (namedConfig, namedStore, namedRule) = try setup([hubRow(), shown(cellarID, "cellar")], keys: NativeCredentialFixtureStore(), rule: cellarReal)
-        var renamed = namedConfig.nativeMCPServerRows.first { ($0["id"] as? String) == cellarID } ?? [:]
+        func add(_ tag: String) throws {
+            guard store.addRuleRecord(ServiceRulesStoreSelftest.record(.forbid, tool: "mcp_" + tag.prefix(8), target: try ServiceRulesStoreSelftest.tag(tag))) != nil else {
+                throw NativeToolError.failed("The fixture rule saves")
+            }
+        }
+
+        func relaunch() -> ConfigStore {
+            let disk = disk
+            let next = ConfigStore(credentialStore: keys, readConfiguration: { disk.contents },
+                                   nativeMCP: NativeMCPManager(servers: [], tokens: keys), writeConfiguration: { disk.contents = $0 })
+            store.followServiceRemovals(of: next)
+            return next
+        }
+    }
+
+    static func departureTable() throws {
+        let vault = locked(vaultID, "vault")
+        let old = [hubRow(), vault]
+        func departures(_ next: [[String: Any]]) -> [NativeMCPDeparture] {
+            let servers = NativeMCPServerConfiguration.load(["native_mcp_servers": next]).0
+            return ConfigStore.nativeMCPDepartures(old, leaving: servers) { $0 == hubID ? ["mcp_hub_old"] : ["mcp_vault_old"] }
+        }
+        let movedHub = hubRow(url: "https://fixture-hub.example/other")
+        let movedHubTools = NativeMCPServerConfiguration.load(["native_mcp_servers": [movedHub]]).0[0].declaredToolIDs
+        let typedVault = typed(vault, "https://vault.example/new")
+        let typedVaultTools = NativeMCPServerConfiguration.load(["native_mcp_servers": [typedVault]]).0[0].declaredToolIDs
+        let rows: [([[String: Any]], [NativeMCPDeparture], String)] = [
+            ([vault], [NativeMCPDeparture(serviceID: hubID, toolIDs: ["mcp_hub_old"])], "A readable service removed departs with its tools"),
+            ([hubRow()], [NativeMCPDeparture(serviceID: vaultID, toolIDs: [])], "A locked service removed departs, with no tools to name"),
+            ([hubRow(), typedVault], [NativeMCPDeparture(serviceID: vaultID, toolIDs: typedVaultTools)], "A locked address replaced by a typed one departs"),
+            ([hubRow(), typed(vault, "https://vault.example")], [NativeMCPDeparture(serviceID: vaultID, toolIDs: typedVaultTools)],
+             "Typing the shown origin over a locked address departs"),
+            ([hubRow(), locked(vaultID, "vault", name: "Renamed vault")], [], "A locked service that stays locked doesn't depart"),
+            ([movedHub, vault], [NativeMCPDeparture(serviceID: hubID, toolIDs: Set(["mcp_hub_old"]).union(movedHubTools))],
+             "A readable service at a new address departs with its old and new tools"),
+            ([hubRow(name: "Renamed hub"), vault], [], "A readable service at the same address doesn't depart"),
+            (old, [], "Nothing changed, nothing departs"),
+        ]
+        for (next, expected, name) in rows {
+            try require(departures(next) == expected, name + ": \(departures(next))")
+        }
+        var upper = hubRow()
+        upper["id"] = hubID.uppercased()
+        try require(departures([upper, vault]).isEmpty, "An id that differs only by case is the same service")
+        let otherService = record(.forbid, tool: "mcp_hub_old", target: try tag(serviceTag(vaultID, "https://vault.example/mcp")))
+        let untaggedHub = record(.forbid, tool: "mcp_hub_old")
+        let olderAddress = record(.forbid, tool: "mcp_elsewhere", target: try tag(serviceTag(hubID, "https://fixture-hub.example/older")))
+        let send = record(.forbid, tool: "mcp_hub_old", target: NativeRuleTarget.make(.recipient, "ana@fixture.example"), action: .networkSends,
+                          statement: "Never send")
+        let gone = ChatStore.departed([otherService, untaggedHub, olderAddress, send], [NativeMCPDeparture(serviceID: hubID, toolIDs: ["mcp_hub_old"])])
+        try require(Set(gone) == [untaggedHub.id, olderAddress.id],
+                    "A departure removes the service's rules for any address and untagged rules by tool, never another service's or a send")
+    }
+
+    static func sweepWithLockedRows() throws {
+        let hubTag = serviceTag(hubID, hubAddress)
+        let vaultTag = serviceTag(vaultID, "https://vault.example/mcp")
+        let vaultOther = serviceTag(vaultID, "https://vault.example/older")
+        let goneTag = serviceTag("4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b", hubAddress)
+        let world = try World([hubRow(), locked(vaultID, "vault")], tags: [hubTag, vaultTag, vaultOther, goneTag])
+        try require(world.config.nativeMCPServiceIDs == [hubID, vaultID], "Ids come from the rows even while an address is locked")
+        try require(world.status(goneTag) == .revoked, "The launch sweep removes a rule for a service that's gone, with a locked row present")
+        try require(world.status(hubTag) == .active && world.status(vaultTag) == .active && world.status(vaultOther) == .active,
+                    "The launch sweep keeps every rule of a configured service, whatever address it was saved for")
+    }
+
+    static func mismatchRelaunched() throws {
+        let keys = NativeCredentialFixtureStore()
+        keys.values[NativeMCPAddressBook.account(hubID)] = "https://elsewhere.example/mcp"
+        let shown: [String: Any] = ["id": hubID, "name": "Fixture hub", "url": "https://fixture-hub.example", "act_tools": ["set_widget"],
+                                    NativeMCPAddressBook.marker: true]
+        let real = serviceTag(hubID, hubAddress)
+        let world = try World([shown], keys: keys, tags: [real])
+        try require(!NativeMCPAddressBook.unresolved(world.row(hubID)), "The mismatch path ran: the row lost its mark")
+        try require(world.status(real) == .active, "The launch sweep keeps the rule while the address didn't match")
+        var persisted = shown
+        persisted.removeValue(forKey: NativeMCPAddressBook.marker)
+        world.disk.contents = ["native_mcp_servers": [persisted]]
+        let relaunched = world.relaunch()
+        try require(relaunched.nativeMCPServiceIDs == [hubID], "The relaunched list still names the service")
+        try require(world.status(real) == .active, "Relaunched with the mark gone, the sweep still keeps the rule")
+    }
+
+    static func mismatchThenOrigin() throws {
+        let keys = NativeCredentialFixtureStore()
+        keys.values[NativeMCPAddressBook.account(hubID)] = "https://elsewhere.example/mcp"
+        let shown: [String: Any] = ["id": hubID, "name": "Fixture hub", "url": "https://fixture-hub.example", "act_tools": ["set_widget"],
+                                    NativeMCPAddressBook.marker: true]
+        let real = serviceTag(hubID, hubAddress)
+        let world = try World([shown], keys: keys, tags: [real])
+        try world.config.updateNativeMCPServer(typed(world.row(hubID), "https://fixture-hub.example"))
+        let origin = NativeMCPServerConfiguration.load(["native_mcp_servers": [world.row(hubID)]]).0[0]
+        let query = NativeRuleQuery(action: .serviceChanges, toolID: "mcp_" + real.prefix(8),
+                                    subjects: [NativeRuleTarget.serviceSubject(tag: origin.ruleTag, arguments: [:])])
+        let held = world.store.ruleRecords.first { $0.target?.value == real }
+        try require(held.map { !$0.matches(query, at: start) } == true, "After typing the shown origin, the old address's rule can't match")
+        try world.config.updateNativeMCPServer(typed(world.row(hubID), hubAddress))
+        try require(world.status(real) == .revoked, "Typing the real address back removes every rule the service had")
+    }
+
+    static func lockedRoundTrip() throws {
+        let vaultReal = serviceTag(vaultID, "https://vault.example/mcp")
+        let cellarReal = serviceTag(cellarID, "https://cellar.example/mcp")
+        let world = try World([locked(vaultID, "vault"), locked(cellarID, "cellar")], tags: [vaultReal, cellarReal])
+        try world.config.updateNativeMCPServer(typed(world.row(vaultID), "https://vault.example/new"))
+        try require(world.status(vaultReal) == .revoked, "A locked address changed while another is locked removes its rules at once")
+        let vaultNew = serviceTag(vaultID, "https://vault.example/new")
+        try world.add(vaultNew)
+        try world.config.updateNativeMCPServer(typed(world.row(vaultID), "https://vault.example/mcp"))
+        try require(world.status(vaultNew) == .revoked, "Changing back removes the rules of the address in between")
+        try require(world.store.ruleRecords.filter { $0.target?.value == vaultReal }.allSatisfy { $0.status == .revoked },
+                    "The original address's rule stays removed")
+        var renamed = world.row(cellarID)
         renamed["name"] = "Fixture cellar renamed"
-        try namedConfig.updateNativeMCPServer(renamed)
-        try require(status(namedStore, namedRule.id) == .active, "A name change on a locked service keeps its rule")
-        let lockedOld = [hubRow(), shown(cellarID, "cellar")]
-        let lockedNext = NativeMCPServerConfiguration.load(["native_mcp_servers": [hubRow(), renamed]]).0
-        try require(ConfigStore.nativeMCPDepartures(lockedOld, leaving: lockedNext) { _ in [] }.isEmpty, "A name change on a locked service owes nothing")
-        let typedNext = NativeMCPServerConfiguration.load(["native_mcp_servers": [hubRow(), typed]]).0
-        try require(ConfigStore.nativeMCPDepartures(lockedOld, leaving: typedNext) { _ in [] }.sweep, "A typed address over a locked one owes a sweep")
+        try world.config.updateNativeMCPServer(renamed)
+        try require(world.status(cellarReal) == .active, "A name change on a locked service keeps its rules")
+        try world.config.removeNativeMCPServer(id: cellarID)
+        try require(world.status(cellarReal) == .revoked, "Removing a locked service removes its rules in the same session")
     }
 }

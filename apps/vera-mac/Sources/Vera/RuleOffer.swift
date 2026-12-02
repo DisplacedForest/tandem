@@ -113,9 +113,9 @@ enum RuleOffer {
         record(.action(action), conversationID: conversationID, now: now)
     }
 
-    static func record(_ subject: RuleOfferSubject, conversationID: String, everywhere: Bool = false, binding: String? = nil,
+    static func record(_ subject: RuleOfferSubject, conversationID: String, everywhere: Bool = false, tag value: String? = nil,
                        now: Date = Date()) -> NativeRuleRecord {
-        let tag = subject.toolID == nil ? nil : binding.flatMap { NativeRuleTarget.make(.service, $0) }
+        let tag = subject.toolID == nil ? nil : value.flatMap { NativeRuleTarget.make(.service, $0) }
         let scope: NativeRuleScope = everywhere ? .everywhere : .conversation(conversationID)
         return NativeRuleRecord(scope: scope, action: subject.action, toolID: subject.toolID, target: tag, effect: .allow,
                                 statement: RuleOfferCopy.statement(subject), origin: .confirmCard, originConversationID: conversationID,

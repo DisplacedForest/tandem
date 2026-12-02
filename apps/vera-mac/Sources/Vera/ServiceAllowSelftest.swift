@@ -128,7 +128,7 @@ enum ServiceAllowSelftest {
             let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
             let thread = harness.thread
             harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
-            return (harness, connection, id, server.binding)
+            return (harness, connection, id, server.ruleTag)
         }
         let saving = ServiceAllowSaved()
         var (asked, connection, id, binding) = try await harness()
@@ -229,7 +229,7 @@ enum ServiceAllowSelftest {
         let saved = store.ruleRecords
         try require(shown(here).first?.1.state == .allowedHere && saved.count == 1 && saved[0].scope == .conversation(here) && saved[0].toolID == ids["post_update"] && saved[0].action == .serviceChanges,
                     "Allow saves the tool for this chat: \(saved)")
-        let tag = NativeRuleTarget.make(.service, server.binding)
+        let tag = NativeRuleTarget.make(.service, server.ruleTag)
         try require(saved[0].target == tag, "The offer's allow carries the service's binding")
         try require(!(try await turn("post_update")), "The tool then runs with no card here")
         try require(try await turn("close_update"), "Another tool still asks")
