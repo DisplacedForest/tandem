@@ -28,15 +28,21 @@ enum SectionTextFixture {
         ("note without its opening quote", "Sharpening",
          "{\n  \"text\": \"Hone chisels after each job.\",\n  \"note\": I moved honing before storage.\"\n}",
          "Hone chisels after each job."),
-        ("a sentence before the object", "Finish coats",
-         "I'm adding the finishing steps now.\n{\"text\":\"### Finishing\\n\\nSand to 220, then wipe on oil.\"}",
-         "### Finishing\n\nSand to 220, then wipe on oil."),
         ("empty note and no brace", "Dust",
          "{\"text\":\"Run the extractor while cutting.\",\"note\":\"\"",
          "Run the extractor while cutting."),
         ("note before text", "Storage",
          "{\n \"note\": \"I grouped the boxes by size.\",\n \"text\": \"**Storage**\\n\\nSmall parts go in the drawers.\"\n}",
          "Small parts go in the drawers."),
+    ]
+
+    static let keptAsWritten: [(name: String, heading: String, reply: String)] = [
+        ("a sentence before an object", "Finish coats", "I'm adding the finishing steps now.\n{\"text\":\"### Finishing\\n\\nSand to 220, then wipe on oil.\"}"),
+        ("an object shown as an example after a sentence", "Format", "The response format is:\n{\"text\":\"hello\"}"),
+        ("one swift code block", "Code", "```swift\nlet bench = Bench(length: 2.4)\nbench.clamp()\n```"),
+        ("one json code block holding the old object", "Example", "```json\n{\"text\":\"hello\"}\n```"),
+        ("two code blocks with prose between", "Blocks", "```\nfirst block\n```\n\nSome prose between them.\n\n```\nsecond block\n```"),
+        ("a sub-heading ending in a hash", "C", "### C#\n\nLanguage-specific details."),
     ]
 
     static let plain: String = """
@@ -78,12 +84,14 @@ extension SelfTest {
         try sectionTextShapesRead()
         try await sectionTextShapesSaved()
         try await sectionTextPlainKept()
+        try await sectionTextContentKept()
+        try sectionTextWrappers()
         try sectionTextOldObject()
         try await sectionTextRequests()
         try await sectionTextEmptyAskedAgain()
         try sectionTextOutline()
         try sectionTextUpgrade()
-        print("  document section text OK (eleven recorded reply shapes and a note first, plain Markdown kept as written, the old object, plain requests, empty asked again then the card, outline unchanged, saved reasons from before)")
+        print("  document section text OK (ten of the eleven recorded reply shapes and a note first, plain Markdown kept as written apart from trimming and line endings, examples and code kept as content, only a plain or markdown wrapper fence removed, the old object, plain requests, empty asked again then the card, outline unchanged, saved reasons from before)")
     }
 
     private static func sectionTextHarness(_ repository: LocalChatRepository, _ counter: NativeTaskEngineCounter,
@@ -134,7 +142,9 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let plain = SectionTextFixture.plain
         try require(NativeDocumentWorker.parseSectionText("\n\n  " + plain + "  \n", heading: "Tools") == .accepted(plain),
-                    "Plain Markdown with a table, quotes, braces and line breaks is kept byte for byte")
+                    "Plain Markdown with a table, quotes, braces and line breaks is kept as written apart from trimming")
+        try require(NativeDocumentWorker.parseSectionText("First paragraph.\r\n\r\nSecond paragraph.") == .accepted("First paragraph.\n\nSecond paragraph."),
+                    "A section is kept as written apart from trimming and line endings, which become LF")
         try require(NativeDocumentWorker.parseSectionText("{\"title\": \"not a section key\"}\n\nBody.") == .accepted("{\"title\": \"not a section key\"}\n\nBody."),
                     "A reply that starts with a brace but not the old object is kept as written")
         let repository = try LocalChatRepository(inMemory: true)
@@ -151,13 +161,57 @@ extension SelfTest {
         await harness.stop()
     }
 
+    private static func sectionTextContentKept() async throws {
+        let require = NativeTaskFixture.require
+        let kept = SectionTextFixture.keptAsWritten
+        for example in kept {
+            let parsed = NativeDocumentWorker.parseSectionText(example.reply, heading: example.heading)
+            try require(parsed == .accepted(example.reply), "A section with \(example.name) is kept as written: \(String(describing: parsed.value))")
+        }
+        let repository = try LocalChatRepository(inMemory: true)
+        let counter = NativeTaskEngineCounter()
+        let recorder = NativeTaskJobRecorder()
+        let harness = try sectionTextHarness(repository, counter) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(kept.map(\.heading)) }
+            let index = SectionTextFixture.index(job.phase)
+            if job.phase.hasPrefix("draft") { return .text(kept[min(index, kept.count - 1)].reply) }
+            return .text(SectionTextFixture.draft(in: job) ?? "")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Content", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A document of examples and code finishes")
+        let drafts: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase.hasPrefix("draft") }
+        try require(drafts.count == kept.count, "Each section was asked for once: \(drafts.count)")
+        let report = try sectionTextReport(repository, reference)
+        for example in kept {
+            try require(report.contains("## \(example.heading)\n\n\(example.reply)"), "The section with \(example.name) is saved as written")
+        }
+        await harness.stop()
+    }
+
+    private static func sectionTextWrappers() throws {
+        let require = NativeTaskFixture.require
+        try require(NativeDocumentWorker.parseSectionText("```\nA wrapped body.\n```") == .accepted("A wrapped body.")
+                    && NativeDocumentWorker.parseSectionText("```markdown\nA wrapped body.\n```") == .accepted("A wrapped body.")
+                    && NativeDocumentWorker.parseSectionText("```md\nA wrapped body.\n```") == .accepted("A wrapped body."),
+                    "A wrapper fence with no tag, or tagged markdown or md, is removed")
+        try require(NativeDocumentWorker.parseSectionText("### Bench ###\n\nBody.", heading: "Bench") == .accepted("Body.")
+                    && NativeDocumentWorker.parseSectionText("## Bench\n\nBody.", heading: "bench") == .accepted("Body."),
+                    "A repeated heading with or without a closing hash run is removed")
+        try require(NativeDocumentWorker.parseCondensedText("I will summarize the supplied material next.") == .rejected("not_json")
+                    && NativeDocumentWorker.parseCondensedText("{\"text\":\"Notes on the bench.\"}") == .accepted("Notes on the bench."),
+                    "Condensing still needs the object it asks for")
+    }
+
     private static func sectionTextOldObject() throws {
         let require = NativeTaskFixture.require
         let old = "{\"text\":\"Body with a \\\"quote\\\" and a \\u00e9 and \\ud83d\\ude00.\",\"note\":\"Done.\"}"
         try require(NativeDocumentWorker.parseSectionText(old) == .accepted("Body with a \"quote\" and a \u{e9} and \u{1F600}."),
                     "The old object with escapes is still read")
-        try require(NativeDocumentWorker.parseSectionText("```json\n" + old + "\n```") == .accepted("Body with a \"quote\" and a \u{e9} and \u{1F600}."),
-                    "The old object in a fence is still read")
+        try require(NativeDocumentWorker.parseSectionText("```\n" + old + "\n```") == .accepted("Body with a \"quote\" and a \u{e9} and \u{1F600}.")
+                    && NativeDocumentWorker.parseSectionText("```markdown\n" + old + "\n```") == .accepted("Body with a \"quote\" and a \u{e9} and \u{1F600}."),
+                    "The old object in a plain or markdown wrapper fence is still read")
         try require(NativeDocumentWorker.parseSectionText("{\"text\":\"Unfinished") == .rejected("not_json"), "An old object whose text never closes is asked for again")
         try require(NativeDocumentWorker.parseSectionText("   \n\t ") == .rejected("empty"), "An empty reply is unusable")
     }

@@ -170,6 +170,7 @@ extension SelfTest {
             ("revise-0", "{\"text\":\"Revised, but the text never closes", NativeDocumentWorker.sectionShapeReason),
             ("outline", "{\"sections\":[]}", NativeDocumentWorker.emptyReason),
             ("condense-0", "{\"text\":\"\"}", NativeDocumentWorker.emptyReason),
+            ("condense-0", "I will summarize the supplied material next.", NativeDocumentWorker.notJSONReason),
         ]
         for (phase, bad, reason) in cases {
             let repository = try LocalChatRepository(inMemory: true)
@@ -656,19 +657,20 @@ extension SelfTest {
         let section: String = "{\"text\":\"A good section.\"}"
         let plan: String = "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Cover the layout\"}]}"
         let unreadable: [String] = [section + section, "{\"text\":\"A good section.\"} Hope that helps.", "{\"text\":\"Never closes", "{\"text\":12}",
-                                    "{\"text\":\"A good section.\",\"extra\":true,\"more\":", "```json\n" + section + section + "\n```"]
+                                    "{\"text\":\"A good section.\",\"extra\":true,\"more\":", "```\n" + section + section + "\n```"]
         for reply in unreadable {
             try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "An object that can't be read is asked for again: \(reply)")
         }
         let asWritten: [String] = ["[" + section + ",", "[" + section + "]", "Here is the section: " + section + " Hope that helps.",
-                                   "```json\n" + section + "\nHope that helps.```", "```json and more\n" + section + "\n```", "```{}\n" + section + "\n```"]
+                                   "```json\n" + section + "\nHope that helps.```", "```json and more\n" + section + "\n```", "```{}\n" + section + "\n```",
+                                   "```json\n" + section + "\n```", "```json\n" + section, "```json\n" + section + ",\n```", "Here it is.\n" + section,
+                                   "```json\n" + section + section + "\n```"]
         for reply in asWritten {
-            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted(reply), "A reply that doesn't start as the object is kept as written: \(reply)")
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted(reply), "A reply that doesn't open as the object is kept as written: \(reply)")
         }
-        let goodSections: [String] = ["```json\n" + section + "\n```", "\n  " + section + "\n", section, section + ",", "```json\n" + section,
-                                      "```json\n" + section + ",\n```", "Here it is.\n" + section]
+        let goodSections: [String] = ["\n  " + section + "\n", section, section + ",", "```\n" + section + "\n```", "```markdown\n" + section + ",\n```"]
         for reply in goodSections {
-            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A section object, fenced or not, is accepted: \(reply)")
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A section object, alone or in a wrapper fence, is accepted: \(reply)")
         }
         let wrappedPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
         let loosePlans: [String] = [plan + ",", "Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan, "```\n" + plan + "\nDone.```"]

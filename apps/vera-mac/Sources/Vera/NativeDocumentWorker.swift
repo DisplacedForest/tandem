@@ -573,23 +573,25 @@ enum NativeDocumentWorker {
         return .accepted(sections)
     }
 
-    static func parseSectionText(_ response: String, heading: String? = nil, limit: Int? = nil) -> NativeDocumentParsed<String> {
-        var body = unfenced(response.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+    static func parseCondensedText(_ response: String, limit: Int? = nil) -> NativeDocumentParsed<String> {
+        guard let object = jsonObject(in: response), let value = object["text"] as? String else { return .rejected("not_json") }
+        let text = value.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .rejected("empty") }
+        guard printable(text, allowNewlines: true) else { return .rejected("characters") }
+        if let limit, text.count > limit { return .rejected("too_long") }
+        return .accepted(text)
+    }
+
+    static func parseSectionText(_ response: String, heading: String? = nil) -> NativeDocumentParsed<String> {
+        var body = SectionReply.unwrapped(response.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
         if SectionReply.opensObject(body) {
             guard let text = SectionReply.text(in: body) else { return .rejected("not_json") }
             body = text
-        } else {
-            let lines = body.components(separatedBy: "\n")
-            if let start = lines.indices.dropFirst().first(where: { SectionReply.opensObject(lines[$0]) }),
-               let text = SectionReply.text(in: lines[start...].joined(separator: "\n")) {
-                body = text
-            }
         }
         var text = body.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if let heading { text = SectionReply.withoutHeading(text, heading: heading) }
         guard !text.isEmpty else { return .rejected("empty") }
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
-        if let limit, text.count > limit { return .rejected("too_long") }
         return .accepted(text)
     }
 
@@ -708,7 +710,7 @@ enum NativeDocumentWorker {
             let reason = reaskSentence(payload: payload, checkpoint: checkpoint, identity: identity)
             let prompt = condenseMessages(payload: payload, part: checkpoint.condenseQueue[0], allowance: allowance, identity: identity, reason: reason)
             let response = try await call("condense-\(checkpoint.condenseLevel * 1000 + checkpoint.condenseDone.count)", prompt)
-            let parsed = parseSectionText(response, limit: allowance)
+            let parsed = parseCondensedText(response, limit: allowance)
             guard let text = parsed.value else { return try rejected(&checkpoint, reason: parsed.reason, legacy: policy.legacy) }
             checkpoint.condenseDone.append(text)
             checkpoint.condenseQueue.removeFirst()
@@ -885,6 +887,17 @@ enum NativeDocumentWorker {
 }
 
 enum SectionReply {
+    static func unwrapped(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard lines.count >= 3, let first = lines.first, let last = lines.last, first.hasPrefix("```"),
+              last.trimmingCharacters(in: .whitespaces) == "```" else { return text }
+        let label = first.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased()
+        guard ["", "markdown", "md"].contains(label) else { return text }
+        let inside = lines.dropFirst().dropLast()
+        guard !inside.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }) else { return text }
+        return inside.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func opensObject(_ text: String) -> Bool {
         let scalars = Array(text.unicodeScalars)
         var index = skip(scalars, 0)
@@ -911,8 +924,12 @@ enum SectionReply {
         } else {
             let marks = first.prefix { $0 == "#" }
             guard (1...6).contains(marks.count), first.dropFirst(marks.count).first == " " else { return text }
-            bare = String(first.dropFirst(marks.count))
-            while bare.hasSuffix("#") { bare.removeLast() }
+            bare = String(first.dropFirst(marks.count)).trimmingCharacters(in: .whitespaces)
+            let closing = bare.reversed().prefix { $0 == "#" }.count
+            if closing > 0 {
+                let rest = bare.dropLast(closing)
+                if rest.isEmpty || rest.hasSuffix(" ") { bare = String(rest) }
+            }
         }
         guard folded(bare) == folded(heading), !folded(heading).isEmpty else { return text }
         lines.removeFirst()
