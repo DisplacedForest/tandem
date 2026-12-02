@@ -130,6 +130,7 @@ enum HandedOffRefusalSelftest {
 
     static func runDSH() async throws {
         _ = try await outsideThenInside(runners: [true])
+        try await repeatAfterCard(dsh: true)
         print("  handed-off refusals in the DSH runner OK (outside write refused, work goes on, chat's words)")
     }
 
@@ -138,6 +139,8 @@ enum HandedOffRefusalSelftest {
         try await outcomeWalk()
         try await uncertainKeepsOneRun()
         try await resumeAfterCrash()
+        try await repeatAfterCard(dsh: false)
+        try await refusedRetry()
         try await errorFieldResult()
         try await assignmentNamesFolders()
         try copySweep()
@@ -363,10 +366,12 @@ enum HandedOffRefusalSelftest {
         }
     }
 
-    static func probeHarness(_ probe: HandedOffProbe) throws -> NativeCompanionHarness {
+    static func probeHarness(_ probe: HandedOffProbe, repeats: Bool = false) throws -> NativeCompanionHarness {
         var harness = try NativeCompanionHarness(rules: [.networkSends: .act]) { messages in
-            NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call("probe_send", "{\"to\":\"north\"}", id: "probe") : NativeCompanionScriptedModel.text("Finished.")
+            let results = NativeCompanionScriptedModel.toolResults(messages)
+            if results.isEmpty { return NativeCompanionScriptedModel.call("probe_send", "{\"to\":\"north\"}", id: "probe") }
+            if repeats, results.count == 1 { return NativeCompanionScriptedModel.call("probe_send", "{\"to\":\"north\"}", id: "probe-again") }
+            return NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = [probe.definition]
         let thread = harness.thread
@@ -406,6 +411,55 @@ enum HandedOffRefusalSelftest {
             try harness.reply(paused, "it_did_not")
             let (done, _) = try await settle(harness, dsh: false)
             try require(done.state == .completed && probe.runs == 1, "Answering the card finishes without running the step again")
+        }
+    }
+
+    static func refusedRetry() async throws {
+        let fixture = try folders()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let outside = fixture.outside
+        let harness = try folderHarness(HandedOffGrantBox([fixture.grant])) { messages in
+            let results = NativeCompanionScriptedModel.toolResults(messages)
+            if results.count < 2 {
+                return NativeCompanionScriptedModel.call(NativeFolderTools.writeName, arguments(["path": outside, "content": "x"]), id: "outside-\(results.count)")
+            }
+            return .text("That folder isn't shared.")
+        }
+        let id = try harness.create("Save the note")
+        let (done, _) = try await settle(harness, dsh: false)
+        let why = NativeRuleWhy.folder(.fileEdits, path: outside)
+        let effects = try harness.effects(id)
+        try require(done.state == .completed && !FileManager.default.fileExists(atPath: outside) && effects.count == 2
+                    && effects.allSatisfy { $0.state == .uncertain && $0.decisionID == nil }
+                    && errorText(answer(harness.model, call: "outside-1")) == RefusalCopy.forModel(why),
+                    "An outside write the app refused, sent again unchanged, is refused again the same way with no card")
+    }
+
+    static func repeatAfterCard(dsh: Bool) async throws {
+        let runner = dsh ? "DSH" : "plain"
+        for restart in [false, true] {
+            for choice in ["it_happened", "it_did_not"] {
+                let probe = HandedOffProbe()
+                probe.set(.fail(markFirst: true, error: { NativeToolError.invalidArguments("Bed is required") }))
+                let harness = try probeHarness(probe, repeats: true)
+                let id = try harness.create("Send the probe")
+                let (paused, _) = try await settle(harness, dsh: dsh)
+                try require(asksWhetherItHappened(paused) && probe.runs == 1, "\(runner): the unsure step waits on the card")
+                probe.set(.value(.object(["sent": .bool(true)])))
+                try harness.reply(paused, choice)
+                if restart { _ = try harness.store.recover() }
+                let (done, asked) = try await settle(harness, dsh: dsh)
+                let label = "\(runner), \(choice)\(restart ? ", after a restart" : "")"
+                if choice == "it_happened" {
+                    try require(done.state == .completed && !asked && probe.runs == 1
+                                && answer(harness.model, call: "probe-again") == NativeCompanionWorker.message(NativeCompanionWorker.alreadyHappenedAnswer)
+                                && (try harness.effects(id)).count == 1,
+                                "\(label): the same step sent again under a standing allow is answered as already done and never runs again: runs \(probe.runs)")
+                } else {
+                    try require(done.state == .completed && probe.runs == 2 && (try harness.effects(id)).filter { $0.state == .completed }.count == 1,
+                                "\(label): after the person says it didn't happen, the same step goes through the usual checks and runs once: runs \(probe.runs)")
+                }
+            }
         }
     }
 

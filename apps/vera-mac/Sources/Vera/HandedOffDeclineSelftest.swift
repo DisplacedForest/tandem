@@ -82,7 +82,7 @@ enum HandedOffDeclineSelftest {
         let harness = try NativeCompanionHarness(rules: [.networkSends: .ask],
                                                  script: rounds([[HandedOffScriptedCall(id: "lookup", name: "garden_status", arguments: "{}")], [water("water", "north")]],
                                                                 finish: "The garden has three beds."))
-        _ = try harness.create("Check the garden")
+        let id = try harness.create("Check the garden")
         let asked = try await settle(harness, dsh: dsh)
         try require(try approvalWaiting(asked), "\(runner): the change asks first")
         try harness.reply(asked, "decline")
@@ -93,9 +93,10 @@ enum HandedOffDeclineSelftest {
                     "\(runner): after a decline the lookup's answer is delivered as the result: \(result["report"] as? String ?? "")")
         try require(harness.service.count("water_bed") == 0 && harness.service.count("garden_status") == 1, "\(runner): the declined change never ran")
         try require(lastRequestHears(harness, "water"), "\(runner): the model's next request carries the declined words")
-        try require(saved.declined == [NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", canonicalArguments: "{\"bed\":\"north\"}")]
+        let declinedRecord = try harness.effects(id).first { $0.proposal.function == "water_bed" }
+        try require(declinedRecord?.state == .declined && declinedRecord?.proposal.argumentsJSON == "{\"bed\":\"north\"}"
                     && saved.effects.contains { $0.outcome == "declined" },
-                    "\(runner): the decline is remembered with the tool and its arguments: \(String(describing: saved.declined))")
+                    "\(runner): the ledger holds the decline with its tool and arguments, and the step is noted declined")
     }
 
     static func identicalAgain(dsh: Bool) async throws {
@@ -228,18 +229,16 @@ enum HandedOffDeclineSelftest {
             try harness.reply(record, "decline")
             record = try await settle(harness, dsh: true)
         }
-        let saved = try checkpoint(record)
+        let text = String(decoding: record.checkpoint, as: UTF8.self)
         try require(record.state == .completed && (try harness.result(record)["report"] as? String ?? "").contains("Left every bed dry."),
                     "Work with several large declined calls still carries on to its result: \(record.state)")
         try require(cards == 4 && harness.service.count("water_bed") == 0 && answer(harness, "big-again") == declinedWords,
                     "Each different large call asked once, none ran, and the identical large call again got no card: \(cards) cards")
-        try require(saved.declined?.count == 4 && record.checkpoint.count < 32_000,
-                    "The saved state stays small after \(saved.declined?.count ?? 0) large declines: \(record.checkpoint.count) bytes")
+        try require(record.checkpoint.count < 32_000 && !text.contains("declined_calls") && !beds.contains { text.contains(String($0.prefix(1000))) },
+                    "The saved state keeps nothing per decline beyond its note: \(record.checkpoint.count) bytes")
     }
 
     static func restarts() async throws {
-        let entry = NativeCompanionDeclinedCall(toolID: "garden", function: "water_bed", canonicalArguments: "{\"bed\":\"north\"}")
-
         let relaunched = try NativeCompanionHarness(rules: [.networkSends: .ask],
                                                     script: rounds([[water("water", "north")], [water("again", "north")]], finish: "Left it."))
         _ = try relaunched.create()
@@ -247,7 +246,7 @@ enum HandedOffDeclineSelftest {
         _ = try relaunched.store.recover()
         try relaunched.reply(try relaunched.store.get(waiting.id), "decline")
         let relaunchDone = try await relaunched.runUntilSettled()
-        try require(relaunchDone.state == .completed && relaunched.service.count("water_bed") == 0 && (try checkpoint(relaunchDone)).declined == [entry],
+        try require(relaunchDone.state == .completed && relaunched.service.count("water_bed") == 0 && answer(relaunched, "again") == declinedWords,
                     "A card answered after a relaunch carries on the same way")
 
         let unsaved = try NativeCompanionHarness(rules: [.networkSends: .ask], script: rounds([[water("water", "north")]], finish: "Left it."))
@@ -259,7 +258,7 @@ enum HandedOffDeclineSelftest {
         try require(try unsaved.ledger.record(digest: digest)?.state == .declined, "The ledger saved the decline before the checkpoint")
         _ = try unsaved.store.recover()
         let unsavedDone = try await unsaved.runUntilSettled()
-        try require(unsavedDone.state == .completed && (try checkpoint(unsavedDone)).declined == [entry] && answer(unsaved, "water") == declinedWords,
+        try require(unsavedDone.state == .completed && answer(unsaved, "water") == declinedWords,
                     "A decline the ledger holds but the checkpoint missed lands in the same place")
 
         let ahead = try NativeCompanionHarness(rules: [.networkSends: .ask], script: rounds([[water("water", "north")]], finish: "Left it."))
@@ -269,20 +268,13 @@ enum HandedOffDeclineSelftest {
         try ahead.ledger.decline(digest: aheadDigest, decisionID: nil, reply: nil)
         try ahead.reply(card, "approve", digest: aheadDigest)
         let aheadDone = try await ahead.runUntilSettled()
-        try require(aheadDone.state == .completed && ahead.service.count("water_bed") == 0 && (try checkpoint(aheadDone)).declined == [entry]
-                    && answer(ahead, "water") == declinedWords,
+        try require(aheadDone.state == .completed && ahead.service.count("water_bed") == 0 && answer(ahead, "water") == declinedWords,
                     "When the ledger already says declined, any answer lands as a decline and the work goes on")
 
-        try require(entry.argumentsDigest == piHash(Data("{\"bed\":\"north\"}".utf8)) && entry.argumentsDigest.count == 64 && !entry.argumentsDigest.contains("north"),
-                    "A declined call is kept as its tool, its function and a fixed-size fingerprint of its arguments")
-        var twice = NativeCompanionCheckpoint()
-        twice.remember(declined: entry)
-        twice.remember(declined: entry)
-        try require(twice.declined == [entry], "Remembering the same decline twice keeps one entry")
         let older = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: Data("{\"transcript\":[],\"rounds\":1,\"calls\":1,\"attempt\":\"initial\",\"effects\":[],\"instruction_refused\":[\"x\"]}".utf8))
-        try require(older.declined == nil && older.refused == ["x"], "A checkpoint saved before this change still opens")
-        let reopened = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: twice.encoded())
-        try require(reopened.declined == [entry], "The list survives its saved form")
+        let withList = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: Data("{\"transcript\":[],\"rounds\":1,\"calls\":1,\"attempt\":\"initial\",\"effects\":[],\"declined_calls\":[{\"tool_id\":\"garden\",\"function\":\"water_bed\",\"arguments_digest\":\"x\"}]}".utf8))
+        try require(older.refused == ["x"] && withList.rounds == 1 && !String(decoding: try withList.encoded(), as: UTF8.self).contains("declined_calls"),
+                    "Checkpoints saved before this change still open, and a saved list of declines is dropped because the ledger holds them")
 
         let finished = try NativeCompanionHarness(rules: [.networkSends: .ask], script: rounds([[water("water", "north")]], finish: "Left it."))
         let finishedID = try finished.create()

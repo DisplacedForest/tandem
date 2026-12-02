@@ -54,24 +54,6 @@ struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {
     var reason: String? = nil
 }
 
-struct NativeCompanionDeclinedCall: Codable, Equatable, Hashable, Sendable {
-    var toolID: String
-    var function: String
-    var argumentsDigest: String
-
-    init(toolID: String, function: String, canonicalArguments: String) {
-        self.toolID = toolID
-        self.function = function
-        argumentsDigest = piHash(Data(canonicalArguments.utf8))
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case toolID = "tool_id"
-        case function
-        case argumentsDigest = "arguments_digest"
-    }
-}
-
 struct NativeCompanionPending: Codable, Equatable, Hashable, Sendable {
     var kind: String
     var callID: String?
@@ -95,7 +77,6 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var weatherResult: String?
     var aliases: [String: Int]?
     var refused: [String]?
-    var declined: [NativeCompanionDeclinedCall]?
     var refusals: [String]?
     var note: NativeTaskNote?
     var finishing: Bool?
@@ -109,7 +90,6 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, repairs, dshRevision, dsh, dshAttempt, weatherResult
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
-        case declined = "declined_calls"
         case refusals = "refusals_read"
         case nativeUnavailable = "native_unavailable"
         case threadID = "thread_id"
@@ -121,20 +101,6 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     }
 
     var stoppedOnRepairs: Bool { repairs?.closed.isEmpty == false }
-
-    mutating func remember(declined call: NativeCompanionDeclinedCall) {
-        var list = declined ?? []
-        if !list.contains(call) { list.append(call) }
-        declined = list
-    }
-
-    func wasDeclined(_ call: NativeCompanionDeclinedCall) -> Bool {
-        declined?.contains(call) == true
-    }
-
-    func declinedTool(_ toolID: String) -> Bool {
-        declined?.contains { $0.toolID == toolID } == true
-    }
 
     func encoded() throws -> Data {
         let encoder = JSONEncoder()
@@ -263,6 +229,37 @@ enum NativeCompanionWorker {
     static let readRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
     static let stoppedBeforeRun = "Stopped by the person before this ran."
     static let declinedAnswer = "The person declined this. Do not try it again."
+    static let alreadyHappenedAnswer = "Not run: this already happened earlier in this work. Do not repeat it."
+    static let alreadyHappenedReason = "It already happened earlier in this work."
+
+    enum Earlier: Equatable {
+        case free
+        case asks
+        case declined
+        case happened
+    }
+
+    static func earlier(_ ledger: NativeEffectLedgerStore, taskID: String, key: String, definition: NativeToolDefinition,
+                        arguments: [String: NativeJSONValue]) throws -> Earlier {
+        let canonical = NativeEffectProposal.canonicalArguments(.object(arguments))
+        let sameTool = try ledger.records(taskID: taskID).filter { $0.proposal.idempotencyKey != key && $0.proposal.toolID == definition.id }
+        let identical = sameTool.filter { $0.proposal.function == definition.name && $0.proposal.argumentsJSON == canonical }
+        if identical.contains(where: { $0.state == .declined }) { return .declined }
+        if identical.contains(where: observedApplied) { return .happened }
+        if sameTool.contains(where: { $0.state == .declined }) { return .asks }
+        if identical.contains(where: { $0.state == .uncertain && !observedAbsent($0) }) { return .asks }
+        return .free
+    }
+
+    static func observedApplied(_ record: NativeEffectRecord) -> Bool {
+        guard record.state == .completed, case .object(let receipt)? = record.receipt else { return false }
+        return receipt["observed"] == .string("applied")
+    }
+
+    static func observedAbsent(_ record: NativeEffectRecord) -> Bool {
+        guard case .object(let receipt)? = record.receipt else { return false }
+        return receipt["observed"] == .string("absent")
+    }
     static let restrictionRetryDelays: [Duration] = [.milliseconds(100), .milliseconds(500)]
     static let restrictionListFailure = "response_unreadable"
     static let excludedToolIDs: Set<String> = [NativeTaskTools.toolID, NativeScheduleTools.toolID]
@@ -1423,14 +1420,20 @@ struct NativeCompanionRun {
                 break
             }
         }
-        let declinedCall = NativeCompanionDeclinedCall(toolID: definition.id, function: definition.name,
-                                                       canonicalArguments: NativeEffectProposal.canonicalArguments(.object(arguments)))
-        if checkpoint.wasDeclined(declinedCall) {
+        let earlier = try NativeCompanionWorker.earlier(environment.ledger, taskID: task.id, key: key, definition: definition, arguments: arguments)
+        switch earlier {
+        case .declined:
             checkpoint.note(title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
             return nil
+        case .happened:
+            checkpoint.note(title, "not done", reason: NativeCompanionWorker.alreadyHappenedReason)
+            checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.alreadyHappenedAnswer))
+            return nil
+        case .asks, .free:
+            break
         }
-        let afterDecline = checkpoint.declinedTool(definition.id)
+        let afterDecline = earlier == .asks
         if let preflight = definition.preflight {
             do { try preflight(arguments) } catch {
                 checkpoint.note(title, "not done")
@@ -1735,8 +1738,6 @@ struct NativeCompanionRun {
                     let drafts = NativeCardChoices.records(.never, subject: shown, place: cardPlace(standing), originMessageID: nil)
                     if !drafts.isEmpty { _ = environment.saveRules(drafts) }
                 }
-                checkpoint.remember(declined: NativeCompanionDeclinedCall(toolID: record.proposal.toolID, function: record.proposal.function,
-                                                                          canonicalArguments: record.proposal.argumentsJSON))
                 checkpoint.note(title, "declined")
                 checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
                 return nil
