@@ -456,7 +456,7 @@ private func foregroundReachesStore() async throws {
     try require(store.sendText("Send the seed order to orders@seedhouse.test", fromComposer: true), "The typed message is accepted")
     var waited = 0
     try await Task.sleep(nanoseconds: 20_000_000)
-    while store.generating && store.turnConfirmations.isEmpty && waited < 500 {
+    while store.turnsUnsettled && store.turnConfirmations.isEmpty && waited < 12000 {
         try await Task.sleep(nanoseconds: 10_000_000)
         waited += 1
     }

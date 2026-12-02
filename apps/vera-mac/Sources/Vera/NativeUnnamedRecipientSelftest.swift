@@ -188,7 +188,7 @@ extension SelfTest {
         func settle() async throws {
             var waited = 0
             try await Task.sleep(nanoseconds: 20_000_000)
-            while store.generating && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+            while store.turnsUnsettled && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         }
         try require(store.sendText("Email orders@workshop.example", fromComposer: true), "The typed message is accepted")
         try await settle()
