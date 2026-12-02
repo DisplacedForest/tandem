@@ -144,7 +144,7 @@ enum NativeTaskDeliverySelftest {
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
             }
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(3600))
             return ""
         }
     }
@@ -269,7 +269,7 @@ enum NativeTaskDeliverySelftest {
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
             }
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(3600))
             return ""
         }
         let conversationID = UUID().uuidString
