@@ -75,10 +75,15 @@ extension SelfTest {
         try await uncappedRevisionKept()
         try await uncappedPlanTooLong()
         try uncappedSweep()
+        try uncappedEnvelopes()
+        try await uncappedReplyLevelMix()
+        try await uncappedRevisionEmpty()
+        try await uncappedSplitFits()
+        try await uncappedConflictAfterUpgrade()
         try await uncappedProgressLimit()
         try await uncappedOldCheckpoint()
         try await uncappedLargeResult()
-        print("  document uncapped OK (long sections, many sections, asking again, splitting, kept drafts, plan room, request sweep, saved progress, old progress, large result)")
+        print("  document uncapped OK (long sections, many sections, asking again, splitting, kept drafts, plan room, request sweep, reply envelopes, reply problems share the tries, split room, requests from an earlier version, saved progress, old progress, large result)")
     }
 
     private static func uncappedHarness(_ repository: LocalChatRepository, _ counter: NativeTaskEngineCounter, context: Int? = nil,
@@ -493,7 +498,7 @@ extension SelfTest {
         for binding in bindings {
             let payload = NativeResearchTaskPayload(request: request, nativeBinding: binding)
             let room: Int = uncappedExpectedRoom(payload)
-            for reason in [nil, "not_json", "empty", "characters", "cut_off", "too_long"] as [String?] {
+            for reason in [nil, "not_json", "empty", "characters", "cut_off", "too_long", "reply_tools", "reply_unreadable"] as [String?] {
                 var plan = NativeDocumentCheckpoint()
                 plan.reaskReason = reason
                 plan.shrinkStep = plan.stepKey
@@ -503,7 +508,7 @@ extension SelfTest {
             }
             for phase in ["draft", "revise"] {
                 for bullets in [nil, 5] as [Int?] {
-                    for reason in [nil, "not_json", "empty", "characters", "bullets", "cut_off"] as [String?] {
+                    for reason in [nil, "not_json", "empty", "characters", "bullets", "cut_off", "reply_finish", "reply_too_large"] as [String?] {
                         var step = NativeDocumentCheckpoint()
                         step.phase = phase
                         step.outline = bullets == nil ? outline : [outline[0]]
@@ -515,7 +520,11 @@ extension SelfTest {
                     }
                 }
             }
-            for reason in [nil, "cut_off", "not_json", "one_section", "split_cut_off"] as [String?] {
+            let others: Int = outline[1].heading.count + outline[1].instructions.count
+            let splitRoom: Int = max(1, room - others)
+            let splitReasons: [String?] = [nil, "cut_off", "not_json", "one_section", "split_cut_off", "too_long", "empty", "reply_tools",
+                                           "reply_finish", "reply_unreadable", "reply_too_large"]
+            for reason in splitReasons {
                 var split = NativeDocumentCheckpoint()
                 split.phase = "draft"
                 split.outline = outline
@@ -524,7 +533,8 @@ extension SelfTest {
                 split.shrinkStep = split.stepKey
                 let messages = NativeDocumentWorker.messages(payload: payload, checkpoint: split, identity: identity)
                 try require(messages.first?.content.contains(NativeDocumentWorker.splitRequest) == true, "A split request is built")
-                try clean(messages, allowed: nil)
+                let allowed: String? = reason == "too_long" ? NativeDocumentWorker.splitFitReason(splitRoom) : nil
+                try clean(messages, allowed: allowed)
             }
             for shrinks in 0...NativeResourcePolicy.maximumShrinks {
                 for reason in [nil, "not_json", "empty", "characters", "too_long"] as [String?] {
@@ -626,6 +636,164 @@ extension SelfTest {
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         let shown = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot)
         try require(shown.card.status == .completed && shown.1?.report == report, "The card accepts the large document and attaches it")
+        await harness.stop()
+    }
+
+    private static func uncappedEnvelopes() throws {
+        let require = NativeTaskFixture.require
+        let section: String = "{\"text\":\"A good section.\"}"
+        let plan: String = "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Cover the layout\"}]}"
+        let badSections: [String] = ["[" + section + ",", "[" + section + "]", "```json\n[" + section + "]\n```"]
+        for reply in badSections {
+            try require(NativeDocumentWorker.parseSectionText(reply) == .rejected("not_json"), "A wrapped section is rejected: \(reply)")
+        }
+        let badPlans: [String] = ["[" + plan + ",", "[" + plan + "]", "```json\n[" + plan + "]\n```"]
+        for reply in badPlans {
+            try require(NativeDocumentWorker.parseOutline(reply) == .rejected("not_json"), "A wrapped plan is rejected: \(reply)")
+        }
+        let goodSections: [String] = ["Here is the section: " + section + " Hope that helps.", "```json\n" + section + "\n```", section]
+        for reply in goodSections {
+            try require(NativeDocumentWorker.parseSectionText(reply) == .accepted("A good section."), "A section with prose or a fence is accepted: \(reply)")
+        }
+        let expected: [NativeDocumentSection] = [NativeDocumentSection(heading: "Layout", instructions: "Cover the layout")]
+        let goodPlans: [String] = ["Here is the plan:\n" + plan + "\nThat covers it.", "```\n" + plan + "\n```"]
+        for reply in goodPlans {
+            try require(NativeDocumentWorker.parseOutline(reply) == .accepted(expected), "A plan with prose or a fence is accepted: \(reply)")
+        }
+    }
+
+    private static func uncappedReplyLevelMix() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let counter = NativeTaskEngineCounter()
+        let recorder = NativeTaskJobRecorder()
+        let harness = try uncappedHarness(repository, counter) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
+            if job.phase == "draft-1" {
+                let seen: Int = await counter.count("generate:draft-1")
+                if seen < 3 { return .text("Not the object.") }
+                return try await TaskReplyCauseWire.complete("empty", job: job)
+            }
+            return UncappedFixture.ordinary(job)
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Mix", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
+        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "Mixed reply problems end at a card")
+        try await Task.sleep(for: .milliseconds(400))
+        let tries: Int = await recorder.all().filter { $0.phase == "draft-1" }.count
+        try require(tries == 3, "Exactly three requests for the step: \(tries)")
+        let prompt: String? = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
+        try require(prompt == expected, "The card is the unusable-reply card: \(String(describing: prompt))")
+        await harness.stop()
+    }
+
+    private static func uncappedRevisionEmpty() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let counter = NativeTaskEngineCounter()
+        let recorder = NativeTaskJobRecorder()
+        let harness = try uncappedHarness(repository, counter) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return UncappedFixture.plan(["Layout"]) }
+            if job.phase.hasPrefix("revise") { return try await TaskReplyCauseWire.complete("empty", job: job) }
+            return UncappedFixture.ordinary(job)
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Empty", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
+        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed }, "Empty revisions keep the draft and finish")
+        let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "revise-0" }
+        try require(tries.count == 3, "The revision was asked three times: \(tries.count)")
+        let last: String = UncappedFixture.system(tries[2])
+        try require(last.contains(NativeDocumentWorker.emptyReason), "The revision was asked again saying it was empty")
+        let report = try uncappedReport(repository, reference)
+        let checkpoint = try uncappedCheckpoint(harness, reference)
+        try require(report.contains("Draft for draft-0.") && checkpoint.unrevised == [0], "The draft is kept and recorded as not revised")
+        try require(!(try uncappedAsked(harness, reference)), "No card was shown")
+        await harness.stop()
+    }
+
+    private static func uncappedSplitFits() async throws {
+        let require = NativeTaskFixture.require
+        let wide: String = String(repeating: "Cover the bench, the tools and the wall in full detail. ", count: 8)
+        for recovers in [true, false] {
+            let repository = try LocalChatRepository(inMemory: true)
+            let counter = NativeTaskEngineCounter()
+            let recorder = NativeTaskJobRecorder()
+            let harness = try uncappedHarness(repository, counter, context: 3_000) { job in
+                await recorder.record(job)
+                if SelfTest.isSplit(job) {
+                    let asked: Int = await counter.count("generate:outline")
+                    if recovers, asked > 2 { return UncappedFixture.plan(["Bench height", "Bench depth"]) }
+                    return UncappedFixture.plan(30, scope: wide)
+                }
+                if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Bench", "Tools"]) }
+                let seen: Int = await counter.count("generate:\(job.phase)")
+                if job.phase == "draft-1", seen == 1 { return try await TaskReplyCauseWire.complete("length", job: job) }
+                return UncappedFixture.ordinary(job)
+            }
+            try await harness.start()
+            let reference = try await harness.submitDocument(title: "Fit", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
+            let goal: NativeTaskState = recovers ? .completed : .needsDecision
+            try require(try await harness.wait(seconds: 30) { try harness.state(reference) == goal }, "The split settles, recovers \(recovers)")
+            let splits: [NativeTaskGenerationJob] = await recorder.all().filter(SelfTest.isSplit)
+            try require(splits.count == 2, "The split was asked twice: \(splits.count)")
+            var expected = NativeDocumentCheckpoint()
+            expected.phase = "draft"
+            expected.drafts = ["Draft for draft-0."]
+            expected.outline = [NativeDocumentSection(heading: "Layout", instructions: "Cover Layout"),
+                                NativeDocumentSection(heading: "Bench", instructions: "Cover Bench"),
+                                NativeDocumentSection(heading: "Tools", instructions: "Cover Tools")]
+            let planRoom: Int = uncappedExpectedRoom(reference.createRequest.payload)
+            let others: Int = "LayoutCover Layout".count + "ToolsCover Tools".count
+            let sentence: String = NativeDocumentWorker.splitFitReason(max(1, planRoom - others))
+            let second: String = UncappedFixture.system(splits[1])
+            try require(second.contains(sentence), "The second split carries the room left for the new sections")
+            let checkpoint = try uncappedCheckpoint(harness, reference)
+            if recovers {
+                let headings: [String] = checkpoint.outline.map(\.heading)
+                try require(headings == ["Layout", "Bench height", "Bench depth", "Tools"], "The good split is used: \(headings)")
+            } else {
+                let prompt: String? = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
+                let card: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionTooLongMessage)
+                try require(prompt == card && checkpoint.failureReason == nil, "Splits that never fit end at one card: \(String(describing: prompt))")
+                try require(checkpoint.drafts == ["Draft for draft-0."] && checkpoint.outline.count == 3, "Earlier sections and the plan are kept")
+            }
+            await harness.stop()
+        }
+    }
+
+    private static func uncappedConflictAfterUpgrade() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let counter = NativeTaskEngineCounter()
+        let release = NativeTaskEngineCounter()
+        let harness = try uncappedHarness(repository, counter) { job in
+            if job.phase == "outline" { return UncappedFixture.plan(["Layout", "Tools"]) }
+            let released: Int = await release.count("retry")
+            if job.phase == "draft-1", released == 0 { return .text("Not usable.") }
+            return UncappedFixture.ordinary(job)
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Upgrade", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
+        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .needsDecision }, "The document reaches a card")
+        let remote: String = reference.remoteTaskID!
+        let attempt: String = try uncappedCheckpoint(harness, reference).attempt
+        let key: String = "\(remote):draft-1:\(attempt)-0"
+        let request: String = reference.id.uuidString
+        try await repository.database.write { db in
+            try db.execute(sql: """
+                INSERT INTO native_task_generations(request_id, generation_key, messages_digest, reserved_until, state, response)
+                VALUES (?, ?, 'sent-by-an-earlier-version', 0, 'completed', '{"text":"Old reply."}')
+                """, arguments: [request, key])
+        }
+        await release.bump("retry")
+        await harness.tracker.retry(reference.id)
+        try require(try await harness.wait(seconds: 30) { try harness.state(reference) == .completed },
+                    "A request saved by an earlier version with other words is asked again and the document finishes: \(String(describing: try harness.state(reference)))")
+        let report = try uncappedReport(repository, reference)
+        try require(UncappedFixture.inOrder(report, ["## Layout", "## Tools"]) && !report.contains("Old reply."), "The finished document has both sections")
         await harness.stop()
     }
 }

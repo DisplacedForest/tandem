@@ -195,6 +195,7 @@ enum NativeTaskWorkerFailures {
     static let sectionUnusableAgainMessage = "The model's replies for this section weren't in a form Tandem could use, even after asking again. The sections already written are kept."
     static let sectionTooLongMessage = "This section is too long for the model to write in one reply. The sections already written are kept."
     static let planUnusableMessage = "The model's replies for the plan weren't in a form Tandem could use, even after asking again."
+    static let planGrewMessage = "The plan grew too long for the writing model to carry with this section. The sections already written are kept."
     static let planTooLongMessage = "The plan is too long for the writing model to carry with each section, even after asking for a shorter one."
     static let notesUnusableMessage = "The model's replies for the material weren't in a form Tandem could use, even after asking again."
     static let credentialUnreadableMessage = "Tandem couldn't read the saved key for this model. Check it in Settings, then try this step again?"
@@ -202,7 +203,7 @@ enum NativeTaskWorkerFailures {
     static let replySentences = [sectionCutShortMessage, sectionEmptyMessage, sectionUnusableMessage,
                                  stepCutShortMessage, stepEmptyMessage, stepUnusableMessage, outlineCutShortMessage, modelChangedMessage, shorterSectionNote,
                                  credentialUnreadableMessage, askingAgainNote, splittingNote, sectionUnusableAgainMessage, sectionTooLongMessage,
-                                 planUnusableMessage, planTooLongMessage, notesUnusableMessage]
+                                 planUnusableMessage, planTooLongMessage, notesUnusableMessage, planGrewMessage]
 
     static func retriesAutomatically(_ code: String) -> Bool {
         !terminalCodes.contains(code) && !unsafeToRetryCodes.contains(code) && code != "response_cut_short"

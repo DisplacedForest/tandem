@@ -319,6 +319,7 @@ extension SelfTest {
             (Words.sectionTooLongMessage, "This section is too long for the model to write in one reply. The sections already written are kept."),
             (Words.planUnusableMessage, "The model's replies for the plan weren't in a form Tandem could use, even after asking again."),
             (Words.planTooLongMessage, "The plan is too long for the writing model to carry with each section, even after asking for a shorter one."),
+            (Words.planGrewMessage, "The plan grew too long for the writing model to carry with this section. The sections already written are kept."),
             (Words.notesUnusableMessage, "The model's replies for the material weren't in a form Tandem could use, even after asking again."),
             (Words.askingAgainNote, "Asking for that again."),
             (Words.splittingNote, "Splitting a long section."),
@@ -771,10 +772,11 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after one more try")
+        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after two more tries")
         let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
         let attempts = await counter.count("generate:draft-0")
-        try require(prompt == NativeTaskWorkerFailures.sectionEmptyMessage && attempts == 2, "The empty answer gets one automatic retry and its own words: \(attempts)")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
+        try require(prompt == expected && attempts == 3, "An empty answer shares the asking-again tries and ends at the unusable card: \(attempts)")
         await harness.stop()
     }
 

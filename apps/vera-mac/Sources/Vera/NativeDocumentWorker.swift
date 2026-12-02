@@ -162,6 +162,11 @@ enum NativeDocumentWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue writing this document."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if failure.code == "request_conflict", checkpoint.automaticRetryStep != checkpoint.stepKey {
+                checkpoint.automaticRetryStep = checkpoint.stepKey
+                checkpoint.attempt = freshAttempt()
+                return try progress(checkpoint)
+            }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try fail(&checkpoint, code: failure.code, message: NativeTaskWorkerFailures.terminalMessage(failure.code, work: "writing"))
             }
@@ -170,6 +175,9 @@ enum NativeDocumentWorker {
             }
             if failure.code == "response_cut_short" {
                 return try guarded(try cutOff(&checkpoint, legacy: Policy(payload.nativeBinding).legacy), task: task)
+            }
+            if let reason = replyReasons[failure.code] {
+                return try guarded(try rejected(&checkpoint, reason: reason, legacy: Policy(payload.nativeBinding).legacy), task: task)
             }
             if NativeTaskWorkerFailures.retriesAutomatically(failure.code), checkpoint.automaticRetryStep != checkpoint.stepKey {
                 checkpoint.automaticRetryStep = checkpoint.stepKey
@@ -187,6 +195,45 @@ enum NativeDocumentWorker {
 
     private static func freshAttempt() -> String {
         UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    static let replyReasons: [String: String] = [
+        "response_empty": "empty",
+        "response_tool_calls": "reply_tools",
+        "response_finish": "reply_finish",
+        "response_unreadable": "reply_unreadable",
+        "response_too_large": "reply_too_large",
+    ]
+
+    private static func rejected(_ checkpoint: inout NativeDocumentCheckpoint, reason: String?, legacy: Bool) throws -> NativeTaskStepResult {
+        let again = NativeTaskWorkerFailures.askingAgainNote
+        let able = canAskAgain(checkpoint)
+        switch checkpoint.phase {
+        case NativeDocumentPhase.condense.rawValue:
+            guard able else {
+                return try exhausted(&checkpoint, reason: reason, message: NativeTaskWorkerFailures.notesUnusableMessage, cause: "notes_unusable")
+            }
+            return try askAgain(&checkpoint, reason: reason, note: again)
+        case NativeDocumentPhase.outline.rawValue:
+            guard able else {
+                return try exhausted(&checkpoint, reason: reason, message: NativeTaskWorkerFailures.planUnusableMessage, cause: "plan_unusable")
+            }
+            return try askAgain(&checkpoint, reason: reason, note: again)
+        case NativeDocumentPhase.draft.rawValue:
+            let unusable = NativeTaskWorkerFailures.sectionUnusableAgainMessage
+            if checkpoint.isSplitting {
+                guard able else { return try exhausted(&checkpoint, reason: reason, message: unusable, cause: "section_unusable") }
+                return try askAgain(&checkpoint, reason: reason, note: NativeTaskWorkerFailures.splittingNote)
+            }
+            let message = reason == "bullets" ? bulletCountMessage : unusable
+            guard able else { return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_unusable") }
+            return try askAgain(&checkpoint, reason: reason, note: again)
+        case NativeDocumentPhase.revise.rawValue:
+            guard able else { return try keepDraft(&checkpoint, legacy: legacy) }
+            return try askAgain(&checkpoint, reason: reason, note: again)
+        default:
+            return try pause(&checkpoint, NativeTaskWorkerFailures.pauseMessage("response_unreadable", sections: true), cause: "response_unreadable")
+        }
     }
 
     private static func canAskAgain(_ checkpoint: NativeDocumentCheckpoint) -> Bool {
@@ -317,6 +364,15 @@ enum NativeDocumentWorker {
     static let planCutOffReason = "Your plan was cut off before it finished. Plan fewer, broader sections and keep each one's scope to a sentence."
     static let splitCutOffReason = "Your last reply was cut off before it finished. Keep each heading and scope note to a short sentence."
 
+    static let toolsReason = "Your last reply could not be used because it was not plain text in the JSON object asked for. Reply with only the JSON object."
+    static let finishReason = "Your last reply could not be used because it did not finish normally. Return only the JSON object asked for."
+    static let unreadableReason = "Your last reply could not be read. Return only the JSON object asked for."
+    static let largeReplyReason = "Your last reply could not be used because it was far larger than a reply can be. Return only the JSON object asked for."
+
+    static func splitFitReason(_ room: Int) -> String {
+        "The new sections were too long to send with each section. Keep every heading and scope note brief: the new sections must stay under \(room) characters combined."
+    }
+
     static func bulletsReason(_ count: Int) -> String {
         "Your last reply could not be used because it did not have exactly \(count) bullet lines."
     }
@@ -334,6 +390,10 @@ enum NativeDocumentWorker {
         case "empty": return emptyReason
         case "characters": return charactersReason
         case "one_section": return oneSectionReason
+        case "reply_tools": return toolsReason
+        case "reply_finish": return finishReason
+        case "reply_unreadable": return unreadableReason
+        case "reply_too_large": return largeReplyReason
         case "split_cut_off": return splitCutOffReason
         case "bullets": return checkpoint.bulletCount.map(bulletsReason)
         case "cut_off":
@@ -342,6 +402,7 @@ enum NativeDocumentWorker {
             return checkpoint.bulletCount == nil ? nil : listCutOffReason
         case "too_long":
             if phase == NativeDocumentPhase.condense.rawValue { return longNotesReason }
+            if checkpoint.isSplitting { return splitFitReason(splitRoom(payload: payload, checkpoint: checkpoint, identity: identity)) }
             guard phase == NativeDocumentPhase.outline.rawValue else { return nil }
             return planFitReason(planRoom(payload: payload, checkpoint: checkpoint, identity: identity))
         default: return nil
@@ -361,6 +422,15 @@ enum NativeDocumentWorker {
         let used: Int = policy.legacy ? Policy.promptSize(prompt) : Policy.encodedSize(prompt)
         let room: Int = policy.legacy ? policy.promptBytes : policy.wireBytes
         return max(1, (room - used) / Policy.wireEncodingMultiple)
+    }
+
+    static func splitRoom(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint, identity: NativeWorkerIdentity) -> Int {
+        let index = checkpoint.drafts.count
+        var others = 0
+        for (position, section) in checkpoint.outline.enumerated() where position != index {
+            others += section.heading.count + section.instructions.count
+        }
+        return max(1, planRoom(payload: payload, checkpoint: checkpoint, identity: identity) - others)
     }
 
     static func messages(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint,
@@ -424,10 +494,23 @@ enum NativeDocumentWorker {
         Policy(binding).materialBytes
     }
 
+    static func unfenced(_ text: String) -> String {
+        guard text.hasPrefix("```"), text.hasSuffix("```"), text.count > 6 else { return text }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count >= 3 else { return text }
+        lines.removeFirst()
+        lines.removeLast()
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func jsonObject(in response: String) -> [String: Any]? {
-        var body = response.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let start = body.firstIndex(of: "{"), let end = body.lastIndex(of: "}"), start < end { body = String(body[start...end]) }
-        guard let data = body.data(using: .utf8) else { return nil }
+        let body = unfenced(response.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let start = body.firstIndex(of: "{"), let end = body.lastIndex(of: "}"), start < end else { return nil }
+        let marks: Set<Character> = ["{", "}", "[", "]"]
+        let before: Substring = body[..<start]
+        let after: Substring = body[body.index(after: end)...]
+        guard !before.contains(where: marks.contains), !after.contains(where: marks.contains) else { return nil }
+        guard let data = String(body[start...end]).data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
@@ -585,12 +668,7 @@ enum NativeDocumentWorker {
             let prompt = condenseMessages(payload: payload, part: checkpoint.condenseQueue[0], allowance: allowance, identity: identity, reason: reason)
             let response = try await call("condense-\(checkpoint.condenseLevel * 1000 + checkpoint.condenseDone.count)", prompt)
             let parsed = parseSectionText(response, limit: allowance)
-            guard let text = parsed.value else {
-                guard canAskAgain(checkpoint) else {
-                    return try exhausted(&checkpoint, reason: parsed.reason, message: NativeTaskWorkerFailures.notesUnusableMessage, cause: "notes_unusable")
-                }
-                return try askAgain(&checkpoint, reason: parsed.reason, note: again)
-            }
+            guard let text = parsed.value else { return try rejected(&checkpoint, reason: parsed.reason, legacy: policy.legacy) }
             checkpoint.condenseDone.append(text)
             checkpoint.condenseQueue.removeFirst()
             checkpoint.reaskReason = nil
@@ -602,12 +680,7 @@ enum NativeDocumentWorker {
             }
             let response = try await call("outline", prompt)
             let parsed = parseOutline(response)
-            guard let sections = parsed.value else {
-                guard canAskAgain(checkpoint) else {
-                    return try exhausted(&checkpoint, reason: parsed.reason, message: NativeTaskWorkerFailures.planUnusableMessage, cause: "plan_unusable")
-                }
-                return try askAgain(&checkpoint, reason: parsed.reason, note: again)
-            }
+            guard let sections = parsed.value else { return try rejected(&checkpoint, reason: parsed.reason, legacy: policy.legacy) }
             var planned = checkpoint
             planned.outline = sections
             planned.phase = NativeDocumentPhase.draft.rawValue
@@ -632,24 +705,26 @@ enum NativeDocumentWorker {
                 return try progress(checkpoint)
             }
             let prompt = messages(payload: payload, checkpoint: checkpoint, identity: identity)
-            guard policy.fits(prompt) else {
-                return try fail(&checkpoint, code: "input_limit", message: "The brief, inputs and outline are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
-            }
             if checkpoint.isSplitting {
+                guard policy.fits(prompt) else {
+                    return try exhausted(&checkpoint, reason: checkpoint.reaskReason, message: NativeTaskWorkerFailures.sectionTooLongMessage,
+                                         cause: "section_too_long")
+                }
                 let response = try await call("outline", prompt)
-                return try split(&checkpoint, response: response, index: index)
+                return try split(&checkpoint, response: response, index: index, fits: { policy.fits(messages(payload: payload, checkpoint: $0, identity: identity)) })
+            }
+            guard policy.fits(prompt) else {
+                guard checkpoint.bulletCount == nil else {
+                    return try fail(&checkpoint, code: "input_limit", message: "The brief, inputs and outline are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
+                }
+                checkpoint.reaskReason = nil
+                return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
             }
             let response = try await call("draft-\(index)", prompt)
             let parsed = parseSectionText(response)
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
-            guard let text = parsed.value, reason == nil else {
-                guard canAskAgain(checkpoint) else {
-                    let message = reason == "bullets" ? bulletCountMessage : NativeTaskWorkerFailures.sectionUnusableAgainMessage
-                    return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_unusable")
-                }
-                return try askAgain(&checkpoint, reason: reason, note: again)
-            }
+            guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
             checkpoint.drafts.append(text)
             checkpoint.reaskReason = nil
             if checkpoint.drafts.count == checkpoint.outline.count { checkpoint.phase = NativeDocumentPhase.revise.rawValue }
@@ -666,10 +741,7 @@ enum NativeDocumentWorker {
             let parsed = parseSectionText(response)
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
-            guard let text = parsed.value, reason == nil else {
-                guard canAskAgain(checkpoint) else { return try keepDraft(&checkpoint, legacy: policy.legacy) }
-                return try askAgain(&checkpoint, reason: reason, note: again)
-            }
+            guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
             checkpoint.revisions.append(text)
             if !policy.legacy { checkpoint.drafts[index] = "" }
             checkpoint.reaskReason = nil
@@ -701,19 +773,23 @@ enum NativeDocumentWorker {
         }
     }
 
-    private static func split(_ checkpoint: inout NativeDocumentCheckpoint, response: String, index: Int) throws -> NativeTaskStepResult {
+    private static func split(_ checkpoint: inout NativeDocumentCheckpoint, response: String, index: Int,
+                              fits: (NativeDocumentCheckpoint) -> Bool) throws -> NativeTaskStepResult {
         let parsed = parseOutline(response)
         let sections: [NativeDocumentSection] = parsed.value ?? []
         let reason: String? = parsed.reason ?? (sections.count < 2 ? "one_section" : nil)
-        guard reason == nil else {
+        guard reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: false) }
+        var proposed = checkpoint
+        proposed.outline.replaceSubrange(index...index, with: sections)
+        proposed.splitting = nil
+        proposed.reaskReason = nil
+        guard fits(proposed) else {
             guard canAskAgain(checkpoint) else {
-                return try exhausted(&checkpoint, reason: reason, message: NativeTaskWorkerFailures.sectionUnusableAgainMessage, cause: "section_unusable")
+                return try exhausted(&checkpoint, reason: "too_long", message: NativeTaskWorkerFailures.sectionTooLongMessage, cause: "section_too_long")
             }
-            return try askAgain(&checkpoint, reason: reason, note: NativeTaskWorkerFailures.splittingNote)
+            return try askAgain(&checkpoint, reason: "too_long", note: NativeTaskWorkerFailures.splittingNote)
         }
-        checkpoint.outline.replaceSubrange(index...index, with: sections)
-        checkpoint.splitting = nil
-        checkpoint.reaskReason = nil
+        checkpoint = proposed
         return try progress(checkpoint)
     }
 
