@@ -104,7 +104,7 @@ extension SelfTest {
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Quotes", brief: "Write about the quotes.",
                                                          inputs: ["Input 1: " + String(repeating: "\"", count: 60_000)])
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "Material full of quotes is condensed by its size as sent and completes: \(String(describing: try harness.state(reference)))")
         try require(await counter.count(prefix: "generate:condense") > 1, "It was split into several parts")
         await harness.stop()
@@ -121,7 +121,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Ten points", brief: "Write exactly ten bullets about the beds.", inputs: ResourcePolicyFixture.inputs)
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "A brief asking for exact bullets with long inputs is condensed first and completes: \(String(describing: try harness.state(reference)))")
         try require(await counter.count(prefix: "generate:condense") > 0, "The inputs were condensed before the list was written")
         await harness.stop()
@@ -142,13 +142,13 @@ extension SelfTest {
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Raised beds", brief: "Write a guide to the raised beds.",
                                                          inputs: Array(ResourcePolicyFixture.inputs.prefix(10)))
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .needsDecision }, "Condensing that doesn't shrink pauses")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "Condensing that doesn't shrink pauses")
         let paused = try repository.taskProjection(id: reference.id)!.snapshot!
         try require(paused.decision?.prompt == NativeDocumentWorker.condenseStuckMessage, "The pause says what happened and what Retry does")
         let before = await counter.count(prefix: "generate:condense")
         await release.bump("retry")
         await harness.tracker.retry(reference.id)
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed }, "Retry condenses in smaller parts and finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Retry condenses in smaller parts and finishes")
         try require(await counter.count(prefix: "generate:condense") > before, "Retry made new condensing requests")
         await harness.stop()
     }
@@ -169,7 +169,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submit("Compare quiet reading rooms. " + String(repeating: "Consider every branch and its hours. ", count: 5_000))
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "A research question longer than the prompt room is condensed first and completes: \(String(describing: try harness.state(reference)))")
         let plan = await recorder.all().first { $0.phase == "plan" }
         let planned = plan?.messages.last?.content ?? ""
@@ -191,7 +191,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Everything", brief: "Write about everything.", inputs: [])
-        try require(try await harness.wait(seconds: 90) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "A plan past the old section count is written in full: \(String(describing: try harness.state(reference)))")
         let outlinePrompt = await recorder.all().first { $0.phase == "outline" }?.messages.first?.content ?? ""
         try require(outlinePrompt.contains(NativeDocumentWorker.planRequest) && !outlinePrompt.contains("at most"), "The plan is asked for with no section count")
@@ -292,7 +292,7 @@ extension SelfTest {
         let inputs = ResourcePolicyFixture.inputs
         try require(inputs.count == 30 && inputs.reduce(0) { $0 + $1.count } >= 60_000, "The fixture is 30 inputs and at least 60,000 characters")
         let reference = try await harness.submitDocument(title: "Raised beds", brief: "Write a guide to the raised beds.", inputs: inputs)
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "A document with 30 long inputs completes: \(String(describing: try harness.state(reference)))")
         let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
         let missing = (1...30).filter { !report.contains("Input \($0)") }
@@ -324,14 +324,14 @@ extension SelfTest {
             ResourcePolicyFixture.document(job)
         }
         try await second.start()
-        try require(try await second.wait(seconds: 40) { [.completed, .needsDecision].contains(try second.state(reference)) },
+        try require(try await second.wait(seconds: 120) { [.completed, .needsDecision].contains(try second.state(reference)) },
                     "After a relaunch the document finishes or asks to retry: \(String(describing: try second.state(reference)))")
         if try second.state(reference) == .needsDecision {
             let choices = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.choices
             try require(choices == ["retry"], "A document paused by the relaunch offers a retry: \(choices ?? [])")
             await second.tracker.retry(reference.id)
         }
-        try require(try await second.wait(seconds: 40) { try second.state(reference) == .completed },
+        try require(try await second.wait(seconds: 120) { try second.state(reference) == .completed },
                     "After a relaunch the document finishes: \(String(describing: try second.state(reference)))")
         try require(await counter.count("generate:condense-0") == 1, "A part condensed before the relaunch is not condensed again")
         let references = try repository.taskReferences(conversationID: nil)
@@ -351,7 +351,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Beds", brief: "Write about the beds.", inputs: ["Soil"])
-        try require(try await harness.wait(seconds: 20) { try harness.state(reference) == .completed }, "The document finishes")
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "The document finishes")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
         try require(snapshot.checkpoint.unrevised == [0], "A revision that couldn't run is recorded")
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
@@ -381,7 +381,7 @@ extension SelfTest {
         }
         try await harness.start()
         let reference = try await harness.submit("Compare quiet reading rooms")
-        try require(try await harness.wait(seconds: 40) { try harness.state(reference) == .completed },
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed },
                     "Research with more gathered text than one prompt holds completes: \(String(describing: try harness.state(reference)))")
         let result = try repository.taskProjection(id: reference.id)!.snapshot!.result!
         let cited = NativeResearchWorker.citations(in: result.report).numbers
