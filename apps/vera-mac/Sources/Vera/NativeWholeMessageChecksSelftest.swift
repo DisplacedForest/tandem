@@ -581,9 +581,10 @@ enum NativeWholeMessageFixture {
             let chat = try NativeInstructionSpentFixture.chat(typed)
             let answer = UUID()
             let asked = NativeChatRulesCounter()
+            let listed = NativeChatRulesCounter()
             let sizing = ChatStore(nativeConfig: config(ceiling: small ? room : nil), nativeTransport: ScriptedNativeToolTransport(rounds: []), repository: nil)
             sizing.requestAuthorization = { messages in
-                if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
+                if NativeRequestAuthorizer.asksRestrictions(messages) { listed.hit(); return NativeRequestAuthorizer.noRestrictions }
                 asked.hit()
                 return NativeAuthorizationScript.yes
             }
@@ -609,7 +610,9 @@ enum NativeWholeMessageFixture {
                 answered: { _, _ in },
                 settle: { await effects.settle($0, $1) })
             let request = NativeTrustedRequest.typed(words, messageID: turn.userMessageID, conversationID: turn.conversationID)
-            let check = NativeRestrictionCheck(authorizer: authorizer, messageID: turn.userMessageID, text: words.said, cache: NativeRequestRestrictionCache())
+            let read = NativeRequestRestrictionCache()
+            read.keep(NativeRefusalList(items: [], source: .model), NativeRequestRestrictionCache.key(turn.userMessageID, words.said))
+            let check = NativeRestrictionCheck(authorizer: authorizer, messageID: turn.userMessageID, text: words.said, cache: read)
             let calls = [NativeChatToolCall(id: "send-1", name: NativeInstructionSpentFixture.toolName, arguments: NativeInstructionSpentFixture.argumentsJSON),
                          NativeChatToolCall(id: "notes-1", name: "read_notes", arguments: "{}")]
             let loop = NativeToolLoop(transport: ScriptedNativeToolTransport(rounds: [SelfTest.restrictionRound(calls), SelfTest.restrictionDone]),
@@ -626,6 +629,7 @@ enum NativeWholeMessageFixture {
                             && activities.count == 2 && activities.allSatisfy { $0.confirmationRequired },
                             "When the action question is too large, that change and the lookup after it both ask first: \(cards.count)")
                 try require(sizing.checkNote(answer) == NativeRefusalList.tooLongNote, "The line under the reply says the message was too large")
+                try require(listed.count == 0 && authorizer.tooLarge.isSet, "The list was already read, so it is the action question that did not fit")
             } else {
                 try require(asked.count == 1 && cards.count == 0 && chat.device.count == 1 && hits.count == 1,
                             "With room for the action question the typed request runs and the lookup runs: \(cards.count)")
