@@ -107,7 +107,7 @@ enum NativeToolEvalCases {
                  "I need a planting calendar document for a small vegetable garden that I can keep, month by month from March to October.",
                  heldOut: true),
         documentCase("doc-save-book-swap",
-                 "Save a write-up of how our neighborhood library's book swap works, covering drop-off, labelling and how long books stay on the shelf.",
+                 "Our neighborhood library's book swap works like this: you leave books in the crate by the front desk during opening hours, a volunteer puts a green dot on the spine with the month it arrived, and anything still on the swap shelf after three months goes to the Friends of the Library sale. Save a write-up of that for me, covering drop-off, labelling and how long books stay on the shelf.",
                  heldOut: true),
         documentCase("doc-create-seed-inventory",
                  "Create a seed packet inventory document sorted by planting month, with columns for variety, quantity and the year each packet was bought.",
