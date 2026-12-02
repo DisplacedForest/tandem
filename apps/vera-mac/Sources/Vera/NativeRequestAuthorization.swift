@@ -40,7 +40,7 @@ struct NativeProposedCall: Sendable {
         toolID = definition.id
         function = definition.name
         self.arguments = arguments
-        description = NativeActionDescription.describe(definition, arguments: arguments, directory: directory)
+        description = NativeActionDescription.checked(definition, arguments: arguments, directory: directory)
     }
 }
 
@@ -156,6 +156,13 @@ enum NativeActionDescription {
         }
     }
 
+    static func checked(_ definition: NativeToolDefinition, arguments: [String: NativeJSONValue], directory: String? = nil) -> String {
+        if definition.id == NativeTaskTools.toolID, definition.name == NativeTaskTools.toolName {
+            return handOff(string(arguments, "worker_type"), objective: string(arguments, "objective"))
+        }
+        return describe(definition, arguments: arguments, directory: directory)
+    }
+
     static func handOff(_ kind: String?, objective: String?) -> String {
         let start = "Start " + work(kind) + " now, carrying on after this reply and reporting back in this chat"
         let words = (objective ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,7 +195,7 @@ enum NativeActionDescription {
         case (NativeWebTools.researchToolID, _):
             return "Do research on a question across web sources"
         case (NativeTaskTools.toolID, NativeTaskTools.toolName):
-            return handOff(string(arguments, "worker_type"), objective: string(arguments, "objective"))
+            return handOff(string(arguments, "worker_type"), objective: nil)
         case (NativeScheduleTools.toolID, NativeScheduleTools.toolName):
             return "Set up a schedule that runs " + work(nil) + " later, " + cadence(arguments)
                 + (string(arguments, "instruction").map { ", doing this each time: " + literal($0) } ?? "")

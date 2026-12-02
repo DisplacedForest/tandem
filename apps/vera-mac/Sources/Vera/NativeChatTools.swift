@@ -982,7 +982,7 @@ struct NativeToolLoop: Sendable {
                                                 switch outcome {
                                                 case .allowed:
                                                     evaluated = proposedCall.description
-                                                    if NativeActionDescription.describe(definition, arguments: arguments) != proposedCall.description { refusalCard = true }
+                                                    if NativeActionDescription.checked(definition, arguments: arguments) != proposedCall.description { refusalCard = true }
                                                 case .ruledOut:
                                                     throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                                 case .unclear:
@@ -1074,7 +1074,7 @@ struct NativeToolLoop: Sendable {
                                         }
                                     }
                                     if isSearch { webSearchCount += 1 }
-                                    if let evaluated, NativeActionDescription.describe(definition, arguments: arguments) != evaluated {
+                                    if let evaluated, NativeActionDescription.checked(definition, arguments: arguments) != evaluated {
                                         if let recording, let ticket { await recording.settle(ticket, .absent("refused")) }
                                         throw NativeToolError.failed(NativeRefusalList.targetMovedSentence)
                                     }
@@ -1237,7 +1237,7 @@ struct NativeToolLoop: Sendable {
             try Task.checkCancellation()
             guard await authorize() else { throw CancellationError() }
             try Task.checkCancellation()
-            if let expected, NativeActionDescription.describe(definition, arguments: arguments) != expected {
+            if let expected, NativeActionDescription.checked(definition, arguments: arguments) != expected {
                 throw NativeToolError.failed(NativeRefusalList.targetMovedSentence)
             }
             return try await NativeToolCallContext.$activityID.withValue(activity.id) {

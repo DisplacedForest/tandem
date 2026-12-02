@@ -1204,7 +1204,7 @@ struct NativeCompanionRun {
             case .unclear:
                 return .unsure
             case .allowed:
-                return NativeActionDescription.describe(definition, arguments: arguments) == proposed.description ? .allowed : .unsure
+                return NativeActionDescription.checked(definition, arguments: arguments) == proposed.description ? .allowed : .unsure
             case .unavailable:
                 guard attempt < NativeCompanionWorker.restrictionRetryDelays.count else { return .unsure }
                 try await restrictionPause(attempt)
