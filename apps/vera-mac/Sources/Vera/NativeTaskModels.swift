@@ -640,12 +640,15 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var pending: NativeCompanionPending? = nil
     var note: NativeTaskNote? = nil
     var shrinkStep: String? = nil
+    var reaskReason: String? = nil
+    var splitting: Bool? = nil
     var unrevised: [Int] = []
     var oversize: [Int]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize
+        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting
         case shrinkStep = "shrink_step"
+        case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
         case failureReason = "failure_reason"
         case nextQuery = "next_query"
@@ -667,6 +670,8 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         pending = try? container.decodeIfPresent(NativeCompanionPending.self, forKey: .pending)
         note = try? container.decodeIfPresent(NativeTaskNote.self, forKey: .note)
         shrinkStep = try? container.decodeIfPresent(String.self, forKey: .shrinkStep)
+        reaskReason = try? container.decodeIfPresent(String.self, forKey: .reaskReason)
+        splitting = try? container.decodeIfPresent(Bool.self, forKey: .splitting)
     }
 
     var unconfirmedEffects: [String] {
