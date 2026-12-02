@@ -316,7 +316,9 @@ final class ConfigStore: ObservableObject {
             guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
             throw NativeToolError.failed("The connected services could not be saved. Try again.")
         }
+        let previousRows = nativeMCPServerRows
         raw = updated
+        nativeMCPAddresses.settle(previousRows, with: rows)
         nativeMCPListRead = true
         nativeMCPListWritten = true
         if !departing.isEmpty { nativeMCPServicesLeft?(departing) }
@@ -346,31 +348,35 @@ final class ConfigStore: ObservableObject {
         guard nativeMCPListRead, nativeMCPConfigurationError == nil else { return nil }
         let rows = nativeMCPServerRows
         if rows.isEmpty { return nativeMCPListWritten ? [] : nil }
-        return Self.nativeMCPBindings(rows)
+        return Self.nativeMCPBindings(rows, unread: nativeMCPAddresses.unread)
     }
 
-    static func nativeMCPBindings(_ rows: [[String: Any]]) -> Set<String>? {
+    static func nativeMCPBindings(_ rows: [[String: Any]], unread: Set<String> = []) -> Set<String>? {
         guard !rows.isEmpty, !rows.contains(where: NativeMCPAddressBook.unresolved) else { return nil }
+        guard unread.isDisjoint(with: rows.map(NativeMCPAddressBook.identity)) else { return nil }
         let (servers, failure) = NativeMCPServerConfiguration.load(["native_mcp_servers": rows])
         guard failure == nil, servers.count == rows.count else { return nil }
         return Set(servers.map(\.binding))
     }
 
     private func nativeMCPDepartures(leaving next: [NativeMCPServerConfiguration]) -> NativeMCPDepartures {
-        Self.nativeMCPDepartures(nativeMCPServerRows, leaving: next) { nativeMCPToolIDs(serverID: $0) }
+        Self.nativeMCPDepartures(nativeMCPServerRows, leaving: next, unread: nativeMCPAddresses.unread) { nativeMCPToolIDs(serverID: $0) }
     }
 
-    static func nativeMCPDepartures(_ rows: [[String: Any]], leaving next: [NativeMCPServerConfiguration],
+    static func nativeMCPDepartures(_ rows: [[String: Any]], leaving next: [NativeMCPServerConfiguration], unread: Set<String> = [],
                                     toolIDs: (String) -> Set<String>) -> NativeMCPDepartures {
-        let known = Set(rows.filter { !NativeMCPAddressBook.unresolved($0) }.map(NativeMCPAddressBook.identity))
+        let readable = rows.filter { !NativeMCPAddressBook.unresolved($0) }.map(NativeMCPAddressBook.identity)
+        let known = Set(readable).subtracting(unread)
         var departures = NativeMCPDepartures(services: [], sweep: false)
         for old in NativeMCPServerConfiguration.load(["native_mcp_servers": rows]).0 {
             let identity = old.id.lowercased()
-            if let kept = next.first(where: { $0.id.lowercased() == identity }), kept.endpoint == old.endpoint { continue }
+            let kept = next.first { $0.id.lowercased() == identity }
             guard known.contains(identity) else {
+                if let kept, kept.locked || (!old.locked && kept.endpoint == old.endpoint) { continue }
                 departures.sweep = true
                 continue
             }
+            if let kept, kept.endpoint == old.endpoint { continue }
             departures.services.append(NativeMCPDeparture(binding: old.binding, toolIDs: toolIDs(old.id)))
         }
         return departures
