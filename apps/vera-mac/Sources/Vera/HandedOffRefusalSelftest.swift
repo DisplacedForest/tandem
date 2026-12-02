@@ -291,7 +291,7 @@ enum HandedOffRefusalSelftest {
             harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let id = try harness.create("Send the probe")
             let (done, asked) = try await settle(harness, dsh: false)
-            let effect = try harness.effects(id).first
+            let effect = try harness.effects(id).first { $0.proposal.function == "probe_send" }
             switch row.work {
             case .absent:
                 try require(done.state == .completed && !asked && effect?.state == .uncertain
@@ -341,7 +341,7 @@ enum HandedOffRefusalSelftest {
             harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let id = try harness.create("Send the probe")
             let (done, asked) = try await settle(harness, dsh: false)
-            let effect = try harness.effects(id).first
+            let effect = try harness.effects(id).first { $0.proposal.function == "probe_send" }
             if let reason {
                 try require(asksWhetherItHappened(done) && effect?.receipt == .object(["reason": .string(reason)]),
                             "Handed off, \(name): waits on the card with \(reason)")
@@ -387,7 +387,7 @@ enum HandedOffRefusalSelftest {
             let harness = try probeHarness(probe)
             let id = try harness.create("Send the probe")
             try await crashAfterRun(harness, probe)
-            try require(try harness.effects(id).first?.state == .uncertain, "The ledger kept the unknown outcome through the crash")
+            try require(try harness.effects(id).first { $0.proposal.function == "probe_send" }?.state == .uncertain, "The ledger kept the unknown outcome through the crash")
             let (paused, _) = try await settle(harness, dsh: false)
             try require(asksWhetherItHappened(paused) && probe.runs == 1,
                         "Resuming after a crash asks whether the step happened and never runs it again: runs \(probe.runs)")
@@ -403,7 +403,7 @@ enum HandedOffRefusalSelftest {
         let harness = try probeHarness(probe)
         let id = try harness.create("Send the probe")
         let (paused, _) = try await settle(harness, dsh: false)
-        let effect = try harness.effects(id).first
+        let effect = try harness.effects(id).first { $0.proposal.function == "probe_send" }
         try require(asksWhetherItHappened(paused) && effect?.state == .uncertain && effect?.receipt == .object(["reason": .string("failed_result")]),
                     "A write whose result carries an error pauses on the card and is never recorded as done: \(String(describing: effect?.state))")
         _ = try harness.store.recover()
@@ -467,7 +467,7 @@ enum HandedOffRefusalSelftest {
                     "The assignment lists the folders the work can use")
         let effects = try harness.effects(id)
         try require(done.state == .completed && !asked && !FileManager.default.fileExists(atPath: target)
-                    && effects.first?.receipt == .object(["observed": .string("absent")]),
+                    && effects.first { $0.proposal.argumentsJSON.contains(target) }?.receipt == .object(["observed": .string("absent")]),
                     "A folder named in the assignment and then un-shared is still refused")
         try require(errorText(answer(harness.model, call: "later")) == RefusalCopy.forModel(NativeRuleWhy.folder(.fileEdits, path: target)),
                     "The un-shared folder's refusal reaches the model in chat's words")
@@ -486,7 +486,7 @@ enum HandedOffRefusalSelftest {
         let emptiedID = try emptied.create("Save a note")
         let (emptiedDone, emptiedAsked) = try await settle(emptied, dsh: false)
         try require(emptiedDone.state == .completed && !emptiedAsked && !FileManager.default.fileExists(atPath: lost)
-                    && (try emptied.effects(emptiedID)).first?.receipt == .object(["observed": .string("absent")])
+                    && (try emptied.effects(emptiedID)).first { $0.proposal.argumentsJSON.contains(lost) }?.receipt == .object(["observed": .string("absent")])
                     && errorText(answer(emptied.model, call: "gone")) == "Not done: " + (NativeFolderAccessError.noGrants.errorDescription ?? ""),
                     "Un-sharing every folder mid-run makes the next file step not done, with no card: \(answer(emptied.model, call: "gone") ?? "none")")
     }

@@ -1072,7 +1072,7 @@ extension SelfTest {
         try require(stopped.state == .completed && refusing.service.count("water_bed") == 0, "Never allow runs nothing")
         try require(nevers.count == 1 && nevers[0].effect == .forbid && nevers[0].scope == .task(neverID) && nevers[0].toolID == "garden",
                     "Never allow saves one never for the tool, scoped to the task")
-        try require((try refusing.effects(neverID)).first?.state == .declined, "The refused action is recorded as declined")
+        try require((try refusing.effects(neverID)).first { $0.proposal.argumentsJSON == "{\"bed\":\"north\"}" }?.state == .declined, "The refused action is recorded as declined")
     }
 
     private static func companionAskApproveAndDecline() async throws {
@@ -1121,7 +1121,7 @@ extension SelfTest {
         try declining.reply(waiting, "decline")
         let ended = try await declining.runUntilSettled()
         try require(ended.state == .completed && declining.service.count("water_bed") == 0
-                    && (try declining.effects(declineID)).first?.state == .declined, "A decline ends the run without the effect")
+                    && (try declining.effects(declineID)).first { $0.proposal.function == "water_bed" }?.state == .declined, "A decline ends the run without the effect")
         try require((try declining.result(ended)["effects"] as? [[String: Any]])?.first?["outcome"] as? String == "declined"
                         && (try declining.result(ended)["report"] as? String)?.hasPrefix("Finished the assignment.") == true,
                     "The work carries on to its own answer and records the step as declined")
