@@ -172,9 +172,9 @@ enum NativeMCPChangesSelftest {
         try require(change.effect == .write && change.action == .serviceChanges && change.confirmation == .none && !change.authorizable
                     && !change.demandsConfirmation,
                     "An approved change is a governed write the rules decide")
-        let bound = NativeMCPStandingPermission.binding(id: server.id, endpoint: server.endpoint)
+        let bound = server.ruleTag
         try require(change.ruleSubjects?(call).first?.first?.value == bound && read.ruleSubjects == nil,
-                    "An approved change carries its service's binding and a read carries nothing")
+                    "An approved change carries its service's rule tag and a read carries nothing")
         try require(change.description == "Make a change through Synthetic tracker at fixture.invalid. Service-provided description (untrusted): Synthetic post_update",
                     "A change says what it does")
         try require(definition(manager, server, "secret") == nil, "An unapproved tool is not offered")

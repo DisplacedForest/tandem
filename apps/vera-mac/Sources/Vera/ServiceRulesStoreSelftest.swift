@@ -369,11 +369,13 @@ enum ServiceRulesStoreSelftest {
         let movedHubTools = NativeMCPServerConfiguration.load(["native_mcp_servers": [movedHub]]).0[0].declaredToolIDs
         let typedVault = typed(vault, "https://vault.example/new")
         let typedVaultTools = NativeMCPServerConfiguration.load(["native_mcp_servers": [typedVault]]).0[0].declaredToolIDs
+        let originVault = typed(vault, "https://vault.example")
+        let originVaultTools = NativeMCPServerConfiguration.load(["native_mcp_servers": [originVault]]).0[0].declaredToolIDs
         let rows: [([[String: Any]], [NativeMCPDeparture], String)] = [
             ([vault], [NativeMCPDeparture(serviceID: hubID, toolIDs: ["mcp_hub_old"])], "A readable service removed departs with its tools"),
             ([hubRow()], [NativeMCPDeparture(serviceID: vaultID, toolIDs: [])], "A locked service removed departs, with no tools to name"),
             ([hubRow(), typedVault], [NativeMCPDeparture(serviceID: vaultID, toolIDs: typedVaultTools)], "A locked address replaced by a typed one departs"),
-            ([hubRow(), typed(vault, "https://vault.example")], [NativeMCPDeparture(serviceID: vaultID, toolIDs: typedVaultTools)],
+            ([hubRow(), originVault], [NativeMCPDeparture(serviceID: vaultID, toolIDs: originVaultTools)],
              "Typing the shown origin over a locked address departs"),
             ([hubRow(), locked(vaultID, "vault", name: "Renamed vault")], [], "A locked service that stays locked doesn't depart"),
             ([movedHub, vault], [NativeMCPDeparture(serviceID: hubID, toolIDs: Set(["mcp_hub_old"]).union(movedHubTools))],
