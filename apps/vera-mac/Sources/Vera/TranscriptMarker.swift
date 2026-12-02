@@ -4,9 +4,15 @@ enum TranscriptMarker: Equatable, Sendable {
     case preferenceSaved(String)
     case preferenceChanged(String, String)
     case preferenceRemoved(String)
+    case preferencesUpdated
+    case preferenceRemovedUnnamed
 
     var text: String {
         switch self {
+        case .preferencesUpdated:
+            "Preferences updated"
+        case .preferenceRemovedUnnamed:
+            "Preference removed"
         case .preferenceSaved(let statement):
             "Saved your preference \(NativePreferencePrompt.quoted(statement))."
         case .preferenceChanged(let before, let after):
@@ -18,7 +24,7 @@ enum TranscriptMarker: Equatable, Sendable {
 
     var icon: InterfaceIcon {
         switch self {
-        case .preferenceSaved, .preferenceChanged, .preferenceRemoved: .done
+        case .preferenceSaved, .preferenceChanged, .preferenceRemoved, .preferencesUpdated, .preferenceRemovedUnnamed: .done
         }
     }
 }

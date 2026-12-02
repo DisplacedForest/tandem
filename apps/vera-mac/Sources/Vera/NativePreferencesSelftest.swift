@@ -251,6 +251,7 @@ enum NativePreferencesSelftest {
         try await gateParity(require)
         try await storeAdjacencyAndStops(require)
         try await storeRevalidation(require)
+        try legacyMarkers(require)
         try await storeStops(require)
         try await storeMarkersAtStartup(require)
         try await revertGuards(require)
@@ -781,8 +782,12 @@ enum NativePreferencesSelftest {
         for (index, (text, statement)) in attributed.enumerated() {
             let store = NativePreferenceStore(database: try tracked().database)
             let check = NativePreferenceConfirmCounter(.no)
-            let outcome = await NativePreferenceCapture.run(request(text, conversation: "own-\(index)"), store: store,
-                                                            classify: NativePreferenceClassifierCounter(proposal(statement)).classify, authorizer: check.authorizer)
+            let asked = request(text, conversation: "own-\(index)")
+            let classifier = NativePreferenceClassifierCounter(proposal(statement))
+            let outcome = await NativePreferenceCapture.run(asked, store: store, classify: classifier.classify, authorizer: check.authorizer)
+            let retried = await NativePreferenceCapture.run(asked, store: store, classify: classifier.classify, authorizer: check.authorizer)
+            try require(retried == .declined && classifier.calls == 1 && check.actions.count == 1,
+                        "A retry of a declined message replays the refusal without asking again: \(text)")
             try require(outcome == .declined && store.active().isEmpty && store.captureMarkers(conversationID: "own-\(index)").isEmpty,
                         "Someone else's wish is never saved as the person's own: \(text)")
             try require(check.actions == [NativePreferenceGate.saveAction(statement)], "The second check reads the proposed save once: \(text)")
@@ -826,8 +831,11 @@ enum NativePreferencesSelftest {
         try extras.add(statement: "No emoji")
         try extras.add(statement: "No exclamation marks")
         let untouched = NativePreferenceConfirmCounter(.yes)
-        let both = await NativePreferenceCapture.run(request("Drop the rule about the little extras.", conversation: "extras"), store: extras,
-                                                     classify: NativePreferenceClassifierCounter(#"{"remove": [1, 2]}"#).classify, authorizer: untouched.authorizer)
+        let little = request("Drop the rule about the little extras.", conversation: "extras")
+        let littleClassifier = NativePreferenceClassifierCounter(#"{"remove": [1, 2]}"#)
+        let both = await NativePreferenceCapture.run(little, store: extras, classify: littleClassifier.classify, authorizer: untouched.authorizer)
+        let bothAgain = await NativePreferenceCapture.run(little, store: extras, classify: littleClassifier.classify, authorizer: untouched.authorizer)
+        try require(bothAgain == both && littleClassifier.calls == 1, "A retry of an unclear removal still asks which one, naming the same rules")
         try require(both == .unclear(candidates: ["No emoji", "No exclamation marks"], saved: ["No emoji", "No exclamation marks"])
                     && extras.active().count == 2 && untouched.actions.isEmpty && extras.captureMarkers(conversationID: "extras").isEmpty,
                     "A removal that fits two saved rules removes neither")
@@ -874,8 +882,24 @@ enum NativePreferencesSelftest {
                     == ["Changed your preference \"Use metric units\" to \"Use miles and pounds\"."], "The line names the rule before and after")
         try require(outcome.note?.hasPrefix("The person's preference \"Use metric units\" was changed at their request and is now: Use miles and pounds.") == true,
                     "The reply is told what changed")
+        let replayClassifier = NativePreferenceClassifierCounter(units)
+        let replayed = await NativePreferenceCapture.run(request("Actually go back to miles and pounds.", turn: "units", conversation: "units-c"),
+                                                         store: store, classify: replayClassifier.classify, authorizer: check.authorizer)
+        try require(replayed == outcome && replayClassifier.calls == 0, "A retry of a change replays the recorded change")
         try require(try store.revertCapture(turnID: "units") && store.active().map(\.statement) == ["Call the person Sam", "Use metric units", "Cite sources for facts"],
                     "Stopping the turn puts the old rule back")
+
+        let edited = NativePreferenceStore(database: try tracked().database)
+        try edited.add(statement: "Call the person Sam")
+        let editedTarget = try edited.add(statement: "Use metric units")
+        let editedRequest = request("Actually go back to miles and pounds.", turn: "edited-units", conversation: "edited-c")
+        _ = await NativePreferenceCapture.run(editedRequest, store: edited, classify: NativePreferenceClassifierCounter(units).classify, authorizer: check.authorizer)
+        try edited.updateStatement(id: editedTarget.id, statement: "Use metric units in recipes")
+        let afterEdit = await NativePreferenceCapture.run(editedRequest, store: edited, classify: NativePreferenceClassifierCounter(units).classify,
+                                                          authorizer: check.authorizer)
+        try require(afterEdit == .none, "A retry after the rule was edited elsewhere never claims the message made that edit")
+        try require(try edited.captureMarkers(conversationID: "edited-c").values.map(\.text)
+                    == ["Changed your preference \"Use metric units\" to \"Use miles and pounds\"."], "The line keeps what the message changed")
 
         let duplicate = #"{"change": {"from": [2], "statement": "Cite sources for facts", "kind": "style", "strength": "standing", "check": null}}"#
         let clash = await NativePreferenceCapture.run(request("Make the units one about sources"), store: store,
@@ -1474,6 +1498,52 @@ enum NativePreferencesSelftest {
         try require(transport.classifierRequests == 1 && !prompt.contains("it is saved") && !prompt.contains("- Never use em dashes."),
                     "A preference removed before the prompt is built is neither announced nor sent")
         try require(prompt.contains(NativePreferencePrompt.header + "\n- Call me Sam"), "The preference section is refreshed at prompt time")
+
+        let units = #"{"change": {"from": [1], "statement": "Use miles and pounds", "kind": "style", "strength": "standing", "check": null}}"#
+        for edits in [false, true] {
+            let changeRepository = try tracked()
+            let changeTransport = NativePreferenceStubTransport(classifierReply: units)
+            let changing = turnStore(changeTransport, changeRepository)
+            defer { changing.conversationTurnLoop?.cancel() }
+            let rules = NativePreferenceStore(database: changeRepository.database)
+            let metric = try rules.add(statement: "Use metric units")
+            if edits {
+                changing.nativeMemorySelectionTransform = { selected in
+                    _ = try? rules.updateStatement(id: metric.id, statement: "Use metric units in recipes")
+                    return selected
+                }
+            }
+            try await send(changing, "Actually go back to miles and pounds.", settled: 1, changeTransport)
+            let changePrompt = changeTransport.systemPrompts[0]
+            if edits {
+                try require(!changePrompt.contains("was changed at their request") && changePrompt.contains("- Use metric units in recipes"),
+                            "A change superseded before the prompt is built is not announced")
+            } else {
+                try require(changePrompt.contains("The person's preference \"Use metric units\" was changed at their request and is now: Use miles and pounds.")
+                            && changePrompt.contains("- Use miles and pounds"), "A change still in place is announced")
+            }
+        }
+    }
+
+    private static func legacyMarkers(_ require: (Bool, String) throws -> Void) throws {
+        let store = NativePreferenceStore(database: try tracked().database)
+        let kept = try store.add(statement: "Use metric units")
+        let gone = try store.add(statement: "No emoji")
+        try store.remove(id: gone.id)
+        let savedMessage = UUID()
+        let removedMessage = UUID()
+        try store.database.write { db in
+            for (message, outcome, id) in [(savedMessage, "saved", kept.id), (removedMessage, "removed", gone.id)] {
+                try db.execute(sql: """
+                    INSERT INTO native_preference_captures(turn_id, conversation_id, user_message_id, outcome, preference_id, created_at)
+                    VALUES(?, 'legacy', ?, ?, ?, 0)
+                    """, arguments: [UUID().uuidString, message.uuidString, outcome, id])
+            }
+        }
+        try store.updateStatement(id: kept.id, statement: "Use miles and pounds")
+        let markers = try store.captureMarkers(conversationID: "legacy")
+        try require(markers[savedMessage]?.text == "Preferences updated" && markers[removedMessage]?.text == "Preference removed",
+                    "A capture from before the line named rules keeps the plain line and never names a rule it didn't record")
     }
 
     private static func storeAdjacencyAndStops(_ require: (Bool, String) throws -> Void) async throws {

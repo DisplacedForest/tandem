@@ -140,6 +140,30 @@ struct NativePreferenceCaptureRecord: Equatable, Sendable {
     let outcome: NativePreferenceCaptureOutcomeKind
     let preferenceID: String?
     var before: String? = nil
+    var after: String? = nil
+    var held: NativePreferenceHeld? = nil
+}
+
+struct NativePreferenceHeld: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case declined
+        case ask
+    }
+
+    var kind: Kind
+    var candidates: [String] = []
+    var saved: [String] = []
+
+    func encodedJSON() -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    static func decodedJSON(_ raw: String?) -> NativePreferenceHeld? {
+        guard let raw else { return nil }
+        return try? JSONDecoder().decode(NativePreferenceHeld.self, from: Data(raw.utf8))
+    }
 }
 
 struct NativePreferenceStoreError: Error, LocalizedError, Equatable {
@@ -203,6 +227,7 @@ struct NativePreferenceStore: Sendable {
         try db.execute(sql: """
             ALTER TABLE native_preference_captures ADD COLUMN before_statement TEXT;
             ALTER TABLE native_preference_captures ADD COLUMN after_statement TEXT;
+            ALTER TABLE native_preference_captures ADD COLUMN held_json TEXT;
             """)
     }
 
@@ -358,8 +383,8 @@ struct NativePreferenceStore: Sendable {
     func capture(turnID: String, userMessageID: String) throws -> NativePreferenceCaptureRecord? {
         try database.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement FROM native_preference_captures
-                WHERE turn_id = ? OR user_message_id = ?
+                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement, after_statement, held_json
+                FROM native_preference_captures WHERE turn_id = ? OR user_message_id = ?
                 """, arguments: [turnID, userMessageID]).flatMap(Self.decodeCapture)
         }
     }
@@ -367,8 +392,8 @@ struct NativePreferenceStore: Sendable {
     func capture(conversationID: String, userMessageID: String) throws -> NativePreferenceCaptureRecord? {
         try database.read { db in
             try Row.fetchOne(db, sql: """
-                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement FROM native_preference_captures
-                WHERE conversation_id = ? AND user_message_id = ?
+                SELECT turn_id, conversation_id, user_message_id, outcome, preference_id, before_statement, after_statement, held_json
+                FROM native_preference_captures WHERE conversation_id = ? AND user_message_id = ?
                 """, arguments: [conversationID, userMessageID]).flatMap(Self.decodeCapture)
         }
     }
@@ -376,9 +401,8 @@ struct NativePreferenceStore: Sendable {
     func captureMarkers(conversationID: String) throws -> [UUID: TranscriptMarker] {
         try database.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT c.user_message_id, c.outcome, c.before_statement, c.after_statement, p.statement AS current_statement
-                FROM native_preference_captures c LEFT JOIN native_preferences p ON p.id = c.preference_id
-                WHERE c.conversation_id = ? AND c.outcome IN ('saved', 'removed')
+                SELECT user_message_id, outcome, before_statement, after_statement FROM native_preference_captures
+                WHERE conversation_id = ? AND outcome IN ('saved', 'removed')
                 """, arguments: [conversationID])
             var markers: [UUID: TranscriptMarker] = [:]
             for row in rows {
@@ -386,18 +410,19 @@ struct NativePreferenceStore: Sendable {
                       let outcome = NativePreferenceCaptureOutcomeKind(rawValue: row["outcome"] ?? "") else { continue }
                 let before: String? = row["before_statement"]
                 let after: String? = row["after_statement"]
-                let current: String? = row["current_statement"]
                 switch outcome {
                 case .saved:
-                    guard let words = after ?? current else { continue }
+                    guard let words = after else {
+                        markers[id] = .preferencesUpdated
+                        continue
+                    }
                     if let before, Self.normalized(before) != Self.normalized(words) {
                         markers[id] = .preferenceChanged(before, words)
                     } else {
                         markers[id] = .preferenceSaved(words)
                     }
                 case .removed:
-                    guard let words = before ?? current else { continue }
-                    markers[id] = .preferenceRemoved(words)
+                    markers[id] = before.map(TranscriptMarker.preferenceRemoved) ?? .preferenceRemovedUnnamed
                 case .none: break
                 }
             }
@@ -410,18 +435,20 @@ struct NativePreferenceStore: Sendable {
               let message: String = row["user_message_id"],
               let outcome = NativePreferenceCaptureOutcomeKind(rawValue: row["outcome"] ?? "") else { return nil }
         return NativePreferenceCaptureRecord(turnID: turn, conversationID: conversation, userMessageID: message,
-                                             outcome: outcome, preferenceID: row["preference_id"], before: row["before_statement"])
+                                             outcome: outcome, preferenceID: row["preference_id"], before: row["before_statement"],
+                                             after: row["after_statement"], held: NativePreferenceHeld.decodedJSON(row["held_json"]))
     }
 
     private static func insertCapture(_ db: Database, _ key: NativePreferenceCaptureKey, outcome: NativePreferenceCaptureOutcomeKind,
                                       preferenceID: String?, createdNew: Bool = false, prior: String? = nil, written: Bool = true,
-                                      before: String? = nil, after: String? = nil, now: Date) throws {
+                                      before: String? = nil, after: String? = nil, held: NativePreferenceHeld? = nil, now: Date) throws {
         try db.execute(sql: """
             INSERT INTO native_preference_captures(turn_id, conversation_id, user_message_id, outcome, preference_id, created_new, prior_json,
-                                                   written_at, created_at, before_statement, after_statement)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                   written_at, created_at, before_statement, after_statement, held_json)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [key.turnID, key.conversationID, key.userMessageID, outcome.rawValue, preferenceID, createdNew, prior,
-                             preferenceID == nil || !written ? nil : now.timeIntervalSince1970, now.timeIntervalSince1970, before, after])
+                             preferenceID == nil || !written ? nil : now.timeIntervalSince1970, now.timeIntervalSince1970, before, after,
+                             held?.encodedJSON()])
     }
 
     @discardableResult
@@ -464,9 +491,9 @@ struct NativePreferenceStore: Sendable {
         }
     }
 
-    func recordNoCapture(_ key: NativePreferenceCaptureKey, now: Date = Date()) throws {
+    func recordNoCapture(_ key: NativePreferenceCaptureKey, held: NativePreferenceHeld? = nil, now: Date = Date()) throws {
         try database.write { db in
-            try Self.insertCapture(db, key, outcome: .none, preferenceID: nil, now: now)
+            try Self.insertCapture(db, key, outcome: .none, preferenceID: nil, held: held, now: now)
         }
     }
 
@@ -1113,13 +1140,13 @@ enum NativePreferenceCapture {
             return remove(NativePreferenceClassifier.Saved(id: id, statement: statement, fromPreviousMessage: false), key: key,
                           store: store, stillCurrent: stillCurrent)
         case .ask(let candidates, let saved):
-            try? store.recordNoCapture(key)
+            try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .ask, candidates: candidates, saved: saved))
             return .unclear(candidates: candidates, saved: saved)
         case .nothing:
             try? store.recordNoCapture(key)
             return .none
         case .declined:
-            try? store.recordNoCapture(key)
+            try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .declined))
             return .declined
         case .permission:
             try? store.recordNoCapture(key)
@@ -1193,17 +1220,25 @@ enum NativePreferenceCapture {
         return .removed(after.statement)
     }
 
-    private static func replayed(_ record: NativePreferenceCaptureRecord, store: NativePreferenceStore) -> NativePreferenceCaptureOutcome {
+    static func replayed(_ record: NativePreferenceCaptureRecord, store: NativePreferenceStore) -> NativePreferenceCaptureOutcome {
+        if record.outcome == .none, let held = record.held {
+            switch held.kind {
+            case .declined: return .declined
+            case .ask: return .unclear(candidates: held.candidates, saved: held.saved)
+            }
+        }
         guard let id = record.preferenceID, let stored = try? store.preference(id: id) else { return .none }
         switch record.outcome {
         case .none: return .none
         case .saved:
             guard stored.status == .active else { return .none }
-            if let before = record.before, NativePreferenceStore.normalized(before) != NativePreferenceStore.normalized(stored.statement) {
-                return .changed(from: before, to: stored.statement)
+            guard let after = record.after else { return .saved(stored.statement) }
+            guard NativePreferenceStore.normalized(stored.statement) == NativePreferenceStore.normalized(after) else { return .none }
+            if let before = record.before, NativePreferenceStore.normalized(before) != NativePreferenceStore.normalized(after) {
+                return .changed(from: before, to: after)
             }
-            return .saved(stored.statement)
-        case .removed: return stored.status == .removed ? .removed(stored.statement) : .none
+            return .saved(after)
+        case .removed: return stored.status == .removed ? .removed(record.before ?? stored.statement) : .none
         }
     }
 }
