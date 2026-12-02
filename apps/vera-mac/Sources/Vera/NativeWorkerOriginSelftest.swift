@@ -121,7 +121,7 @@ extension SelfTest {
         case "plan": return "{\"subquestions\": [\"What is Luma?\", \"Where is Luma?\"]}"
         case "outline": return "{\"sections\":[{\"heading\":\"Overview\",\"instructions\":\"Describe the moon\"}]}"
         case let phase where phase.hasPrefix("draft"): return "{\"text\":\"Draft of the overview.\"}"
-        case let phase where phase.hasPrefix("revise"): return "Revised overview."
+        case let phase where phase.hasPrefix("revise"): return "{\"text\":\"Revised overview.\"}"
         default: return "Luma is blue [1].\n\nSources\n[1] Fictional moon guide"
         }
     }

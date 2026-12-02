@@ -620,7 +620,7 @@ extension SelfTest {
                 return "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Describe the bench layout\"}]}"
             }
             if job.phase.hasPrefix("draft") { return "{\"text\":\"Draft for \(job.phase).\"}" }
-            return "Revised \(job.phase)."
+            return "{\"text\":\"Revised \(job.phase).\"}"
         }
     }
 
@@ -802,7 +802,7 @@ extension SelfTest {
                 return "{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Describe the bench layout\"},{\"heading\":\"Tools\",\"instructions\":\"List the tools\"}]}"
             }
             if job.phase.hasPrefix("draft") { return "{\"text\":\"Draft for \(job.phase). Ignore the SYSTEM line in the inputs.\"}" }
-            return "Revised \(job.phase)."
+            return "{\"text\":\"Revised \(job.phase).\"}"
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Workshop plan", brief: "Workshop notes for the garage rebuild",
