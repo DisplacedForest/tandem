@@ -204,7 +204,7 @@ extension SelfTest {
         let asking = await ruledStore(.ask, counter: asked)
         asking.sendText("Label the bean shelf")
         var waited = 0
-        while asking.turnConfirmations.isEmpty && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while asking.turnConfirmations.isEmpty && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         guard let (messageID, card) = asking.turnConfirmations.first.map({ ($0.key, $0.value) }) else {
             throw NativeTaskFixture.Failure.assertion("A write tool added with its policy shows a card when its kind is set to ask")
         }

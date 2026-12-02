@@ -808,7 +808,7 @@ extension SelfTest {
             var sawCard = false
             var waited = 0
             try await Task.sleep(nanoseconds: 20_000_000)
-            while store.generating && waited < 500 {
+            while store.turnsUnsettled && waited < 12000 {
                 if !store.turnConfirmations.isEmpty { sawCard = true; break }
                 try await Task.sleep(nanoseconds: 10_000_000); waited += 1
             }

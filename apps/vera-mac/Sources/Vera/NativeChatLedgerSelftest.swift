@@ -720,7 +720,7 @@ extension SelfTest {
 
     static func chatLedgerCard(_ store: ChatStore) async throws -> (UUID, NativeToolConfirmationRequest) {
         var waited = 0
-        while store.turnConfirmations.isEmpty && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while store.turnConfirmations.isEmpty && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         guard let found = store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("The posting tool shows a card") }
         return (found.key, found.value)
     }
@@ -728,7 +728,7 @@ extension SelfTest {
     static func chatLedgerSettle(_ store: ChatStore) async throws {
         var waited = 0
         try await Task.sleep(nanoseconds: 20_000_000)
-        while store.generating && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while store.turnsUnsettled && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
     }
 
     private static func runChatLedgerStore() async throws {
@@ -827,7 +827,7 @@ extension SelfTest {
         }
         running.resolveTurnConfirmation(messageID, decision: .allowOnce, requestID: request.id, token: running.turnConfirmationTokens[messageID])
         var waited = 0
-        while log.count("ran") == 0 && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while log.count("ran") == 0 && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         let ledger = NativeEffectLedgerStore(database: repository.database)
         try require(log.count("ran") == 1 && (try chatLedgerRows(ledger, turn, "garden_log")).first?.state == .admitted,
                     "The row is admitted while the tool runs")

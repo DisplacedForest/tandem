@@ -198,7 +198,7 @@ enum NativeDSHWorker {
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
                 systemPrompt: run.systemPrompt(finishing: closing, stoppedOnRepairs: checkpoint.stoppedOnRepairs),
-                prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried),
+                prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
             let attempt = checkpoint.attempt
@@ -239,7 +239,7 @@ enum NativeDSHWorker {
                 checkpoint.note = NativeTaskNote(text: NativeCompanionWorker.cut(content, scalars: NativeCompanionWorker.noteScalars), at: environment.now().timeIntervalSince1970)
             }
             if closing { return try await close(run, &checkpoint, text: boundary.content ?? "") }
-            if boundary.type == "final" { return try await run.conclude(&checkpoint, text: boundary.content ?? "") }
+            if boundary.type == "final" { return try await run.settle(&checkpoint, text: boundary.content ?? "") }
             return try run.progress(checkpoint)
         } catch is CancellationError where run.heldProbe() {
             var paused = prior

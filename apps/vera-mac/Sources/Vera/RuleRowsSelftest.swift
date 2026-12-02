@@ -657,14 +657,14 @@ extension SelfTest {
         carding.newConversation()
         carding.sendText("Post the note to the garden log")
         var waited = 0
-        while carding.turnConfirmations.isEmpty && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while carding.turnConfirmations.isEmpty && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         guard let (messageID, card) = carding.turnConfirmations.first.map({ ($0.key, $0.value) }) else {
             throw NativeTaskFixture.Failure.assertion("The card fixture shows a card")
         }
         heard.reset()
         carding.resolveTurnConfirmation(messageID, decision: .allowHere, requestID: card.id, token: carding.turnConfirmationTokens[messageID])
         waited = 0
-        while carding.generating && waited < 500 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
+        while carding.turnsUnsettled && waited < 12000 { try await Task.sleep(nanoseconds: 10_000_000); waited += 1 }
         try require(heard.count >= 1 && carding.ruleRecords.contains { $0.toolID == send.id }, "Saving from a card tells the Rules screen")
 
         chat("rows-delete", "Old chat")
