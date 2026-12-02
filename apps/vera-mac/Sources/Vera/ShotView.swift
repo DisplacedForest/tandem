@@ -383,7 +383,7 @@ struct ShotView: View {
     private static let shotPreferenceMessageID = UUID()
 
     private func shotMarker(for message: Message) -> TranscriptMarker? {
-        message.id == Self.shotPreferenceMessageID ? .preferenceSaved : nil
+        message.id == Self.shotPreferenceMessageID ? .preferenceSaved("Keep answers short") : nil
     }
 
     private var commandMessages: [Message] {

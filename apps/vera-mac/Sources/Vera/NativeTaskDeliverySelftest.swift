@@ -144,7 +144,7 @@ enum NativeTaskDeliverySelftest {
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
             }
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(3600))
             return ""
         }
     }
@@ -269,7 +269,7 @@ enum NativeTaskDeliverySelftest {
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
             }
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(3600))
             return ""
         }
         let conversationID = UUID().uuidString
@@ -472,6 +472,8 @@ enum NativeTaskDeliverySelftest {
         store.reloadNativeTaskReferences()
         let row = OngoingWork.items(store.nativeTaskReferences, conversationID: origin.conversationID).first { $0.id == reference.id.uuidString }
         try require(row?.stopTitle == "Stop writing", "The panel row still offers Stop after the reply is deleted")
+        let writing = try await harness.waitAsync { await writingCalls(counter) == 2 }
+        try require(writing, "The first section is being written when that Stop is pressed")
         let before = await writingCalls(counter)
         if let row { store.stopOngoingWork(row) }
         let ended = try await harness.wait(seconds: 5) { try harness.engine.store.get(remote).state == .canceled }

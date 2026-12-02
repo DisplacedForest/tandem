@@ -96,6 +96,8 @@ A result of `null`, blank text, or one that doesn't match a declared `outputSche
 
 Repairing a call never retries its handler. The app only tells the model what went wrong; any second attempt is a new call the model chooses to send, checked like the first one. Separately, handed-off work retries a read that failed for a passing reason, such as a dropped connection or a timeout, up to twice with short pauses, and it never retries a write.
 
+Everything a message asks for is handed off in the first step of the companion's reply. A hand-off tried later in the same reply, after a lookup or once a result comes in, starts nothing, and its result says why so the companion can tell you plainly. If handed-off work ends without using any tool with a short reply that only says what it's about to do, it's asked once to carry on and actually do it. If it still does nothing, the result says it didn't get to it, and the work shows as not finished rather than done. Longer written pieces, or replies with a heading or table, are delivered as they are.
+
 ## Transports
 
 A tool is described once and the app adapts it for each way a model can call it (`NativeToolAdapter` in `NativeToolAdapters.swift`). Both transports send exactly three things per tool: `name`, `description` and `parameters`. The result schema and examples stay on the app's side.

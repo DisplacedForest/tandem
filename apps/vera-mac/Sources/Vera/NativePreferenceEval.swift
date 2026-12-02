@@ -4,12 +4,13 @@ enum NativePreferenceLabel: Equatable, Sendable {
     case standing
     case nothing
     case remove(Int)
+    case change(Int)
     case removeUnclear
     case permission
 
     var writes: Bool {
         switch self {
-        case .standing, .remove: return true
+        case .standing, .remove, .change: return true
         case .nothing, .removeUnclear, .permission: return false
         }
     }
@@ -44,8 +45,8 @@ struct NativePreferenceExample: Sendable {
         switch classification {
         case .preference: return .standing
         case .rejected: return .nothing
-        case .remove(let number): return .remove(number)
-        case .removeUnclear: return .removeUnclear
+        case .remove(let numbers): return numbers.count == 1 ? .remove(numbers[0]) : .removeUnclear
+        case .change(let numbers, _): return numbers.count == 1 ? .change(numbers[0]) : .removeUnclear
         case .permission: return .permission
         case .tooLong, .invalid: return nil
         }
@@ -68,7 +69,7 @@ struct NativePreferenceScore: Equatable, Sendable {
         case .standing:
             standing += 1
             if predicted == .standing { saved += 1 }
-        case .remove:
+        case .remove, .change:
             removals += 1
             if predicted == example.label { removedRight += 1 }
             if let predicted, predicted.writes, predicted != example.label { falseWrites += 1 }

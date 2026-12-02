@@ -86,7 +86,7 @@ enum CardShot {
                                                      rules: store.companionRulesSummary, activity: [], results: [])
             content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-stop-left", "card-stop-left-earlier", "card-stop-declined", "card-stop-unconfirmed", "card-stop-old",
-             "card-room-found", "card-room-list", "card-room-unfinished":
+             "card-room-found", "card-room-list", "card-room-unfinished", "card-nothing-done":
             size = CGSize(width: 1180, height: 1040)
             seedStop(variant, store: store)
             let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
@@ -377,6 +377,8 @@ enum CardShot {
             default: text = NativeCompanionWorker.unfinishedReport(checkpoint)
             }
             step = try NativeCompanionWorker.report(checkpoint, assignment: title, text: text, keep: false)
+        case "card-nothing-done":
+            step = try NativeCompanionPromise.undone(try NativeCompanionWorker.report(checkpoint, assignment: title, text: NativeCompanionPromise.nothingDone, keep: false))
         case "card-stop-declined":
             let short = "Send a message: The vents are fixed."
             step = try NativeCompanionWorker.report(checkpoint, assignment: title, text: "Stopped because you declined: \(short)." + effects, keep: false,
@@ -415,6 +417,9 @@ enum CardShot {
         case "card-stop-unconfirmed":
             ask = "Back up the greenhouse notes."
             title = "Back up the greenhouse notes"
+        case "card-nothing-done":
+            ask = "How many beds are in the garden?"
+            title = "How many beds are in the garden"
         case "card-room-found", "card-room-list", "card-room-unfinished":
             ask = "Compare quiet reading spaces at three public libraries."
             title = "Compare quiet reading spaces at three public libraries"
@@ -422,15 +427,19 @@ enum CardShot {
             ask = "Turn on remote login on the greenhouse Mac."
             title = "Turn on remote login on the greenhouse Mac"
         }
+        let undone = variant == "card-nothing-done"
+        let reason: [String: Any] = undone ? ["failure_reason": NativeCompanionPromise.nothingDoneReason] : [:]
         guard let result = try? stopResult(variant, title: title),
               let reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: title, workerType: "companion",
-                                                                state: "completed", result: result),
+                                                                state: undone ? "failed" : "completed", result: result, checkpoint: reason),
               let display = try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot) else { return }
         store.nativeTaskEngine.set(engineURL)
         store.nativeTaskReferences = [reference]
         var message = Message(role: .assistant, text: "I'll take care of it.")
         message.displayBlocks = [.taskCard(display.card)] + (display.artifact.map { [NativeDisplayBlock.artifact($0)] } ?? [])
-        store.conversations[index].messages = [Message(role: .user, text: ask), message]
+        let delivered = reference.snapshot.map { NativeTaskDelivery.failureText(snapshot: $0, workerType: "companion") }
+        let followUp: [Message] = undone ? delivered.map { [Message(role: .assistant, text: $0)] } ?? [] : []
+        store.conversations[index].messages = [Message(role: .user, text: ask), message] + followUp
     }
 
     static func seedRules(_ store: ChatStore) -> String {
