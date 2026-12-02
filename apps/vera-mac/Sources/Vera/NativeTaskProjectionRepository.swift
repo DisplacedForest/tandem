@@ -21,6 +21,7 @@ struct NativeTaskMessageUpdate: Sendable {
     let blocks: [NativeDisplayBlock]
     var mirrors: [UUID] = []
     var referenceID: UUID? = nil
+    var copiesShowCard = true
 }
 
 protocol NativeTaskProjectionRepository: NativeTaskRepository {
@@ -223,7 +224,7 @@ extension LocalChatRepository: NativeTaskProjectionRepository {
                 return NativeTaskMessageUpdate(conversationID: reference.origin.conversationID,
                     messageID: reference.origin.assistantMessageID, blocks: envelope.displayBlocks,
                     mirrors: try Self.refreshTaskCardMirrors(db, referenceID: id, card: display.card, artifact: artifact, shows: copies),
-                    referenceID: id)
+                    referenceID: id, copiesShowCard: copies)
             }
             try db.execute(sql: "UPDATE messages SET display_blocks_json = ? WHERE id = ?",
                 arguments: [try nativeTaskEncoded(envelope.displayBlocks), reference.origin.assistantMessageID.uuidString])
@@ -250,7 +251,7 @@ extension LocalChatRepository: NativeTaskProjectionRepository {
             }
             return NativeTaskMessageUpdate(conversationID: reference.origin.conversationID,
                                            messageID: reference.origin.assistantMessageID,
-                                           blocks: envelope.displayBlocks, mirrors: mirrors, referenceID: id)
+                                           blocks: envelope.displayBlocks, mirrors: mirrors, referenceID: id, copiesShowCard: copies)
         }
     }
 
