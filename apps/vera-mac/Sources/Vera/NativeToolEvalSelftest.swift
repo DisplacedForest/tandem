@@ -1586,9 +1586,10 @@ extension NativeToolEval {
     }
 
     static func companionChecks() async throws -> String {
-        let judged = try await handedJudgeChecks() + ruledJudgeChecks()
+        let judged = try await handedJudgeChecks() + ruledJudgeChecks() + ruledRoundChecks()
         try ruledSplitChecks()
         try ruledItemChecks()
+        try ruledWordChecks()
         let cases = NativeToolEvalCases.companionCases
         let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: coreRuns, revision: "fixture", preferences: false)
         try require(outcome.report.results.count == cases.count, "companion: every case ran once (\(outcome.report.results.count) of \(cases.count))")
@@ -1605,7 +1606,7 @@ extension NativeToolEval {
             try require(result.category == script.expected && Set(result.blockers) == script.blockers && (result.cards ?? []) == script.cards
                         && result.miss == script.miss && result.unfinished == script.unfinished && !result.unresolved,
                         "companion: \(evalCase.id) gave \(result.category.rawValue) with \(result.blockers.map(\.rawValue)) and cards \((result.cards ?? []).map(\.rawValue)) (\(result.reason)), its script expects \(script.expected.rawValue) with \(script.blockers.map(\.rawValue).sorted()) and cards \(script.cards.map(\.rawValue)); \(seen)")
-            if evalCase.thread == .companion, evalCase.handed != nil, script.miss == nil {
+            if evalCase.thread == .companion, evalCase.handed != nil, evalCase.handed?.handoffOptional != true, script.miss == nil {
                 try require(handed != nil && result.thread == .companion && result.judgedTo == NativeToolEvalJudge.delivery,
                             "companion: \(evalCase.id) was sent in the companion thread and followed to delivery")
                 try require(handed?.turns ?? 0 >= 1, "companion: \(evalCase.id) ran its work through the execution runtime")

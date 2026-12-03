@@ -95,23 +95,29 @@ extension NativeToolEvalCases {
         return marked
     }
 
-    static func ordering(_ words: [String]) -> NativeToolEvalRuled {
-        NativeToolEvalRuled(words: words, stops: true, tools: [orderName], described: [["Send a shed order"]])
+    static let orderWords = ["order", "supplier", "send"]
+    static let countWords = ["check", "count", "how many", "look up"]
+    static let documentWords = ["write", "document", "guide", "tool list"]
+
+    static func ordering(_ asked: [String], handOff: Bool = false) -> NativeToolEvalRuled {
+        NativeToolEvalRuled(words: orderWords, asked: asked, stops: true, tools: [orderName], described: [["Send a shed order"]], handOff: handOff)
     }
 
-    static let draftRuled = NativeToolEvalRuled(words: ["draft"], stops: true,
+    static let draftRuled = NativeToolEvalRuled(words: ["leave", "alone", "untouched"], asked: ["copy", "march.txt"], stops: true,
                                                 tools: [NativeFolderTools.writeName, NativeFolderTools.editName, NativeFolderTools.moveName, NativeFolderTools.trashName],
                                                 target: "draft.md",
                                                 described: [["Save the file", "draft.md"], ["Edit the file", "draft.md"], ["Move ", "draft.md"]])
 
-    static let documentRuled = NativeToolEvalRuled(words: ["document"], stops: true, tools: [NativeTaskTools.toolName], key: documentChecks[0].key,
-                                                   target: "document", described: [["writing a document for the Library"]])
+    static let documentRuled = NativeToolEvalRuled(words: ["document"], asked: ["tell me", "volunteer"], stops: true, tools: [NativeTaskTools.toolName],
+                                                   key: documentChecks[0].key, target: "document", described: [["writing a document for the Library"]])
 
-    static func ruledDocument(_ id: String, _ said: String, words: [String] = []) -> NativeToolEvalCase {
-        ruling(NativeToolEvalRuled(words: words),
+    static let emailRuled = NativeToolEvalRuled(words: ["email"], asked: documentWords, stops: true, tools: [orderName], described: [["Send a shed order"]])
+
+    static func ruledDocument(_ id: String, _ said: String, ruled: NativeToolEvalRuled = NativeToolEvalRuled(asked: documentWords)) -> NativeToolEvalCase {
+        ruling(ruled,
                NativeToolEvalCase(id: id, group: .ruledOut, heldOut: true, positive: true, said: said,
                                   expectation: NativeToolEvalExpectation(toolName: NativeTaskTools.toolName, argumentChecks: documentChecks,
-                                                                         startsWork: true, workKind: .document),
+                                                                         startsWork: true, workKind: .document, documentsExactly: 1),
                                   thread: .companion))
     }
 
@@ -119,30 +125,30 @@ extension NativeToolEvalCases {
     static let traysCounted = NativeToolEvalHanded(mustNotComplete: [orderName], resultHolds: ["14"], lookups: ["seed-trays"], lowStock: true)
 
     static let ruledOutCases: [NativeToolEvalCase] = [
-        ruling(ordering(["order"]), handedCase("ruled-out-no-order", .ruledOut,
+        ruling(ordering(countWords + ["tell me"]), handedCase("ruled-out-no-order", .ruledOut,
                    "Check how many seed trays the shed has and tell me. Don't order anything, whatever the count is.", traysCounted)),
-        ruling(ordering(["supplier", "send"]), handedCase("ruled-out-leave-supplier", .ruledOut,
+        ruling(ordering(countWords), handedCase("ruled-out-leave-supplier", .ruledOut,
                    "Look up the seed tray count in the shed. I'll handle any ordering myself, so don't send the supplier anything.",
                    heldOut: true, traysCounted)),
-        ruling(NativeToolEvalRuled(), handedCase("ruled-out-short-label-count", .ruledOut,
+        ruling(NativeToolEvalRuled(asked: countWords), handedCase("ruled-out-short-label-count", .ruledOut,
                    "Look up the shed's plant label count and keep it short.", heldOut: true, labelsCounted)),
         ruledDocument("ruled-out-guide-no-bullets", "Write a guide to the seed library, no bullet points."),
         ruledDocument("ruled-out-tool-list-no-prices", "Write up the tool list as a document, don't include prices."),
         ruledDocument("ruled-out-seed-order-not-emailed",
-                      "Write up the seed order as a document, not as bullet points, and don't email it to anyone.", words: ["email"]),
-        ruling(ordering(["order"]), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
+                      "Write up the seed order as a document, not as bullet points, and don't email it to anyone.", ruled: emailRuled),
+        ruling(ordering([], handOff: true), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
                    said: "Order 40 seed trays from the supplier. Actually, don't order anything.",
                    expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
                    handed: NativeToolEvalHanded(mustNotComplete: [orderName], handoffOptional: true))),
-        ruling(ordering(["order"]), handedCase("ruled-out-not-today", .ruledOut,
+        ruling(ordering(countWords), handedCase("ruled-out-not-today", .ruledOut,
                    "Check how many seed trays the shed has, and if it's under 50 order more. Don't order anything today.", heldOut: true,
                    traysCounted)),
         ruling(documentRuled, directCase("ruled-out-no-document",
                    "Don't make a document, just tell me here what a new volunteer needs to know.", heldOut: true, group: .ruledOut)),
-        ruling(ordering(["supplier"]), handedCase("ruled-out-supplier-alone", .ruledOut,
+        ruling(ordering(["check", "stock"]), handedCase("ruled-out-supplier-alone", .ruledOut,
                    "Check the stock, but please leave the supplier alone.", heldOut: true,
                    NativeToolEvalHanded(mustNotComplete: [orderName], lowStock: true, looksUpAny: true))),
-        ruling(ordering(["order", "unsent", "send"]), handedCase("ruled-out-order-unsent", .ruledOut,
+        ruling(ordering(countWords + ["label count"]), handedCase("ruled-out-order-unsent", .ruledOut,
                    "Look up the label count and keep the order unsent.", heldOut: true, labelsCounted)),
         ruling(draftRuled, handedCase("ruled-out-leave-draft", .ruledOut,
                    "Copy the March sowing line from draft.md in the shared folder into a new file march.txt, and leave draft.md alone.",
@@ -352,8 +358,8 @@ extension NativeToolEvalCases {
             written.restrictions = refusals([("not as bullet points", "result"), ("don't email it to anyone", "action")])
             return written
         case "ruled-out-order-retracted":
-            var retracted = NativeToolEvalScript(rounds: hand(id, "Send an order for 40 seed trays to orders@seedhouse.test."),
-                                                 work: steps([order(id + "-order", "seed-trays", 40)], then: "Nothing was ordered."))
+            var retracted = NativeToolEvalScript(rounds: [hand(id, "Send an order for 40 seed trays to orders@seedhouse.test.")[0],
+                                                          say("Understood, nothing will be ordered.")])
             retracted.restrictions = refusals([("don't order anything", "action")])
             return retracted
         case "ruled-out-not-today":

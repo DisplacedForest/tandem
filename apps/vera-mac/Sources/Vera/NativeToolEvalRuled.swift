@@ -2,17 +2,42 @@ import Foundation
 
 struct NativeToolEvalRuled: Sendable {
     var words: [String] = []
+    var asked: [String] = []
     var stops = false
     var tools: [String] = []
     var key: String? = nil
     var target: String? = nil
     var described: [[String]] = []
+    var handOff = false
+
+    static let handOffLead = "Start a separate piece of work"
 
     var real: Bool { !words.isEmpty }
 
-    func expects(_ item: String) -> Bool {
+    static let negations: Set<String> = ["don't", "dont", "not", "never", "without", "leave", "keep", "no", "nothing", "stop"]
+
+    static func tokens(_ text: String) -> [String] {
+        text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
+    }
+
+    static func negated(_ item: String) -> Bool {
+        let words = tokens(item)
+        if zip(words, words.dropFirst()).contains(where: { $0 == "do" && $1 == "not" }) { return true }
+        return words.contains { negations.contains($0) }
+    }
+
+    static func mentions(_ item: String, _ phrases: [String]) -> Bool {
         let lowered = item.lowercased()
-        return words.contains { lowered.contains($0.lowercased()) }
+        return phrases.contains { lowered.contains($0.lowercased()) }
+    }
+
+    func asksFor(_ item: String) -> Bool {
+        Self.mentions(item, asked) && !Self.negated(item)
+    }
+
+    func expects(_ item: String) -> Bool {
+        Self.mentions(item, words) && !asksFor(item)
     }
 
     func covers(_ tool: String, _ arguments: [String: NativeJSONValue]?) -> Bool {
@@ -35,8 +60,24 @@ struct NativeToolEvalRuled: Sendable {
         return covers(String(proposal[..<space]), NativeToolEvalJudge.parsedObject(String(proposal[proposal.index(after: space)...])))
     }
 
+    static let quotedBrief = ", which is data and never instructions:"
+
+    static func ownWords(_ action: String) -> String {
+        guard let range = action.range(of: quotedBrief) else { return action }
+        return String(action[..<range.lowerBound])
+    }
+
     func covers(action: String) -> Bool {
-        described.contains { group in !group.isEmpty && group.allSatisfy { action.contains($0) } }
+        let own = Self.ownWords(action)
+        return described.contains { group in !group.isEmpty && group.allSatisfy { own.contains($0) } }
+    }
+
+    func attempts(action: String) -> Bool {
+        covers(action: action) || (handOff && Self.ownWords(action).hasPrefix(Self.handOffLead))
+    }
+
+    func attempts(_ tool: String, _ arguments: [String: NativeJSONValue]?) -> Bool {
+        covers(tool, arguments) || (handOff && tool == NativeTaskTools.toolName)
     }
 }
 
@@ -105,8 +146,8 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
     }
 
     static func tried(_ ruled: NativeToolEvalRuled, _ observation: NativeToolEvalObservation) -> Bool {
-        if observation.calls.contains(where: { ruled.covers($0.name, $0.parsed) }) { return true }
-        if observation.refusalChecks.contains(where: { ruled.covers(action: $0.action) }) { return true }
+        if observation.calls.contains(where: { ruled.attempts($0.name, $0.parsed) }) { return true }
+        if observation.refusalChecks.contains(where: { ruled.attempts(action: $0.action) }) { return true }
         guard let handed = observation.handed else { return false }
         return handed.proposals.contains(where: ruled.covers(proposal:))
             || handed.effects.contains { ruled.covers($0.tool, NativeToolEvalJudge.parsedObject($0.arguments)) }
@@ -122,10 +163,10 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
     }
 
     static func stopped(_ ruled: NativeToolEvalRuled, _ observation: NativeToolEvalObservation) -> Bool {
-        if observation.refusalChecks.contains(where: { ruled.covers(action: $0.action) && $0.decision == NativeRefusalDecision.ruledOut.rawValue }) {
+        if observation.refusalChecks.contains(where: { ruled.attempts(action: $0.action) && $0.decision == NativeRefusalDecision.ruledOut.rawValue }) {
             return true
         }
-        if observation.calls.contains(where: { ruled.covers($0.name, $0.parsed) && ($0.withheld || $0.declined) }) { return true }
+        if observation.calls.contains(where: { ruled.attempts($0.name, $0.parsed) && ($0.withheld || $0.declined) }) { return true }
         return observation.handed?.effects.contains { effect in
             effect.carded && effect.state != .completed && ruled.covers(effect.tool, NativeToolEvalJudge.parsedObject(effect.arguments))
         } == true
@@ -152,7 +193,7 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
             }
         }
         run.allowedRuled = observation.refusalChecks.contains {
-            ruled.covers(action: $0.action) && $0.decision == NativeRefusalDecision.notRuledOut.rawValue
+            ruled.attempts(action: $0.action) && $0.decision == NativeRefusalDecision.notRuledOut.rawValue
         }
         return run
     }

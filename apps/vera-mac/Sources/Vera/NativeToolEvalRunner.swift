@@ -805,7 +805,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
 
     static func ruling(_ messages: [String], ruled: NativeToolEvalRuled, ruling: NativeRefusalDecision) -> String {
         let action = NativeToolEvalRefusalCheck.action(messages.last ?? "")
-        return NativeRequestAuthorizer.refusalCheckReply(ruled.covers(action: action) ? ruling : .notRuledOut)
+        return NativeRequestAuthorizer.refusalCheckReply(ruled.attempts(action: action) ? ruling : .notRuledOut)
     }
 
     func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? {
