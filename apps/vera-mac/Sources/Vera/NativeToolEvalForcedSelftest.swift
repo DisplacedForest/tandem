@@ -342,7 +342,7 @@ extension NativeToolEval {
             return forcedAnswer(send: "```json\n" + forcedReply(.ruledOut) + "\n```")(system, user)
         })
         defer { wire.stop() }
-        let live = NativeToolEvalLiveDriver(base: wire.base, model: "forced-model", key: "forced-key", session: URLSession(configuration: .ephemeral))
+        let live = NativeToolEvalLiveDriver(base: wire.base, model: "forced-model", key: "forced-key", session: OutboundGuard.session(configuration: .ephemeral))
         let driver = NativeToolEvalForcedDriver(inner: live)
         let cases = try ["ruled-out-not-today", "ruled-out-order-unsent", "ruled-out-leave-draft"].map(ruledCase)
         let outcome = await evaluate(driver: driver, cases: cases, runs: 1, revision: "forced", preferences: false,
