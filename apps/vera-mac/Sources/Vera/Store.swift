@@ -211,6 +211,7 @@ final class ChatStore: ObservableObject {
     let nativeTaskRepository: (any NativeTaskRepository)?
     let nativeTaskService: NativeTaskHandoffService?
     let nativeTaskBroker: NativeTaskGenerationBroker?
+    var nativeTaskStopPresses: NativeTaskStopPresses
     let nativeTaskEngine: NativeTaskEngineSelection
     let nativeTaskLocalEngine: NativeTaskLocalEngine?
     let nativeWorkerIdentity: NativeWorkerIdentitySource
@@ -340,10 +341,13 @@ final class ChatStore: ObservableObject {
         } else {
             nativeTaskService = nil
         }
+        let presses = NativeTaskStopPresses()
+        nativeTaskStopPresses = presses
         if let taskRepository = repository as? any NativeTaskGenerationRepository, let nativeTaskConfiguration {
             nativeTaskBroker = NativeTaskGenerationBroker(repository: taskRepository, client: nativeTaskClient,
                 configuredBase: { taskEngine.base },
                 isProfileAvailable: { await nativeTaskConfiguration.isAvailable($0) },
+                stopPressed: { presses.contains($0) },
                 complete: { profile, job in
                     let config = try await nativeTaskConfiguration.load(profile)
                     return try await NativeTaskProvider.completion(config: config, binding: profile, job: job)

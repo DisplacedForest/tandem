@@ -22,6 +22,7 @@ struct NativeTaskEngineHarness {
     let broker: NativeTaskGenerationBroker
     let counter: NativeTaskEngineCounter
     let profile: NativeTaskProfileBinding
+    let presses: NativeTaskStopPresses
     private let loops: NativeTaskEngineLoops
 
     private final class NativeTaskEngineLoops: @unchecked Sendable {
@@ -74,8 +75,9 @@ struct NativeTaskEngineHarness {
             provider: try NativeTaskEngineIdentity(URL(string: "https://provider.test/v1")!),
             savedModel: "fixture-model", executionModel: "fixture-model", limits: try NativeTaskGenerationLimits(), reasoning: profileReasoning,
             outputLimit: profileOutputLimit, contextTokens: profileContextTokens)
+        let presses = NativeTaskStopPresses()
         let broker = NativeTaskGenerationBroker(repository: brokerRepository ?? repository, client: engine.client, configuredBase: base,
-            isProfileAvailable: { _ in true }, complete: { _, job in
+            isProfileAvailable: { _ in true }, stopPressed: { presses.contains($0) }, complete: { _, job in
                 await counter.bump("generate:\(job.phase)")
                 if let index = NativeRequestShape.lateSystemIndex(job.messages) {
                     await counter.bump("late-system")
@@ -84,7 +86,7 @@ struct NativeTaskEngineHarness {
                 return try await complete(job)
             })
         return NativeTaskEngineHarness(repository: repository, engine: engine, service: service, tracker: tracker,
-                                       broker: broker, counter: counter, profile: profile, loops: NativeTaskEngineLoops())
+                                       broker: broker, counter: counter, profile: profile, presses: presses, loops: NativeTaskEngineLoops())
     }
 
     func start() async throws {

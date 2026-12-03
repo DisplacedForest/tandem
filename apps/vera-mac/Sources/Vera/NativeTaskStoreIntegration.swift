@@ -116,7 +116,12 @@ extension ChatStore {
 
     func cancelNativeTask(_ value: String) {
         guard let id = UUID(uuidString: value), let nativeTaskTracker else { return }
-        Task { await nativeTaskTracker.cancel(id) }
+        let presses = nativeTaskStopPresses
+        presses.insert(id)
+        Task {
+            await nativeTaskTracker.cancel(id)
+            presses.remove(id)
+        }
     }
 
     func retryNativeTask(_ value: String) {

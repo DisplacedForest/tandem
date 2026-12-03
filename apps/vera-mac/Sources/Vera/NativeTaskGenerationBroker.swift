@@ -80,13 +80,16 @@ actor NativeTaskGenerationBroker {
     let configuredBase: @Sendable () -> URL?
     let isProfileAvailable: @Sendable (NativeTaskProfileBinding) async -> Bool
     let generate: @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion
+    let stopPressed: @Sendable (UUID) -> Bool
     private var active: Set<UUID> = []
     private var decisionRefresh: [UUID: ContinuousClock.Instant] = [:]
 
     init(repository: any NativeTaskGenerationRepository, client: NativeTaskClient = .live,
          configuredBase: @escaping @Sendable () -> URL?,
          isProfileAvailable: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool,
+         stopPressed: @escaping @Sendable (UUID) -> Bool = { _ in false },
          complete: @escaping @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) {
+        self.stopPressed = stopPressed
         self.repository = repository
         self.client = client
         self.configuredBase = configuredBase
@@ -117,7 +120,7 @@ actor NativeTaskGenerationBroker {
                 }
                 continue
             }
-            guard reference.remoteTaskID != nil, !reference.cancelRequested,
+            guard reference.remoteTaskID != nil, !reference.cancelRequested, !stopPressed(reference.id),
                   reference.snapshot?.state.isTerminal != true, reference.snapshot?.state != .paused, reference.deliveryState == .accepted,
                   !active.contains(reference.id), let profile = reference.profile,
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == reference.engine,
@@ -133,7 +136,9 @@ actor NativeTaskGenerationBroker {
         let generate = self.generate
         let repository = self.repository
         let configuredBase = self.configuredBase
+        let stopPressed = self.stopPressed
         let execution = try job.reducingDeadline(by: min(2, job.deadlineSeconds / 10))
+        let id = reference.id
         let stands: @Sendable () -> Bool = {
             guard let current = try? repository.taskReference(id: reference.id),
                   !current.cancelRequested, current.snapshot?.state.isTerminal != true, current.snapshot?.held != true,
@@ -141,10 +146,16 @@ actor NativeTaskGenerationBroker {
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return false }
             return true
         }
+        let admit: @Sendable () async throws -> Void = {
+            repeat {
+                while stopPressed(id) { try await Task.sleep(for: .milliseconds(20)) }
+                guard stands() else { throw CancellationError() }
+            } while stopPressed(id)
+        }
         let operation = Task {
             try await NativeInferenceDeadline.run(seconds: job.deadlineSeconds) {
-                guard stands() else { throw CancellationError() }
-                return try await generate(profile, execution)
+                try await admit()
+                return try await NativeTaskSendGate.$admit.withValue(admit) { try await generate(profile, execution) }
             }
         }
         let watcher = Task {
@@ -183,7 +194,7 @@ actor NativeTaskGenerationBroker {
             if let live = try? await client.fetch(current) {
                 guard !live.held, !live.cancelRequested, live.state == .running else { return }
             }
-            guard try repository.taskReference(id: reference.id)?.snapshot?.held != true else { return }
+            guard try repository.taskReference(id: reference.id)?.snapshot?.held != true, !stopPressed(reference.id) else { return }
             let reservation = try repository.reserveTaskGeneration(referenceID: reference.id, job: job)
             let completion: NativeTaskGenerationCompletion?
             let failure: String?

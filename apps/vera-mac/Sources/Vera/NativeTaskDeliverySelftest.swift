@@ -1,16 +1,28 @@
 import Foundation
 import GRDB
 
+final class NativeTaskSelftestSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+
+    func set() { lock.withLock { on = true } }
+
+    var isSet: Bool { lock.withLock { on } }
+}
+
 final class NativeTaskStopAfterReserving: NativeTaskGenerationRepository, @unchecked Sendable {
     let base: LocalChatRepository
     let phase: String
     private let lock = NSLock()
     private var done = false
+    private var press: (@Sendable (UUID) -> Void)?
 
     init(_ base: LocalChatRepository, phase: String) {
         self.base = base
         self.phase = phase
     }
+
+    func pressInstead(_ press: @escaping @Sendable (UUID) -> Void) { lock.withLock { self.press = press } }
 
     var stopped: Bool { lock.withLock { done } }
 
@@ -37,7 +49,7 @@ final class NativeTaskStopAfterReserving: NativeTaskGenerationRepository, @unche
     func reserveTaskGeneration(referenceID: UUID, job: NativeTaskGenerationJob) throws -> NativeTaskGenerationReservation {
         let reservation = try base.reserveTaskGeneration(referenceID: referenceID, job: job)
         guard reservation == .execute, job.phase == phase, lock.withLock({ !done }) else { return reservation }
-        _ = try base.requestTaskCancellation(id: referenceID)
+        if let press = lock.withLock({ press }) { press(referenceID) } else { _ = try base.requestTaskCancellation(id: referenceID) }
         lock.withLock { done = true }
         return reservation
     }
@@ -109,6 +121,7 @@ enum NativeTaskDeliverySelftest {
         try cardGoesWithTheResult()
         try await stopFromTheChat()
         try await stopBeforeTheSend()
+        try await stopPressHoldsTheNextRequest()
         try await cardAfterReopening()
         try await companionKeepsItsOwnControls()
         try stoppedEarlierGrowsNoCard()
@@ -135,6 +148,7 @@ enum NativeTaskDeliverySelftest {
                               nativeTaskClient: harness.engine.client, artifactPersistenceEnabled: false)
         store.conversations = (try? repository.listConversations()) ?? []
         store.nativeTaskTracker = harness.tracker
+        store.nativeTaskStopPresses = harness.presses
         return store
     }
 
@@ -241,9 +255,13 @@ enum NativeTaskDeliverySelftest {
             try require(writing, "The first section is being written when Stop is pressed")
             let before = await writingCalls(counter)
             if fromPanel, let row { store.stopOngoingWork(row) } else { store.cancelNativeTask(reference.id.uuidString) }
+            try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
+                        "The press from the \(fromPanel ? "panel row" : "card") holds the work at once, before the stop is saved")
             let ended = try await harness.wait(seconds: 5) { try harness.state(reference) == .canceled && card(shownReply(store, origin))?.status == .stopped }
             try require(ended, "Stop from the \(fromPanel ? "panel row" : "card") ends the work")
             try await Task.sleep(for: .milliseconds(400))
+            try require(!harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == true,
+                        "Once the stop is saved the press is let go")
             let after = await writingCalls(counter)
             let stopped = card(try repository.messages(conversationID: conversationID).first { $0.id == origin.assistantMessageID })
             try require(stopped?.status == .stopped && stopped?.canCancel == false && stopped?.milestone.hasPrefix("Stopped.") == true
@@ -447,6 +465,99 @@ enum NativeTaskDeliverySelftest {
                     "After the stop the loaded chat shows the stopped card and the copy, loaded or saved, shows none")
     }
 
+    static func pressedDocument(_ repository: LocalChatRepository, counter: NativeTaskEngineCounter, loaded: NativeTaskSelftestSwitch? = nil,
+                                finished: NativeTaskSelftestSwitch? = nil, brokerRepository: (any NativeTaskGenerationRepository)? = nil) throws -> NativeTaskEngineHarness {
+        try NativeTaskEngineHarness.make(repository: repository, counter: counter, brokerRepository: brokerRepository) { job in
+            if job.phase == "outline" {
+                return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
+            }
+            await counter.bump("loading:\(job.phase)")
+            while let loaded, !loaded.isSet { try await Task.sleep(for: .milliseconds(10)) }
+            try await NativeTaskSendGate.admit?()
+            await counter.bump("sent:\(job.phase)")
+            if job.phase == "draft-0", let finished {
+                while !finished.isSet { try await Task.sleep(for: .milliseconds(10)) }
+                return "Week one covers three short novels and a book of essays."
+            }
+            try await Task.sleep(for: .seconds(3600))
+            return ""
+        }
+    }
+
+    static func stopPressHoldsTheNextRequest() async throws {
+        let presses = NativeTaskStopPresses()
+        let twice = UUID()
+        presses.insert(twice)
+        presses.insert(twice)
+        presses.remove(twice)
+        let stillHeld = presses.contains(twice)
+        presses.remove(twice)
+        presses.remove(twice)
+        try require(stillHeld && !presses.contains(twice), "Two presses for the same work each hold it until their own stop step returns")
+        let request = try NativeResearchTaskRequest(objective: "Winter reading notes", deliverables: ["One page"],
+                                                    workerType: "document", title: "Winter reading plan")
+
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let finished = NativeTaskSelftestSwitch()
+        let harness = try pressedDocument(repository, counter: counter, finished: finished)
+        try await harness.start()
+        let reference = try await harness.service.submit(origin: try origin(repository), request: request, profile: harness.profile)
+        let out = try await harness.waitAsync { await counter.count("sent:draft-0") == 1 }
+        try require(out, "A section request is out before the press")
+        let before = await counter.count(prefix: "generate:")
+        harness.presses.insert(reference.id)
+        finished.set()
+        try await Task.sleep(for: .milliseconds(800))
+        let during = await counter.count(prefix: "generate:")
+        try require(during == before && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
+                    "After the press no next request begins when the one that was out comes back, with no stop saved yet: \(before) \(during)")
+        harness.presses.remove(reference.id)
+        let next = try await harness.waitAsync { await counter.count(prefix: "generate:") == before + 1 }
+        await harness.stop()
+        try require(next, "Let go with no stop saved, the work asks for its next request")
+
+        let second = try memoryRepository()
+        let secondCounter = NativeTaskEngineCounter()
+        let reserving = NativeTaskStopAfterReserving(second, phase: "draft-0")
+        let held = try pressedDocument(second, counter: secondCounter, brokerRepository: reserving)
+        let heldPresses = held.presses
+        reserving.pressInstead { heldPresses.insert($0) }
+        try await held.start()
+        let later = try await held.service.submit(origin: try origin(second), request: request, profile: held.profile)
+        let reserved = try await held.wait(seconds: 10) { reserving.stopped }
+        try await Task.sleep(for: .milliseconds(600))
+        let asked = await secondCounter.count("generate:draft-0")
+        let unsaved = try second.taskReference(id: later.id)?.cancelRequested == false
+        try require(reserved && asked == 0 && unsaved,
+                    "A press that lands after a request is reserved keeps it from going out, with no stop saved yet: reserved \(reserved), first section \(asked)")
+        held.presses.remove(later.id)
+        let resumed = try await held.waitAsync { await secondCounter.count("sent:draft-0") == 1 }
+        let carried = try held.state(later)
+        await held.stop()
+        try require(resumed && carried == .running,
+                    "When that press is let go with no stop saved, the request it held goes out and the work carries on: \(resumed) \(carried)")
+
+        let third = try memoryRepository()
+        let thirdCounter = NativeTaskEngineCounter()
+        let loaded = NativeTaskSelftestSwitch()
+        let loading = try pressedDocument(third, counter: thirdCounter, loaded: loaded)
+        try await loading.start()
+        let last = try await loading.service.submit(origin: try origin(third), request: request, profile: loading.profile)
+        let preparing = try await loading.waitAsync { await thirdCounter.count("loading:draft-0") == 1 }
+        try require(preparing, "A request is being prepared when the press lands")
+        loading.presses.insert(last.id)
+        loaded.set()
+        try await Task.sleep(for: .milliseconds(600))
+        let early = await thirdCounter.count("sent:draft-0")
+        try require(early == 0 && (try third.taskReference(id: last.id))?.cancelRequested == false,
+                    "A press that lands while a request is being prepared keeps it from being sent: \(early)")
+        loading.presses.remove(last.id)
+        let went = try await loading.waitAsync { await thirdCounter.count("sent:draft-0") == 1 }
+        await loading.stop()
+        try require(went, "Let go with no stop saved, that request is sent")
+    }
+
     static func stopAfterTheReplyIsDeleted() async throws {
         let repository = try memoryRepository()
         let counter = NativeTaskEngineCounter()
@@ -476,12 +587,15 @@ enum NativeTaskDeliverySelftest {
         try require(writing, "The first section is being written when that Stop is pressed")
         let before = await writingCalls(counter)
         if let row { store.stopOngoingWork(row) }
+        try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
+                    "That press holds the work at once too, before the stop is saved")
         let ended = try await harness.wait(seconds: 5) { try harness.engine.store.get(remote).state == .canceled }
         let endState = try harness.engine.store.get(remote).state
         try require(ended, "Stop from the panel row ends the work whose reply was deleted: \(endState)")
         try await Task.sleep(for: .milliseconds(400))
         let after = await writingCalls(counter)
         try require(after == before, "Nothing more is written after that Stop: \(before) \(after)")
+        try require(!harness.presses.contains(reference.id), "That press is let go once the stop is saved")
         store.reloadNativeTaskReferences()
         let rowAfter = OngoingWork.items(store.nativeTaskReferences, conversationID: origin.conversationID).first { $0.id == reference.id.uuidString }
         try require(rowAfter != nil && rowAfter?.stopTitle == nil, "The row then offers no Stop")
