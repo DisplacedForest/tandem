@@ -455,9 +455,9 @@ enum NativeCompanionRuleAskFixture {
         }
         harness.check.mode = .no
         let profileBefore: NativeDotProfile = harness.store.dotProfile
-        let reply = try await send(harness, ask)
-        let found = activities(reply)
-        let sentence = refusal(found.first)
+        let reply: Message = try await send(harness, ask)
+        let found: [NativeToolActivity] = activities(reply)
+        let sentence: String? = refusal(found.first)
         try require(found.count == 1 && found.first?.round == 1, "The service change came in the first round: \(found.map(\.round))")
         try require(sentence == NativeCompanionProfileTools.notAsked, "The service change is refused as not asked: \(sentence ?? "none")")
         try require(harness.check.calls.count == 1, "The check was asked once: \(harness.check.calls.count)")

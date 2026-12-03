@@ -1137,13 +1137,13 @@ extension SelfTest {
                 return (Data(), 503)
             }
             let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
-            let handOff = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
+            let handOff: NativeToolDefinition = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
                 allowedWorkerTypes: { ["general"] }, general: { assignment in
                     generalLog.started(["objective": .string(assignment)])
                     return try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual"))
                 }, didSave: { _ in saves.hit() })
-            let shelf = repairShelf(readLog)
-            let sign = NativeToolDefinition(
+            let shelf: NativeToolDefinition = repairShelf(readLog)
+            let sign: NativeToolDefinition = NativeToolDefinition(
                 id: "repair-sign", name: "print_sign", title: "Print a sign",
                 description: "Prints a sign for a greenhouse shelf. When to use: the person asks for a sign to be printed.",
                 parameters: .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("text")]),
@@ -1154,7 +1154,7 @@ extension SelfTest {
                     readLog.started(arguments)
                     return .object(["printed": .bool(true)])
                 })
-            let water = NativeToolDefinition(
+            let water: NativeToolDefinition = NativeToolDefinition(
                 id: "repair-water", name: "water_bed", title: "Water a bed",
                 description: "Waters a greenhouse bed. When to use: the person asks for a bed to be watered.",
                 parameters: .object(["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([:])]),
@@ -1178,9 +1178,9 @@ extension SelfTest {
             let cards = NativeRestrictionCards(approves: false)
             let (activities, transport) = try await restrictionDrive(tools, [first, second, reply("The request is answered.")],
                                                                     script: script, cards: cards)
-            let results = repairResults(transport)
-            let firstFields = repairFields(results["g-1"])
-            let secondFields = repairFields(results["g-2"])
+            let results: [String: String] = repairResults(transport)
+            let firstFields: [String: NativeJSONValue] = repairFields(results["g-1"])
+            let secondFields: [String: NativeJSONValue] = repairFields(results["g-2"])
             let firstError: String = repairText(firstFields["error"])
             let notRun: Bool = firstFields["not_run"] == NativeJSONValue.bool(true)
             let fault: String = repairText(firstFields["fault"])
@@ -1204,7 +1204,7 @@ extension SelfTest {
             try require(firstState == .failed, "The first call in \(scenario) is shown as not done")
             let message: String = repairText(secondFields["message"])
             let started: Bool = secondFields["started"] == NativeJSONValue.bool(true)
-            let references = try repository.taskReferences(conversationID: nil)
+            let references: [NativeTaskReference] = try repository.taskReferences(conversationID: nil)
             if starts {
                 try require(message == NativeTaskTools.startTheRest && !started,
                             "General work after a call stopped before it ran (\(scenario)) is saved: \(secondFields)")
