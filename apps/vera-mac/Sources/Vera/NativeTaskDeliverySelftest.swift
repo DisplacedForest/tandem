@@ -129,6 +129,7 @@ enum NativeTaskDeliverySelftest {
         try copyElsewhereKeepsNoRunningCard()
         try await loadedCopyKeepsNoRunningCard()
         try await stopAfterTheReplyIsDeleted()
+        try await NativeTaskPresenceLapseSelftest.run()
         print("  result delivery OK (one line then the result, once, card and Stop while running, stopped card, lines, failed, companion, documents, scheduled, old history, reader left alone, model context, copy)")
     }
 

@@ -111,6 +111,9 @@ actor NativeTaskGenerationExchange {
             return
         }
         job.outcome = body
+        if let served = presence[taskID], served.binding.id == body.bindingID {
+            presence[taskID] = Presence(binding: served.binding, expiry: ContinuousClock.now.advanced(by: .seconds(Self.presenceSeconds)))
+        }
     }
 
     func hasPresence(_ taskID: String, binding: NativeTaskAdmissionBinding) -> Bool {

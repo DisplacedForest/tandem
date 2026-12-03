@@ -501,6 +501,7 @@ enum NativeDSHSelftest {
     static func handedOffRestrictions() async throws {
         try await handedOffBoundaries()
         try await handedOffSpent()
+        try await handedOffBusy()
         try await handedOffChangedArgument()
         try await handedOffUnread()
         try await handedOffTooLong()
@@ -580,6 +581,36 @@ enum NativeDSHSelftest {
                     && report.contains("Not run: Check the garden. " + NativeRefusalList.ruledOutReason),
                     "The DSH work finishes and says the person asked not to: \(done.state)")
         try require(rig.model.checkAsked.allSatisfy { !$0.offeredTools && $0.choice == "none" }, "DSH checks offer no tools")
+    }
+
+    static func handedOffBusy() async throws {
+        let chat = try NativeInstructionSpentFixture.chat()
+        var environment = NativeInstructionSpentFixture.environment(chat, tools: [NativeInstructionSpentFixture.device(chat.device)])
+        let failed = NativeChatRulesCounter()
+        environment.checkObserved = { source in
+            if case .failed = source { failed.hit() }
+        }
+        let work = NativeInstructionSpentFixture.model()
+        let asked = NativeChatRulesCounter()
+        work.checks {
+            asked.hit()
+            if asked.count == 1 { throw NativeTaskExecutorUnavailable() }
+            return .text(NativeInstructionSpentFixture.yes)
+        }
+        let model = NativeHandedOffModel(work, ordinals: true)
+        let log = NativeHandedOffDriverLog()
+        let id = try NativeInstructionSpentFixture.work(chat, index: 1, said: NativeInstructionSpentFixture.typed)
+        let held = try await handedOffSettle(environment, model, log)
+        let earlyRows: Int = try environment.ledger.records(taskID: id).count
+        let nothingYet: Bool = chat.device.count == 0 && earlyRows == 0
+        try require(held.state == .blocked && nothingYet && failed.count == 0,
+                    "Under DSH a check asked while the app isn't serving the work waits for it, with no card: \(held.state)")
+        _ = try environment.tasks.resume(id)
+        let done = try await handedOffSettle(environment, model, log)
+        let doneRows: Int = try environment.ledger.records(taskID: id).filter { $0.state == .completed }.count
+        let ranOnce: Bool = chat.device.count == 1 && doneRows == 1
+        try require(done.state == .completed && ranOnce && asked.count == 2,
+                    "Under DSH the same step asks again once the app is back and the change runs once: \(done.state) \(chat.device.count)")
     }
 
     static func handedOffSpent() async throws {
