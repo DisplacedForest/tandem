@@ -154,8 +154,8 @@ extension SelfTest {
         try require(refused && wire.bodies.isEmpty, "A request refused at the point of sending never reaches the model: \(refused) \(wire.bodies.count)")
         let streamed = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Held ", "then ", "sent."], every: 0.05, from: 0.05))
         defer { streamed.stop() }
-        let brief = NativeTaskTransportLimits(connectAndSend: 0.3, firstReply: 10, replyIdle: 5, request: 60)
-        let late = try? await NativeTaskSendGate.$admit.withValue({ try await Task.sleep(for: .milliseconds(900)) }) {
+        let brief = NativeTaskTransportLimits(connectAndSend: 2, firstReply: 10, replyIdle: 5, request: 60)
+        let late = try? await NativeTaskSendGate.$admit.withValue({ try await Task.sleep(for: .milliseconds(3000)) }) {
             try await limitsComplete(streamed, job: limitsJob(), limits: brief)
         }
         try require(late?.content == "Held then sent." && streamed.bodies.count == 1,
@@ -163,7 +163,7 @@ extension SelfTest {
     }
 
     private static let scaledLimits = NativeTaskTransportLimits(connectAndSend: 3, firstReply: 3, replyIdle: 0.5, request: 60)
-    private static let roomyLimits = NativeTaskTransportLimits(connectAndSend: 10, firstReply: 6, replyIdle: 2, request: 120)
+    private static let roomyLimits = NativeTaskTransportLimits(connectAndSend: 10, firstReply: 10, replyIdle: 4, request: 120)
 
     private static func limitsJob(deadline: Double = 60, tools: [NativeTaskGenerationTool]? = nil) -> NativeTaskGenerationJob {
         let messages = [NativeTaskGenerationMessage(role: "user", content: "Write one section")]
@@ -225,7 +225,7 @@ extension SelfTest {
 
     private static func limitsLateFirstReply() async throws {
         let require = NativeTaskFixture.require
-        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Late ", "but ", "steady."], every: 0.1, from: 2.5))
+        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Late ", "but ", "steady."], every: 0.1, from: 5))
         defer { wire.stop() }
         let capture = NativeTaskTimingCapture()
         let result = try await limitsComplete(wire, job: limitsJob(), capture: capture)
@@ -235,14 +235,14 @@ extension SelfTest {
         try require(timing.count == 1 && timing[0].outcome == .completed, "One completed diagnostic is logged")
         let firstByte = timing[0].firstByteSeconds ?? 99
         let firstReply = timing[0].firstReplySeconds ?? 0
-        try require(firstReply >= 2.4 && firstReply > roomyLimits.replyIdle && firstByte < firstReply - 0.3,
+        try require(firstReply >= 4.9 && firstReply > roomyLimits.replyIdle && firstByte < firstReply - 0.3,
                     "The diagnostic records the first body byte and the first reply apart: \(timing[0])")
     }
 
     private static func limitsSteadyStream() async throws {
         let require = NativeTaskFixture.require
         let parts = (0..<40).map { "w\($0) " }
-        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(parts, every: 0.21, from: 0.21))
+        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(parts, every: 0.36, from: 0.36))
         defer { wire.stop() }
         let started = ContinuousClock.now
         let result = try await limitsComplete(wire, job: limitsJob())

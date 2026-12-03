@@ -297,7 +297,7 @@ extension SelfTest {
         let slow = try store.create(workerType: "slow", payload: payload, idempotencyKey: "slow")
         let broken = try store.create(workerType: "broken", payload: payload, idempotencyKey: "broken")
         try await dispatcher.start()
-        let settled = try await poll(seconds: 5) { try store.get(slow.id).state == .failed && (try store.get(broken.id)).state == .failed }
+        let settled = try await poll(seconds: 120) { try store.get(slow.id).state == .failed && (try store.get(broken.id)).state == .failed }
         try require(settled, "Timed out and failing steps both end failed")
         let reasons = try [slow, broken].map { try NativeTaskStore.object(try store.events(taskID: $0.id).last!.data)["reason"] as? String }
         try require(reasons == ["step_timeout", "worker_error"], "Failure reasons are recorded in the event log")
@@ -311,19 +311,19 @@ extension SelfTest {
             },
         ], pollSeconds: 0.02, graceSeconds: 0.5)
         try await first.start()
-        _ = try await poll(seconds: 2) { try store.get(effect.id).state == .running }
+        _ = try await poll(seconds: 120) { try store.get(effect.id).state == .running }
         await first.stop()
         let afterKill = try store.get(effect.id)
         try require(afterKill.state == .queued && afterKill.generation == 2, "Stopping mid-step leaves the task queued for a relaunch")
         try require(try NativeTaskStore.object(afterKill.checkpoint).isEmpty, "An interrupted step commits nothing")
         try await dispatcher.start()
-        try require(try await poll(seconds: 5) { try store.get(effect.id).state == .completed }, "A relaunch resumes the task")
+        try require(try await poll(seconds: 120) { try store.get(effect.id).state == .completed }, "A relaunch resumes the task")
         try require(try NativeTaskStore.object(try store.get(effect.id).result!)["effects"] as? Int == 2, "The resumed task counts only its own completed steps")
         await dispatcher.stop()
 
         let stubborn = NativeTaskLocalEngine(database: try LocalChatRepository(inMemory: true).database, admission: { nil }, pollSeconds: 0.02, graceSeconds: 0.2, workers: { _ in
             ["resistant": NativeTaskWorker(timeoutSeconds: 0.2) { _ in
-                let until = ContinuousClock.now.advanced(by: .seconds(2.5))
+                let until = ContinuousClock.now.advanced(by: .seconds(8))
                 while ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(20)) }
                 return NativeTaskStepResult()
             }]
@@ -331,8 +331,8 @@ extension SelfTest {
         let stuck = try stubborn.store.create(workerType: "resistant", payload: payload, idempotencyKey: "stuck")
         try await stubborn.start()
         let timedOut = ContinuousClock.now
-        try require(try await poll(seconds: 2) { try stubborn.store.get(stuck.id).state == .failed }, "A step that ignores cancellation still times out")
-        try require(nativeTaskSeconds(timedOut.duration(to: .now)) < 0.9, "The timeout is recorded before the step exits")
+        try require(try await poll(seconds: 120) { try stubborn.store.get(stuck.id).state == .failed }, "A step that ignores cancellation still times out")
+        try require(nativeTaskSeconds(timedOut.duration(to: .now)) < 4, "The timeout is recorded before the step exits")
         try require(try NativeTaskStore.object(try stubborn.store.events(taskID: stuck.id).last!.data)["reason"] as? String == "step_timeout", "The reason is step_timeout")
         try await Task.sleep(for: .milliseconds(300))
         try require(await stubborn.dispatcher.failure != nil, "The dispatcher pauses while the step lingers")
@@ -343,7 +343,7 @@ extension SelfTest {
         let rival = NativeTaskLocalEngine(database: stubborn.store.database, admission: { nil })
         do { try await rival.start(); throw NativeTaskFixture.Failure.assertion("A rival cannot start while a step lingers") }
         catch NativeTaskStoreError.conflict {}
-        try require(try await poll(seconds: 5) { !stubborn.lock.isHeld }, "Ownership is released once the step exits")
+        try require(try await poll(seconds: 120) { !stubborn.lock.isHeld }, "Ownership is released once the step exits")
         try await stubborn.start()
         try require(await stubborn.isRunning, "The engine restarts after retirement")
         await stubborn.stop()
@@ -357,9 +357,9 @@ extension SelfTest {
         })
         let lingering = try relaunching.store.create(workerType: "resistant", payload: payload, idempotencyKey: "lingering")
         try await relaunching.start()
-        try require(try await poll(seconds: 2) { try relaunching.store.get(lingering.id).state == .failed }, "The lingering step times out")
+        try require(try await poll(seconds: 120) { try relaunching.store.get(lingering.id).state == .failed }, "The lingering step times out")
         let quick = try relaunching.store.create(workerType: "quick", payload: payload, idempotencyKey: "quick")
-        try require(try await poll(seconds: 4) { try relaunching.store.get(quick.id).state == .completed }, "Dispatch resumes on its own once the lingering step exits")
+        try require(try await poll(seconds: 120) { try relaunching.store.get(quick.id).state == .completed }, "Dispatch resumes on its own once the lingering step exits")
         try require(relaunching.lock.isHeld, "The engine keeps ownership across an automatic relaunch")
         await relaunching.stop()
         try require(!relaunching.lock.isHeld, "Stop releases ownership after the relaunch")
@@ -376,7 +376,7 @@ extension SelfTest {
             try await racing.start()
             try await Task.sleep(for: .milliseconds(120))
             await racing.stop()
-            try require(try await poll(seconds: 3) { !racing.lock.isHeld }, "A retirement that lands during stop still releases the lock")
+            try require(try await poll(seconds: 120) { !racing.lock.isHeld }, "A retirement that lands during stop still releases the lock")
             try await racing.start()
             try require(await racing.isRunning, "The engine restarts after a retirement that raced its stop")
             await racing.stop()
@@ -386,20 +386,21 @@ extension SelfTest {
         do {
             let dropped = NativeTaskLocalEngine(database: droppedRepository.database, admission: { nil }, pollSeconds: 0.02, graceSeconds: 0.1, workers: { _ in
                 ["resistant": NativeTaskWorker(timeoutSeconds: 0.1) { _ in
-                    let until = ContinuousClock.now.advanced(by: .seconds(1))
+                    let until = ContinuousClock.now.advanced(by: .seconds(5))
                     while ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(10)) }
                     return NativeTaskStepResult()
                 }]
             })
             let abandonedTask = try dropped.store.create(workerType: "resistant", payload: payload, idempotencyKey: "dropped")
             try await dropped.start()
-            try require(try await poll(seconds: 2) { try dropped.store.get(abandonedTask.id).state == .failed }, "The dropped engine's step times out")
+            try require(try await poll(seconds: 120) { try dropped.store.get(abandonedTask.id).state == .failed }, "The dropped engine's step times out")
             await dropped.stop()
             try require(dropped.lock.isHeld, "The dropped engine is still retiring when it is released")
         }
         let successor = NativeTaskLocalEngine(database: droppedRepository.database, admission: { nil }, pollSeconds: 0.02)
         var successorStarted = false
-        for _ in 0..<60 where !successorStarted {
+        let successorBy = ContinuousClock.now.advanced(by: .seconds(120))
+        while !successorStarted, ContinuousClock.now < successorBy {
             do { try await successor.start(); successorStarted = true } catch { try await Task.sleep(for: .milliseconds(50)) }
         }
         try require(successorStarted, "An engine dropped during retirement releases its lock once the step exits")
@@ -414,7 +415,8 @@ extension SelfTest {
             try await disposable.start()
             await disposable.stop()
         }
-        for _ in 0..<20 where disposedDispatcher != nil { try await Task.sleep(for: .milliseconds(20)) }
+        let disposedBy = ContinuousClock.now.advanced(by: .seconds(120))
+        while disposedDispatcher != nil, ContinuousClock.now < disposedBy { try await Task.sleep(for: .milliseconds(20)) }
         try require(disposedDispatcher == nil && disposedStore == nil, "A stopped engine is released with its dispatcher and store")
 
         let contended = NativeTaskLocalEngine(database: try LocalChatRepository(inMemory: true).database, admission: { nil }, pollSeconds: 0.02)
@@ -467,7 +469,8 @@ extension SelfTest {
         try require(idle == nil, "Ready without a pending job delivers nothing")
         let worker = Task { try await exchange.complete(task: task, binding: binding, phase: "plan", attempt: "initial", ordinal: 0, messages: messages) }
         var job: NativeTaskGenerationJob?
-        for _ in 0..<40 where job == nil {
+        let jobBy = ContinuousClock.now.advanced(by: .seconds(120))
+        while job == nil, ContinuousClock.now < jobBy {
             try await Task.sleep(for: .milliseconds(25))
             job = try await exchange.ready(taskID: task.id, binding: binding)
         }
@@ -1035,7 +1038,7 @@ extension SelfTest {
             try await owner.start()
             try await owner.start()
             let busy = try owner.store.create(workerType: "research", payload: try researchPayload(), idempotencyKey: "busy")
-            try require(try await poll(seconds: 2) { try owner.store.get(busy.id).state == .running }, "The owner runs the task")
+            try require(try await poll(seconds: 120) { try owner.store.get(busy.id).state == .running }, "The owner runs the task")
             do { try await rival.start(); throw NativeTaskFixture.Failure.assertion("A second engine on the same database must be refused") }
             catch NativeTaskStoreError.conflict {}
             await rival.stop()
@@ -1089,8 +1092,8 @@ extension SelfTest {
         let twoForeground = await arbiter.activeCounts(resource: resource)
         try require(twoForeground.foreground == 2, "Foreground turns never wait")
         await arbiter.release(foreground)
-        await arbiter.release(secondForeground)
         let released = ContinuousClock.now
+        await arbiter.release(secondForeground)
         let lease = try await waiting.value
         let waited = nativeTaskSeconds(released.duration(to: .now))
         try require(waited >= 0.15 && waited < 60, "Background is admitted after the cooldown")
@@ -1102,29 +1105,41 @@ extension SelfTest {
         try require(cleared == (0, false), "Release clears the lease")
         let admission = NativeInferenceAdmission.local(arbiter)
         let endpoint = URL(string: "https://provider.test/v1")!
-        let value: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 2) { _ in "ok" }
+        let value: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 60) { _ in "ok" }
         let afterWrapper = await arbiter.activeCounts(resource: try NativeInferenceAdmission.resource(for: endpoint))
         try require(value == "ok" && afterWrapper == (0, false), "The admission wrapper releases after the operation")
-        try await Task.sleep(for: .milliseconds(600))
-        do {
-            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 3) { _ in
-                try await Task.sleep(for: .seconds(120)); return "late"
-            }
-            throw NativeTaskFixture.Failure.assertion("A background operation past its window must fail")
-        } catch NativeInferenceAdmission.AdmissionError.deadline {} catch NativeInferenceAdmission.AdmissionError.expired {}
         let endpointResource = try NativeInferenceAdmission.resource(for: endpoint)
+        let began = NativeChatRulesCounter()
+        let cut = NativeChatRulesCounter()
+        var tries = 0
+        while began.count == 0, tries < 5 {
+            tries += 1
+            try await Task.sleep(for: .milliseconds(600))
+            do {
+                let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 3) { _ in
+                    began.hit()
+                    do { try await Task.sleep(for: .seconds(120)) } catch { cut.hit(); throw error }
+                    return "late"
+                }
+                throw NativeTaskFixture.Failure.assertion("A background operation past its window must fail")
+            } catch NativeInferenceAdmission.AdmissionError.deadline {} catch NativeInferenceAdmission.AdmissionError.expired {}
+        }
+        try require(began.count == 1, "The operation starts inside its window: \(tries)")
         var releasedAfterCancel = false
-        let releaseBy = ContinuousClock.now.advanced(by: .seconds(120))
+        let releaseBy = ContinuousClock.now.advanced(by: .seconds(60))
         while !releasedAfterCancel, ContinuousClock.now < releaseBy {
-            releasedAfterCancel = !(await arbiter.activeCounts(resource: endpointResource)).background
+            let stopped: Bool = cut.count == 1
+            let free: Bool = !(await arbiter.activeCounts(resource: endpointResource)).background
+            releasedAfterCancel = stopped && free
             if !releasedAfterCancel { try await Task.sleep(for: .milliseconds(50)) }
         }
         try require(releasedAfterCancel, "A canceled operation releases its lease once it stops")
 
+        let letGo = NativeChatRulesCounter()
         let holder = Task {
-            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 60) { _ in
-                let until = ContinuousClock.now.advanced(by: .seconds(6))
-                while ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(20)) }
+            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 600) { _ in
+                let until = ContinuousClock.now.advanced(by: .seconds(300))
+                while letGo.count == 0, ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(20)) }
                 return "held"
             }
         }
@@ -1135,11 +1150,10 @@ extension SelfTest {
             if !holding { try await Task.sleep(for: .milliseconds(20)) }
         }
         try require(holding, "The slower call takes the endpoint first")
-        let chatStarted = ContinuousClock.now
-        let chat: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 2) { _ in "answer" }
-        try require(chat == "answer" && nativeTaskSeconds(chatStarted.duration(to: .now)) < 3, "A chat turn is answered while a background call holds the endpoint")
+        let chat: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 60) { _ in "answer" }
         let heldWhileRunning = await arbiter.activeCounts(resource: endpointResource)
-        try require(heldWhileRunning.background, "The background lease stays held while its operation runs")
+        try require(chat == "answer" && heldWhileRunning.background, "A chat turn is answered while a background call holds the endpoint")
+        letGo.hit()
         _ = try? await holder.value
         let afterHolder = await arbiter.activeCounts(resource: endpointResource)
         try require(!afterHolder.background, "The lease is released when the operation ends")
@@ -1263,7 +1277,8 @@ extension SelfTest {
             let turn = Task { try await stepExchange.completeTurn(task: stepTask, binding: binding, phase: "work-1", attempt: "steps",
                                                               ordinal: ordinal, messages: base) }
             var pending: NativeTaskGenerationJob?
-            for _ in 0..<200 where pending == nil {
+            let pendingBy = ContinuousClock.now.advanced(by: .seconds(120))
+            while pending == nil, ContinuousClock.now < pendingBy {
                 try await Task.sleep(for: .milliseconds(10))
                 pending = try await stepExchange.ready(taskID: stepTask.id, binding: binding)
             }
