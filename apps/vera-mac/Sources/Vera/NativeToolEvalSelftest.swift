@@ -1603,7 +1603,6 @@ extension NativeToolEval {
                               nativeToolRegistry: NativeToolRegistry(definitions: [send]), artifactPersistenceEnabled: false)
         let gate = NativeToolEvalCheckGate()
         store.requestAuthorization = { messages in
-            if NativeRequestAuthorizer.asksStartCheck(messages) { return NativeRequestAuthorizer.refusalCheckReply(.notRuledOut) }
             if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
             gate.enter()
             try await Task.sleep(for: .seconds(60))
@@ -1675,8 +1674,8 @@ extension NativeToolEval {
         try await askingChecks()
         try startChecks()
         try startTallyChecks()
-        try writtenStartChecks()
         try memoryChecks()
+        try await forcedChecks()
         let cases = NativeToolEvalCases.companionCases
         let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: coreRuns, revision: "fixture", preferences: false)
         try require(outcome.report.results.count == cases.count, "companion: every case ran once (\(outcome.report.results.count) of \(cases.count))")

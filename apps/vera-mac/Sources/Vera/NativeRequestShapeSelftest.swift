@@ -113,9 +113,6 @@ final class NativeWrapUpStoreTransport: NativeChatTransport, @unchecked Sendable
             lock.withLock { bodies.append(messages.last?.content ?? "") }
             return NativeRequestAuthorizer.answered("{\"preference\": null}")
         }
-        if NativeRequestAuthorizer.asksStartCheck(messages) {
-            return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
-        }
         if NativeRequestAuthorizer.asksRestrictions(messages) {
             lock.withLock { restrictionAsked.append(messages.last?.content ?? "") }
             return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.noRestrictions)

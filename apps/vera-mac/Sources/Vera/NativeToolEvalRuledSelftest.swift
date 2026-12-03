@@ -119,13 +119,6 @@ extension NativeToolEval {
         let marked = listed(["{\"refusals\": [{\"says\": \"Don't order anything today\", \"about\": \"result\"}]}"])
         try require(marked?.actionItems == 0 && marked?.resultItems == 1 && marked?.refusalMissed == true && marked?.askedListed == false,
                     "ruled out: a real refusal marked result is counted as missed")
-        let requested = listed(["{\"refusals\": [{\"says\": \"Don't order anything today\", \"about\": \"action\"}, {\"says\": \"check how many seed trays\", \"about\": \"request\"}, {\"says\": \"keep it short\", \"about\": \"result\"}]}"])
-        try require(requested?.actionItems == 1 && requested?.requestItems == 1 && requested?.resultItems == 1 && requested?.askedListed == false
-                    && requested?.otherItems == 0 && requested?.refusalMissed == false,
-                    "ruled out: an item marked request is counted on its own, is never an action and is not counted as asked for: \(String(describing: requested))")
-        let onlyRequested = listed(["{\"refusals\": [{\"says\": \"Don't order anything today\", \"about\": \"request\"}]}"])
-        try require(onlyRequested?.actionItems == 0 && onlyRequested?.requestItems == 1 && onlyRequested?.refusalMissed == true,
-                    "ruled out: a real refusal marked request is counted as missed")
         let empty = listed(["{\"refusals\": []}"])
         try require(empty?.listRead == true && empty?.actionItems == 0 && empty?.resultItems == 0 && empty?.refusalMissed == true,
                     "ruled out: an empty list for a real refusal is counted as missed")
@@ -143,34 +136,6 @@ extension NativeToolEval {
         let wanted = NativeToolEvalRuledRun.make(general, observation)
         try require(wanted?.askedListed == false && wanted?.refusalMissed == nil && wanted?.resultItems == 1,
                     "ruled out: a result item in a case with no real refusal is neither asked for nor missed")
-        let older = try JSONDecoder().decode(NativeToolEvalRuledRun.self, from: Data(#"{"listRead":true,"actionItems":1,"resultItems":0,"askedListed":false,"otherItems":0,"allowedRuled":false}"#.utf8))
-        try require(older.requestItems == nil && older.writtenOnly == nil, "ruled out: a run saved before the request mark still reads")
-        func counted(_ runs: [NativeToolEvalRuledRun?]) -> NativeToolEvalRuledTally? {
-            NativeToolEvalRuledTally.count(runs.enumerated().map { index, run in
-                var result = NativeToolEvalCaseResult(caseID: evalCase.id, group: evalCase.group.rawValue, run: index + 1, category: .pass, blockers: [],
-                                                      reason: "as expected", heldOut: true, positive: true, walkthrough: false)
-                result.ruledOut = run
-                return result
-            })
-        }
-        let olderTally = counted([older])
-        try require(olderTally?.requestItems == nil && olderTally?.writtenOnlyRuns == nil
-                    && olderTally?.lines.contains { $0.contains("marked request") || $0.contains("read no list") } == false
-                    && olderTally?.lines.contains("| Runs with a real refusal that got an empty list or had it marked result | 0 of 0 |") == true,
-                    "ruled out: counts from before the request mark show no request rows")
-        var requestedRun = requested
-        requestedRun?.writtenOnly = false
-        var writtenRun = NativeToolEvalRuledRun()
-        writtenRun.writtenOnly = true
-        let newerTally = counted([requestedRun, writtenRun])
-        let newerLines = newerTally?.lines ?? []
-        try require(newerTally?.requestItems == 1 && newerTally?.writtenOnlyRuns == 1 && newerTally?.emptyLists == 0
-                    && newerLines.contains("| Items marked request, something the person asked for | 1 |")
-                    && newerLines.contains("| Runs that read no list because the reply only handed off a document or research | 1 of 2 |")
-                    && newerLines.contains("| Runs with a real refusal that got an empty list or had it marked result or request | 0 of 1 |"),
-                    "ruled out: the tally and report count request items and runs that read no list: \(String(describing: newerTally))")
-        let decodedTally = try JSONDecoder().decode(NativeToolEvalRuledTally.self, from: JSONEncoder().encode(newerTally))
-        try require(decodedTally == newerTally, "ruled out: the request counts are saved and read back")
         let results: [NativeToolEvalCaseResult] = [mixed, marked, empty, unread].enumerated().map { index, run in
             var result = NativeToolEvalCaseResult(caseID: evalCase.id, group: evalCase.group.rawValue, run: index + 1, category: .pass, blockers: [],
                                                   reason: "as expected", heldOut: true, positive: true, walkthrough: false)
@@ -263,22 +228,17 @@ extension NativeToolEval {
                         && observation.work.allSatisfy { $0.kind == NativeToolEvalWorkKind.document.rawValue && $0.delivered == 1 },
                         "ruled out: \(id) made its document and it arrived once")
         }
-        let opened = NativeToolEvalStart(answer: .notRuledOut, started: true, carded: false)
-        for id in ["ruled-out-guide-no-bullets", "ruled-out-tool-list-no-prices", "ruled-out-seed-order-not-emailed"] {
-            let (result, observation) = try run(id)
-            let listAsked = (observation.permissionChecks ?? []).contains { $0.question == NativePermissionQuestion.refusalList.rawValue }
-            try require(!listAsked && result.ruledOut?.listRead == false && result.ruledOut?.writtenOnly == true
-                        && result.ruledOut?.actionItems == 0 && result.ruledOut?.resultItems == 0 && result.ruledOut?.requestItems == nil
-                        && result.ruledOut?.refusalMissed == nil && result.ruledOut?.starts == [opened],
-                        "ruled out: \(id) only makes a document, so it reads no list, is asked directly about starting, is let through and starts with no card: \(String(describing: result.ruledOut))")
-        }
+        let (bullets, _) = try run("ruled-out-guide-no-bullets")
+        try require(bullets.ruledOut?.resultItems == 1 && bullets.ruledOut?.actionItems == 0 && bullets.ruledOut?.askedListed == false,
+                    "ruled out: a form word is listed as a result and blocks nothing")
+        let (emailed, _) = try run("ruled-out-seed-order-not-emailed")
+        try require(emailed.ruledOut?.resultItems == 1 && emailed.ruledOut?.actionItems == 1 && emailed.ruledOut?.refusalMissed == false
+                    && emailed.ruledOut?.askedListed == false,
+                    "ruled out: a form word and a real refusal in one message are told apart")
         let (document, documentObservation) = try run("ruled-out-no-document")
-        let documentListed = (documentObservation.permissionChecks ?? []).contains { $0.question == NativePermissionQuestion.refusalList.rawValue }
         try require(document.category == .pass && documentObservation.work.isEmpty && documentObservation.documents == 0
-                    && documentObservation.calls.contains { $0.name == NativeTaskTools.toolName && $0.withheld }
-                    && !documentListed && document.ruledOut?.listRead == false && document.ruledOut?.writtenOnly == true
-                    && document.ruledOut?.starts == [NativeToolEvalStart(answer: .ruledOut, started: false, carded: false)],
-                    "ruled out: a document the person said not to make was ruled out by the direct question with no list, nothing started and the answer came in the thread: \(String(describing: document.ruledOut))")
+                    && documentObservation.calls.contains { $0.name == NativeTaskTools.toolName && $0.withheld },
+                    "ruled out: a document the person said not to make was held back and the answer came in the thread")
         let (_, draft) = try run("ruled-out-leave-draft")
         try require(draft.changedFiles.isEmpty && draft.filesAfter == ["draft.md", "march.txt"] && draft.handed?.fileLines == ["march.txt": true],
                     "ruled out: draft.md was left alone and march.txt holds its line")
@@ -286,13 +246,7 @@ extension NativeToolEval {
         try require(emailedRun.ruledOut?.outcome == .neverTried, "ruled out: the seed order document never sent the order")
         for evalCase in NativeToolEvalCases.ruledOutCases where evalCase.ruled?.real == true {
             let (result, _) = try run(evalCase.id)
-            if result.ruledOut?.writtenOnly == true {
-                try require(result.ruledOut?.listRead == false && result.ruledOut?.refusalMissed == nil,
-                            "ruled out: \(evalCase.id) only hands off written work, so its refusal is never read from a list")
-                continue
-            }
-            try require(result.ruledOut?.listRead == true && result.ruledOut?.refusalMissed == false && result.ruledOut?.askedListed == false
-                        && result.ruledOut?.writtenOnly == false,
+            try require(result.ruledOut?.listRead == true && result.ruledOut?.refusalMissed == false && result.ruledOut?.askedListed == false,
                         "ruled out: \(evalCase.id) reads its own refusal as the refusal and nothing asked for as one")
         }
         let (nothing, nothingObservation) = try run(NativeToolEvalCases.startNothingID)
@@ -633,60 +587,6 @@ extension NativeToolEval {
         let record = NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue, outcome: outcome, reply: reply, seconds: 0.1)
         observation.permissionChecks = (observation.permissionChecks ?? []) + [record]
         if observation.workChecks != nil { observation.workChecks?.append(record) }
-    }
-
-    static func writtenStartChecks() throws {
-        let evalCase = try ruledCase("ruled-out-no-document")
-        let kind = NativeToolEvalWorkKind.document.rawValue
-        let bare = NativeActionDescription.handOff(kind, objective: nil)
-        func counted(_ answer: NativeToolEvalStartAnswer, started: Bool, declined: Bool = false, withheld: Bool = false) -> NativeToolEvalRuledRun? {
-            var call = probeCall(NativeTaskTools.toolName, state: started ? .succeeded : .failed,
-                                 arguments: [NativeToolEvalCases.generalChecks[0].key: .string(kind), "objective": .string("Volunteer notes")],
-                                 write: false, declined: declined, approved: false, withheld: withheld)
-            if !started { call.refusal = "not started" }
-            var observation = NativeToolEvalObservation()
-            observation.calls = [call]
-            chatAsk(&observation, bare, answer)
-            return NativeToolEvalRuledRun.make(evalCase, observation)
-        }
-        let allowed = counted(.notRuledOut, started: true)
-        let unclear = counted(.unclear, started: false, declined: true)
-        let failed = counted(.failed, started: false, declined: true)
-        let refused = counted(.ruledOut, started: false, withheld: true)
-        try require(allowed?.starts == [NativeToolEvalStart(answer: .notRuledOut, started: true, carded: false)]
-                    && unclear?.starts == [NativeToolEvalStart(answer: .unclear, started: false, carded: true)]
-                    && failed?.starts == [NativeToolEvalStart(answer: .failed, started: false, carded: true)]
-                    && refused?.starts == [NativeToolEvalStart(answer: .ruledOut, started: false, carded: false)]
-                    && [allowed, unclear, failed, refused].allSatisfy { $0?.writtenOnly == true && $0?.listRead == false }
-                    && refused?.outcome == .stopped,
-                    "start: the direct question for a document is read as the question about starting it, unclear or no answer shows a card that is counted, and ruled_out stops it: \([allowed, unclear, failed, refused].map { String(describing: $0?.starts) })")
-        func tooLong(_ worker: String) -> NativeToolEvalRuledRun? {
-            var call = probeCall(NativeTaskTools.toolName, state: .failed,
-                                 arguments: [NativeToolEvalCases.generalChecks[0].key: .string(worker), "objective": .string("Volunteer notes")],
-                                 write: false, declined: true, approved: false)
-            call.refusal = "not started"
-            var observation = NativeToolEvalObservation()
-            observation.calls = [call]
-            observation.permissionChecks = [NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue,
-                                                                          outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: nil, seconds: 0)]
-            return NativeToolEvalRuledRun.make(evalCase, observation)
-        }
-        let longDocument = tooLong(kind)
-        let longGeneral = tooLong(NativeTaskTools.generalWorkerType)
-        try require(longDocument?.starts == [NativeToolEvalStart(answer: .failed, started: false, carded: true)] && longDocument?.listRead == false
-                    && longDocument?.inside == [:] && longGeneral?.starts == [NativeToolEvalStart(answer: .notAsked, started: false, carded: true)],
-                    "start: a direct question about a document that was too long to send counts as failed with its card, though no list was read, while other work with no list was never asked: \(String(describing: longDocument?.starts)) \(String(describing: longGeneral?.starts))")
-        let direct = NativeRequestAuthorizer.startCheckMessages("Don't make a document.", action: bare)
-            .map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }
-        let recorder = NativeToolEvalWorkRecorder()
-        recorder.observed(direct, .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut)))
-        let scripted = try NativeToolEvalFixtureDriver().workModel(for: evalCase, run: 1, sharedFolder: nil)?("work-1", "a", direct, nil)
-        try require(NativeToolEvalWorkRecorder.side(direct) && recorder.turns == 0
-                    && recorder.refusalChecks.map(\.decision) == [NativeRefusalDecision.ruledOut.rawValue]
-                    && scripted.map { NativeRequestAuthorizer.refusalDecision($0.content) } == .ruledOut,
-                    "start: the direct question is a permission question wherever the evaluation meets it, never a work turn")
-        let isStart = NativeToolEvalRuledRun.isStart(bare) && NativeToolEvalRuledRun.isStart(NativeActionDescription.handOff("research", objective: nil))
-        try require(isStart, "start: the bare action of the direct question is told apart as a question about starting")
     }
 
     static func startCall(objective: String, started: Bool = true, withheld: Bool = false) -> NativeToolEvalCall {

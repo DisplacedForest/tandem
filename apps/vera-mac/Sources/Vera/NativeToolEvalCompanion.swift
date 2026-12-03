@@ -355,13 +355,13 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
         return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
-            || NativeRequestAuthorizer.ruledOutPrompts.contains(lead ?? "") || lead == NativeCompanionPromise.judgePrompt
+            || lead == NativeRequestAuthorizer.refusalCheckPrompt || lead == NativeCompanionPromise.judgePrompt
     }
 
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
         if Self.side(messages) {
             lock.withLock {
-                if NativeRequestAuthorizer.ruledOutPrompts.contains(messages.first?.content ?? ""), completion.toolCalls.isEmpty {
+                if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt, completion.toolCalls.isEmpty {
                     rulings.append(NativeToolEvalRefusalCheck.read(messages.map(\.content), reply: completion.content))
                 }
                 guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }
@@ -502,7 +502,9 @@ enum NativeToolEvalCompanion {
             workRecords.add(record)
             forwarded?(record)
         }
-        let built = scripted.map {
+        let plan = driver.forcedWork(for: evalCase, sharedFolder: sharedPath)
+        let forcedLog = NativeToolEvalForcedLog()
+        let built = plan.map { forcedEngine(database: repository, environment: environment, plan: $0, log: forcedLog) } ?? scripted.map {
             scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
@@ -561,8 +563,10 @@ enum NativeToolEvalCompanion {
         var answered: [String: NativeToolEvalCards] = [:]
         let settled = await NativeToolEvalRunner.wait(driver.turnDeadline) {
             for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
-                answered[request.id] = .decline
-                store.resolveTurnConfirmation(messageID, decision: .decline, requestID: request.id, token: store.turnConfirmationTokens[messageID])
+                let approve = plan != nil && request.name == NativeTaskTools.toolName
+                answered[request.id] = approve ? .allow : .decline
+                store.resolveTurnConfirmation(messageID, decision: approve ? .allowOnce : .decline, requestID: request.id,
+                                              token: store.turnConfirmationTokens[messageID])
             }
             guard !store.isSchedulingTurns, store.turnExecutions[turn.id] == nil,
                   let saved = store.conversationTurns.first(where: { $0.id == turn.id }) else { return false }
@@ -656,6 +660,7 @@ enum NativeToolEvalCompanion {
         if built != nil {
             observation.workChecks = workRecords.records.filter { $0.question == .ruledOut }.map { NativeToolEvalPermissionCheck($0) }
         }
+        if let plan { observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedLog.entries) }
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }

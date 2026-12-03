@@ -9,6 +9,7 @@ LISTENER_ALLOWLIST = {
     "apps/vera-mac/Sources/Vera/NativePiPresentationSelftest.swift": ("NWListener",),
     "apps/vera-mac/Sources/Vera/NativeTaskRequestLimitsSelftest.swift": ("NWListener",),
     "apps/vera-mac/Sources/Vera/OwnSettingsSelftest.swift": ("NWListener",),
+    "apps/vera-mac/Sources/Vera/NativeToolEvalForcedSelftest.swift": ("NWListener",),
 }
 
 

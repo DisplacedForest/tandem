@@ -965,16 +965,6 @@ struct NativeToolLoop: Sendable {
                                     if let restrictionCheck {
                                         if authorizer?.tooLarge.isSet == true {
                                             refusalCard = true
-                                        } else if NativeActionDescription.startsWrittenWork(definition, arguments) {
-                                            try await checkAuthorization()
-                                            let proposedCall = NativeProposedCall(definition, arguments: arguments)
-                                            let started = try await restrictionCheck.start(NativeActionDescription.startKind(arguments))
-                                            try await checkAuthorization()
-                                            switch started {
-                                            case .allowed: evaluated = proposedCall.description
-                                            case .ruledOut: throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
-                                            case .unclear, .unavailable: refusalCard = true
-                                            }
                                         } else if NativeActionDescription.startsGeneralWork(definition, arguments) {
                                             refusalCard = false
                                         } else if refusalsDown {

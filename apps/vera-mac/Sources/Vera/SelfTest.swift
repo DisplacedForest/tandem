@@ -149,7 +149,6 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
     private var restrictionAnswer = NativeRequestAuthorizer.noRestrictions
     private var restrictionAsked: [String] = []
     private var refusalCheckAnswer = NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
-    private var refusalCheckChosen = false
     private var refusalCheckAsked: [String] = []
 
     init(rounds: [[NativeChatStreamSnapshot]]) {
@@ -163,12 +162,7 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
     var restrictionChecks: [String] { locked { restrictionAsked } }
     func answerRestrictions(_ reply: String) { locked { restrictionAnswer = reply } }
     var refusalChecks: [String] { locked { refusalCheckAsked } }
-    func answerRefusalChecks(_ reply: String) {
-        locked {
-            refusalCheckAnswer = reply
-            refusalCheckChosen = true
-        }
-    }
+    func answerRefusalChecks(_ reply: String) { locked { refusalCheckAnswer = reply } }
 
     func discoverModels() async throws -> [String] { ["local-model"] }
 
@@ -179,11 +173,6 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
             if NativeRequestAuthorizer.asksRestrictions(messages) {
                 restrictionAsked.append(messages.last?.content ?? "")
                 return [NativeChatStreamSnapshot(content: restrictionAnswer, toolCalls: [], finishReason: "stop")]
-            }
-            if NativeRequestAuthorizer.asksStartCheck(messages) {
-                refusalCheckAsked.append(messages.last?.content ?? "")
-                let open: String = NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)
-                return [NativeChatStreamSnapshot(content: refusalCheckChosen ? refusalCheckAnswer : open, toolCalls: [], finishReason: "stop")]
             }
             if NativeRequestAuthorizer.asksRefusalCheck(messages) {
                 refusalCheckAsked.append(messages.last?.content ?? "")
