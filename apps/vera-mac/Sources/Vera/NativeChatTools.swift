@@ -963,7 +963,6 @@ struct NativeToolLoop: Sendable {
                                     var refusalCard = false
                                     var evaluated: String?
                                     if let restrictionCheck {
-                                        let startsAnyway = NativeActionDescription.startsGeneralWork(definition, arguments)
                                         if authorizer?.tooLarge.isSet == true {
                                             refusalCard = true
                                         } else if NativeActionDescription.startsWrittenWork(definition, arguments) {
@@ -976,8 +975,10 @@ struct NativeToolLoop: Sendable {
                                             case .ruledOut: throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                             case .unclear, .unavailable: refusalCard = true
                                             }
+                                        } else if NativeActionDescription.startsGeneralWork(definition, arguments) {
+                                            refusalCard = false
                                         } else if refusalsDown {
-                                            refusalCard = !startsAnyway
+                                            refusalCard = true
                                         } else {
                                             if refusals == nil {
                                                 try await checkAuthorization()
@@ -996,10 +997,10 @@ struct NativeToolLoop: Sendable {
                                                 case .ruledOut:
                                                     throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                                 case .unclear:
-                                                    refusalCard = !startsAnyway
+                                                    refusalCard = true
                                                 case .unavailable:
                                                     refusalsDown = true
-                                                    refusalCard = !startsAnyway
+                                                    refusalCard = true
                                                 }
                                             }
                                         }

@@ -123,6 +123,7 @@ enum NativeHandedOffFixture {
         try await lookupRuledOut()
         try await changeRuledOut()
         try await ownFirstAction()
+        try await startRuledOutInside()
         try await keptThenBroken()
         try await changeUnclear()
         try await lookupUnclear()
@@ -500,6 +501,31 @@ enum NativeHandedOffFixture {
         let wasTold: Bool = (answer(rig, "water") ?? "").contains(NativeRefusalList.ruledOutSentence)
         let said: String = try report(done)
         try require(wasNoted && wasTold && said.contains("didn't water"), "Its result says the thing wasn't done and why: \(said)")
+    }
+
+    static func startRuledOutInside() async throws {
+        let require = NativeTaskFixture.require
+        let told: String = "Don't start anything, just tell me what you know about the garden."
+        let carried: [String] = ["start anything"]
+        for stops in [true, false] {
+            let answer: NativeRefusalDecision = stops ? .ruledOut : .notRuledOut
+            let rig = try rig(rules: [.networkSends: .act], script: rounds([[look], [water]]),
+                              check: { _ in .text(NativeRequestAuthorizer.refusalCheckReply(answer)) })
+            _ = try create(rig, said: told, refusals: NativeCarriedRefusals(items: carried), assignment: "Find out about the garden")
+            let done = try await settle(rig)
+            let looked: Int = rig.harness.service.count("garden_status")
+            let watered: Int = rig.harness.service.count("water_bed")
+            let expected: Int = stops ? 0 : 1
+            try require(done.state == .completed && looked == expected && watered == expected,
+                        "Work started against a message that ruled out starting has each thing it does checked, and runs only what the check lets through: \(looked) \(watered)")
+            let asked: [String] = rig.model.checkAsked.map { $0.messages.last?.content ?? "" }
+            let listed: String = NativeActionDescription.literalList(carried)
+            let lookup: String = try describe(rig, look)
+            let change: String = try describe(rig, water)
+            let shaped: Bool = asked.count == 2 && asked.allSatisfy { $0.contains(listed) && $0.contains(NativeActionDescription.literal(told)) }
+            try require(shaped && asked[0].hasSuffix(lookup) && asked[1].hasSuffix(change),
+                        "The lookup and the change are each put to the check with the carried item and the person's own words: \(asked.count)")
+        }
     }
 
     static func changeUnclear() async throws {
