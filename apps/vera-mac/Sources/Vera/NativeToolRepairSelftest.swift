@@ -1099,21 +1099,22 @@ extension SelfTest {
                             && references.first?.request.objective == objective && snapshot?.activities.map(\.state) == [.failed, .succeeded],
                             "A corrected general call reaches the closure in round two and is saved at index one: \(secondFields)")
             } else {
-                try require(secondFields["message"] == NativeJSONValue.string(NativeTaskTools.laterRound) && secondFields["started"] == NativeJSONValue.bool(false)
+                let expected: String = scenario == "read" ? NativeTaskTools.laterRound : NativeTaskTools.pausedReply
+                try require(secondFields["message"] == NativeJSONValue.string(expected) && secondFields["started"] == NativeJSONValue.bool(false)
                             && saves.count == 0 && posts.count == 0 && references.isEmpty,
-                            "General work after \(scenario) keeps the later-round refusal: \(secondFields)")
+                            "General work after \(scenario) starts nothing and says why: \(secondFields)")
                 if scenario == "read" {
                     try require(readLog.all.map(\.call) == ["g-1"] && generalLog.all.isEmpty
                                 && firstFields["shelf"] == NativeJSONValue.string("B3") && snapshot?.activities.first?.state == .succeeded,
                                 "A different tool ran successfully before general work was refused")
                 } else {
-                    try require(generalLog.all.map(\.call) == ["g-1"] && firstFields["message"] == NativeJSONValue.string(NativeTaskTools.pausedReply)
+                    try require(generalLog.all.map(\.call) == ["g-1", "g-2"] && firstFields["message"] == NativeJSONValue.string(NativeTaskTools.pausedReply)
                                 && firstFields["started"] == NativeJSONValue.bool(false) && firstFields["not_run"] == nil,
-                                "A non-argument refusal reaches the general closure only in round one")
+                                "A hand-off after only a refused hand-off is tried again and refused the same way")
                 }
             }
         }
-        return "general work can follow only corrective refusals, keeps index one after a correction, and stays refused after a successful read or a non-argument refusal"
+        return "general work can follow only other hand-offs, keeps index one after a correction, stays refused after a successful read, and is refused the same way again after a refusal"
     }
 
     private static func repairWorkBounds() throws -> String {
