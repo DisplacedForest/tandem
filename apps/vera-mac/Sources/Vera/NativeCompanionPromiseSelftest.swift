@@ -26,6 +26,8 @@ enum NativeCompanionPromiseFixture {
         try pinnedWords()
         try await sentToCompanion()
         try await laterHandOff()
+        try await secondHandOff()
+        try await writtenPieceThenLookup()
         for way in Way.allCases {
             try await promiseThenLookup(way)
             try await onlyPromises(way)
@@ -108,15 +110,23 @@ enum NativeCompanionPromiseFixture {
     }
 
     static func pinnedWords() throws {
-        let sentence = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once this reply moves on or when a result comes in, so never say you'll do part of it afterwards."
-        let later = "Nothing was started. Work has to be started in the first step of a reply, and everything the message asks for has to be handed off together there. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
+        let sentence = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once anything else has been looked up or done in this reply, or when the work's result comes in, so never say you'll do part of it afterwards."
+        let later = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
         try require(NativeTaskTools.everythingNow == sentence, "The hand-off sentence is pinned")
         let description: String = NativeTaskTools.generalDescription
         try require(description.contains(sentence) && !description.contains("Make one call per separate request"),
                     "The general description carries the whole-request sentence and drops the old one")
         let laterRound: String = NativeTaskTools.laterRound
-        try require(laterRound == later && laterRound.contains("first step of a reply") && laterRound.contains("handed off together"),
-                    "A later hand-off says why nothing started")
+        try require(laterRound == later, "A hand-off after something else ran says why nothing started")
+        let ordered = "When one thing has to happen after another, put both in one piece of work, in order."
+        try require(NativeTaskTools.inOrder == ordered && description.contains(ordered), "The description says how to hand off one thing after another")
+        let saved = "Saved. If the message asks for anything this call didn't start, start that now, and never start the same thing twice. "
+            + "Otherwise reply with one short first-person sentence saying what you'll do, then end your turn."
+        try require(NativeTaskTools.startTheRest == saved, "The acknowledgement doesn't tell the model to stop while part of the message is unstarted")
+        let plain = "Saved. Reply with one short first-person sentence saying what you'll do, then end your turn."
+        let ends = "Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn."
+        try require(NativeTaskTools.acknowledged == plain && description.contains(ends) && !description.contains("After it starts, give"),
+                    "Outside the companion the plain acknowledgement stays, and the description ends the turn only once everything is handed off")
     }
 
     static func sentToCompanion() async throws {
@@ -149,6 +159,45 @@ enum NativeCompanionPromiseFixture {
         let started: Int = try harness.repository.taskReferences(conversationID: nil).count
         try require(refused.contains(NativeTaskTools.laterRound) && refused.contains("\"started\":false") && started == 0,
                     "A hand-off in a later step starts nothing and says why: \(refused)")
+    }
+
+    static func secondHandOff() async throws {
+        let ask = "Send the seed order, and after that look up the shed's plant label count."
+        let order = "Send the seed order."
+        let count = "Look up the shed's plant label count."
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            let start: Int = messages.lastIndex(where: { $0.role == "user" }) ?? 0
+            let tools: Int = messages[start...].filter { $0.role == "tool" }.count
+            switch tools {
+            case 0: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(order)])
+            case 1: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(count)])
+            default: return CompanionAskedWorkTransport.say("I'll send the order and check the count.")
+            }
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, ask)
+        let results: [String] = CompanionAskedWorkFixture.results(answer)
+        let references = try harness.repository.taskReferences(conversationID: nil)
+        let objectives: Set<String> = Set(references.map(\.request.objective))
+        let bothSaved: Bool = results.count == 2 && results.allSatisfy { $0.contains("\"started\":true") && $0.contains("start that now") }
+        try require(bothSaved && objectives == [order, count],
+                    "A second hand-off in the next step, after only a hand-off, starts too: \(results) \(objectives)")
+        let places: [Int] = references.map { $0.origin.index ?? 0 }.sorted()
+        try require(places == [0, 1], "The two pieces of work are saved as separate requests of the one message: \(places)")
+    }
+
+    static func writtenPieceThenLookup() async throws {
+        let ask = "Write a planting guide and check the greenhouse temperature."
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll write the guide.") }
+            let piece: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Write a planting guide.")]
+            return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, piece)])
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, ask)
+        let receipt: String = CompanionAskedWorkFixture.results(answer).first ?? ""
+        try require(receipt.contains("\"started\":true") && receipt.contains("start that now"),
+                    "In the companion a written piece's receipt also says to start the rest of the message: \(receipt)")
     }
 
     static func promiseThenLookup(_ way: Way) async throws {
