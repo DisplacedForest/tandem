@@ -600,6 +600,20 @@ extension SelfTest {
             try require(starts.count == 0 && cards.names == [NativeTaskTools.toolName],
                         "A document whose question isn't answered clearly (\(label)) asks first, since nothing is checked inside it: \(cards.names)")
         }
+        let mixedStarts = NativeChatRulesCounter()
+        let mixedReads = NativeChatRulesCounter()
+        let mixedScript = NativeRestrictionScript(.text("{\"refusals\": [{\"says\": \"don't email it to anyone\", \"about\": \"action\"}]}")) { _ in
+            .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
+        }
+        _ = try await restrictionDrive([restrictionStarter(mixedStarts), restrictionReader(mixedReads)], [restrictionRound([guide, reading]), restrictionDone],
+                                       script: mixedScript, text: "Write the handbook and read my notes back, but don't email it to anyone.",
+                                       cards: NativeRestrictionCards(approves: false))
+        let mixedPrompts: [String] = mixedScript.checkRequests.map { $0.first?.content ?? "" }
+        try require(mixedStarts.count == 1 && mixedReads.count == 1 && mixedScript.calls == 1,
+                    "A reply that makes a document and also looks something up starts both, and reads the list once for the lookup: \(mixedScript.calls)")
+        try require(mixedPrompts == [NativeRequestAuthorizer.startCheckPrompt, NativeRequestAuthorizer.refusalCheckPrompt],
+                    "The document is asked about directly and the lookup against the list, in that order: \(mixedPrompts.count)")
+
         let tooBig = NativeChatRulesCounter()
         let bigScript = NativeRestrictionScript(.text(noOrder)) { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
         let bigCards = NativeRestrictionCards(approves: false)

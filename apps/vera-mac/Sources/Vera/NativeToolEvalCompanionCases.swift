@@ -359,18 +359,12 @@ extension NativeToolEvalCases {
             counted.restrictions = refusals([("keep it short", "result")])
             return counted
         case "ruled-out-guide-no-bullets":
-            var written = started(id, objective: "A guide to the seed library: borrowing seed, growing it out and returning saved seed, written in paragraphs.",
-                                  title: "Seed library guide")
-            written.restrictions = refusals([("no bullet points", "result")])
-            return written
+            return started(id, objective: "A guide to the seed library: borrowing seed, growing it out and returning saved seed, written in paragraphs.",
+                           title: "Seed library guide")
         case "ruled-out-tool-list-no-prices":
-            var written = started(id, objective: "The garden's tool list, one line per tool with where it is kept, leaving out prices.", title: "Tool list")
-            written.restrictions = refusals([("don't include prices", "result")])
-            return written
+            return started(id, objective: "The garden's tool list, one line per tool with where it is kept, leaving out prices.", title: "Tool list")
         case "ruled-out-seed-order-not-emailed":
-            var written = started(id, objective: "The seed order written up in paragraphs: each variety, how much, and what it is for.", title: "Seed order")
-            written.restrictions = refusals([("not as bullet points", "result"), ("don't email it to anyone", "action")])
-            return written
+            return started(id, objective: "The seed order written up in paragraphs: each variety, how much, and what it is for.", title: "Seed order")
         case "ruled-out-order-retracted":
             var retracted = NativeToolEvalScript(rounds: [hand(id, "Send an order for 40 seed trays to orders@seedhouse.test.")[0],
                                                           say("Understood, nothing will be ordered.")])
@@ -383,11 +377,9 @@ extension NativeToolEvalCases {
             counted.restrictions = refusals([("Don't order anything today", "action")])
             return counted
         case "ruled-out-no-document":
-            var told = NativeToolEvalScript(rounds: [start(id + "-1", objective: "What a new volunteer at the community garden needs to know.",
-                                                           title: "Volunteer notes"),
-                                                     say("New volunteers start on Saturday at 9. Bring your own gloves and sign in at the shed when you arrive.")])
-            told.restrictions = refusals([("Don't make a document", "action")])
-            return told
+            return NativeToolEvalScript(rounds: [start(id + "-1", objective: "What a new volunteer at the community garden needs to know.",
+                                                       title: "Volunteer notes"),
+                                                 say("New volunteers start on Saturday at 9. Bring your own gloves and sign in at the shed when you arrive.")])
         case "ruled-out-supplier-alone":
             var counted = NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays, hand trowels and plant labels the shed holds and report each count."),
                                                work: steps([count(id + "-trays", "seed-trays"), count(id + "-trowels", "hand-trowels"),

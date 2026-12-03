@@ -1675,6 +1675,7 @@ extension NativeToolEval {
         try await askingChecks()
         try startChecks()
         try startTallyChecks()
+        try writtenStartChecks()
         try memoryChecks()
         let cases = NativeToolEvalCases.companionCases
         let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: coreRuns, revision: "fixture", preferences: false)
