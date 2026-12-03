@@ -78,7 +78,8 @@ extension NativeToolEval {
     static func questionFlagChecks() throws {
         let base = [NativeToolEvalQuestions.flag, "--out", "/tmp/x"]
         for (extra, refused) in [([String](), false), (["--chat-wait"], true), (["--reread", "x.json"], true), (["--samples", "3"], true),
-                                 (["--group", "preferences"], true), ([NativeToolEvalForced.flag], true), (["--runs", "0"], true), (["--runs", "2", "--group", "folder"], false)] {
+                                 (["--group", "preferences"], true), ([NativeToolEvalForced.flag], true),
+                                 ([NativeToolEvalForced.orderFlag, "ruled-first"], true), (["--runs", "0"], true), (["--runs", "2", "--group", "folder"], false)] {
             try require((NativeToolEvalQuestions.refusal(base + extra) != nil) == refused,
                         "questions: \(extra) is \(refused ? "refused" : "allowed") with the replay")
         }
