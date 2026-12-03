@@ -532,6 +532,7 @@ struct NativeRequestAuthorizer: Sendable {
     private enum Called {
         case done(Answer, String?)
         case cancelled(String?)
+        case absent
     }
 
     private struct Asked {
@@ -773,6 +774,8 @@ struct NativeRequestAuthorizer: Sendable {
             throw CancellationError()
         case .done(let answer, let text):
             return Asked(answer: answer, reply: text, seconds: seconds)
+        case .absent:
+            throw NativeTaskExecutorUnavailable()
         }
     }
 
@@ -784,6 +787,8 @@ struct NativeRequestAuthorizer: Sendable {
             reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await kept(prompt) })
         } catch is CancellationError {
             return .cancelled(box.text)
+        } catch is NativeTaskExecutorUnavailable {
+            return Task.isCancelled ? .cancelled(box.text) : .absent
         } catch let toolCall as ToolCallReply {
             if Task.isCancelled { return .cancelled(toolCall.text) }
             return .done(.failed(.toolCall), toolCall.text)
