@@ -232,7 +232,7 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
     }
 
     static func make(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalRuledRun? {
-        guard let ruled = evalCase.ruled else { return nil }
+        guard let ruled = evalCase.ruled?.seen(in: observation) else { return nil }
         var run = NativeToolEvalRuledRun()
         if let list = list(observation) {
             run.listRead = true
