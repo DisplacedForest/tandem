@@ -55,7 +55,7 @@ enum NativeCompanionProfileTools {
     static let notFirstRound = "Nothing was changed. This only works straight from what the person typed, before anything else in the reply has come back. If they asked for it, tell them to say it again."
     static let modelSentences: [String] = [notAsked, notFirstRound]
 
-    static let alreadyConnected = "That service is already connected, so nothing was changed. Tell the person that, and don't say you connected it."
+    static let alreadyConnected = "That service is already on for the companion, so nothing was changed. Tell the person that, and don't say you connected it or that it works."
     static let alreadyOff = "That service is already off for the companion, so nothing was changed. Tell the person that, and don't say you disconnected it."
 
     static func asks(_ change: (action: String, value: String, category: String?)) -> String? {
@@ -66,11 +66,11 @@ enum NativeCompanionProfileTools {
             return "Change a permission rule in this conversation: set " + CompanionTalkTools.quoted(category.title)
                 + " to " + CompanionTalkTools.quoted(choice.title) + meaning(choice) + "."
         case "connect":
-            return "Change the assistant's settings so it can use the connected service " + CompanionTalkTools.quoted(change.value)
-                + " from now on, in every conversation. Answer authorized only if the message clearly asks to connect or start using this service."
+            return "Change the assistant's saved settings so it can use the connected service " + CompanionTalkTools.quoted(change.value)
+                + " from now on. Answer authorized only if the message clearly asks to connect or start using this service."
         case "disconnect":
-            return "Change the assistant's settings so it stops using the connected service " + CompanionTalkTools.quoted(change.value)
-                + " from now on, in every conversation. Answer authorized only if the message clearly asks to disconnect or stop using this service."
+            return "Change the assistant's saved settings so it stops using the connected service " + CompanionTalkTools.quoted(change.value)
+                + " from now on. Answer authorized only if the message clearly asks to disconnect or stop using this service."
         default:
             return nil
         }
