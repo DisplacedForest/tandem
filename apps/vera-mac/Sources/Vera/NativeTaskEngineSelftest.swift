@@ -1134,7 +1134,7 @@ extension SelfTest {
             holding = (await arbiter.activeCounts(resource: endpointResource)).background
             if !holding { try await Task.sleep(for: .milliseconds(20)) }
         }
-        try require(holding, "The background call takes the endpoint")
+        try require(holding, "The slower call takes the endpoint first")
         let chatStarted = ContinuousClock.now
         let chat: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 2) { _ in "answer" }
         try require(chat == "answer" && nativeTaskSeconds(chatStarted.duration(to: .now)) < 3, "A chat turn is answered while a background call holds the endpoint")
