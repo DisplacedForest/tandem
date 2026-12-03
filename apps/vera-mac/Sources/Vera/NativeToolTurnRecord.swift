@@ -44,7 +44,7 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     static func madeChange(_ definition: NativeToolDefinition, _ value: NativeJSONValue) -> Bool {
         guard makesChange(definition) else { return false }
         guard definition.id == NativeTaskTools.toolID, case .object(let fields) = value, fields["started"] == .bool(false) else { return true }
-        return fields["message"] == .string(NativeTaskTools.acknowledged)
+        return fields["message"] == .string(NativeTaskTools.acknowledged) || fields["message"] == .string(NativeTaskTools.startTheRest)
     }
 
     static func shown(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> String {

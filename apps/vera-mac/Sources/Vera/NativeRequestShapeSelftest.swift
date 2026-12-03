@@ -505,11 +505,11 @@ extension SelfTest {
             [NativeChatToolCall(id: id, name: NativeTaskTools.toolName,
                                 arguments: "{\"worker_type\":\"" + NativeTaskTools.generalWorkerType + "\",\"objective\":\"Water the beds \(id)\"}")]
         }
-        let late = try await wrapUpDrive([ask("g-1"), ask("g-2"), ask("g-3"), ask("g-4")],
+        let late = try await wrapUpDrive([ask("g-1"), [wrapUpCall("l-1", "shelf_lookup", "Kale")], ask("g-3"), ask("g-4")],
                                          final: .fail(NativeChatClient.ClientError.interrupted), extra: [general])
         let lateText = late.final?.content ?? ""
         let notStarted = (late.final?.activities ?? []).filter { $0.result?.contains("\"started\":false") == true }.count
-        try require(notStarted == 3, "Only the first hand-off started and the later ones said so: \(notStarted)")
+        try require(notStarted == 2, "Only the first hand-off started, and the ones after a lookup said they didn't: \(notStarted)")
         try require(lateText.contains(NativeToolLoop.changesHeading + "\n- Start") && !lateText.contains("times)"),
                     "Hand-offs that didn't start are never listed as changes: \(lateText)")
         let posting = NativeToolDefinition(id: "post_settings", name: "post_settings", title: "Save the settings",

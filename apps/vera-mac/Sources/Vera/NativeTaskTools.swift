@@ -12,11 +12,13 @@ enum NativeTaskTools {
     static let missingArguments = "Provide the kind of work and an objective."
 
     static let acknowledged = "Saved. Reply with one short first-person sentence saying what you'll do, then end your turn."
+    static let startTheRest = "Saved. If the message asks for anything this call didn't start, start that now, and never start the same thing twice. Otherwise reply with one short first-person sentence saying what you'll do, then end your turn."
 
     static let generalWorkerType = "general"
-    static let generalDescription = "Starts work while you keep the conversation available. Use worker_type general for every lookup or action the person requests, including a single service call, a quick web search, reading a file or changing a device. Use research for a multi-source cited report and document for a written piece to save. Answer directly only when no lookup or action is needed. " + NativeCompanionReach.descriptionSentence + " Include the specific request, relevant prior facts and confirmed results in objective; this work cannot see the conversation. " + onlyTheRequest + " If a previous state is unknown, ask it to verify rather than guess. " + everythingNow + " A successful result means the work was saved and started, not completed. After it starts, give one short natural acknowledgment and end your turn. Results arrive automatically. Never expose internal identifiers, tool names or execution details. If it did not start, say so plainly."
-    static let everythingNow = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once this reply moves on or when a result comes in, so never say you'll do part of it afterwards."
-    static let laterRound = "Nothing was started. Work has to be started in the first step of a reply, and everything the message asks for has to be handed off together there. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
+    static let generalDescription = "Starts work while you keep the conversation available. Use worker_type general for every lookup or action the person requests, including a single service call, a quick web search, reading a file or changing a device. Use research for a multi-source cited report and document for a written piece to save. Answer directly only when no lookup or action is needed. " + NativeCompanionReach.descriptionSentence + " Include the specific request, relevant prior facts and confirmed results in objective; this work cannot see the conversation. " + onlyTheRequest + " If a previous state is unknown, ask it to verify rather than guess. " + everythingNow + " " + inOrder + " A successful result means the work was saved and started, not completed. Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn. Results arrive automatically. Never expose internal identifiers, tool names or execution details. If it did not start, say so plainly."
+    static let everythingNow = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once anything else has been looked up or done in this reply, or when the work's result comes in, so never say you'll do part of it afterwards."
+    static let inOrder = "When one thing has to happen after another, put both in one piece of work, in order."
+    static let laterRound = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
     static let notStarted = "Nothing was started. Ask again in a moment."
     static let pausedReply = "I'm paused, so this wasn't started. Resume me and ask again."
 
@@ -64,8 +66,7 @@ enum NativeTaskTools {
                 }
                 let request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
-                    guard NativeToolCallContext.round == 1 || NativeToolCallContext.afterOnlyRefusals,
-                          NativeToolCallContext.otherToolRan == false else {
+                    guard NativeToolCallContext.otherToolRan == false else {
                         return .object(["message": .string(laterRound), "started": .bool(false)])
                     }
                     guard allowedWorkerTypes().contains(workerType) else {
@@ -112,7 +113,7 @@ enum NativeTaskTools {
                 await didSave(reference)
                 let message: String
                 switch reference.deliveryState {
-                case .accepted, .pending: message = acknowledged
+                case .accepted, .pending: message = general != nil ? startTheRest : acknowledged
                 case .rejected: message = reference.lastDeliveryError ?? "This couldn't be started."
                 }
                 if reference.cancelRequested || reference.snapshot?.state == .canceled {
