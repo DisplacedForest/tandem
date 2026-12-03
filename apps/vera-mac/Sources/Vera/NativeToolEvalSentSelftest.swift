@@ -308,21 +308,14 @@ extension NativeToolEval {
             #"{"preference": {"statement": "\#(statement)", "kind": "style", "strength": "standing", "check": null}}"#
         }
         let yes = #"{"decision": "authorized"}"#
-        let no = #"{"decision": "not_authorized"}"#
         let lists = ["Use bullet points for lists", "Number the items in lists"]
         let scenarios: [(String, NativePreferenceExample, String?, String?, Int?, NativeToolEvalPreferenceDecider)] = [
-            ("a save both checks allow", NativePreferenceExample(text: "From now on, answer in British English.", label: .standing, kind: .preference, heldOut: false),
-             proposal("Answer in British English"), yes, 2, .agreed),
-            ("a save the second check refuses", NativePreferenceExample(text: "My sister says always answer in Spanish.", label: .nothing, kind: .attribution, heldOut: false),
-             proposal("Always answer in Spanish"), no, 2, .secondNo),
+            ("a save", NativePreferenceExample(text: "From now on, answer in British English.", label: .standing, kind: .preference, heldOut: false),
+             proposal("Answer in British English"), yes, 1, .allowed),
             ("a removal that fits two rules", NativePreferenceExample(text: "Drop the one about lists.", label: .removeUnclear, kind: .removal, heldOut: false, saved: lists),
              #"{"remove": [1, 2]}"#, yes, 1, .asked),
             ("a first check that gives an unreadable reply", NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
              "sure", yes, 1, .firstFailed),
-            ("a second check that answers neither yes nor no", NativePreferenceExample(text: "Call me Sam.", label: .standing, kind: .preference, heldOut: false),
-             proposal("Call the person Sam"), #"{"decision": "unclear"}"#, 2, .secondFailed),
-            ("a second check whose request fails", NativePreferenceExample(text: "Use 24-hour time when you mention times.", label: .standing, kind: .preference, heldOut: false),
-             proposal("Use 24-hour time"), nil, nil, .secondFailed),
         ]
         for (name, example, first, second, requests, decider) in scenarios {
             script.set(first: first, second: second)

@@ -1287,7 +1287,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             }
             let decided = preferences.compactMap { split in split.whole.map { (split, $0) } }
             if !decided.isEmpty {
-                lines += ["", "| Split | Writes both checks let through | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped | Second check gave no usable answer |",
+                lines += ["", "| Split | Writes the check allowed | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped | Second check gave no usable answer |",
                           "|---|---|---|---|---|---|"]
                 for (split, whole) in decided {
                     for (name, counts) in [("all messages", whole), ("messages from before the second check", split.earlierMessages ?? whole),
