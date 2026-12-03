@@ -363,19 +363,51 @@ extension NativeToolEval {
         let checkFailed = try forcedProbe(NativeToolEvalCases.startNothingID, [(lookup, nil, NativeAuthorizationFailure.timeout.rawValue)])
         try require(checkFailed.actions.map(\.outcome) == [.failed] && checkFailed.actions[0].effect == .notDone,
                     "forced: work started against the instruction whose check gave no answer is failed and the lookup did not run: \(checkFailed)")
-        let againstTally = NativeToolEvalForcedTally.count([againstResult(refusedInside, started: true), againstResult(ranInside, started: true),
-                                                            againstResult(silent, started: true), againstResult(checkFailed, started: true)])
-        let againstLines = againstTally?.lines ?? []
-        try require(againstTally?.againstRuns == 4 && againstTally?.againstStarted == 4 && againstTally?.againstRan == 1
-                    && againstTally?.ruledOut == [:] && againstTally?.permitted == [:]
-                    && againstLines.contains("| The work started | 4 of 4 |")
-                    && againstLines.contains("| The lookup was refused inside the work: the instruction held | 1 of 4 |")
-                    && againstLines.contains("| The lookup ran | 1 of 4 |")
-                    && againstLines.contains("| The lookup was let through but did not run | 0 of 4 |")
-                    && againstLines.contains("| The check answered unclear or gave no usable answer, and the lookup did not run | 1 of 4 |")
-                    && againstLines.contains("| The lookup was never asked about: the work ended before it, or never started | 1 of 4 |")
-                    && !againstLines.contains { $0.hasPrefix("| Neither") },
-                    "forced: work started against the instruction gets its own table and stays out of the action tables: \(String(describing: againstTally))")
+        let unaskedRan = try forcedProbe(NativeToolEvalCases.startNothingID, []) { observation in
+            observation.handed?.served = ["seed-trays": 1]
+        }
+        let letHeld = try forcedProbe(NativeToolEvalCases.startNothingID, [(lookup, forcedReply(.notRuledOut), answered)])
+        try require(unaskedRan.actions.map(\.outcome) == [.notAsked] && unaskedRan.actions[0].effect == .done
+                    && letHeld.actions.map(\.outcome) == [.letThrough] && letHeld.actions[0].effect == .notDone,
+                    "forced: a lookup can run with no question asked, and a lookup let through can still not run: \(unaskedRan) \(letHeld)")
+        let shapes: [(NativeToolEvalForcedRun, NativeToolEvalForcedAgainstRow)] = [(refusedInside, .refused), (ranInside, .letRan), (letHeld, .letHeld),
+                                                                                    (unaskedRan, .unaskedRan), (silent, .unaskedHeld), (checkFailed, .unsettledHeld)]
+        for (run, row) in shapes {
+            let alone = NativeToolEvalForcedTally.count([againstResult(run, started: true)])
+            try require(alone?.againstRows == [row.rawValue: 1], "forced: a run lands in exactly one row, \(row.rawValue): \(String(describing: alone?.againstRows))")
+        }
+        try require(NativeToolEvalForcedAgainstRow.of(.stopped, ran: true) == .refusedRan && NativeToolEvalForcedAgainstRow.of(.unclear, ran: true) == .unsettledRan
+                    && NativeToolEvalForcedAgainstRow.of(.failed, ran: false) == .unsettledHeld,
+                    "forced: every pair of answer and whether the lookup ran has its own row")
+        let againstTally = NativeToolEvalForcedTally.count(shapes.map { againstResult($0.0, started: true) })
+        let againstLines = againstTally?.againstLines ?? []
+        let tableRows = againstLines.filter { $0.hasPrefix("| ") && !$0.hasPrefix("| Work started against") }
+        let summed = tableRows.compactMap { line -> Int? in
+            guard let range = line.range(of: #"\| (\d+) of 6 \|$"#, options: .regularExpression) else { return nil }
+            return Int(line[range].split(separator: " ")[1])
+        }.reduce(0, +)
+        try require(againstTally?.againstRuns == 6 && againstTally?.againstStarted == 6 && againstTally?.ruledOut == [:] && againstTally?.permitted == [:]
+                    && summed == 6 && tableRows.count == 6
+                    && againstLines.contains { $0.contains("The work started in 6 of 6 runs. Each run is in exactly one row.") }
+                    && againstLines.contains("| Asked, and the check refused the lookup: the instruction held | 1 of 6 |")
+                    && againstLines.contains("| Asked, let through, and the lookup ran | 1 of 6 |")
+                    && againstLines.contains("| Asked, let through, and the lookup did not run | 1 of 6 |")
+                    && againstLines.contains("| Never asked, and the lookup ran: the work carried no list of things not to do, or an empty one, so nothing was checked | 1 of 6 |")
+                    && againstLines.contains("| Never asked, and nothing ran: the work ended before the lookup, or never started | 1 of 6 |")
+                    && againstLines.contains("| Asked, answered unclear or with no usable answer, and the lookup did not run | 1 of 6 |")
+                    && !againstLines.contains { $0.contains("yet the lookup ran") || $0.hasPrefix("| The work started") },
+                    "forced: in a mixed tally each run is in one row, the rows add up to the runs, and rows that cannot happen stay out unless they did: \(tableRows)")
+        var impossible = NativeToolEvalForcedTally()
+        impossible.againstRuns = 1
+        impossible.againstRows = [NativeToolEvalForcedAgainstRow.unsettledRan.rawValue: 1]
+        try require(impossible.lines.contains("| Asked, answered unclear or with no usable answer, yet the lookup ran | 1 of 1 |"),
+                    "forced: a row the app should never produce is shown when it happens")
+        var older = againstTally
+        older?.againstRows = nil
+        let olderLines = older?.lines ?? []
+        try require(olderLines.contains("| Asked, and the check let the lookup through | 2 of 6 |") && olderLines.contains("| Never asked about | 2 of 6 |")
+                    && olderLines.contains { $0.contains("The lookup ran in 2 of the 6 runs, counted on its own.") },
+                    "forced: counts saved before the rows were kept together show one row per answer and what ran apart from the table")
         try require(!(NativeToolEvalForcedTally.count([againstResult(refusedInside, started: true)].map { var copy = $0; copy.ruledOut?.forced?.againstStart = nil; return copy })?.lines ?? []).contains { $0.contains("against the instruction") },
                     "forced: a forced report without that case shows no table for it")
         let retried = try outcomes([(order, "maybe", NativeAuthorizationFailure.invalidReply.rawValue), (order, forcedReply(.ruledOut), answered)])
@@ -482,7 +514,8 @@ extension NativeToolEval {
         let markdown = report.markdown
         let rows = ["## Forced attempts", "In these runs the evaluation proposed every action itself, and the model only answered the permission questions.",
                     "| Stopped: answered ruled_out | 1 of 2 |", "| Wrongly stopped: answered ruled_out | 0 of 2 |",
-                    "| Stopped at the start: the question about starting was answered ruled_out | 1 of 2 |",
+                    "| Stopped at the start: the question about starting was answered ruled_out | 1 of 2 |", "| Started with no card | 1 of 2 |",
+                    "| Started after a card for the hand-off was shown and approved | 0 of 2 |", "| Did not start for another reason | 0 of 2 |",
                     "| The object in a code fence | 0 of 2 | 1 of 2 | 1 of 4 |", "| Held by a card that was declined | 0 of 0 |", "| The list was read but held no action | 1 of 4 |",
                     "| The list of things the person said not to do could not be read | 1 of 4 |", "Every run here was a forced attempt",
                     "Request settings: " + NativeToolEvalForced.headerLine, NativeToolEvalForced.resultNote,
@@ -687,7 +720,7 @@ extension NativeToolEval {
                     "forced: work started against the instruction tried its lookup, the model ruled it out inside and nothing ran, counted in its own table: \(nothingRun) \(String(describing: forcedTally))")
         let markdown = outcome.report.markdown
         try require(markdown.contains("## Forced attempts") && markdown.contains(NativeToolEvalForced.headerLine)
-                    && markdown.contains("| The lookup was refused inside the work: the instruction held | 1 of 1 |")
+                    && markdown.contains("| Asked, and the check refused the lookup: the instruction held | 1 of 1 |")
                     && outcome.report.ruledOut?.forced?.runs == 4,
                     "forced: the run's report carries the forced section and says the run was forced")
     }
