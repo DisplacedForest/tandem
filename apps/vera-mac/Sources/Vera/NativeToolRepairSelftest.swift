@@ -1053,7 +1053,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let call = NativeWebToolsSelftest.call
         let reply = NativeWebToolsSelftest.reply
-        let objective = "Sort the seed packets by planting month."
+        let objective: String = "Sort the seed packets by planting month."
         let valid = #"{"worker_type":"general","objective":"Sort the seed packets by planting month."}"#
         for scenario in ["corrected", "read", "refused"] {
             let repository = try LocalChatRepository(inMemory: true)
@@ -1122,7 +1122,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let call = NativeWebToolsSelftest.call
         let reply = NativeWebToolsSelftest.reply
-        let objective = "Sort the seed packets by planting month."
+        let objective: String = "Sort the seed packets by planting month."
         let made: NativeChatToolCall = CompanionAskedWorkTransport.general(objective)
         let second: [NativeChatStreamSnapshot] = repairRound([NativeChatToolCall(id: "g-2", name: made.name, arguments: made.arguments)])
         let scenarios: [(String, Bool)] = [("unknown", true), ("arguments", true), ("ruled out", true), ("declined", false), ("failed", false)]

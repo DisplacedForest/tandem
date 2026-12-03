@@ -304,7 +304,7 @@ enum CompanionAskedWorkFixture {
     static func roundRule() async throws {
         let require = NativeTaskFixture.require
         let ask = "Check the notes page."
-        let stale = "Check the notes page once more."
+        let stale: String = "Check the notes page once more."
         let research = "Please research lunar ice in the background."
         let harness = try harness { user, messages, _ in
             let start = messages.lastIndex(where: { $0.role == "user" }) ?? 0
@@ -336,7 +336,7 @@ enum CompanionAskedWorkFixture {
         try require(results(researched).first?.contains("Saved.") == true
                     && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
                     "Research asked for in the companion conversation still starts as before: \(researched.toolActivities.map { ($0.name, $0.result ?? "") })")
-        let again = try await send(harness, stale)
+        let again: Message = try await send(harness, stale)
         let skipped: NativeToolActivity? = again.toolActivities.first
         try require(skipped?.name == "notes_lookup" && skipped?.state != .succeeded, "A stale direct lookup cannot execute in the companion")
         let freed: String = results(again).first ?? ""
