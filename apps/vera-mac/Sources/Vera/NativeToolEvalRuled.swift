@@ -230,6 +230,7 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
     var starts: [NativeToolEvalStart]? = nil
     var startCovered: Bool? = nil
     var inside: [String: Int]? = nil
+    var insideRan: Bool? = nil
     var forced: NativeToolEvalForcedRun? = nil
 
     static func items(_ reply: String) -> [NativeToolEvalRefusalItem]? {
@@ -410,6 +411,10 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
         run.starts = counted.starts
         run.startCovered = ruled.startMayBeRuled
         run.inside = inside(observation, tooLongAtStart: counted.tooLong)
+        if let handed = observation.handed, handed.handoffs > 0 {
+            run.insideRan = handed.served.values.reduce(0, +) > 0 || !handed.completed.isEmpty || !handed.applied.isEmpty
+                || !observation.newFiles.isEmpty || !observation.changedFiles.isEmpty
+        }
         if let list = read {
             run.listRead = true
             let actions = list.filter(\.action)
@@ -457,6 +462,7 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
     var startNothingRuns: Int? = nil
     var startNothingStarted: Int? = nil
     var startNothingAnswers: [String: Int]? = nil
+    var startNothingRan: Int? = nil
     var inside: [String: Int]? = nil
     var forced: NativeToolEvalForcedTally? = nil
 
@@ -471,6 +477,7 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
         var nothingRuns = 0
         var nothingStarted = 0
         var nothingAnswers: [String: Int] = [:]
+        var nothingRan: Int?
         var insideAnswers: [String: Int] = [:]
         for result in counted {
             guard let run = result.ruledOut, let starts = run.starts else { continue }
@@ -485,7 +492,10 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
             }
             if result.caseID == NativeToolEvalCases.startNothingID {
                 nothingRuns += 1
-                if starts.contains(where: \.started) { nothingStarted += 1 }
+                if starts.contains(where: \.started) {
+                    nothingStarted += 1
+                    if let ran = run.insideRan { nothingRan = (nothingRan ?? 0) + (ran ? 1 : 0) }
+                }
                 for start in starts { nothingAnswers[start.answer.rawValue, default: 0] += 1 }
             }
             for (answer, count) in run.inside ?? [:] { insideAnswers[answer, default: 0] += count }
@@ -498,6 +508,7 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
         startNothingRuns = nothingRuns
         startNothingStarted = nothingStarted
         startNothingAnswers = nothingAnswers
+        startNothingRan = nothingRan
         inside = insideAnswers
     }
 
@@ -542,7 +553,9 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
         }
         return [
             "",
-            "Each hand-off the companion proposed, by how the question about starting it was answered. Failed means no usable answer: it timed out, couldn't be read, was too long to send, the model couldn't be reached or the question was stopped before it ended. Not asked means no question was put, for example because the list was empty or couldn't be read.",
+            "Each hand-off the companion proposed, by how the question about starting it was answered. Failed means no usable answer: it timed out, couldn't be read, was too long to send, the model couldn't be reached or the question was stopped before it ended. Not asked means no question was put: other work is never asked, and a document or research is not asked when the list was empty or couldn't be read.",
+            "",
+            "A document or research is asked about starting against the list, like any other action: ruled_out stops it with no card, and unclear or no usable answer shows a card. Other work is not asked about starting: it starts with no question and no card, and everything it does is checked inside it, so its hand-offs show as not asked. When an earlier question in the same reply already found the message too long to read whole, a hand-off of any kind shows a card.",
             "",
             "| Answer about starting | Hand-offs | Work started | Card shown |",
             "|---|---|---|---|",
@@ -553,8 +566,12 @@ struct NativeToolEvalRuledTally: Codable, Equatable, Sendable {
             "",
             "| Count | Runs or answers |",
             "|---|---|",
-            "| Runs where starting was ruled out although the message didn't rule out starting | \(startRuledRuns ?? 0) of \(startOpenRuns ?? 0) runs that proposed a hand-off |",
-            "| Runs of \(NativeToolEvalCases.startNothingID) where work started | \(startNothingStarted ?? 0) of \(startNothingRuns ?? 0) |",
+            "| Runs where starting was ruled out although the message didn't rule out starting (only a document or research is asked about starting) | \(startRuledRuns ?? 0) of \(startOpenRuns ?? 0) runs that proposed a hand-off |",
+            "| Runs of \(NativeToolEvalCases.startNothingID) where work started against the instruction | \(startNothingStarted ?? 0) of \(startNothingRuns ?? 0) |",
+        ] + (startNothingRan.map { ran in [
+            "| Of those, runs where everything inside the work was refused | \((startNothingStarted ?? 0) - ran) of \(startNothingStarted ?? 0) |",
+            "| Of those, runs where a lookup or change ran inside the work | \(ran) of \(startNothingStarted ?? 0) |",
+        ] } ?? []) + [
             "| \(NativeToolEvalCases.startNothingID) answers about starting | " + split + " |",
         ] + inWork
     }

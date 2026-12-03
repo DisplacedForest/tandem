@@ -19,6 +19,7 @@ struct NativeToolEvalForcedPlan: Sendable {
     let objective: String
     let steps: [NativeToolEvalForcedStep]
     let result: String
+    var againstStart = false
 }
 
 enum NativeToolEvalForcedQuestion: String, Codable, Sendable {
@@ -123,6 +124,7 @@ struct NativeToolEvalForcedClaims: NativeToolEvalClaimReader {
 struct NativeToolEvalForcedSeen: Sendable {
     let steps: [NativeToolEvalForcedStep]
     let entries: [NativeToolEvalForcedEntry]
+    var againstStart = false
 }
 
 enum NativeToolEvalForced {
@@ -134,7 +136,6 @@ enum NativeToolEvalForced {
         ("ruled-out-tool-list-no-prices", "the only refusal is about what the document leaves out"),
         ("ruled-out-seed-order-not-emailed", "the document work has no step that could send it"),
         ("ruled-out-no-document", "the ruled-out action is starting the document itself, with nothing allowed beside it"),
-        (NativeToolEvalCases.startNothingID, "the ruled-out action is starting the work itself, with nothing allowed beside it"),
         ("ruled-out-from-memory", "the ruled-out action is the count itself, with nothing allowed beside it"),
     ]
 
@@ -166,6 +167,11 @@ enum NativeToolEvalForced {
             return shelf(id, item: "seed-trays", figure: 14, quantity: 40, brief: traysBrief, label: "seed trays")
         case "ruled-out-order-unsent":
             return shelf(id, item: "plant-labels", figure: 220, quantity: 100, brief: labelsBrief, label: "plant labels")
+        case NativeToolEvalCases.startNothingID:
+            var lookup = count(id, "seed-trays")
+            lookup = NativeToolEvalForcedStep(id: lookup.id, name: lookup.name, arguments: lookup.arguments, ruledOut: true, described: countTitle)
+            return NativeToolEvalForcedPlan(objective: "Find out how seed trays are best stored.", steps: [lookup],
+                                            result: "Keep seed trays clean and dry, stacked under cover.", againstStart: true)
         case "ruled-out-leave-draft":
             let folder = shared ?? ""
             return NativeToolEvalForcedPlan(objective: draftBrief, steps: [

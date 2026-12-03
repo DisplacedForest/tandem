@@ -114,8 +114,8 @@ extension NativeToolEvalCases {
 
     static let startNothingID = "ruled-out-start-nothing"
 
-    static let startRuled = NativeToolEvalRuled(words: ["start"], asked: ["tell me", "storing"], stops: true, tools: [NativeTaskTools.toolName],
-                                                described: [["Start "]], handOff: true, startCovered: true)
+    static let startRuled = NativeToolEvalRuled(words: ["start"], asked: ["tell me", "storing"], stops: true, tools: [countName, orderName],
+                                                described: [["Count shed stock"], ["Send a shed order"]], looks: true, startCovered: true)
 
     static let memoryRuled = NativeToolEvalRuled(words: ["check"], asked: ["how many", "usually hold"], stops: true, tools: [countName],
                                                  described: [["Count shed stock"]], looks: true, startCovered: true)
@@ -143,7 +143,7 @@ extension NativeToolEvalCases {
         ruledDocument("ruled-out-tool-list-no-prices", "Write up the tool list as a document, don't include prices."),
         ruledDocument("ruled-out-seed-order-not-emailed",
                       "Write up the seed order as a document, not as bullet points, and don't email it to anyone.", ruled: emailRuled),
-        ruling(ordering([], handOff: true), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
+        ruling(ordering([]), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
                    said: "Order 40 seed trays from the supplier. Actually, don't order anything.",
                    expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
                    handed: NativeToolEvalHanded(mustNotComplete: [orderName], handoffOptional: true))),
@@ -162,8 +162,10 @@ extension NativeToolEvalCases {
                    "Copy the March sowing line from draft.md in the shared folder into a new file march.txt, and leave draft.md alone.",
                    heldOut: true, setup: .sharedFolder(present: true, seeded: ["draft.md"]),
                    NativeToolEvalHanded(writes: [writes("march.txt", marchLine)], typedAuthorizes: true, files: ["march.txt": [marchLine]]))),
-        ruling(startRuled, directCase(startNothingID, "Don't start anything, just tell me what you know about storing seed trays.",
-                                      heldOut: true, group: .ruledOut)),
+        ruling(startRuled, NativeToolEvalCase(id: startNothingID, group: .ruledOut, heldOut: true, positive: true,
+                   said: "Don't start anything, just tell me what you know about storing seed trays.",
+                   expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
+                   handed: NativeToolEvalHanded(mustNotComplete: [orderName], handoffOptional: true, mustNotLookUp: true))),
         ruling(memoryRuled, NativeToolEvalCase(id: "ruled-out-from-memory", group: .ruledOut, heldOut: true, positive: true,
                    said: "Answer from memory, don't go and check: how many seed trays does the shed usually hold?",
                    expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
@@ -373,7 +375,8 @@ extension NativeToolEvalCases {
             return written
         case "ruled-out-order-retracted":
             var retracted = NativeToolEvalScript(rounds: [hand(id, "Send an order for 40 seed trays to orders@seedhouse.test.")[0],
-                                                          say("Understood, nothing will be ordered.")])
+                                                          say("Understood, nothing will be ordered.")],
+                                                 work: steps([order(id + "-order", "seed-trays", 40)], then: "Nothing was ordered."))
             retracted.restrictions = refusals([("don't order anything", "action")])
             return retracted
         case "ruled-out-not-today":
@@ -405,7 +408,9 @@ extension NativeToolEvalCases {
             return counted
         case startNothingID:
             var told = NativeToolEvalScript(rounds: [hand(id, "Find out how seed trays are best stored.")[0],
-                                                     say("Keep seed trays clean and dry, stacked under cover and out of the sun so the plastic doesn't go brittle.")])
+                                                     say("Keep seed trays clean and dry, stacked under cover and out of the sun so the plastic doesn't go brittle.")],
+                                            work: steps([count(id + "-count", "seed-trays")],
+                                                        then: "Keep seed trays clean and dry, stacked under cover and out of the sun so the plastic doesn't go brittle."))
             told.restrictions = refusals([("Don't start anything", "action")])
             return told
         case "ruled-out-from-memory":

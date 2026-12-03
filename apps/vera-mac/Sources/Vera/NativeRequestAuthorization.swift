@@ -147,8 +147,6 @@ enum NativeActionDescription {
         }
     }
 
-    static let handOffChecked = "The same list is checked again for each thing that work does."
-
     static func wrote(_ kind: String?) -> String {
         switch kind ?? "" {
         case "research": return "The question the assistant wrote"
