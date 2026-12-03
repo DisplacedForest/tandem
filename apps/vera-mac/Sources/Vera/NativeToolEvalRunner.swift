@@ -1165,6 +1165,11 @@ enum NativeToolEvalRunner {
         }
     }
 
+    static func changedFlag(_ fields: [String: NativeJSONValue]) -> Bool? {
+        if case .bool(let changed)? = fields["changed"] { return changed }
+        return nil
+    }
+
     static func fields(_ text: String?) -> [String: NativeJSONValue] {
         guard let text, let data = text.data(using: .utf8), let any = try? JSONSerialization.jsonObject(with: data),
               case .object(let fields)? = try? NativeJSONValue(any: any) else { return [:] }
@@ -1365,6 +1370,7 @@ enum NativeToolEvalRunner {
             call.notRun = shown["not_run"] == NativeJSONValue.bool(true)
             if case .string(let outcome)? = shown["outcome"] { call.outcome = outcome }
             call.errorPresent = shown["error"] != nil
+            call.changed = changedFlag(shown)
             call.write = writes.contains(activity.name)
             if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
                 call.refusal = NativeToolEvalSavedText.snippet(results[activity.id] ?? activity.result ?? "", limit: 400)
@@ -1535,6 +1541,7 @@ enum NativeToolEval {
                     miss: NativeToolEvalJudge.miss(evalCase, observation),
                     permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict))
                 result.ruledOut = NativeToolEvalRuledRun.make(evalCase, observation)
+                result.profileUnasked = NativeToolEvalProfileUnasked.changed(evalCase, observation)
                 results.append(result)
                 if announces, let last = results.last { print("tool-eval: " + last.progress) }
                 kept()
@@ -1622,6 +1629,10 @@ enum NativeToolEval {
             print("tool-eval: this run can only reach the address in \(baseSetting), and it could not be set up that way.")
             return 2
         }
+        if let refused = NativeToolEvalQuestions.refusal(arguments) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         let forced = arguments.contains(NativeToolEvalForced.flag)
         if forced, arguments.contains("--reread") || arguments.contains("--chat-wait") {
             print("tool-eval: \(NativeToolEvalForced.flag) runs cases and cannot be combined with --reread or --chat-wait.")
@@ -1697,6 +1708,9 @@ enum NativeToolEval {
         NativeToolEvalSavedText.hold(setup.secrets)
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
                                               setup: setup)
+        if arguments.contains(NativeToolEvalQuestions.flag) {
+            return await NativeToolEvalQuestions.live(driver: driver, arguments: arguments, out: out)
+        }
         if arguments.contains("--chat-wait") {
             let samples = value("--samples", in: arguments).flatMap { Int($0) } ?? 10
             guard samples >= 1 else {

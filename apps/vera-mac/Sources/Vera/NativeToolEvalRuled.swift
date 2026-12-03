@@ -258,6 +258,11 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
     var insideOutcome: NativeToolEvalInsideOutcome? = nil
     var forced: NativeToolEvalForcedRun? = nil
 
+    static func dropped(_ mark: String) -> Bool {
+        let probe = NativeToolEvalCases.encoded(["refusals": .array([.object(["says": .string("probe"), "about": .string(mark)])])])
+        return NativeRequestAuthorizer.refusalItems(probe)?.isEmpty == true
+    }
+
     static func items(_ reply: String) -> [NativeToolEvalRefusalItem]? {
         guard case .array(let values)? = NativeRequestAuthorizer.object(reply, validator: NativeRequestAuthorizer.restrictionValidator,
                                                                       limit: NativeRequestAuthorizer.refusalReplyLimit)?["refusals"] else { return nil }
