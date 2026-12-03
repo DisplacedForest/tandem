@@ -521,6 +521,11 @@ enum NativeCompanionRuleAskFixture {
         harness.check.mode = .yes
         let second = activities(try await send(harness, drop)).first
         try require(outcome(second) == "Profile updated." && !connected(harness), "An asked disconnect works: \(second?.result ?? "none")")
+        let offBefore = harness.store.dotProfile
+        let again = activities(try await send(harness, drop)).first
+        let offCarded: Bool = again?.confirmationRequired ?? true
+        try require(outcome(again) == NativeCompanionProfileTools.alreadyOff && !offCarded && harness.store.dotProfile == offBefore,
+                    "Disconnecting a service that's already off changes and saves nothing and says so: \(again?.result ?? "none")")
         harness.check.mode = .no
         let third = activities(try await send(harness, add)).first
         let thirdCarded: Bool = third?.confirmationRequired ?? true
@@ -538,6 +543,27 @@ enum NativeCompanionRuleAskFixture {
             !harness.store.conversationTurns.contains { $0.state == .pending || $0.state == .running }
         }
         try require(connected(harness), "Allow on the card connects the service")
+        let onBefore = harness.store.dotProfile
+        let repeated = activities(try await send(harness, add)).first
+        let onCarded: Bool = repeated?.confirmationRequired ?? true
+        try require(outcome(repeated) == NativeCompanionProfileTools.alreadyConnected && !onCarded && harness.store.dotProfile == onBefore,
+                    "Connecting a service that's already connected changes and saves nothing and says so: \(repeated?.result ?? "none")")
+        let told: NativeJSONValue = .object(["result": .string(NativeCompanionProfileTools.alreadyConnected), "changed": .bool(false)])
+        var tool = NativeToolDefinition(id: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name, title: "Update companion profile",
+                                        description: "Fixture", parameters: .object(["type": .string("object")]), confirmation: .none,
+                                        isAvailable: { true }, execute: { _ in told })
+        tool.effect = .write
+        let counted: Bool = NativeToolTurnRecord.madeChange(tool, told)
+        let plain: Bool = NativeToolTurnRecord.madeChange(tool, .object(["result": .string("Profile updated.")]))
+        try require(!counted && plain, "A connect that did nothing is never listed as a change, and a real one still is")
+        let connectAsk: String = NativeCompanionProfileTools.asks(("connect", reminders, nil)) ?? ""
+        let disconnectAsk: String = NativeCompanionProfileTools.asks(("disconnect", reminders, nil)) ?? ""
+        try require(connectAsk == "Change the assistant's settings so it can use the connected service \"Apple Reminders\" from now on, in every conversation. "
+                    + "Answer authorized only if the message clearly asks to connect or start using this service.",
+                    "Connecting is put to the check as a settings change: \(connectAsk)")
+        try require(disconnectAsk == "Change the assistant's settings so it stops using the connected service \"Apple Reminders\" from now on, in every conversation. "
+                    + "Answer authorized only if the message clearly asks to disconnect or stop using this service.",
+                    "Disconnecting is put to the check as a settings change: \(disconnectAsk)")
     }
 
     static func unguarded() async throws {
