@@ -131,7 +131,8 @@ enum NativeActionDescription {
             }
         }
         if let known = builtIn(definition, arguments) { return known }
-        let targets = (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }.map(\.value)
+        let sends = definition.service == nil && definition.action != .serviceChanges
+        let targets = sends ? (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }.map(\.value) : []
         let destination = targets.isEmpty ? "" : " to " + targets.map(quoted).joined(separator: ", ")
         if !targets.isEmpty || definition.authorizable { return "Send through " + quoted(definition.title) + destination }
         if definition.effect == .read { return "Look something up with " + quoted(definition.title) + ", which only reads and changes nothing" }

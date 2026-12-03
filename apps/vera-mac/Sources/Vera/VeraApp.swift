@@ -85,6 +85,7 @@ struct VeraApp: App {
                 savedTemplate: { configInstance["chat_template_kwargs"] }) : nil,
             artifactPersistenceEnabled: fixture == nil)
         storeInstance.followSavedCompanionName(of: configInstance)
+        storeInstance.followServiceRemovals(of: configInstance)
         storeInstance.asksForCompanionName = fixture == nil
         storeInstance.asksForSystemAccess = fixture == nil
         storeInstance.companionNameResolver = { configInstance.suppliedAssistantName }

@@ -17,7 +17,13 @@ extension ChatStore {
 
     func prepareRuleRecords() {
         guard let store = nativeRuleRecordStore else { return }
-        Self.prepareRules(nativeRuleSource, from: store)
+        let source = nativeRuleSource
+        let recovery = serviceRuleRecovery
+        source.beforeResolving { [weak source] in
+            guard let source else { return }
+            recovery.retry(store: store, source: source)
+        }
+        Self.prepareRules(source, from: store)
     }
 
     func reloadRuleRecords() {

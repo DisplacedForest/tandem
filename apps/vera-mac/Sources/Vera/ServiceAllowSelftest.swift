@@ -118,7 +118,7 @@ enum ServiceAllowSelftest {
     }
 
     static func handedOff() async throws {
-        func harness() async throws -> (NativeCompanionHarness, NativeMCPChangesConnection, String) {
+        func harness() async throws -> (NativeCompanionHarness, NativeMCPChangesConnection, String, String) {
             let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([NativeMCPChangesSelftest.tool("post_update")], reads: [], acts: ["post_update"])
             let id = server.toolID("post_update")
             var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
@@ -128,10 +128,10 @@ enum ServiceAllowSelftest {
             let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
             let thread = harness.thread
             harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
-            return (harness, connection, id)
+            return (harness, connection, id, server.ruleTag)
         }
         let saving = ServiceAllowSaved()
-        var (asked, connection, id) = try await harness()
+        var (asked, connection, id, binding) = try await harness()
         asked.environment.saveRules = { drafts in saving.add(drafts); return true }
         _ = try asked.create("Post the update")
         let paused = try await asked.runUntilSettled()
@@ -156,15 +156,17 @@ enum ServiceAllowSelftest {
         let done = try await asked.runUntilSettled()
         try require(done.state == .completed && connection.count("post_update") == 1 && saving.all.map(\.scope) == [.everywhere] && saving.all.map(\.toolID) == [id],
                     "The confirmed answer saves the tool and runs it: \(saving.all)")
+        try require(saving.all.allSatisfy { $0.target == NativeRuleTarget.make(.service, binding) }, "The handed-off answer saves the service's binding")
 
         let earlier = ServiceAllowSaved()
-        var (waiting, held, _) = try await harness()
+        var (waiting, held, _, heldBinding) = try await harness()
         waiting.environment.saveRules = { drafts in earlier.add(drafts); return true }
         let workID = try waiting.create("Post the update")
         let card = try await waiting.runUntilSettled()
         try waiting.reply(card, "allow_here", digest: try waiting.decision(card)["digest"] as? String)
         let finished = try await waiting.runUntilSettled()
         try require(finished.state == .completed && held.count("post_update") == 1 && earlier.all.map(\.scope) == [.task(workID)], "A card waiting across the upgrade keeps its narrow answer")
+        try require(earlier.all.allSatisfy { $0.target == NativeRuleTarget.make(.service, heldBinding) }, "The narrow answer carries the service's binding too")
     }
 
     static func offers() async throws {
@@ -227,6 +229,8 @@ enum ServiceAllowSelftest {
         let saved = store.ruleRecords
         try require(shown(here).first?.1.state == .allowedHere && saved.count == 1 && saved[0].scope == .conversation(here) && saved[0].toolID == ids["post_update"] && saved[0].action == .serviceChanges,
                     "Allow saves the tool for this chat: \(saved)")
+        let tag = NativeRuleTarget.make(.service, server.ruleTag)
+        try require(saved[0].target == tag, "The offer's allow carries the service's binding")
         try require(!(try await turn("post_update")), "The tool then runs with no card here")
         try require(try await turn("close_update"), "Another tool still asks")
 
@@ -238,6 +242,19 @@ enum ServiceAllowSelftest {
         store.answerRuleOffer(.allowEverywhere, messageID: wideMessage, blockID: wideOffer.blockID, confirmed: ServiceAllowConfirm.tool(wideService).confirmed, everywhere: { _ in true })
         try require(shown(wide).first?.1.state == .allowedEverywhere && store.ruleRecords.contains { $0.scope == .everywhere && $0.toolID == ids["close_update"] }
                     && store.nativeRules.choice(for: .serviceChanges) == .ask, "Allow everywhere covers that tool and leaves the setting")
+        try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["close_update"] }.allSatisfy { $0.target == tag },
+                    "The offer's wide allow carries the service's binding")
+
+        let (stale, staleMessage, staleOffer) = try await reach("post_update")
+        let servers = manager.servers.map(\.configuration)
+        let retired = manager.applyConfigurationSynchronously([])
+        await manager.retireConfiguration(retired)
+        let held = store.ruleRecords.count
+        store.answerRuleOffer(.allow, messageID: staleMessage, blockID: staleOffer.blockID, everywhere: { _ in false })
+        try require(shown(stale).first?.1.state == .closed && store.ruleRecords.count == held,
+                    "An offer answered after its service is gone saves nothing and closes")
+        _ = manager.applyConfigurationSynchronously(servers)
+        for id in Set(servers.map(\.id)) { await manager.connect(id) }
 
         let (off, offMessage, offOffer) = try await reach("move_update")
         store.answerRuleOffer(.neverOffer, messageID: offMessage, blockID: offOffer.blockID, everywhere: { _ in false })
@@ -261,6 +278,8 @@ enum ServiceAllowSelftest {
                                       confirmed: ServiceAllowConfirm.tool(cardService).confirmed)
         for _ in 0..<1000 where !store.turnExecutions.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["move_update"] }.count == 1, "The confirmed answer saves the tool")
+        try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["move_update"] }.allSatisfy { $0.target == tag },
+                    "The chat card's wide allow carries the service's binding")
 
         guard let narrow = store.addRuleRecord(NativeRuleRecord(scope: .conversation(mixed), action: .serviceChanges, toolID: ids["move_update"], effect: .allow, statement: "Always allow: move_update")),
               let narrowRow = store.ruleRows().first(where: { $0.id == narrow.id }), let needed = narrowRow.confirm else { throw NativeTaskFixture.Failure.assertion("The row can be widened") }

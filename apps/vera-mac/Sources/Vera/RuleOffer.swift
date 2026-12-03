@@ -105,7 +105,7 @@ enum RuleOffer {
     }
 
     static func same(_ a: NativeRuleRecord, _ b: NativeRuleRecord) -> Bool {
-        a.scope == b.scope && a.action == b.action && a.toolID == b.toolID && a.target == b.target && a.effect == b.effect
+        a.scope == b.scope && a.action == b.action && a.toolID == b.toolID && a.plainTarget == b.plainTarget && a.effect == b.effect
             && a.origin == b.origin && a.status == .active && a.remainingUses == nil && a.expiresAt == nil
     }
 
@@ -113,10 +113,13 @@ enum RuleOffer {
         record(.action(action), conversationID: conversationID, now: now)
     }
 
-    static func record(_ subject: RuleOfferSubject, conversationID: String, everywhere: Bool = false, now: Date = Date()) -> NativeRuleRecord {
-        NativeRuleRecord(scope: everywhere ? .everywhere : .conversation(conversationID), action: subject.action, toolID: subject.toolID, target: nil, effect: .allow,
-                         statement: RuleOfferCopy.statement(subject), origin: .confirmCard, originConversationID: conversationID,
-                         reason: RuleOfferCopy.reason, createdAt: now)
+    static func record(_ subject: RuleOfferSubject, conversationID: String, everywhere: Bool = false, tag value: String? = nil,
+                       now: Date = Date()) -> NativeRuleRecord {
+        let tag = subject.toolID == nil ? nil : value.flatMap { NativeRuleTarget.make(.service, $0) }
+        let scope: NativeRuleScope = everywhere ? .everywhere : .conversation(conversationID)
+        return NativeRuleRecord(scope: scope, action: subject.action, toolID: subject.toolID, target: tag, effect: .allow,
+                                statement: RuleOfferCopy.statement(subject), origin: .confirmCard, originConversationID: conversationID,
+                                reason: RuleOfferCopy.reason, createdAt: now)
     }
 }
 

@@ -408,7 +408,8 @@ enum Shot {
                                         filled: view == "integrations-manage-reports"
                                             ? seed.config.nativeMCPServerRows.first { $0["id"] as? String == IntegrationsShotFixture.reportsID } ?? IntegrationsShotFixture.reportsRow
                                             : IntegrationsShotFixture.codeRow,
-                                        advancedOpen: view == "integrations-manage-advanced") { _ in }
+                                        advancedOpen: view == "integrations-manage-advanced",
+                                        changingAddress: view == "integrations-manage-address") { _ in }
                     .background(Theme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))

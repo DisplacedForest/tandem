@@ -25,6 +25,7 @@ enum RulesShot {
         store.ensureVeraThread()
         store.prepareRuleRecords()
         if variant == "rules-saved-service" { seedService(store) }
+        if variant == "rules-saved-service-tagged" { seedTaggedService(store) }
         if variant == "rules-saved" || variant == "rules-saved-kind" || showsMenu { seed(store, folder: directory.appendingPathComponent("Seedlings").path) }
         if variant == "rules-questions-failing" { store.permissionCheckFailures = ChatStore.permissionFailuresBeforeNotice }
         if variant == "rules-saved-kind" { store.addRuleRecord(RuleOffer.record(.fileEdits, conversationID: "rules-greenhouse")) }
@@ -148,6 +149,29 @@ enum RulesShot {
         for kind in [NativeCardChoiceKind.allowAlways, .never, .allowHere] {
             for record in NativeCardChoices.records(kind, subject: subject, place: place, originMessageID: nil) { store.addRuleRecord(record) }
         }
+    }
+
+    static func seedTaggedService(_ store: ChatStore) {
+        let evening = Conversation(id: "rules-evening", title: "Evening list", messages: [], updatedAt: Date())
+        store.conversations.insert(evening, at: 0)
+        let definition = IntegrationsShotFixture.changeDefinition(store)
+        let targets = (definition.ruleSubjects?([:]) ?? []).flatMap { $0 }
+        let subject = NativeCardSubject(action: .serviceChanges, toolID: definition.id, toolTitle: definition.title, targets: targets,
+                                        service: definition.service)
+        let place = NativeCardPlace.chat(conversationID: evening.id)
+        for kind in [NativeCardChoiceKind.allowAlways, .never] {
+            for record in NativeCardChoices.records(kind, subject: subject, place: place, originMessageID: nil) { store.addRuleRecord(record) }
+        }
+        guard let tag = NativeCardChoices.serviceTag(subject) else { return }
+        let pinned: [String: NativeJSONValue] = ["category": .string("beacon"), "zone": .array([.string("porch")])]
+        let named = "Always allow: " + (definition.service?.words ?? definition.title)
+        if let text = NativeServiceConditions.rule(binding: tag.value, pinned: pinned, free: ["label"]),
+           let narrow = NativeRuleTarget.make(.conditions, text) {
+            store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: definition.id, target: narrow, effect: .allow,
+                                                 statement: named, origin: .confirmCard, originConversationID: evening.id))
+        }
+        store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: "mcp_gone_fixture", target: tag,
+                                             effect: .forbid, statement: "Never allow it", origin: .confirmCard, originConversationID: evening.id))
     }
 
     static func seed(_ store: ChatStore, folder: String) {
