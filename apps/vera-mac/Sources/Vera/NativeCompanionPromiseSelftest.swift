@@ -27,6 +27,7 @@ enum NativeCompanionPromiseFixture {
         try await sentToCompanion()
         try await laterHandOff()
         try await secondHandOff()
+        try await writtenPieceThenLookup()
         for way in Way.allCases {
             try await promiseThenLookup(way)
             try await onlyPromises(way)
@@ -125,7 +126,7 @@ enum NativeCompanionPromiseFixture {
         let plain = "Saved. Reply with one short first-person sentence saying what you'll do, then end your turn."
         let ends = "Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn."
         try require(NativeTaskTools.acknowledged == plain && description.contains(ends) && !description.contains("After it starts, give"),
-                    "Research and a document keep the plain acknowledgement, and the description ends the turn only once everything is handed off")
+                    "Outside the companion the plain acknowledgement stays, and the description ends the turn only once everything is handed off")
     }
 
     static func sentToCompanion() async throws {
@@ -183,6 +184,20 @@ enum NativeCompanionPromiseFixture {
                     "A second hand-off in the next step, after only a hand-off, starts too: \(results) \(objectives)")
         let places: [Int] = references.map { $0.origin.index ?? 0 }.sorted()
         try require(places == [0, 1], "The two pieces of work are saved as separate requests of the one message: \(places)")
+    }
+
+    static func writtenPieceThenLookup() async throws {
+        let ask = "Write a planting guide and check the greenhouse temperature."
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll write the guide.") }
+            let piece: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Write a planting guide.")]
+            return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, piece)])
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, ask)
+        let receipt: String = CompanionAskedWorkFixture.results(answer).first ?? ""
+        try require(receipt.contains("\"started\":true") && receipt.contains("start that now"),
+                    "In the companion a written piece's receipt also says to start the rest of the message: \(receipt)")
     }
 
     static func promiseThenLookup(_ way: Way) async throws {

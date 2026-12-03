@@ -113,7 +113,7 @@ enum NativeTaskTools {
                 await didSave(reference)
                 let message: String
                 switch reference.deliveryState {
-                case .accepted, .pending: message = workerType == generalWorkerType && general != nil ? startTheRest : acknowledged
+                case .accepted, .pending: message = general != nil ? startTheRest : acknowledged
                 case .rejected: message = reference.lastDeliveryError ?? "This couldn't be started."
                 }
                 if reference.cancelRequested || reference.snapshot?.state == .canceled {
