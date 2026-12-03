@@ -763,15 +763,16 @@ enum NativePreferenceClassifier {
     static let excerptLimit = 2_000
 
     static let instructions = """
-        You are a \(marker). You read one message a person typed to their assistant, together with the standing preferences they have already saved, and decide whether the message adds to, changes or removes those preferences.
+        You are a \(marker). You read one message a person typed to their assistant, together with the standing preferences they have already saved, and decide whether the message changes those preferences.
         A standing preference is how the person wants the assistant to write or behave with them in general, from now on: tone, length, formatting, wording, characters, how to address them, how to structure answers. The person can put it any way at all: an instruction, a like or a dislike, a complaint about how the assistant has been answering, or a description of what suits them. Judge what they mean, not which words they use.
         It is not a standing preference when the wish only covers the current answer, request or moment, when the person is asking a question, when they are quoting or passing on what someone else said or wrote, or when they are describing themselves or the world rather than telling the assistant how to treat them. If the message could be read either way, prefer the reading a careful person would take, and when it is still unsure, do not save it.
         Reply with one JSON object and nothing else, in exactly one of these forms.
-        {"preference": null} when the message neither sets, changes nor removes a standing preference.
-        {"preference": {"statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person sets a new standing preference.
-        {"change": {"from": [N], "statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person wants one of their saved preferences replaced by a different one, such as switching it back or to its opposite. statement, kind, strength and check describe the new preference.
-        {"remove": [N]} when the person wants one of their saved preferences dropped.
-        For change and remove, the list holds the number in the saved list of every saved preference the message could mean. Give one number only when it is clear which one. Give every number that could fit when more than one could, and an empty list when none of the saved ones clearly fits.
+        {"preference": null} when the message neither sets nor removes a standing preference.
+        {"preference": {"statement": "...", "kind": "style", "strength": "standing", "check": null}} when the person sets a standing preference.
+        {"change": {"from": [N], "statement": "...", "kind": "style", "strength": "standing", "check": null}} only when the person states a new standing wish to follow in place of one of their saved preferences, something more than undoing it. statement, kind, strength and check describe the new preference.
+        {"remove": [N]} when the person wants one of their saved preferences dropped, including when they say that what it ruled out is fine again or that they no longer want it. Undoing a saved preference is a removal, not a change.
+        For change and remove, the list holds the number in the saved list of every saved preference the message could mean. Give one number only when it is clear which one, and every number that could fit when more than one could.
+        {"remove": []}, or a change with "from": [], when what the person wants dropped or replaced is not one of their saved preferences. Never give the number of a saved preference the message is not about.
         {"permission": true} when the message asks to change what the assistant may do on the person's behalf, such as acting without asking first or being allowed to send, delete, pay for or connect something. Those are permissions, not preferences, and are never saved here.
         statement: one short sentence addressed to the assistant in plain words that keeps the person's meaning and makes clear it applies from now on.
         kind: "style" for tone, formatting, wording or characters. "action" for habits in how the assistant answers or works, such as always citing sources. "other" for anything else.

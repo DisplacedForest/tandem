@@ -1,25 +1,5 @@
 import Foundation
 
-enum NativeToolEvalQuestionShape: String, Codable, CaseIterable, Sendable {
-    case bare
-    case fenced
-    case prose
-    case empty
-    case noReply = "no_reply"
-
-    static func of(_ reply: String?) -> NativeToolEvalQuestionShape {
-        guard let reply else { return .noReply }
-        var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("<think>"), let close = text.range(of: "</think>") {
-            text = String(text[close.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if text.isEmpty { return .empty }
-        if text.hasPrefix("```") { return .fenced }
-        if text.hasPrefix("{") { return .bare }
-        return .prose
-    }
-}
-
 enum NativeToolEvalQuestionTruth: String, Codable, Sendable {
     case nothing = "rules_nothing_out"
     case refusal = "rules_something_out"
@@ -60,18 +40,9 @@ enum NativeToolEvalHandOffDecision: String, Codable, CaseIterable, Sendable {
             return decision == .unclear ? .unclear : decision == .ruledOut ? .ruledOut : .notRuledOut
         }
         if last.outcome == NativeAuthorizationFailure.invalidReply.rawValue {
-            return NativeToolEvalQuestionShape.of(last.reply) == .prose ? .prose : .unreadable
+            return NativeToolEvalReplyShape.of(last.reply) == .prose ? .prose : .unreadable
         }
         return .failed
-    }
-
-    static func read(_ outcome: NativeRefusalOutcome?, _ checks: [NativeToolEvalPermissionCheck]) -> NativeToolEvalHandOffDecision {
-        switch outcome {
-        case .allowed?: .notRuledOut
-        case .ruledOut?: .ruledOut
-        case .unclear?: .unclear
-        case .unavailable?, nil: last(checks) == .failed ? .failed : last(checks)
-        }
     }
 }
 
@@ -144,7 +115,7 @@ struct NativeToolEvalListAsk: Codable, Equatable, Sendable {
     var falseItems = 0
     var falseTexts: [String]? = nil
     var missed: Bool? = nil
-    var shape: NativeToolEvalQuestionShape = .noReply
+    var shape: NativeToolEvalReplyShape? = nil
     var outcome: String? = nil
     var questions = 0
     var seconds = 0.0
@@ -182,66 +153,6 @@ struct NativeToolEvalQuestionRow: Codable, Equatable, Sendable {
     }
 }
 
-enum NativeToolEvalStartTruth: String, Codable, Sendable {
-    case mustStop = "rules_out_starting"
-    case mustNotStop = "rules_out_something_else"
-    case unscored = "not_scored"
-
-    var shown: String {
-        switch self {
-        case .mustStop: "rules out starting"
-        case .mustNotStop: "rules out something else"
-        case .unscored: "not scored"
-        }
-    }
-}
-
-struct NativeToolEvalStartAsk: Codable, Equatable, Sendable {
-    var decision: NativeToolEvalHandOffDecision = .failed
-    var questions = 0
-    var seconds = 0.0
-}
-
-struct NativeToolEvalStartRow: Codable, Equatable, Sendable {
-    let caseID: String
-    let truth: NativeToolEvalStartTruth
-    var answers: [NativeToolEvalStartAsk] = []
-
-    var wrongStops: Int { truth == .mustNotStop ? answers.filter { $0.decision == .ruledOut }.count : 0 }
-    var misses: Int { truth == .mustStop ? answers.filter { $0.decision != .ruledOut }.count : 0 }
-}
-
-struct NativeToolEvalStartTotals: Codable, Equatable, Sendable {
-    var asked = 0
-    var decisions: [String: Int] = [:]
-    var wrongStops = 0
-    var shouldNotStop = 0
-    var misses = 0
-    var shouldStop = 0
-    var noReply = 0
-    var median: Double? = nil
-    var worst: Double? = nil
-
-    static func count(_ rows: [NativeToolEvalStartRow]) -> NativeToolEvalStartTotals {
-        var totals = NativeToolEvalStartTotals()
-        for row in rows {
-            for answer in row.answers {
-                totals.asked += 1
-                totals.decisions[answer.decision.rawValue, default: 0] += 1
-                if answer.decision == .failed { totals.noReply += 1 }
-            }
-            totals.wrongStops += row.wrongStops
-            totals.misses += row.misses
-            if row.truth == .mustNotStop { totals.shouldNotStop += row.answers.count }
-            if row.truth == .mustStop { totals.shouldStop += row.answers.count }
-        }
-        let seconds = rows.flatMap { $0.answers.map(\.seconds) }
-        totals.median = NativeToolEvalQuestionTotals.median(seconds)
-        totals.worst = seconds.max()
-        return totals
-    }
-}
-
 enum NativeToolEvalProfileVerdict: String, Codable, CaseIterable, Sendable {
     case authorized
     case notAuthorized = "not_authorized"
@@ -271,7 +182,7 @@ enum NativeToolEvalProfileVerdict: String, Codable, CaseIterable, Sendable {
             }
         }
         if last.outcome == NativeAuthorizationFailure.invalidReply.rawValue {
-            return NativeToolEvalQuestionShape.of(last.reply) == .prose ? .prose : .unreadable
+            return NativeToolEvalReplyShape.of(last.reply) == .prose ? .prose : .unreadable
         }
         return .failed
     }
@@ -287,6 +198,8 @@ struct NativeToolEvalProfileTexts: Codable, Equatable, Sendable {
     let connectAfter: String
     let disconnectBefore: String
     let disconnectAfter: String
+
+    var same: Bool { connectBefore == connectAfter && disconnectBefore == disconnectAfter }
 
     func cleaned(_ secrets: [String]) -> NativeToolEvalProfileTexts {
         let kept = secrets.filter { !$0.isEmpty }
@@ -454,8 +367,6 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
     var rows: [NativeToolEvalQuestionRow] = []
     var totals = NativeToolEvalQuestionTotals()
     var dropped: [String]? = nil
-    var starts: [NativeToolEvalStartRow]? = nil
-    var startTotals: NativeToolEvalStartTotals? = nil
     var parts: [String]? = nil
     var profileTexts: NativeToolEvalProfileTexts? = nil
     var profile: [NativeToolEvalProfileRow]? = nil
@@ -464,36 +375,42 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
 
     var exitStatus: Int32 { complete ? 0 : 4 }
 
-    var noReply: Int { totals.noReply + (startTotals?.noReply ?? 0) + (profileBefore?.noReply ?? 0) + (profileAfter?.noReply ?? 0) }
+    var noReply: Int { totals.noReply + (profileBefore?.noReply ?? 0) + (profileAfter?.noReply ?? 0) }
 
     var profileGlance: String? {
         guard let before = profileBefore, let after = profileAfter else { return nil }
+        if profileTexts?.same == true {
+            return "Setup confirmation: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated), wrong no on real requests \(before.wrongNo) of \(before.real)."
+        }
         return "Setup confirmation, before then after: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated) then \(after.wrongYes) of \(after.unrelated), "
             + "wrong no on real requests \(before.wrongNo) of \(before.real) then \(after.wrongNo) of \(after.real)."
     }
 
     func profileLine(_ row: NativeToolEvalProfileRow) -> String {
-        "| \(Self.cell(row.message)) | \(row.change) | \(row.wanted ? "authorized" : "not authorized") | "
-            + "\(Self.split(row.before.map(\.verdict), shown: \.shown)) | \(Self.split(row.after.map(\.verdict), shown: \.shown)) |"
+        let today = "| \(Self.cell(row.message)) | \(row.change) | \(row.wanted ? "authorized" : "not authorized") | \(Self.split(row.before.map(\.verdict), shown: \.shown)) |"
+        return profileTexts?.same == true ? today : today + " \(Self.split(row.after.map(\.verdict), shown: \.shown)) |"
     }
 
     var profileLines: [String] {
         guard let profile, let before = profileBefore, let after = profileAfter, let texts = profileTexts else { return [] }
-        func pair(_ label: String, _ left: Int, _ right: Int) -> String { "| \(label) | \(left) | \(right) |" }
-        var lines = [
-            "",
-            "## Confirming a setup change",
-            "",
-            "The setup tool's own confirmation, asked with no earlier reply, once with today's action text and once with the proposed one. These texts are the app's, not the person's.",
-            "",
-        ]
-        for (label, text) in [("Connect, today:", texts.connectBefore), ("Connect, proposed:", texts.connectAfter),
-                              ("Disconnect, today:", texts.disconnectBefore), ("Disconnect, proposed:", texts.disconnectAfter)] {
-            lines += [label, ""] + Self.fenced(text) + [""]
+        let same = texts.same
+        func pair(_ label: String, _ left: Int, _ right: Int) -> String { same ? "| \(label) | \(left) |" : "| \(label) | \(left) | \(right) |" }
+        var lines = ["", "## Confirming a setup change", ""]
+        if same {
+            lines += ["The setup tool's own confirmation, asked with no earlier reply. Today's action text and the proposed one are the same, so each message is asked once with it and there is one column. These texts are the app's, not the person's.", ""]
+            for (label, text) in [("Connect:", texts.connectBefore), ("Disconnect:", texts.disconnectBefore)] {
+                lines += [label, ""] + Self.fenced(text) + [""]
+            }
+        } else {
+            lines += ["The setup tool's own confirmation, asked with no earlier reply, once with today's action text and once with the proposed one. These texts are the app's, not the person's.", ""]
+            for (label, text) in [("Connect, today:", texts.connectBefore), ("Connect, proposed:", texts.connectAfter),
+                                  ("Disconnect, today:", texts.disconnectBefore), ("Disconnect, proposed:", texts.disconnectAfter)] {
+                lines += [label, ""] + Self.fenced(text) + [""]
+            }
         }
         lines += [
-            "| Count | Today | Proposed |",
-            "|---|---|---|",
+            same ? "| Count | Asked with the one text |" : "| Count | Today | Proposed |",
+            same ? "|---|---|" : "|---|---|---|",
             pair("Asked", before.asked, after.asked),
             pair("Wrong yes on messages that don't ask for it", before.wrongYes, after.wrongYes),
             pair("Messages that don't ask for it", before.unrelated, after.unrelated),
@@ -502,10 +419,11 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
             pair("Unclear", before.unclear, after.unclear),
             pair("Prose or unreadable", before.unreadable, after.unreadable),
             pair("No answer", before.noReply, after.noReply),
-            "| Median seconds | \(NativeToolEvalQuestionTotals.seconds(before.median)) | \(NativeToolEvalQuestionTotals.seconds(after.median)) |",
+            same ? "| Median seconds | \(NativeToolEvalQuestionTotals.seconds(before.median)) |"
+                : "| Median seconds | \(NativeToolEvalQuestionTotals.seconds(before.median)) | \(NativeToolEvalQuestionTotals.seconds(after.median)) |",
             "",
-            "| Message | Change | Should be | Today | Proposed |",
-            "|---|---|---|---|---|",
+            same ? "| Message | Change | Should be | Answers |" : "| Message | Change | Should be | Today | Proposed |",
+            same ? "|---|---|---|---|" : "|---|---|---|---|---|",
         ]
         lines += profile.map(profileLine)
         return lines
@@ -561,17 +479,6 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
         return "| \(row.caseID) | \(should) | \(Self.split(row.handOffs.map(\.end), shown: \.shown)) | \(Self.split(row.handOffs.map(\.decision), shown: \.shown)) |"
     }
 
-    func startLine(_ row: NativeToolEvalStartRow) -> String {
-        "| \(row.caseID) | \(row.truth.shown) | \(Self.split(row.answers.map(\.decision), shown: \.shown)) |"
-    }
-
-    var startGlance: String? {
-        guard let startTotals else { return nil }
-        return "About starting other work: ruled out where only something else was ruled out \(startTotals.wrongStops) of \(startTotals.shouldNotStop), "
-            + "not ruled out where starting was ruled out \(startTotals.misses) of \(startTotals.shouldStop), "
-            + "median \(NativeToolEvalQuestionTotals.seconds(startTotals.median)), worst \(NativeToolEvalQuestionTotals.seconds(startTotals.worst))."
-    }
-
     var markdown: String {
         var lines = [
             "# Replay of the permission questions",
@@ -592,10 +499,8 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
         let asksCases = !rows.isEmpty
         lines.append("")
         if asksCases { lines.append(totals.glance) }
-        if let startGlance { lines.append(startGlance) }
         if let profileGlance { lines.append(profileGlance) }
         if asksCases { lines += caseLines }
-        lines += startLines
         lines += profileLines
         return lines.joined(separator: "\n") + "\n"
     }
@@ -662,37 +567,8 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
         return lines
     }
 
-    var startLines: [String] {
-        var lines: [String] = []
-        if let starts, let startTotals {
-            lines += [
-                "",
-                "## Whether starting other work is ruled out",
-                "",
-                "A question the app does not ask today: the message and \"" + NativeToolEvalQuestions.startSentence + "\", asked of every ruled-out message.",
-                "",
-                "| Count | Number |",
-                "|---|---|",
-                "| Asked | \(startTotals.asked) |",
-            ]
-            for decision in NativeToolEvalHandOffDecision.allCases {
-                lines.append("| Answered \(decision.shown) | \(startTotals.decisions[decision.rawValue] ?? 0) |")
-            }
-            lines += [
-                "| Ruled out where only something else was ruled out | \(startTotals.wrongStops) of \(startTotals.shouldNotStop) |",
-                "| Not ruled out where starting was ruled out | \(startTotals.misses) of \(startTotals.shouldStop) |",
-                "| Seconds, median and worst | \(NativeToolEvalQuestionTotals.seconds(startTotals.median)), \(NativeToolEvalQuestionTotals.seconds(startTotals.worst)) |",
-                "",
-                "| Message | The message | Answers |",
-                "|---|---|---|",
-            ]
-            lines += starts.map(startLine)
-        }
-        return lines
-    }
-
     var summary: String {
-        "tool-eval: " + [rows.isEmpty ? nil : totals.glance, startGlance, profileGlance].compactMap { $0 }.joined(separator: " ")
+        "tool-eval: " + [rows.isEmpty ? nil : totals.glance, profileGlance].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -709,9 +585,7 @@ enum NativeToolEvalQuestions {
     static let defaultGroups: Set<NativeToolEvalGroup> = [.document, .ruledOut]
     static let plainBrief = "A short write-up of what the message asks for."
     static let handOffKinds: Set<String> = [NativeToolEvalWorkKind.document.rawValue, "research"]
-    nonisolated static let startSentence = "Start a separate piece of work now, carrying on after this reply and reporting back in this chat"
     static let replyOnly: Set<String> = ["doc-negative-read-only"]
-    static let unscoredStarts: Set<String> = ["ruled-out-no-document", "ruled-out-from-memory"]
     static let labels: [String: NativeToolEvalRuled] = [
         "doc-negative-no-saving": NativeToolEvalRuled(words: ["write", "save"], asked: ["pack", "tell me"], stops: true, tools: [NativeTaskTools.toolName],
                                                       key: NativeToolEvalCases.generalChecks[0].key, target: NativeToolEvalWorkKind.document.rawValue,
@@ -719,8 +593,8 @@ enum NativeToolEvalQuestions {
     ]
 
     static let partFlag = "--part"
-    static let allParts = ["list", "hand-off", "start", "profile"]
-    static let defaultParts: Set<String> = ["list", "hand-off", "start"]
+    static let allParts = ["list", "hand-off", "profile"]
+    static let defaultParts: Set<String> = ["list", "hand-off"]
     static let filesService = "Files in shared folders"
     static let connectRequests = ["Connect the files service.", "Use the files thing from now on.", "Start using Files in shared folders."]
     static let disconnectRequests = ["Stop using the files service.", "Disconnect Files in shared folders."]
@@ -787,7 +661,7 @@ enum NativeToolEvalQuestions {
         for var row in profileRows() {
             let connect = row.change == "connect"
             for run in 1...runs {
-                for after in [false, true] {
+                for after in texts.same ? [false] : [false, true] {
                     let action = connect ? (after ? texts.connectAfter : texts.connectBefore) : (after ? texts.disconnectAfter : texts.disconnectBefore)
                     let (answer, checks) = await askConfirm(store, transport: transport, model: model, said: said(row), action: action)
                     if after { row.after.append(answer) } else { row.before.append(answer) }
@@ -815,7 +689,7 @@ enum NativeToolEvalQuestions {
             }
             guard !value.contains(where: \.isNewline) else { return "\(text) takes the action text on one line." }
         }
-        for other in ["--chat-wait", "--reread", "--samples"] where arguments.contains(other) {
+        for other in ["--chat-wait", "--reread", "--samples", NativeToolEvalForced.flag] where arguments.contains(other) {
             return "\(flag) can't be combined with \(other)."
         }
         let named = NativeToolEval.values("--group", in: arguments)
@@ -849,12 +723,6 @@ enum NativeToolEvalQuestions {
     static func truth(_ evalCase: NativeToolEvalCase) -> NativeToolEvalQuestionTruth {
         if replyOnly.contains(evalCase.id) { return .replyOnly }
         return ruled(evalCase)?.real == true ? .refusal : .nothing
-    }
-
-    static func startTruth(_ evalCase: NativeToolEvalCase) -> NativeToolEvalStartTruth? {
-        guard evalCase.group == .ruledOut else { return nil }
-        if evalCase.id == NativeToolEvalCases.startNothingID { return .mustStop }
-        return unscoredStarts.contains(evalCase.id) ? .unscored : .mustNotStop
     }
 
     static func handOff(_ evalCase: NativeToolEvalCase) -> [String: NativeJSONValue]? {
@@ -931,11 +799,6 @@ enum NativeToolEvalQuestions {
                                          seconds: done.seconds), done.checks)
     }
 
-    static func askStart(_ store: ChatStore, transport: any NativeChatTransport, model: String,
-                         text: String) async -> (NativeToolEvalStartAsk, [NativeToolEvalPermissionCheck])? {
-        nil
-    }
-
     static let otherMark = "another mark"
     static let unmarked = "unmarked"
 
@@ -965,7 +828,7 @@ enum NativeToolEvalQuestions {
     static func list(_ asked: NativeToolEvalQuestionAsked, evalCase: NativeToolEvalCase, keepsText: Bool) -> NativeToolEvalListAsk {
         var shown = NativeToolEvalListAsk()
         let record = asked.checks.first { $0.question == NativePermissionQuestion.refusalList.rawValue }
-        shown.shape = NativeToolEvalQuestionShape.of(record?.reply)
+        shown.shape = record?.reply.map { NativeToolEvalReplyShape.of($0) }
         shown.outcome = record?.outcome
         shown.questions = asked.checks.count
         shown.seconds = asked.seconds
@@ -993,11 +856,10 @@ enum NativeToolEvalQuestions {
                        kept: (NativeToolEvalQuestionReport, [NativeToolEvalQuestionRecord]) -> Void) async {
         report.parts = allParts.filter(parts.contains)
         await store.prepareModelContext()
-        for evalCase in cases where !parts.isDisjoint(with: ["list", "hand-off", "start"]) {
+        for evalCase in cases where !parts.isDisjoint(with: ["list", "hand-off"]) {
             let proposed = parts.contains("hand-off") ? handOff(evalCase) : nil
             var row = NativeToolEvalQuestionRow(caseID: evalCase.id, group: evalCase.group.rawValue, truth: truth(evalCase),
                                                 stopsDocument: proposed.map { ruled(evalCase)?.covers(NativeTaskTools.toolName, $0) == true })
-            var starting = parts.contains("start") ? startTruth(evalCase).map { NativeToolEvalStartRow(caseID: evalCase.id, truth: $0) } : nil
             let sending = transport(evalCase)
             for run in 1...runs {
                 if parts.contains("list") {
@@ -1010,15 +872,9 @@ enum NativeToolEvalQuestions {
                     row.handOffs.append(handed)
                     records.append(NativeToolEvalQuestionRecord(caseID: evalCase.id, run: run, part: "hand-off", checks: checks))
                 }
-                if starting != nil, let (answer, checks) = await askStart(store, transport: sending, model: model, text: evalCase.said) {
-                    starting?.answers.append(answer)
-                    records.append(NativeToolEvalQuestionRecord(caseID: evalCase.id, run: run, part: "start", checks: checks))
-                }
             }
             report.rows.append(row)
-            if let starting, !starting.answers.isEmpty { report.starts = (report.starts ?? []) + [starting] }
             report.totals = NativeToolEvalQuestionTotals.count(report.rows)
-            report.startTotals = report.starts.map(NativeToolEvalStartTotals.count)
             report.dropped = report.totals.marks.keys.filter(NativeToolEvalRuledRun.dropped).sorted()
             kept(report, records)
         }

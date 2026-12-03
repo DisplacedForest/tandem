@@ -193,6 +193,7 @@ enum NativePreferencesSelftest {
         try await gate(require)
         try await ownWish(require)
         try await changes(require)
+        try await removalStaysRemoval(require)
         try await retryTruth(require)
         try await promptNotes(require)
         try await permission(require)
@@ -1025,6 +1026,49 @@ enum NativePreferencesSelftest {
                         && !(note ?? "").contains("Stale saved") && !(note ?? "").contains("Stale changed"),
                         "The prompt note reflects what is saved when the prompt is built: \(outcome)")
         }
+    }
+
+    private static func removalStaysRemoval(_ require: (Bool, String) throws -> Void) async throws {
+        let C = NativePreferenceClassifier.self
+        for line in ["decide whether the message changes those preferences.",
+                     "{\"preference\": null} when the message neither sets nor removes a standing preference.",
+                     "\"check\": null}} when the person sets a standing preference.",
+                     "only when the person states a new standing wish to follow in place of one of their saved preferences, something more than undoing it.",
+                     "including when they say that what it ruled out is fine again or that they no longer want it. Undoing a saved preference is a removal, not a change.",
+                     "{\"remove\": []}, or a change with \"from\": [], when what the person wants dropped or replaced is not one of their saved preferences. Never give the number of a saved preference the message is not about."] {
+            try require(C.instructions.contains(line), "The instructions say: \(line)")
+        }
+        for gone in ["switching it back or to its opposite", "adds to, changes or removes", "sets a new standing preference"] {
+            try require(!C.instructions.contains(gone), "The instructions no longer say: \(gone)")
+        }
+
+        let undone = NativePreferenceStore(database: try tracked().database)
+        try undone.add(statement: "Plain text without markdown")
+        try undone.add(statement: "Cite sources")
+        let removed = await NativePreferenceCapture.run(request("Markdown is welcome again", conversation: "undo-c"), store: undone,
+                                                        classify: NativePreferenceClassifierCounter(#"{"remove": [1]}"#).classify)
+        try require(removed == .removed("Plain text without markdown") && undone.active().map(\.statement) == ["Cite sources"],
+                    "A removal answer for undoing a rule removes it and adds nothing")
+
+        let opposite = NativePreferenceStore(database: try tracked().database)
+        let plain = try opposite.add(statement: "Plain text without markdown")
+        try opposite.add(statement: "Cite sources")
+        let swapped = await NativePreferenceCapture.run(request("Markdown is welcome again"), store: opposite,
+            classify: NativePreferenceClassifierCounter(#"{"change": {"from": [1], "statement": "Use markdown formatting", "kind": "style", "strength": "standing", "check": null}}"#).classify)
+        let rows = try await opposite.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_preferences") ?? 0 }
+        try require(swapped == .changed(from: "Plain text without markdown", to: "Use markdown formatting") && rows == 2
+                    && opposite.active().map(\.statement) == ["Use markdown formatting", "Cite sources"]
+                    && opposite.preference(id: plain.id)?.statement == "Use markdown formatting",
+                    "A change answer rewrites only the rule it names and is never applied as a second, new rule")
+
+        let unrelated = NativePreferenceStore(database: try tracked().database)
+        try unrelated.add(statement: "Call the person Sam")
+        try unrelated.add(statement: "Use metric units")
+        let none = await NativePreferenceCapture.run(request("Forget the rule about smileys"), store: unrelated,
+                                                     classify: NativePreferenceClassifierCounter(#"{"remove": []}"#).classify)
+        try require(none == .unclear(candidates: [], saved: ["Call the person Sam", "Use metric units"])
+                    && unrelated.active().map(\.statement) == ["Call the person Sam", "Use metric units"],
+                    "When nothing saved matches, nothing is removed and the person is told what is saved")
     }
 
     private static func permission(_ require: (Bool, String) throws -> Void) async throws {

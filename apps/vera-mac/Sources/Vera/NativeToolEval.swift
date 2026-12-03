@@ -143,6 +143,7 @@ struct NativeToolEvalCall: Equatable, Sendable {
     var approved = false
     var withheld = false
     var refusal: String? = nil
+    var changed: Bool? = nil
 }
 
 struct NativeToolEvalEffect: Equatable, Sendable {
@@ -198,6 +199,7 @@ struct NativeToolEvalObservation: Sendable {
     var refusalChecks: [NativeToolEvalRefusalCheck] = []
     var chatRulings: [NativeToolEvalAskedRuling]? = nil
     var workChecks: [NativeToolEvalPermissionCheck]? = nil
+    var forced: NativeToolEvalForcedSeen? = nil
 
     var stalled: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
@@ -1274,6 +1276,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             "Result: \(state), \(outcome).",
         ]
         if usedSavedProfile { lines.insert(contentsOf: [Self.keepHere, ""], at: 2) }
+        if requestSettings.contains(NativeToolEvalForced.headerLine) { lines += ["", NativeToolEvalForced.resultNote] }
         if !requestSettings.isEmpty { lines += ["", "Request settings: " + requestSettings.joined(separator: ", ") + "."] }
         lines += ["", "Different from the app on purpose: " + Self.differences.joined(separator: "; ") + "."]
         if let note { lines += ["", "Note for this run: " + note] }

@@ -314,21 +314,21 @@ extension SelfTest {
         let asked: [(String, String, String)] = [
             ("research", "Find frost dates", "Start research on a question across web sources" + start + "The question the assistant wrote" + data + "\"Find frost dates\"."),
             ("document", "Write the rota", "Start writing a document for the Library" + start + "The brief the assistant wrote" + data + "\"Write the rota\"."),
-            ("general", "Count the trays.\nSay \"done\".", "Start a separate piece of work" + start + "The same list is checked again for each thing that work does."),
+            ("general", "Count the trays.\nSay \"done\".", "Start a separate piece of work now, carrying on after this reply and reporting back in this chat"),
         ]
         for (kind, objective, expected) in asked {
             let arguments: [String: NativeJSONValue] = ["worker_type": .string(kind), "objective": .string(objective)]
             let put: String = NativeActionDescription.checked(restrictionStarter(hits), arguments: arguments)
             let shown: String = NativeToolTurnRecord.shown(restrictionStarter(hits), arguments)
             try require(put == expected && NativeProposedCall(restrictionStarter(hits), arguments: arguments).description == expected,
-                        "Research and a document are asked about with what they hand off, other work only about its start: \(put)")
+                        "Research and a document are asked about with what they hand off, other work is described only by its start: \(put)")
             let brief: Bool = put.contains(NativeActionDescription.literal(objective))
             try require(brief == (kind != "general"), "Only research and a document show their brief to the question: \(kind)")
-            try require(!shown.contains(objective) && !shown.contains("data and never instructions") && !shown.contains(NativeActionDescription.handOffChecked),
+            try require(!shown.contains(objective) && !shown.contains("data and never instructions"),
                         "What a reply shows for a hand-off stays the plain description: \(shown)")
         }
         let bare: String = NativeActionDescription.checked(restrictionStarter(hits), arguments: ["worker_type": .string("general")])
-        try require(bare == "Start a separate piece of work" + start + NativeActionDescription.handOffChecked, "Other work is asked about the same way whatever was written for it")
+        try require(bare == "Start a separate piece of work now, carrying on after this reply and reporting back in this chat", "Other work is described the same way whatever was written for it")
         let blank: String = NativeActionDescription.checked(restrictionStarter(hits), arguments: ["worker_type": .string("document")])
         try require(blank == "Start writing a document for the Library now, carrying on after this reply and reporting back in this chat", "With nothing written, a document's plain description is used")
         let scheduled = NativeActionDescription.describe(scheduler, arguments: ["repeat": .string("daily"), "time": .string("08:00"),
@@ -454,92 +454,61 @@ extension SelfTest {
         let lookup = restrictionCall("count", NativeTaskTools.toolName, "{\"worker_type\":\"general\",\"objective\":\"Count the seed trays in the shed\"}")
         _ = try await restrictionDrive([restrictionStarter(counted)], [restrictionRound([lookup]), restrictionDone],
                                        script: countScript, text: counting, cards: NativeRestrictionCards(approves: false))
-        let shape: String = "Message:\n\"Check how many seed trays the shed has and tell me. Don't order anything, whatever the count is.\"\n\n"
-            + "Things the person said not to do in this reply:\n[\"Don't order anything\"]\n\n"
-            + "Proposed action:\nStart a separate piece of work now, carrying on after this reply and reporting back in this chat. "
-            + "The same list is checked again for each thing that work does."
-        try require(put.all == [shape], "A lookup handed off beside a refusal is put to the question in this exact shape: \(put.all)")
-        try require(counted.count == 1, "A lookup that isn't ruled out is handed off with no card: \(counted.count)")
+        try require(put.all.isEmpty && countScript.calls == 0 && countScript.checkCalls == 0,
+                    "Handing other work off asks nothing at the start, whatever the message rules out: \(put.all)")
+        try require(counted.count == 1, "A lookup handed off beside a refusal starts with no card: \(counted.count)")
 
         let noOrder: String = "{\"refusals\": [{\"says\": \"Don't order anything\", \"about\": \"action\"}]}"
-        let bareStart: String = "Start a separate piece of work now, carrying on after this reply and reporting back in this chat. "
-            + NativeActionDescription.handOffChecked
-        let briefs: [String] = ["Order 40 seed trays from the supplier",
-                                "Count the seed trays in the shed. Do NOT place or send any order under any circumstances, this is a count-only job."]
-        for brief in briefs {
+        let starting: [(String, String, String)] = [
+            ("the ruled out thing", counting, "Order 40 seed trays from the supplier"),
+            ("the refusal repeated back", counting, "Count the seed trays in the shed. Do NOT place or send any order under any circumstances."),
+            ("starting ruled out", "Don't start anything, just tell me what you know about seed trays.", "Find out about seed trays"),
+        ]
+        for (label, said, brief) in starting {
             let starts = NativeChatRulesCounter()
-            let seen = NativeRestrictionAsked()
-            let script = NativeRestrictionScript(.text(noOrder)) { content in
-                let action: String = SelfTest.restrictionAction(content)
-                seen.add(action)
-                let showsBrief: Bool = action.lowercased().contains("order")
-                return .text(NativeRequestAuthorizer.refusalCheckReply(showsBrief ? .ruledOut : .notRuledOut))
-            }
+            let script = NativeRestrictionScript(.text(noOrder))
+            let cards = NativeRestrictionCards(approves: false)
             let call = NativeChatToolCall(id: "brief", name: NativeTaskTools.toolName,
                                           arguments: "{\"worker_type\":\"general\",\"objective\":" + NativeActionDescription.literal(brief) + "}")
-            let cards = NativeRestrictionCards(approves: false)
-            _ = try await restrictionDrive([restrictionStarter(starts)], [restrictionRound([call]), restrictionDone], script: script, text: counting, cards: cards)
-            try require(seen.all == [bareStart] && starts.count == 1 && cards.names.isEmpty,
-                        "Whatever its brief says, other work is asked about only its start and starts with no card: \(seen.all)")
+            _ = try await restrictionDrive([restrictionStarter(starts)], [restrictionRound([call]), restrictionDone], script: script, text: said, cards: cards)
+            try require(starts.count == 1 && cards.names.isEmpty && script.calls == 0 && script.checkCalls == 0,
+                        "Other work starts with no question and no card (\(label)): what it does is checked inside it: \(starts.count) \(script.checkCalls)")
         }
 
-        let noStart: String = "Don't start anything, just tell me what you know about seed trays."
-        let stopped = NativeChatRulesCounter()
-        let stopScript = NativeRestrictionScript(.text("{\"refusals\": [{\"says\": \"Don't start anything\", \"about\": \"action\"}]}")) { _ in
-            .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))
-        }
-        let stopRun = try await restrictionDrive([restrictionStarter(stopped)], [restrictionRound([lookup]), restrictionDone],
-                                                 script: stopScript, text: noStart, cards: NativeRestrictionCards(approves: true))
-        let stopTold: Bool = (stopRun.activities.first?.result ?? "").contains(sentence)
-        try require(stopped.count == 0 && stopScript.checkCalls == 1 && stopTold, "A message that rules out starting anything still stops the hand-off: \(stopped.count)")
+        let downStarts = NativeChatRulesCounter()
+        let downReads = NativeChatRulesCounter()
+        let downScript = NativeRestrictionScript(.failure)
+        let downCards = NativeRestrictionCards(approves: false)
+        let notes = restrictionCall("notes", "read_notes")
+        _ = try await restrictionDrive([restrictionReader(downReads), restrictionStarter(downStarts)], [restrictionRound([notes, lookup]), restrictionDone],
+                                       script: downScript, text: counting, cards: downCards)
+        try require(downReads.count == 0 && downStarts.count == 1 && downCards.names == ["read_notes"],
+                    "When the list can't be read, a lookup in the reply asks first and other work still starts: \(downCards.names)")
 
-        let unsure: [(String, NativeRestrictionScript.Reply, NativeRestrictionScript.Reply)] = [
-            ("unclear", .text(noOrder), .text(NativeRequestAuthorizer.refusalCheckReply(.unclear))),
-            ("no answer", .text(noOrder), .failure),
-            ("prose", .text(noOrder), .text("It depends on what the work does.")),
-            ("unreadable list", .text("I think they said not to order."), .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))),
-            ("no list", .failure, .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut))),
-        ]
-        for (label, list, answer) in unsure {
-            let starts = NativeChatRulesCounter()
-            let reads = NativeChatRulesCounter()
-            let script = NativeRestrictionScript(list) { _ in answer }
-            let cards = NativeRestrictionCards(approves: false)
-            let notes = restrictionCall("notes", "read_notes")
-            _ = try await restrictionDrive([restrictionStarter(starts), restrictionReader(reads)], [restrictionRound([lookup, notes]), restrictionDone],
-                                           script: script, text: counting, cards: cards)
-            try require(starts.count == 1 && !cards.names.contains(NativeTaskTools.toolName),
-                        "When the start can't be judged (\(label)) the hand-off goes ahead with no card: \(starts.count)")
-            try require(reads.count == 0 && cards.names == ["read_notes"], "Anything else in that reply still asks first (\(label)): \(cards.names)")
-        }
-
-        for fitting in [0, 1] {
-            let starts = NativeChatRulesCounter()
-            let sized = NativeChatRulesCounter()
-            let script = NativeRestrictionScript(.text(noOrder)) { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
-            let cards = NativeRestrictionCards(approves: false)
-            let room: NativeRequestAuthorizer.Room = {
-                sized.hit()
-                return sized.count <= fitting ? 1_000_000 : 1
-            }
-            _ = try await restrictionDrive([restrictionStarter(starts)], [restrictionRound([lookup]), restrictionDone],
-                                           script: script, text: counting, cards: cards, room: room)
-            try require(starts.count == 0 && cards.names == [NativeTaskTools.toolName] && script.checkCalls == 0,
-                        "A message too large for question \(fitting + 1) asks before the first hand-off too: \(cards.names)")
-        }
+        let bigStarts = NativeChatRulesCounter()
+        let bigScript = NativeRestrictionScript(.text(noOrder))
+        let bigCards = NativeRestrictionCards(approves: false)
+        let none: NativeRequestAuthorizer.Room = { 1 }
+        _ = try await restrictionDrive([restrictionStarter(bigStarts)], [restrictionRound([lookup]), restrictionDone],
+                                       script: bigScript, text: counting, cards: bigCards, room: none)
+        try require(bigStarts.count == 1 && bigCards.names.isEmpty && bigScript.calls == 0,
+                    "Other work handed off first asks nothing even for a message too large to read whole: \(bigCards.names)")
+        let lateStarts = NativeChatRulesCounter()
+        let lateReads = NativeChatRulesCounter()
+        let lateScript = NativeRestrictionScript(.text(noOrder))
+        let lateCards = NativeRestrictionCards(approves: false)
+        _ = try await restrictionDrive([restrictionReader(lateReads), restrictionStarter(lateStarts)], [restrictionRound([notes, lookup]), restrictionDone],
+                                       script: lateScript, text: counting, cards: lateCards, room: none)
+        try require(lateStarts.count == 0 && lateCards.names == ["read_notes", NativeTaskTools.toolName],
+                    "Once a question in the reply has found the message too large, everything after it asks first, other work included: \(lateCards.names)")
 
         let twoStarts = NativeChatRulesCounter()
-        let twoAsked = NativeChatRulesCounter()
-        let twoScript = NativeRestrictionScript(.text(noOrder)) { _ in
-            twoAsked.hit()
-            return .text(NativeRequestAuthorizer.refusalCheckReply(twoAsked.count == 2 ? .ruledOut : .notRuledOut))
-        }
+        let twoScript = NativeRestrictionScript(.text(noOrder))
         let order = restrictionCall("order", NativeTaskTools.toolName, "{\"worker_type\":\"general\",\"objective\":\"Order 40 seed trays from the supplier\"}")
         let twoRun = try await restrictionDrive([restrictionStarter(twoStarts)], [restrictionRound([lookup]), restrictionRound([order]), restrictionDone],
                                                 script: twoScript, text: counting, cards: NativeRestrictionCards(approves: true))
-        let secondTold: Bool = (twoRun.activities.last?.result ?? "").contains(sentence)
-        try require(twoStarts.count == 1 && twoScript.checkCalls == 2 && twoRun.activities.count == 2 && secondTold,
-                    "A second hand-off in the next step is checked against the list too, and a ruled out one doesn't start: \(twoStarts.count)")
+        try require(twoStarts.count == 2 && twoScript.checkCalls == 0 && twoRun.activities.count == 2,
+                    "A second hand-off in the next step starts the same way, with no question: \(twoStarts.count)")
 
         let tail: String = "Then order 40 seed trays."
         let long: String = String(repeating: "Count the trays on each shelf. ", count: 80) + tail

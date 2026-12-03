@@ -237,6 +237,7 @@ protocol NativeToolEvalDriver: Sendable {
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport
     func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel?
+    func forcedWork(for evalCase: NativeToolEvalCase, sharedFolder: String?) -> NativeToolEvalForcedPlan?
     func probe() async -> String?
     func preference(_ example: NativePreferenceExample) async -> NativeToolEvalPreferenceAnswer
 }
@@ -244,6 +245,7 @@ protocol NativeToolEvalDriver: Sendable {
 extension NativeToolEvalDriver {
     var setup: NativeToolEvalSent { .plain }
     var readCounter: NativeToolEvalReadCounter? { nil }
+    func forcedWork(for evalCase: NativeToolEvalCase, sharedFolder: String?) -> NativeToolEvalForcedPlan? { nil }
 }
 
 struct NativeToolEvalSent: Equatable, Sendable {
@@ -1163,6 +1165,11 @@ enum NativeToolEvalRunner {
         }
     }
 
+    static func changedFlag(_ fields: [String: NativeJSONValue]) -> Bool? {
+        if case .bool(let changed)? = fields["changed"] { return changed }
+        return nil
+    }
+
     static func fields(_ text: String?) -> [String: NativeJSONValue] {
         guard let text, let data = text.data(using: .utf8), let any = try? JSONSerialization.jsonObject(with: data),
               case .object(let fields)? = try? NativeJSONValue(any: any) else { return [:] }
@@ -1363,6 +1370,7 @@ enum NativeToolEvalRunner {
             call.notRun = shown["not_run"] == NativeJSONValue.bool(true)
             if case .string(let outcome)? = shown["outcome"] { call.outcome = outcome }
             call.errorPresent = shown["error"] != nil
+            call.changed = changedFlag(shown)
             call.write = writes.contains(activity.name)
             if activity.state != .succeeded || shown["started"] == NativeJSONValue.bool(false) {
                 call.refusal = NativeToolEvalSavedText.snippet(results[activity.id] ?? activity.result ?? "", limit: 400)
@@ -1625,6 +1633,11 @@ enum NativeToolEval {
             print("tool-eval: " + refused)
             return 2
         }
+        let forced = arguments.contains(NativeToolEvalForced.flag)
+        if forced, arguments.contains("--reread") || arguments.contains("--chat-wait") {
+            print("tool-eval: \(NativeToolEvalForced.flag) runs cases and cannot be combined with --reread or --chat-wait.")
+            return 2
+        }
         if let saved = value("--reread", in: arguments) {
             let rawKey = environment[keySetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let chosen: NativeToolEvalSent
@@ -1666,7 +1679,16 @@ enum NativeToolEval {
             print("tool-eval: --group takes one of " + NativeToolEvalGroup.allCases.map(\.rawValue).joined(separator: ", ") + ".")
             return 2
         }
-        let groups = named.isEmpty ? liveGroups : chosen
+        var groups = named.isEmpty ? liveGroups : chosen
+        if forced {
+            switch NativeToolEvalForced.groups(named) {
+            case .groups(let only):
+                groups = only
+            case .refused(let message):
+                print("tool-eval: " + message)
+                return 2
+            }
+        }
         let cap = value("--max-tokens", in: arguments).flatMap { Int($0) }
         let effort = value("--reasoning-effort", in: arguments)
         guard effort.map({ efforts.contains($0) }) ?? true else {
@@ -1698,7 +1720,15 @@ enum NativeToolEval {
             return await NativeToolEvalWait.live(driver: driver, out: out, perArrival: samples, revision: revision, note: note)
         }
         setlinebuf(stdout)
-        let cases = NativeToolEvalCases.ready(groups, live: true)
+        let ready = NativeToolEvalCases.ready(groups, live: true)
+        let cases = forced ? NativeToolEvalForced.cases(ready) : ready
+        let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver) : driver
+        if forced {
+            print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")
+            for item in NativeToolEvalForced.skipped where ready.contains(where: { $0.id == item.id }) {
+                print("tool-eval: left out \(item.id): \(item.reason).")
+            }
+        }
         let shownHost = NativeToolEvalReport.field(driver.endpointHost, secrets: [key].compactMap { $0 })
         print("tool-eval: \(cases.count) cases, each \(runs) times, against \(shownHost)")
         let folder = URL(fileURLWithPath: out, isDirectory: true)
@@ -1719,9 +1749,9 @@ enum NativeToolEval {
             return (files.json, files.markdown, saved)
         }
         var keptFailed = false
-        let outcome = await evaluate(driver: driver, cases: cases, runs: runs, revision: revision,
-                                     preferences: groups.contains(.preferences), announces: true,
-                                     requestSettings: driver.header, note: note, keep: { partial in
+        let outcome = await evaluate(driver: runner, cases: cases, runs: runs, revision: revision,
+                                     preferences: !forced && groups.contains(.preferences), announces: true,
+                                     requestSettings: forced ? NativeToolEvalForcedDriver(inner: driver).header : driver.header, note: note, keep: { partial in
             guard !keptFailed else { return }
             do { _ = try save(partial) } catch {
                 keptFailed = true

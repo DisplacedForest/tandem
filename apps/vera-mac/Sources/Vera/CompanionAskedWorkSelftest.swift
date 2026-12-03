@@ -348,19 +348,20 @@ enum CompanionAskedWorkFixture {
             asked.contains("Don't use any tools.") ? NativeRequestAuthorizer.refusalsReply(["use any tools"]) : NativeRequestAuthorizer.noRestrictions
         }
         let declined = try await send(harness, quiet, typed: true)
-        try require((results(declined).first ?? "").contains(NativeRefusalList.ruledOutSentence)
-                    && (try harness.repository.taskReferences(conversationID: nil)).isEmpty,
-                    "A message that says not to use tools starts nothing in the companion conversation, and the model is told why")
+        let carried = try harness.repository.taskReferences(conversationID: nil)
+        let items: [String]? = carried.first?.request.dot?.refusals?.items
+        try require((results(declined).first ?? "").contains("\"started\":true") && carried.count == 1 && items == ["use any tools"],
+                    "Work handed off against a message that says not to use tools starts with that carried in, to be checked for each thing it does: \(String(describing: items))")
         harness.store.setDotState(.paused)
         let paused = try await send(harness, library)
         let result = results(paused).first ?? ""
         try require(result.contains(NativeTaskTools.pausedReply) && result.contains("\"started\":false")
-                    && (try harness.repository.taskReferences(conversationID: nil)).isEmpty,
+                    && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
                     "A paused companion starts nothing: \(result)")
         let long = String(repeating: "a", count: NativeCompanionTaskPayload.assignmentBytes - 3)
         harness.store.setDotState(.active)
         let tooLong = try await send(harness, long)
-        try require(tooLong.toolActivities.first?.state == .failed && (try harness.repository.taskReferences(conversationID: nil)).isEmpty,
+        try require(tooLong.toolActivities.first?.state == .failed && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
                     "An assignment over the limit is refused with a plain message")
     }
 
