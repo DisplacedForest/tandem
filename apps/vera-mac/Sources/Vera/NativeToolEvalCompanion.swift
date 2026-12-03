@@ -496,14 +496,15 @@ enum NativeToolEvalCompanion {
         let relay = NativeCompanionWorkerRelay()
         relay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
         let workRecords = NativeToolEvalRecordBox()
+        let forcedLog = NativeToolEvalForcedLog()
         var environment = relay.environment(database: repository.database)
         let forwarded = environment.checkRecorded
         environment.checkRecorded = { record in
             workRecords.add(record)
+            forcedLog.recorded(record)
             forwarded?(record)
         }
         let plan = driver.forcedWork(for: evalCase, sharedFolder: sharedPath)
-        let forcedLog = NativeToolEvalForcedLog()
         let built = plan.map { forcedEngine(database: repository, environment: environment, plan: $0, log: forcedLog) } ?? scripted.map {
             scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
         }

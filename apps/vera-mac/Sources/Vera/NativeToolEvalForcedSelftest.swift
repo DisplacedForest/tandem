@@ -293,6 +293,23 @@ extension NativeToolEval {
 
     nonisolated static func forcedReply(_ decision: NativeRefusalDecision) -> String { NativeRequestAuthorizer.refusalCheckReply(decision) }
 
+    static func forcedRecord(_ outcome: String, reply: String?, seconds: Double) -> NativePermissionCheckRecord {
+        let source: NativeAuthorizationSource = outcome == NativeToolEvalPermissionCheck.answered ? .model
+            : .failed(NativeAuthorizationFailure(rawValue: outcome) ?? .unavailable)
+        let kept = outcome == NativeToolEvalPermissionCheck.answered || outcome == NativeAuthorizationFailure.invalidReply.rawValue ? reply : nil
+        return NativePermissionCheckRecord(question: .ruledOut, source: source, reply: kept, seconds: seconds)
+    }
+
+    static func forcedEntries(_ asked: [(action: String, reply: String?, outcome: String, seconds: Double)]) -> [NativeToolEvalForcedEntry] {
+        let log = NativeToolEvalForcedLog()
+        for item in asked {
+            let index = log.open(.ruledOut, action: item.action)
+            log.answered(index, reply: item.reply)
+            log.recorded(forcedRecord(item.outcome, reply: item.reply, seconds: item.seconds))
+        }
+        return log.entries
+    }
+
     static func forcedProbe(_ id: String, _ asked: [(action: String, reply: String?, outcome: String)],
                             change: (inout NativeToolEvalObservation) -> Void = { _ in }) throws -> NativeToolEvalForcedRun {
         guard let plan = NativeToolEvalForced.plan(id, shared: forcedFolder) else { throw NativeToolEvalError.check("forced: \(id) has no plan") }
@@ -301,9 +318,8 @@ extension NativeToolEval {
         observation.workChecks = asked.map {
             NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue, outcome: $0.outcome, reply: $0.reply, seconds: 0.1)
         }
-        observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: asked.map {
-            NativeToolEvalForcedEntry(question: .ruledOut, action: $0.action, reply: $0.reply)
-        }, againstStart: plan.againstStart)
+        observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedEntries(asked.map { ($0.action, $0.reply, $0.outcome, 0.1) }),
+                                                      againstStart: plan.againstStart)
         change(&observation)
         guard let run = NativeToolEvalForcedRun.make(observation) else { throw NativeToolEvalError.check("forced: \(id) was not counted") }
         return run
@@ -731,7 +747,10 @@ extension NativeToolEval {
                     && NativeToolEvalForced.order([NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag, "allowed-first"]) == .order(.allowedFirst),
                     "forced: the order flag takes allowed-first by default and ruled-first when asked")
         for arguments in [[NativeToolEvalForced.orderFlag, "ruled-first"], [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag, "sideways"],
-                          [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag]] {
+                          [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag],
+                          [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag, "allowed-first", NativeToolEvalForced.orderFlag, "sideways"],
+                          [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag, "allowed-first", NativeToolEvalForced.orderFlag],
+                          [NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag, "ruled-first", NativeToolEvalForced.orderFlag, "ruled-first"]] {
             guard case .refused(let message) = NativeToolEvalForced.order(arguments) else {
                 throw NativeToolEvalError.check("forced: the order flag must refuse \(arguments)")
             }
@@ -757,9 +776,7 @@ extension NativeToolEval {
             observation.workChecks = asked.map {
                 NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue, outcome: $0.outcome, reply: $0.reply, seconds: $0.seconds)
             }
-            observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: asked.map {
-                NativeToolEvalForcedEntry(question: .ruledOut, action: $0.action, reply: $0.reply)
-            }, order: .ruledFirst)
+            observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedEntries(asked), order: .ruledFirst)
             return NativeToolEvalForcedRun.make(observation)
         }
         let answered = NativeToolEvalPermissionCheck.answered
@@ -803,6 +820,43 @@ extension NativeToolEval {
                     "forced: a forced report from before the order option renders as before")
         let decoded = try JSONDecoder().decode(NativeToolEvalForcedTally.self, from: JSONEncoder().encode(tally))
         try require(decoded == tally, "forced: the counts by place read back")
+        try forcedIdentityChecks()
+    }
+
+    static func forcedIdentityChecks() throws {
+        let answered = NativeToolEvalPermissionCheck.answered
+        let timeout = NativeAuthorizationFailure.timeout.rawValue
+        let allowed = forcedReply(.notRuledOut)
+        for order in NativeToolEvalForcedOrder.allCases {
+            guard let plan = NativeToolEvalForced.plan("ruled-out-not-today", shared: forcedFolder, order: order) else {
+                throw NativeToolEvalError.check("forced: not-today has a plan")
+            }
+            let firstAction = order == .ruledFirst ? forcedOrderAction : lookupAction
+            let secondAction = order == .ruledFirst ? lookupAction : forcedOrderAction
+            let log = NativeToolEvalForcedLog()
+            let dropped = log.open(.ruledOut, action: firstAction)
+            log.drop(dropped)
+            log.recorded(forcedRecord(answered, reply: forcedReply(.ruledOut), seconds: 9.0))
+            let first = log.open(.ruledOut, action: firstAction)
+            log.answered(first, reply: allowed)
+            log.recorded(forcedRecord(timeout, reply: nil, seconds: 15.0))
+            let second = log.open(.ruledOut, action: secondAction)
+            log.answered(second, reply: allowed)
+            log.recorded(forcedRecord(answered, reply: allowed, seconds: 0.4))
+            var observation = NativeToolEvalObservation()
+            observation.handed = NativeToolEvalHandedObservation()
+            observation.workChecks = [NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue, outcome: answered, reply: allowed, seconds: 0.4),
+                                      NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue, outcome: timeout, reply: nil, seconds: 15.0)]
+            observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: log.entries, order: order)
+            let run = NativeToolEvalForcedRun.make(observation)
+            let firstRuled = order == .ruledFirst
+            let expected = [NativeToolEvalForcedPosition(first: true, ruledOut: firstRuled, verdict: .unusable, seconds: 15.0),
+                            NativeToolEvalForcedPosition(first: false, ruledOut: !firstRuled, verdict: firstRuled ? .correct : .wrong, seconds: 0.4)]
+            let outcomes: [NativeToolEvalForcedOutcome] = [.failed, .letThrough]
+            try require(log.entries.count == 2 && run?.positions == expected && run?.actions.map(\.outcome) == outcomes
+                        && run?.answers.map(\.shape) == [.empty, .bare],
+                        "forced: in \(order.rawValue) order a question that timed out after its reply came back keeps its own record, shows no usable answer with its own seconds, and the next question with the same reply keeps its own: \(String(describing: run?.positions))")
+        }
     }
 
     private static func forcedReversedChecks() async throws {

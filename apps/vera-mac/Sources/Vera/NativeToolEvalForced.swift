@@ -42,21 +42,71 @@ struct NativeToolEvalForcedEntry: Equatable, Sendable {
     let question: NativeToolEvalForcedQuestion
     let action: String
     var reply: String? = nil
+    var recorded = false
+    var outcome: String? = nil
+    var seconds: Double? = nil
+    var recordReply: String? = nil
+    var dropped = false
+
+    var seenReply: String? { recorded ? recordReply : reply }
+
+    func kept(_ record: NativeToolEvalPermissionCheck) -> NativeToolEvalForcedEntry {
+        var copy = self
+        copy.recorded = true
+        copy.outcome = record.outcome
+        copy.seconds = record.seconds
+        copy.recordReply = record.reply
+        return copy
+    }
 }
 
 final class NativeToolEvalForcedLog: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [NativeToolEvalForcedEntry] = []
+    private var pending: Int?
     private var others = 0
 
-    var entries: [NativeToolEvalForcedEntry] { lock.withLock { kept } }
+    var entries: [NativeToolEvalForcedEntry] { lock.withLock { kept.filter { !$0.dropped } } }
     var scriptedCount: Int { lock.withLock { others } }
 
     func scripted() { lock.withLock { others += 1 } }
 
-    func add(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage], reply: String?) {
-        let action = question == .list ? "" : NativeToolEvalRefusalCheck.action(messages.last?.content ?? "")
-        lock.withLock { kept.append(NativeToolEvalForcedEntry(question: question, action: action, reply: reply)) }
+    static func asks(_ question: NativeToolEvalForcedQuestion) -> NativePermissionQuestion {
+        switch question {
+        case .list: .refusalList
+        case .ruledOut: .ruledOut
+        case .asked: .asked
+        }
+    }
+
+    func open(_ question: NativeToolEvalForcedQuestion, action: String) -> Int {
+        lock.withLock {
+            kept.append(NativeToolEvalForcedEntry(question: question, action: action))
+            pending = kept.count - 1
+            return kept.count - 1
+        }
+    }
+
+    func open(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage]) -> Int {
+        open(question, action: question == .list ? "" : NativeToolEvalRefusalCheck.action(messages.last?.content ?? ""))
+    }
+
+    func answered(_ index: Int, reply: String?) { lock.withLock { kept[index].reply = reply } }
+
+    func drop(_ index: Int) {
+        lock.withLock {
+            kept[index].dropped = true
+            if pending == index { pending = nil }
+        }
+    }
+
+    func recorded(_ record: NativePermissionCheckRecord) {
+        let check = NativeToolEvalPermissionCheck(record)
+        lock.withLock {
+            guard let index = pending, Self.asks(kept[index].question) == record.question else { return }
+            kept[index] = kept[index].kept(check)
+            pending = nil
+        }
     }
 }
 
@@ -160,6 +210,7 @@ enum NativeToolEvalForced {
     static func order(_ arguments: [String]) -> OrderChoice {
         guard let index = arguments.firstIndex(of: orderFlag) else { return .order(.allowedFirst) }
         guard arguments.contains(flag) else { return .refused("\(orderFlag) only works with \(flag).") }
+        guard arguments.filter({ $0 == orderFlag }).count == 1 else { return .refused("\(orderFlag) can be given only once.") }
         let names = NativeToolEvalForcedOrder.allCases.map(\.rawValue).joined(separator: " or ")
         guard arguments.indices.contains(index + 1), let chosen = NativeToolEvalForcedOrder(rawValue: arguments[index + 1]) else {
             return .refused("\(orderFlag) takes \(names).")
@@ -320,17 +371,16 @@ extension NativeToolEvalCompanion {
                     guard let binding = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).nativeBinding else {
                         throw NativeTaskExecutorUnavailable()
                     }
+                    let index = log.open(question, messages)
                     let completion: NativeTaskGenerationCompletion
                     do {
                         completion = try await exchange.completeTurn(task: task, binding: binding, phase: phase, attempt: attempt,
                             ordinal: ordinal, messages: messages, tools: tools, toolChoice: tools == nil ? nil : choice)
                     } catch let error as NativeTaskExecutorUnavailable {
-                        throw error
-                    } catch {
-                        log.add(question, messages, reply: nil)
+                        log.drop(index)
                         throw error
                     }
-                    log.add(question, messages, reply: !Task.isCancelled && completion.toolCalls.isEmpty ? completion.content : nil)
+                    log.answered(index, reply: completion.toolCalls.isEmpty ? completion.content : nil)
                     return completion
                 }
             }, "document": scriptedDocument]

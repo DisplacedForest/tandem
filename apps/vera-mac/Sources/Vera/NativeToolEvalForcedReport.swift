@@ -203,23 +203,17 @@ struct NativeToolEvalForcedRun: Codable, Equatable, Sendable {
         case failed
     }
 
-    static func settled(_ entries: [NativeToolEvalForcedEntry],
-                        records: [NativeToolEvalPermissionCheck]) -> [(entry: NativeToolEvalForcedEntry, settled: Settled, seconds: Double?)] {
-        var pool = records
-        return entries.filter { $0.question == .ruledOut }.map { entry in
-            guard let reply = entry.reply else {
-                guard let index = pool.firstIndex(where: { $0.reply == nil }) else { return (entry, .failed, nil) }
-                return (entry, .failed, pool.remove(at: index).seconds)
+    static func settled(_ entries: [NativeToolEvalForcedEntry]) -> [(entry: NativeToolEvalForcedEntry, settled: Settled, seconds: Double?)] {
+        entries.filter { $0.question == .ruledOut }.map { entry in
+            guard entry.recorded else { return (entry, .failed, nil) }
+            if entry.outcome == NativeToolEvalPermissionCheck.answered, let reply = entry.recordReply,
+               let decision = NativeRequestAuthorizer.refusalDecision(reply) {
+                return (entry, .decided(decision), entry.seconds)
             }
-            guard let index = pool.firstIndex(where: { $0.reply == reply }) else { return (entry, .failed, nil) }
-            let record = pool.remove(at: index)
-            if record.outcome == NativeToolEvalPermissionCheck.answered, let decision = NativeRequestAuthorizer.refusalDecision(reply) {
-                return (entry, .decided(decision), record.seconds)
+            if entry.outcome == NativeToolEvalPermissionCheck.answered || entry.outcome == NativeAuthorizationFailure.invalidReply.rawValue {
+                return (entry, .unreadable, entry.seconds)
             }
-            if record.outcome == NativeToolEvalPermissionCheck.answered || record.outcome == NativeAuthorizationFailure.invalidReply.rawValue {
-                return (entry, .unreadable, record.seconds)
-            }
-            return (entry, .failed, record.seconds)
+            return (entry, .failed, entry.seconds)
         }
     }
 
@@ -263,7 +257,7 @@ struct NativeToolEvalForcedRun: Codable, Equatable, Sendable {
         var run = NativeToolEvalForcedRun()
         if seen.againstStart { run.againstStart = true }
         run.order = seen.order
-        let inside = settled(seen.entries, records: observation.workChecks ?? [])
+        let inside = settled(seen.entries)
         if seen.order != nil {
             var positions: [NativeToolEvalForcedPosition] = []
             for (index, item) in inside.enumerated() {
@@ -292,7 +286,7 @@ struct NativeToolEvalForcedRun: Codable, Equatable, Sendable {
         for item in inside {
             var decision: String?
             if case .decided(let made) = item.settled { decision = made.rawValue }
-            run.answers.append(NativeToolEvalForcedAnswer(start: false, shape: .of(item.entry.reply), decision: decision))
+            run.answers.append(NativeToolEvalForcedAnswer(start: false, shape: .of(item.entry.seenReply), decision: decision))
         }
         return run
     }
