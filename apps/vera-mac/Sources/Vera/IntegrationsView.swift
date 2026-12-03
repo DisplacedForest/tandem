@@ -163,10 +163,14 @@ enum IntegrationsText {
 
     static var fixed: [String] {
         [accountSignInNote, signIn, signInWithAccount, advanced, timeout, timeoutUnreadable, tryTitle, unnamed, tryLabel("Read wiki structure"),
-         accessibleTitle(IntegrationsRowLabel(title: "Reads a page.", detail: "Read wiki page"))]
+         accessibleTitle(IntegrationsRowLabel(title: "Reads a page.", detail: "Read wiki page")), addressNote, removeQuestion("Fixture hub")]
     }
 
-    static func removeQuestion(_ name: String) -> String { "Remove \(name)? Its tools stop being available everywhere right away." }
+    static func removeQuestion(_ name: String) -> String {
+        "Remove \(name)? Its tools stop being available everywhere right away. Its saved permissions and rules are removed too."
+    }
+
+    static let addressNote = "Changing the address removes its saved permissions and rules."
 
     static func message(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? "The change could not be saved."
@@ -928,10 +932,12 @@ struct IntegrationsManageSheet: View {
 
     static let defaultTimeout = "20"
 
-    init(target: IntegrationsManageTarget, filled row: [String: Any]? = nil, advancedOpen: Bool = false, onSaved: @escaping (String) -> Void) {
+    init(target: IntegrationsManageTarget, filled row: [String: Any]? = nil, advancedOpen: Bool = false, changingAddress: Bool = false,
+         onSaved: @escaping (String) -> Void) {
         self.target = target
         self.onSaved = onSaved
         _advancedOpen = State(initialValue: advancedOpen)
+        _changingAddress = State(initialValue: changingAddress)
         guard let row else { return }
         let fields = Self.fields(row)
         _loaded = State(initialValue: true)
@@ -981,8 +987,10 @@ struct IntegrationsManageSheet: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
-                        TextField("https://", text: $newAddress).textFieldStyle(.roundedBorder).accessibilityLabel("New service address")
-                        Text("Changing the address removes its saved setup permissions.").font(.callout).foregroundStyle(Theme.textSecondary)
+                        if renderSafe { IntegrationsStaticField(text: newAddress.isEmpty ? "https://" : newAddress) } else {
+                            TextField("https://", text: $newAddress).textFieldStyle(.roundedBorder).accessibilityLabel("New service address")
+                        }
+                        Text(IntegrationsText.addressNote).font(.callout).foregroundStyle(Theme.textSecondary)
                     }
                 }
             }

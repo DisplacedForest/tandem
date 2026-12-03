@@ -199,6 +199,8 @@ final class ChatStore: ObservableObject {
     private(set) var nativeMemoryService: (any NativeMemoryServing)?
     let nativeMCP: NativeMCPManager?
     var serviceReports: AnyCancellable?
+    let serviceRuleRecovery = NativeServiceRuleRecovery()
+    var serviceRuleTags: AnyCancellable?
     private var nativeToolRegistry: NativeToolRegistry
     private var askedSystemAccess: Set<String> = []
     var asksForSystemAccess = false
@@ -383,6 +385,7 @@ final class ChatStore: ObservableObject {
         chatConfigurationError = repositoryError
         selectedID = conversations.first?.id
         prepareRuleRecords()
+        recoverDepartedServices()
         loadArtifacts()
         if artifactPersistenceEnabled, let artifactRepository, let local = repository as? LocalChatRepository,
            local.database.path == LocalChatRepository.defaultURL.path,
@@ -396,6 +399,7 @@ final class ChatStore: ObservableObject {
         reloadArtifacts()
         reloadProjects()
         sweepRuleRecords()
+        followServiceRuleTags()
         for conversation in conversations where !conversation.messages.isEmpty {
             reconcileTaskArtifacts(conversationID: conversation.id)
         }

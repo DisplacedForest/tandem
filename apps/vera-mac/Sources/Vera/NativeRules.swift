@@ -752,6 +752,7 @@ final class NativeRuleSource: @unchecked Sendable {
     private var version = 0
     private var failed = false
     private var failureRevision = 0
+    private var recoveryBeforeResolving: (@Sendable () -> Void)?
 
     private static let failureLock = NSLock()
     nonisolated(unsafe) private static var failureCounter = 0
@@ -790,6 +791,10 @@ final class NativeRuleSource: @unchecked Sendable {
     func attach(allocator: @escaping @Sendable () throws -> Int) {
         lock.lock(); defer { lock.unlock() }
         self.allocator = allocator
+    }
+
+    func beforeResolving(_ recover: @escaping @Sendable () -> Void) {
+        lock.withLock { recoveryBeforeResolving = recover }
     }
 
     func fail() {
@@ -875,6 +880,8 @@ final class NativeRuleSource: @unchecked Sendable {
 
     func resolver(for conversationID: String, requestText: String, typed: NativeTypedWords = .none, projectID: String? = nil,
                   taskID: String? = nil, scheduleID: String? = nil) -> NativeRuleResolver {
+        let recover = lock.withLock { recoveryBeforeResolving }
+        recover?()
         lock.lock(); defer { lock.unlock() }
         var resolver = NativeRuleResolver(global: global, conversation: conversations[conversationID] ?? NativeConversationRules(),
                                           requestText: requestText, revision: currentRevision(), records: records,

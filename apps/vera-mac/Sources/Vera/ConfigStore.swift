@@ -40,6 +40,11 @@ final class ConfigStore: ObservableObject {
     @Published var companionShortcutProblem: String?
     @Published var companionActiveShortcut: CompanionShortcut?
     private var nativeMCPReplacement: Task<Void, Never>?
+    var nativeMCPServicesLeft: (@MainActor ([NativeMCPDeparture]) -> Void)?
+    var nativeMCPServicesLeaving: (@MainActor ([NativeMCPDeparture]) throws -> [String])?
+    var nativeMCPServicesStayed: (@MainActor ([String]) -> Void)?
+    private var nativeMCPListRead = false
+    private var nativeMCPListWritten = false
     static let tokenLost = "The change couldn't be saved, and the service's token couldn't be put back in your keychain. The service needs its token again."
     @Published private var nativeAPIKeys: [String: String]
     @Published var visionBridgeAPIKey: String {
@@ -136,6 +141,7 @@ final class ConfigStore: ObservableObject {
             book.prune([])
         }
         raw = cleaned
+        nativeMCPListRead = loaded["native_mcp_servers"] is [[String: Any]]
         nativeMCP = injectedMCP ?? NativeMCPManager(raw: cleaned, enabled: settings.enabledToolIDs, tokens: credentialStore)
         nativeSettings = settings
         nativeAPIKeys = keys
@@ -282,6 +288,7 @@ final class ConfigStore: ObservableObject {
         }
         let (servers, failure) = NativeMCPServerConfiguration.load(["native_mcp_servers": rows])
         if let failure { throw NativeToolError.failed(failure) }
+        let departing = nativeMCPDepartures(leaving: servers)
         var updated = raw
         if rows.isEmpty { updated.removeValue(forKey: "native_mcp_servers") } else { updated["native_mcp_servers"] = rows }
         if !stale.isEmpty, var nativeChat = updated["native_chat"] as? [String: Any],
@@ -289,28 +296,39 @@ final class ConfigStore: ObservableObject {
             nativeChat["enabledToolIDs"] = saved.filter { !stale.contains($0) }
             updated["native_chat"] = nativeChat
         }
-        let addresses: [String: String?]
-        do { addresses = try nativeMCPAddresses.saveAddresses(rows) }
-        catch { throw NativeToolError.failed("The service's address couldn't be saved in your keychain, so nothing was changed. Try again.") }
-        let removed: [String: String]
-        do { removed = try nativeMCP.tokens(leaving: servers) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            throw NativeToolError.failed("The saved token couldn't be read from your keychain, so nothing was changed. Disconnect the service first, then try again.")
-        }
-        do { try nativeMCP.forgetTokens(leaving: servers) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
-            throw NativeToolError.failed("The saved token couldn't be removed from your keychain, so nothing was changed. Try again.")
-        }
-        do { try writeConfiguration(updated) }
-        catch {
-            nativeMCPAddresses.undo(addresses)
-            guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
-            throw NativeToolError.failed("The connected services could not be saved. Try again.")
+        let recorded: [String]
+        do { recorded = try nativeMCPServicesLeaving?(departing) ?? [] }
+        catch { throw NativeToolError.failed("The change couldn't be saved, so nothing was changed. Try again.") }
+        do {
+            let addresses: [String: String?]
+            do { addresses = try nativeMCPAddresses.saveAddresses(rows) }
+            catch { throw NativeToolError.failed("The service's address couldn't be saved in your keychain, so nothing was changed. Try again.") }
+            let removed: [String: String]
+            do { removed = try nativeMCP.tokens(leaving: servers) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                throw NativeToolError.failed("The saved token couldn't be read from your keychain, so nothing was changed. Disconnect the service first, then try again.")
+            }
+            do { try nativeMCP.forgetTokens(leaving: servers) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
+                throw NativeToolError.failed("The saved token couldn't be removed from your keychain, so nothing was changed. Try again.")
+            }
+            do { try writeConfiguration(updated) }
+            catch {
+                nativeMCPAddresses.undo(addresses)
+                guard nativeMCP.restoreTokens(removed) else { throw NativeToolError.failed(Self.tokenLost) }
+                throw NativeToolError.failed("The connected services could not be saved. Try again.")
+            }
+        } catch {
+            nativeMCPServicesStayed?(recorded)
+            throw error
         }
         raw = updated
+        nativeMCPListRead = true
+        nativeMCPListWritten = true
+        if !departing.isEmpty { nativeMCPServicesLeft?(departing) }
         nativeMCPAddresses.prune(rows)
         nativeMCP.unmovedAddresses = nativeMCPAddresses.exposed(rows)
         nativeMCPConfigurationError = nil
@@ -331,6 +349,42 @@ final class ConfigStore: ObservableObject {
 
     func settleNativeMCP() async {
         await nativeMCPReplacement?.value
+    }
+
+    var nativeMCPServiceIDs: Set<String>? {
+        guard nativeMCPListRead, nativeMCPConfigurationError == nil else { return nil }
+        let rows = nativeMCPServerRows
+        if rows.isEmpty { return nativeMCPListWritten ? [] : nil }
+        return Self.nativeMCPServiceIDs(rows)
+    }
+
+    static func nativeMCPServiceIDs(_ rows: [[String: Any]]) -> Set<String>? {
+        guard !rows.isEmpty else { return nil }
+        var ids: Set<String> = []
+        for row in rows {
+            guard let id = row["id"] as? String, UUID(uuidString: id) != nil else { return nil }
+            ids.insert(id.lowercased())
+        }
+        return ids
+    }
+
+    private func nativeMCPDepartures(leaving next: [NativeMCPServerConfiguration]) -> [NativeMCPDeparture] {
+        Self.nativeMCPDepartures(nativeMCPServerRows, leaving: next) { nativeMCPToolIDs(serverID: $0) }
+    }
+
+    static func nativeMCPDepartures(_ rows: [[String: Any]], leaving next: [NativeMCPServerConfiguration],
+                                    toolIDs: (String) -> Set<String>) -> [NativeMCPDeparture] {
+        NativeMCPServerConfiguration.load(["native_mcp_servers": rows]).0.compactMap { old in
+            let identity = old.id.lowercased()
+            let kept = next.first { $0.id.lowercased() == identity }
+            if let kept {
+                let departs = old.locked ? !kept.locked : !kept.locked && kept.endpoint != old.endpoint
+                guard departs else { return nil }
+            }
+            let before = old.locked ? [] : toolIDs(old.id)
+            let after = kept?.declaredToolIDs ?? []
+            return NativeMCPDeparture(serviceID: identity, toolIDs: before.union(after))
+        }
     }
 
     private func nativeMCPToolIDs(serverID: String) -> Set<String> {

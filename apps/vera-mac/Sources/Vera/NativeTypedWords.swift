@@ -141,6 +141,8 @@ struct NativeTypedWords: Hashable, Sendable {
         case .folder:
             let name = URL(fileURLWithPath: target.value).lastPathComponent
             return texts.contains { Self.holds($0, target.value) || (!name.isEmpty && name != "/" && Self.holds($0, name)) }
+        case .conditions:
+            return false
         case .commandPrefix:
             let command = target.value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             guard !command.isEmpty else { return false }
