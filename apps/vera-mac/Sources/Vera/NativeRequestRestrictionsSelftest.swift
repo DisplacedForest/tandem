@@ -162,9 +162,10 @@ extension SelfTest {
                                              cache: NativeRequestRestrictionCache = NativeRequestRestrictionCache(),
                                              deadline: Duration = .seconds(2), cards: NativeRestrictionCards = NativeRestrictionCards(approves: false),
                                              observe: NativeRequestAuthorizer.Observer? = nil,
-                                             history: [NativeChatMessage]? = nil) async throws -> (activities: [NativeToolActivity], transport: ScriptedNativeToolTransport) {
+                                             history: [NativeChatMessage]? = nil,
+                                             room: NativeRequestAuthorizer.Room? = nil) async throws -> (activities: [NativeToolActivity], transport: ScriptedNativeToolTransport) {
         let transport = ScriptedNativeToolTransport(rounds: rounds)
-        let authorizer = NativeRequestAuthorizer(transport: script.transport, deadline: deadline, observe: observe)
+        let authorizer = NativeRequestAuthorizer(transport: script.transport, deadline: deadline, observe: observe, room: room)
         let check = NativeRestrictionCheck(authorizer: authorizer, messageID: message, text: text, cache: cache)
         let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: definitions),
                                   confirm: { await cards.confirm($0) }, authorizer: authorizer, restrictions: check)
@@ -510,6 +511,21 @@ extension SelfTest {
             try require(starts.count == 1 && !cards.names.contains(NativeTaskTools.toolName),
                         "When the start can't be judged (\(label)) the work starts with no card, since each thing it does is checked: \(starts.count)")
             try require(reads.count == 0 && cards.names == ["read_notes"], "Anything else in that reply still asks first (\(label)): \(cards.names)")
+        }
+
+        for fitting in [0, 1] {
+            let starts = NativeChatRulesCounter()
+            let sized = NativeChatRulesCounter()
+            let script = NativeRestrictionScript(.text(noOrder)) { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
+            let cards = NativeRestrictionCards(approves: false)
+            let room: NativeRequestAuthorizer.Room = {
+                sized.hit()
+                return sized.count <= fitting ? 1_000_000 : 1
+            }
+            _ = try await restrictionDrive([restrictionStarter(starts)], [restrictionRound([lookup]), restrictionDone],
+                                           script: script, text: counting, cards: cards, room: room)
+            try require(starts.count == 0 && cards.names == [NativeTaskTools.toolName] && script.checkCalls == 0,
+                        "A message too large for question \(fitting + 1) asks before the first hand-off too: \(cards.names)")
         }
 
         let tail: String = "Then order 40 seed trays."

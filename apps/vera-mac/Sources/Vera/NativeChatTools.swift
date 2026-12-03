@@ -996,6 +996,7 @@ struct NativeToolLoop: Sendable {
                                                 }
                                             }
                                         }
+                                        if authorizer?.tooLarge.isSet == true { refusalCard = true }
                                     }
                                     if !refusalCard { try await grantAccess(definition) }
                                     let recording = effects.flatMap { NativeChatEffects.records(definition, arguments) ? $0 : nil }
