@@ -561,6 +561,7 @@ enum NativeToolEvalPreferenceDecider: String, Codable, CaseIterable, Sendable {
     case secondNo = "the second check said no"
     case asked = "asked which rule"
     case agreed = "both checks agreed"
+    case allowed = "the check allowed it"
     case firstFailed = "the first check gave no usable answer"
     case secondFailed = "the second check gave no usable answer"
 }
@@ -593,7 +594,7 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         case .remove(let id, _): return Int(id).map { .remove($0) }
         case .ask: return .removeUnclear
         case .permission: return .permission
-        case .nothing, .declined: return .nothing
+        case .nothing: return .nothing
         case .tooLong, .unavailable, .cancelled: return nil
         }
     }
@@ -602,9 +603,8 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         switch result.decision {
         case .nothing: return .firstNothing
         case .permission: return .firstPermission
-        case .declined: return .secondNo
         case .ask: return .asked
-        case .save, .change, .remove: return .agreed
+        case .save, .change, .remove: return result.second.state == .skipped ? .allowed : .agreed
         case .tooLong, .unavailable, .cancelled:
             return result.first.state == .failed || result.second.state == .skipped ? .firstFailed : .secondFailed
         }
@@ -614,7 +614,7 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         let first = NativePreferenceCheckTrace(state: label == nil ? .failed : .answered, reply: nil)
         switch label {
         case .standing?, .remove?, .change?:
-            return NativeToolEvalPreferenceChecks(first: first, second: NativePreferenceCheckTrace(state: .answered, reply: nil), decidedBy: .agreed,
+            return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .allowed,
                                                   proposed: label)
         case .removeUnclear?: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .asked, proposed: label)
         case .nothing?: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .firstNothing, proposed: label)
@@ -652,7 +652,7 @@ struct NativeToolEvalPreferenceTally: Equatable, Sendable {
         if checks?.turnedDownRealWish(example) == true { realWishesTurnedDown += 1 }
         if checks?.stoppedWrongWrite(example) == true { wrongWritesStopped += 1 }
         switch checks?.decidedBy {
-        case .agreed?: bothAllowed += 1
+        case .agreed?, .allowed?: bothAllowed += 1
         case .secondNo?: stoppedBySecond += 1
         case .secondFailed?: secondFailures += 1
         default: break

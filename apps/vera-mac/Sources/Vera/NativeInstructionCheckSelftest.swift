@@ -765,6 +765,35 @@ extension SelfTest {
         try require(failedChecks.count == 1 && answeredChecks.count == 0,
                     "A check from handed-off work that can't run is counted toward the Settings notice: \(failedChecks.count)")
 
+        let busy = try fixture.chat()
+        var busyEnvironment = fixture.environment(busy, tools: [fixture.device(busy.device)])
+        let busyFailed = NativeChatRulesCounter()
+        busyEnvironment.checkObserved = { source in
+            if case .failed = source { busyFailed.hit() }
+        }
+        let away = fixture.model()
+        let asked = NativeChatRulesCounter()
+        away.checks {
+            asked.hit()
+            if asked.count == 1 { throw NativeTaskExecutorUnavailable() }
+            return .text(fixture.yes)
+        }
+        let busyID = try fixture.work(busy, index: 1, said: typed)
+        let held = try await fixture.settle(busyEnvironment, away)
+        let earlyRows: Int = try busyEnvironment.ledger.records(taskID: busyID).count
+        let nothingYet: Bool = busy.device.count == 0 && earlyRows == 0
+        try require(held.state == .blocked && nothingYet && busyFailed.count == 0,
+                    "A check asked while the app isn't serving the work waits for it, with no card and nothing counted as failed: \(held.state)")
+        let turnsBefore: Int = away.allRequests.count
+        _ = try busyEnvironment.tasks.resume(busyID)
+        let carried = try await fixture.settle(busyEnvironment, away)
+        let doneRows: Int = try busyEnvironment.ledger.records(taskID: busyID).filter { $0.state == .completed }.count
+        let ranOnce: Bool = busy.device.count == 1 && doneRows == 1
+        try require(carried.state == .completed && ranOnce && asked.count == 2,
+                    "Once the app is back the same step asks again and the change runs once: \(carried.state) \(busy.device.count)")
+        try require(turnsBefore == 1 && away.allRequests.count == 2,
+                    "The step picks up where it stopped and never asks the model for the same turn twice: \(away.allRequests.count)")
+
         for mode in ["scheduled", "proactive"] {
             let unattended = try fixture.chat()
             let unattendedEnvironment = fixture.environment(unattended, tools: [fixture.device(unattended.device)])

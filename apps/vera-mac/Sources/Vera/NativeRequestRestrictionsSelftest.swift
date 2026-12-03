@@ -528,6 +528,17 @@ extension SelfTest {
                         "A message too large for question \(fitting + 1) asks before the first hand-off too: \(cards.names)")
         }
 
+        let twoStarts = NativeChatRulesCounter()
+        let twoScript = NativeRestrictionScript(.text("{\"refusals\": [{\"says\": \"Don't order anything\", \"about\": \"action\"}]}")) { content in
+            let asksToOrder: Bool = SelfTest.restrictionAction(content).contains("\"Order 40 seed trays from the supplier\"")
+            return .text(NativeRequestAuthorizer.refusalCheckReply(asksToOrder ? .ruledOut : .notRuledOut))
+        }
+        let twoRun = try await restrictionDrive([restrictionStarter(twoStarts)], [restrictionRound([lookup]), restrictionRound([order]), restrictionDone],
+                                                script: twoScript, text: counting, cards: NativeRestrictionCards(approves: true))
+        let secondTold: Bool = (twoRun.activities.last?.result ?? "").contains(sentence)
+        try require(twoStarts.count == 1 && twoScript.checkCalls == 2 && twoRun.activities.count == 2 && secondTold,
+                    "A second hand-off in the next step is checked against the list too, and a ruled out one doesn't start: \(twoStarts.count)")
+
         let tail: String = "Then order 40 seed trays."
         let long: String = String(repeating: "Count the trays on each shelf. ", count: 80) + tail
         let longSeen = NativeRestrictionAsked()

@@ -312,15 +312,6 @@ struct NativeAuthorizationDecision: Equatable, Sendable {
     }
 }
 
-struct NativeConfirmation: Equatable, Sendable {
-    let verdict: NativeAuthorizationVerdict
-    let source: NativeAuthorizationSource
-    var reply: String? = nil
-
-    var authorizes: Bool { source == .model && verdict == .authorized }
-    var refuses: Bool { source == .model && verdict == .notAuthorized }
-}
-
 enum NativeRefusalDecision: String, Equatable, Sendable {
     case ruledOut = "ruled_out"
     case notRuledOut = "not_ruled_out"
@@ -540,6 +531,7 @@ struct NativeRequestAuthorizer: Sendable {
     private enum Called {
         case done(Answer, String?)
         case cancelled(String?)
+        case absent
     }
 
     private struct Asked {
@@ -794,6 +786,8 @@ struct NativeRequestAuthorizer: Sendable {
             throw CancellationError()
         case .done(let answer, let text):
             return Asked(answer: answer, reply: text, seconds: seconds)
+        case .absent:
+            throw NativeTaskExecutorUnavailable()
         }
     }
 
@@ -805,6 +799,8 @@ struct NativeRequestAuthorizer: Sendable {
             reply = try await NativeInferenceDeadline.run(seconds: Self.seconds(deadline), body: { try await kept(prompt) })
         } catch is CancellationError {
             return .cancelled(box.text)
+        } catch is NativeTaskExecutorUnavailable {
+            return Task.isCancelled ? .cancelled(box.text) : .absent
         } catch let toolCall as ToolCallReply {
             if Task.isCancelled { return .cancelled(toolCall.text) }
             return .done(.failed(.toolCall), toolCall.text)
@@ -876,10 +872,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func confirms(said: String, action: String, earlier: String?) async throws -> Bool {
-        try await confirmation(said: said, action: action, earlier: earlier).authorizes
-    }
-
-    func confirmation(said: String, action: String, earlier: String?) async throws -> NativeConfirmation {
         let source: NativeAuthorizationSource
         var verdict: NativeAuthorizationVerdict?
         let asked = try await ask(.confirmed, Self.talkMessages(said: said, action: action, earlier: earlier))
@@ -891,7 +883,7 @@ struct NativeRequestAuthorizer: Sendable {
             source = verdict == nil ? .failed(.invalidReply) : .model
         }
         await noted(.confirmed, source, asked)
-        return NativeConfirmation(verdict: source == .model ? verdict ?? .unclear : .unclear, source: source, reply: asked.reply)
+        return source == .model && verdict == .authorized
     }
 
     static func chat(transport: any NativeChatTransport, model: String) -> Transport {
