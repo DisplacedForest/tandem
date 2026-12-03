@@ -122,6 +122,7 @@ enum NativeHandedOffFixture {
         try await handOffTurns()
         try await lookupRuledOut()
         try await changeRuledOut()
+        try await ownFirstAction()
         try await keptThenBroken()
         try await changeUnclear()
         try await lookupUnclear()
@@ -484,6 +485,21 @@ enum NativeHandedOffFixture {
         let wasNoted: Bool = noted(try checkpoint(done.checkpoint), "Water a bed", NativeRefusalList.ruledOutReason)
         try require(wasTold && wasNoted && rig.model.checkAsked.count == 2, "Each thing that work does is checked against the list: \(rig.model.checkAsked.count)")
         try require(try rig.harness.effects(id).isEmpty, "Nothing is proposed for the ruled out change")
+    }
+
+    static func ownFirstAction() async throws {
+        let require = NativeTaskFixture.require
+        let rig = try rig(rules: [.networkSends: .act], script: rounds([[water]], finish: "I didn't water the bed, because you said not to."),
+                          check: rulesOut("Water a bed"))
+        let id = try create(rig, said: said, refusals: NativeCarriedRefusals(items: refused), assignment: "Water the north bed")
+        let done = try await settle(rig)
+        let watered: Int = rig.harness.service.count("water_bed")
+        try require(done.state == .completed && watered == 0 && rig.harness.service.appliedCount == 0 && (try rig.harness.effects(id)).isEmpty,
+                    "Work whose own first action is the ruled out thing starts and is stopped there: \(watered)")
+        let wasNoted: Bool = noted(try checkpoint(done.checkpoint), "Water a bed", NativeRefusalList.ruledOutReason)
+        let wasTold: Bool = (answer(rig, "water") ?? "").contains(NativeRefusalList.ruledOutSentence)
+        let said: String = try report(done)
+        try require(wasNoted && wasTold && said.contains("didn't water"), "Its result says the thing wasn't done and why: \(said)")
     }
 
     static func changeUnclear() async throws {
