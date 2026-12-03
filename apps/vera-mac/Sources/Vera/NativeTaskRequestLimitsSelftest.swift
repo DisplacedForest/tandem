@@ -135,6 +135,23 @@ extension SelfTest {
         try await limitsReplySize()
         try await limitsTemplateOptions()
         try await limitsQueuedRequest()
+        try await limitsHeldAtTheSend()
+    }
+
+    private static func limitsHeldAtTheSend() async throws {
+        let require = NativeTaskFixture.require
+        let wire = try await TaskLimitsWire(pieces: [])
+        defer { wire.stop() }
+        var refused = false
+        do {
+            _ = try await NativeTaskSendGate.$admit.withValue({ throw CancellationError() }) {
+                try await limitsComplete(wire, job: limitsJob())
+            }
+        } catch is CancellationError {
+            refused = true
+        } catch {}
+        try await Task.sleep(for: .milliseconds(200))
+        try require(refused && wire.bodies.isEmpty, "A request refused at the point of sending never reaches the model: \(refused) \(wire.bodies.count)")
     }
 
     private static let scaledLimits = NativeTaskTransportLimits(connectAndSend: 3, firstReply: 3, replyIdle: 0.5, request: 60)

@@ -88,6 +88,7 @@ struct NativeTaskProvider {
         }
         do {
             let result = try await withTaskCancellationHandler {
+                try await NativeTaskSendGate.admit?()
                 try Task.checkCancellation()
                 let (bytes, response) = try await session.bytes(for: request, delegate: observer)
                 guard let response = response as? HTTPURLResponse else { throw NativeTaskGenerationFailure(code: "response_unreadable") }

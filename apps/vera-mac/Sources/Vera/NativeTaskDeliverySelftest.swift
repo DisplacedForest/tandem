@@ -456,26 +456,44 @@ enum NativeTaskDeliverySelftest {
                     "After the stop the loaded chat shows the stopped card and the copy, loaded or saved, shows none")
     }
 
-    static func stopPressHoldsTheNextRequest() async throws {
-        let repository = try memoryRepository()
-        let counter = NativeTaskEngineCounter()
-        let harness = try NativeTaskEngineHarness.make(repository: repository, counter: counter) { job in
+    static func pressedDocument(_ repository: LocalChatRepository, counter: NativeTaskEngineCounter, loaded: NativeTaskSendMark? = nil,
+                                brokerRepository: (any NativeTaskGenerationRepository)? = nil) throws -> NativeTaskEngineHarness {
+        try NativeTaskEngineHarness.make(repository: repository, counter: counter, brokerRepository: brokerRepository) { job in
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
             }
+            await counter.bump("loading:\(job.phase)")
+            while let loaded, !loaded.isSet { try await Task.sleep(for: .milliseconds(10)) }
+            try await NativeTaskSendGate.admit?()
+            await counter.bump("sent:\(job.phase)")
             do { try await Task.sleep(for: .seconds(3600)) } catch {
                 await counter.bump("cut:\(job.phase)")
                 throw error
             }
             return ""
         }
-        let origin = try origin(repository)
-        try await harness.start()
+    }
+
+    static func stopPressHoldsTheNextRequest() async throws {
+        let presses = NativeTaskStopPresses()
+        let twice = UUID()
+        presses.insert(twice)
+        presses.insert(twice)
+        presses.remove(twice)
+        let stillHeld = presses.contains(twice)
+        presses.remove(twice)
+        presses.remove(twice)
+        try require(stillHeld && !presses.contains(twice), "Two presses for the same work each hold it until their own stop step returns")
         let request = try NativeResearchTaskRequest(objective: "Winter reading notes", deliverables: ["One page"],
                                                     workerType: "document", title: "Winter reading plan")
-        let reference = try await harness.service.submit(origin: origin, request: request, profile: harness.profile)
-        let writing = try await harness.waitAsync { await writingCalls(counter) == 2 }
-        try require(writing, "A section request is out before the press")
+
+        let repository = try memoryRepository()
+        let counter = NativeTaskEngineCounter()
+        let harness = try pressedDocument(repository, counter: counter)
+        try await harness.start()
+        let reference = try await harness.service.submit(origin: try origin(repository), request: request, profile: harness.profile)
+        let out = try await harness.waitAsync { await counter.count("sent:draft-0") == 1 }
+        try require(out, "A section request is out before the press")
         let before = await writingCalls(counter)
         harness.presses.insert(reference.id)
         let cut = try await harness.waitAsync { await counter.count(prefix: "cut:") == 1 }
@@ -485,29 +503,46 @@ enum NativeTaskDeliverySelftest {
         try require(during == before && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
                     "No request begins while the press holds, with no stop saved yet: \(before) \(during)")
         await harness.stop()
+
         let second = try memoryRepository()
         let secondCounter = NativeTaskEngineCounter()
         let reserving = NativeTaskStopAfterReserving(second, phase: "draft-0")
-        let held = try NativeTaskEngineHarness.make(repository: second, counter: secondCounter, brokerRepository: reserving) { job in
-            if job.phase == "outline" {
-                return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
-            }
-            try await Task.sleep(for: .seconds(3600))
-            return ""
-        }
-        let presses = held.presses
-        reserving.pressInstead { presses.insert($0) }
-        let secondOrigin = try self.origin(second)
+        let held = try pressedDocument(second, counter: secondCounter, brokerRepository: reserving)
+        let heldPresses = held.presses
+        reserving.pressInstead { heldPresses.insert($0) }
         try await held.start()
-        let later = try await held.service.submit(origin: secondOrigin, request: request, profile: held.profile)
+        let later = try await held.service.submit(origin: try origin(second), request: request, profile: held.profile)
         let reserved = try await held.wait(seconds: 10) { reserving.stopped }
         try await Task.sleep(for: .milliseconds(600))
-        let drafted = await secondCounter.count("generate:draft-0")
-        let outlined = await secondCounter.count("generate:outline")
+        let asked = await secondCounter.count("generate:draft-0")
         let unsaved = try second.taskReference(id: later.id)?.cancelRequested == false
+        try require(reserved && asked == 0 && unsaved,
+                    "A press that lands after a request is reserved keeps it from going out, with no stop saved yet: reserved \(reserved), first section \(asked)")
+        held.presses.remove(later.id)
+        let resumed = try await held.waitAsync { await secondCounter.count("sent:draft-0") == 1 }
+        let carried = try held.state(later)
         await held.stop()
-        try require(reserved && outlined == 1 && drafted == 0 && unsaved,
-                    "A press that lands after a request is reserved keeps it from being sent, with no stop saved yet: reserved \(reserved), outline \(outlined), first section \(drafted)")
+        try require(resumed && carried == .running,
+                    "When that press is let go with no stop saved, the request it held goes out and the work carries on: \(resumed) \(carried)")
+
+        let third = try memoryRepository()
+        let thirdCounter = NativeTaskEngineCounter()
+        let loaded = NativeTaskSendMark()
+        let loading = try pressedDocument(third, counter: thirdCounter, loaded: loaded)
+        try await loading.start()
+        let last = try await loading.service.submit(origin: try origin(third), request: request, profile: loading.profile)
+        let preparing = try await loading.waitAsync { await thirdCounter.count("loading:draft-0") == 1 }
+        try require(preparing, "A request is being prepared when the press lands")
+        loading.presses.insert(last.id)
+        loaded.set()
+        try await Task.sleep(for: .milliseconds(600))
+        let early = await thirdCounter.count("sent:draft-0")
+        try require(early == 0 && (try third.taskReference(id: last.id))?.cancelRequested == false,
+                    "A press that lands while a request is being prepared keeps it from being sent: \(early)")
+        loading.presses.remove(last.id)
+        let went = try await loading.waitAsync { await thirdCounter.count("sent:draft-0") == 1 }
+        await loading.stop()
+        try require(went, "Let go with no stop saved, that request is sent")
     }
 
     static func stopAfterTheReplyIsDeleted() async throws {
