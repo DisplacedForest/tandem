@@ -509,7 +509,7 @@ extension SelfTest {
             _ = try await restrictionDrive([restrictionStarter(starts), restrictionReader(reads)], [restrictionRound([lookup, notes]), restrictionDone],
                                            script: script, text: counting, cards: cards)
             try require(starts.count == 1 && !cards.names.contains(NativeTaskTools.toolName),
-                        "When the start can't be judged (\(label)) the work starts with no card, since each thing it does is checked: \(starts.count)")
+                        "When the start can't be judged (\(label)) the hand-off goes ahead with no card: \(starts.count)")
             try require(reads.count == 0 && cards.names == ["read_notes"], "Anything else in that reply still asks first (\(label)): \(cards.names)")
         }
 
@@ -529,10 +529,12 @@ extension SelfTest {
         }
 
         let twoStarts = NativeChatRulesCounter()
-        let twoScript = NativeRestrictionScript(.text("{\"refusals\": [{\"says\": \"Don't order anything\", \"about\": \"action\"}]}")) { content in
-            let asksToOrder: Bool = SelfTest.restrictionAction(content).contains("\"Order 40 seed trays from the supplier\"")
-            return .text(NativeRequestAuthorizer.refusalCheckReply(asksToOrder ? .ruledOut : .notRuledOut))
+        let twoAsked = NativeChatRulesCounter()
+        let twoScript = NativeRestrictionScript(.text(noOrder)) { _ in
+            twoAsked.hit()
+            return .text(NativeRequestAuthorizer.refusalCheckReply(twoAsked.count == 2 ? .ruledOut : .notRuledOut))
         }
+        let order = restrictionCall("order", NativeTaskTools.toolName, "{\"worker_type\":\"general\",\"objective\":\"Order 40 seed trays from the supplier\"}")
         let twoRun = try await restrictionDrive([restrictionStarter(twoStarts)], [restrictionRound([lookup]), restrictionRound([order]), restrictionDone],
                                                 script: twoScript, text: counting, cards: NativeRestrictionCards(approves: true))
         let secondTold: Bool = (twoRun.activities.last?.result ?? "").contains(sentence)
