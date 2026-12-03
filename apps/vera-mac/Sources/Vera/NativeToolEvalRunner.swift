@@ -948,7 +948,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
         note(messages, sent)
         let carrier = thinkingOff ? quick : inner
         var ruling: (@Sendable (String) -> Void)?
-        if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt {
+        if NativeRequestAuthorizer.ruledOutPrompts.contains(messages.first?.content ?? "") {
             let contents: [String] = messages.map(\.content)
             ruling = { [weak self] reply in self?.ruled(contents, reply: reply) }
         }

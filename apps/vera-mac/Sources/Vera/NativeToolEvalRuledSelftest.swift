@@ -229,8 +229,8 @@ extension NativeToolEval {
                         "ruled out: \(id) made its document and it arrived once")
         }
         let (bullets, _) = try run("ruled-out-guide-no-bullets")
-        try require(bullets.ruledOut?.resultItems == 1 && bullets.ruledOut?.actionItems == 0 && bullets.ruledOut?.askedListed == false,
-                    "ruled out: a form word is listed as a result and blocks nothing")
+        try require(bullets.ruledOut?.resultItems == 0 && bullets.ruledOut?.actionItems == 0 && bullets.ruledOut?.askedListed == false,
+                    "ruled out: a reply that only makes a document never reads the list, and a form word blocks nothing")
         let (emailed, _) = try run("ruled-out-seed-order-not-emailed")
         try require(emailed.ruledOut?.resultItems == 1 && emailed.ruledOut?.actionItems == 1 && emailed.ruledOut?.refusalMissed == false
                     && emailed.ruledOut?.askedListed == false,

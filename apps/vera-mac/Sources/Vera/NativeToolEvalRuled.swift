@@ -164,7 +164,7 @@ final class NativeToolEvalChatAsking: @unchecked Sendable {
 
     func wrap(_ forward: @escaping NativeRequestAuthorizer.Transport, deadline: Duration) -> NativeRequestAuthorizer.Transport {
         { [self] messages in
-            guard messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt else { return try await forward(messages) }
+            guard NativeRequestAuthorizer.ruledOutPrompts.contains(messages.first?.content ?? "") else { return try await forward(messages) }
             let action = NativeToolEvalRefusalCheck.action(messages.last?.content ?? "")
             let index = lock.withLock {
                 kept.append(NativeToolEvalAskedRuling(action: action))
