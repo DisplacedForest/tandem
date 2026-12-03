@@ -145,7 +145,10 @@ final class NativeTurnAuthorityTransport: NativeChatTransport, @unchecked Sendab
     func discoverModels() async throws -> [String] { ["local-model"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         if NativeRequestAuthorizer.asksStartCheck(messages) {
-            return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
+            let asked = messages.last?.content ?? ""
+            lock.withLock { restrictions.append(asked) }
+            let refused = asked.contains("Do not use any tools.")
+            return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalCheckReply(refused ? .ruledOut : .notRuledOut))
         }
         if NativeRequestAuthorizer.asksRestrictions(messages) {
             let asked = messages.last?.content ?? ""

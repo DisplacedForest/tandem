@@ -397,18 +397,18 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let outline: String = "{\"says\": \"not an outline\", \"about\": \"result\"}"
         let email: String = "{\"says\": \"email it to anyone\", \"about\": \"action\"}"
-        let document = restrictionCall("start", NativeTaskTools.toolName, "{\"worker_type\":\"document\"}")
+        let reading = restrictionCall("read", "read_notes")
         let sending = restrictionCall("send", "send_note")
         let sentence = NativeRefusalList.ruledOutSentence
         let handbook: String = "Create a document: a thorough volunteer handbook, not an outline."
 
         let wanted = NativeChatRulesCounter()
         let wantedScript = NativeRestrictionScript(.text("{\"refusals\": [" + outline + "]}"))
-        let made = try await restrictionDrive([restrictionStarter(wanted)], [restrictionRound([document]), restrictionDone],
+        let made = try await restrictionDrive([restrictionReader(wanted)], [restrictionRound([reading]), restrictionDone],
                                               script: wantedScript, text: handbook, cards: NativeRestrictionCards(approves: true))
         try require(wanted.count == 1 && wantedScript.calls == 1 && wantedScript.checkCalls == 0,
                     "Words about how the result should read rule nothing out and no action is checked: \(wanted.count) \(wantedScript.checkCalls)")
-        try require(made.activities.allSatisfy { !($0.result ?? "").contains(sentence) }, "The document is started")
+        try require(made.activities.allSatisfy { !($0.result ?? "").contains(sentence) }, "The lookup runs")
 
         let sent = NativeChatRulesCounter()
         let sentScript = NativeRestrictionScript(.text("{\"refusals\": [" + email + "]}"))
@@ -425,11 +425,11 @@ extension SelfTest {
             listed.add(SelfTest.restrictionListed(content))
             return .text(NativeRequestAuthorizer.refusalCheckReply(SelfTest.restrictionAction(content).hasPrefix("Send") ? .ruledOut : .notRuledOut))
         }
-        _ = try await restrictionDrive([restrictionStarter(starts), restrictionSender(sends)], [restrictionRound([document, sending]), restrictionDone],
-                                       script: bothScript, text: "Write it up as a document, not as an outline, and don't email it to anyone.",
+        _ = try await restrictionDrive([restrictionReader(starts), restrictionSender(sends)], [restrictionRound([reading, sending]), restrictionDone],
+                                       script: bothScript, text: "Read my notes back, not as an outline, and don't email them to anyone.",
                                        cards: NativeRestrictionCards(approves: true))
         try require(starts.count == 1 && sends.count == 0 && bothScript.checkCalls == 2,
-                    "With both in one message the document is made and the send is ruled out: \(starts.count) \(sends.count) \(bothScript.checkCalls)")
+                    "With both in one message the lookup runs and the send is ruled out: \(starts.count) \(sends.count) \(bothScript.checkCalls)")
         let onlyAction: String = NativeActionDescription.literalList(["email it to anyone"])
         try require(listed.all.count == 2 && listed.all.allSatisfy { $0 == onlyAction }, "Each action is checked against the action items only: \(listed.all)")
 
@@ -437,7 +437,7 @@ extension SelfTest {
         for item in unmarked {
             let held = NativeChatRulesCounter()
             let script = NativeRestrictionScript(.text("{\"refusals\": [" + item + "]}"))
-            _ = try await restrictionDrive([restrictionStarter(held)], [restrictionRound([document]), restrictionDone],
+            _ = try await restrictionDrive([restrictionReader(held)], [restrictionRound([reading]), restrictionDone],
                                            script: script, text: handbook, cards: NativeRestrictionCards(approves: true))
             try require(held.count == 0 && script.checkCalls == 1, "An item with no readable kind counts as an action and is checked: \(item) \(held.count) \(script.checkCalls)")
         }
