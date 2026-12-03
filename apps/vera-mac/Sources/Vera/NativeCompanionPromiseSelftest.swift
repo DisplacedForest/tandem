@@ -148,7 +148,7 @@ enum NativeCompanionPromiseFixture {
             let start: Int = messages.lastIndex(where: { $0.role == "user" }) ?? 0
             let tools: Int = messages[start...].filter { $0.role == "tool" }.count
             switch tools {
-            case 0: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call("notes_lookup", [:])])
+            case 0: return CompanionAskedWorkTransport.hand([CompanionAskedWorkFixture.finishSetup()])
             case 1: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(CompanionAskedWorkFixture.seeds)])
             default: return CompanionAskedWorkTransport.say("The notes page asks for the seed packets to be sorted.")
             }

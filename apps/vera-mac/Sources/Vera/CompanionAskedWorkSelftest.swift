@@ -304,6 +304,7 @@ enum CompanionAskedWorkFixture {
     static func roundRule() async throws {
         let require = NativeTaskFixture.require
         let ask = "Check the notes page."
+        let stale = "Check the notes page once more."
         let research = "Please research lunar ice in the background."
         let harness = try harness { user, messages, _ in
             let start = messages.lastIndex(where: { $0.role == "user" }) ?? 0
@@ -315,8 +316,10 @@ enum CompanionAskedWorkFixture {
                 }
                 return CompanionAskedWorkTransport.say("I'll look into lunar ice.")
             }
+            let lookup: NativeChatToolCall = CompanionAskedWorkTransport.call("notes_lookup", [:])
+            let first: NativeChatToolCall = user == stale ? lookup : finishSetup()
             switch tools {
-            case 0: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call("notes_lookup", [:])])
+            case 0: return CompanionAskedWorkTransport.hand([first])
             case 1: return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(seeds)])
             default: return CompanionAskedWorkTransport.say("The notes page asks for the seed packets to be sorted.")
             }
@@ -324,14 +327,25 @@ enum CompanionAskedWorkFixture {
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await send(harness, ask)
         let refused = results(answer).first ?? ""
-        try require(answer.toolActivities.first?.name == "notes_lookup" && answer.toolActivities.first?.state != .succeeded,
-                    "A stale direct lookup cannot execute in the companion")
+        let ran: NativeToolActivity? = answer.toolActivities.first
+        try require(ran?.name == NativeCompanionProfileTools.name && ran?.state == .succeeded,
+                    "A call that runs in the companion comes first: \(ran?.result ?? "none")")
         try require(refused.contains(NativeTaskTools.laterRound) && (try harness.repository.taskReferences(conversationID: nil)).isEmpty,
                     "A later handoff still cannot be initiated by a tool response: \(refused)")
         let researched = try await send(harness, research)
         try require(results(researched).first?.contains("Saved.") == true
                     && (try harness.repository.taskReferences(conversationID: nil)).count == 1,
                     "Research asked for in the companion conversation still starts as before: \(researched.toolActivities.map { ($0.name, $0.result ?? "") })")
+        let again = try await send(harness, stale)
+        let skipped: NativeToolActivity? = again.toolActivities.first
+        try require(skipped?.name == "notes_lookup" && skipped?.state != .succeeded, "A stale direct lookup cannot execute in the companion")
+        let freed: String = results(again).first ?? ""
+        let kept: Int = try harness.repository.taskReferences(conversationID: nil).count
+        try require(freed.contains("\"started\":true") && kept == 2, "A handoff after a lookup that never ran still starts: \(freed)")
+    }
+
+    nonisolated static func finishSetup() -> NativeChatToolCall {
+        CompanionAskedWorkTransport.call(NativeCompanionProfileTools.name, ["action": .string("finish_setup"), "value": .string("")])
     }
 
     static func refusals() async throws {

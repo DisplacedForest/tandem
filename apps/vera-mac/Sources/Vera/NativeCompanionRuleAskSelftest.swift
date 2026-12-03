@@ -72,6 +72,7 @@ enum NativeCompanionRuleAskFixture {
             ("4 later round", laterRound), ("5 not typed", notTyped), ("6 unclear check", unclearCheck), ("7 services", services),
             ("8 unguarded", unguarded), ("9 ordinary chat", ordinaryChat), ("10 execute alone", executeAlone),
             ("11 bound to the change", boundToChange), ("12 rule then hand-off", ruleThenHandOff),
+            ("13 refused change then later hand-off", refusedThenLaterHandOff),
         ]
         var failures: [String] = []
         for (label, body) in cases {
@@ -80,7 +81,7 @@ enum NativeCompanionRuleAskFixture {
         if !failures.isEmpty {
             throw NativeTaskFixture.Failure.assertion(failures.joined(separator: "\n"))
         }
-        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, bound to the change, rule then hand-off, copy)")
+        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, bound to the change, rule then hand-off, refused change then later hand-off, copy)")
     }
 
     static func harness(reply: @escaping CompanionTalkTransport.Reply) throws -> Harness {
@@ -437,6 +438,36 @@ enum NativeCompanionRuleAskFixture {
         let started: [NativeToolActivity] = handed.filter { ($0.result ?? "").contains("\"started\":true") }
         try require(handed.count == 1 && started.count == 1 && harness.posts.count == 1,
                     "The handed-off work written after it in the same first round still starts, once: \(handed.map { $0.result ?? "none" })")
+    }
+
+    static func refusedThenLaterHandOff() async throws {
+        let require = NativeTaskFixture.require
+        let ask = "Count the seed trays in the shed for me."
+        let harness = try harness { user, messages, _ in
+            guard user == ask else { return Talk.say(hello) }
+            let start: Int = messages.lastIndex(where: { $0.role == "user" }) ?? 0
+            let answers: Int = messages[start...].filter { $0.role == "tool" }.count
+            switch answers {
+            case 0: return Talk.hand([profile(service("disconnect"))])
+            case 1: return Talk.hand([Talk.general("Count the seed trays in the shed")])
+            default: return Talk.say("Okay.")
+            }
+        }
+        harness.check.mode = .no
+        let profileBefore = harness.store.dotProfile
+        let reply = try await send(harness, ask)
+        let found = activities(reply)
+        let sentence = refusal(found.first)
+        try require(found.count == 1 && found.first?.round == 1, "The service change came in the first round: \(found.map(\.round))")
+        try require(sentence == NativeCompanionProfileTools.notAsked, "The service change is refused as not asked: \(sentence ?? "none")")
+        try require(harness.check.calls.count == 1, "The check was asked once: \(harness.check.calls.count)")
+        try require(connected(harness) && harness.store.dotProfile == profileBefore, "The service stays connected and the profile is unchanged")
+        let handed: [NativeToolActivity] = reply.toolActivities.filter { $0.name == NativeTaskTools.toolName }
+        let round: Int? = handed.first?.round
+        try require(handed.count == 1 && round == 2, "The hand-off came in the second round: \(String(describing: round))")
+        let result: String = handed.first?.result ?? ""
+        let started: Bool = result.contains("\"started\":true")
+        try require(started && harness.posts.count == 1, "A hand-off after a change the check refused still starts, once: \(result)")
     }
 
     static func loop(_ rounds: [[NativeChatStreamSnapshot]], tools: [NativeToolDefinition], said: String) async throws -> [NativeToolActivity] {

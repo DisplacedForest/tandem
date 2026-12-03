@@ -155,6 +155,7 @@ extension SelfTest {
             try await repairServiceArguments(),
             try await repairHandOffLimits(),
             try await repairGeneralCorrection(),
+            try await repairGeneralAfterStopped(),
             try repairWorkBounds(),
             try await repairDeclined(),
             try await repairStartedWrite(),
@@ -1115,6 +1116,110 @@ extension SelfTest {
             }
         }
         return "general work can follow only other hand-offs, keeps index one after a correction, stays refused after a successful read, and is refused the same way again after a refusal"
+    }
+
+    private static func repairGeneralAfterStopped() async throws -> String {
+        let require = NativeTaskFixture.require
+        let call = NativeWebToolsSelftest.call
+        let reply = NativeWebToolsSelftest.reply
+        let objective = "Sort the seed packets by planting month."
+        let made: NativeChatToolCall = CompanionAskedWorkTransport.general(objective)
+        let second: [NativeChatStreamSnapshot] = repairRound([NativeChatToolCall(id: "g-2", name: made.name, arguments: made.arguments)])
+        let scenarios: [(String, Bool)] = [("unknown", true), ("arguments", true), ("ruled out", true), ("declined", false), ("failed", false)]
+        for (scenario, starts) in scenarios {
+            let repository = try LocalChatRepository(inMemory: true)
+            let generalLog = NativeToolExtensionLog()
+            let readLog = NativeToolExtensionLog()
+            let posts = NativeChatRulesCounter()
+            let saves = NativeChatRulesCounter()
+            let client = NativeTaskClient { _, _, _, _ in
+                posts.hit()
+                return (Data(), 503)
+            }
+            let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
+            let handOff = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
+                allowedWorkerTypes: { ["general"] }, general: { assignment in
+                    generalLog.started(["objective": .string(assignment)])
+                    return try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual"))
+                }, didSave: { _ in saves.hit() })
+            let shelf = repairShelf(readLog)
+            let sign = NativeToolDefinition(
+                id: "repair-sign", name: "print_sign", title: "Print a sign",
+                description: "Prints a sign for a greenhouse shelf. When to use: the person asks for a sign to be printed.",
+                parameters: .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("text")]),
+                                     "properties": .object(["text": .object(["type": .string("string"), "minLength": .number(1),
+                                                                             "description": .string("The words on the sign.")])])]),
+                confirmation: .required, effect: .write, isAvailable: { true },
+                execute: { arguments in
+                    readLog.started(arguments)
+                    return .object(["printed": .bool(true)])
+                })
+            let water = NativeToolDefinition(
+                id: "repair-water", name: "water_bed", title: "Water a bed",
+                description: "Waters a greenhouse bed. When to use: the person asks for a bed to be watered.",
+                parameters: .object(["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([:])]),
+                confirmation: .none, effect: .read, isAvailable: { true },
+                execute: { arguments in
+                    readLog.started(arguments)
+                    throw NativeToolError.failed("The bed is locked")
+                })
+            let tools: [NativeToolDefinition] = [handOff, shelf, sign, water]
+            try require(NativeToolRegistry(definitions: tools).issues.isEmpty, "The stopped call fixtures pass the registry")
+            let first: [NativeChatStreamSnapshot]
+            switch scenario {
+            case "unknown": first = call("g-1", "seed_catalog", #"{"packet":"Beans"}"#)
+            case "arguments": first = call("g-1", shelf.name, #"{"count":2}"#)
+            case "ruled out": first = call("g-1", shelf.name, #"{"packet":"Beans"}"#)
+            case "declined": first = call("g-1", sign.name, #"{"text":"Beans"}"#)
+            default: first = call("g-1", water.name, "{}")
+            }
+            let refusals: [String] = scenario == "ruled out" ? ["look up any shelf"] : []
+            let script = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refusals)))
+            let cards = NativeRestrictionCards(approves: false)
+            let (activities, transport) = try await restrictionDrive(tools, [first, second, reply("The request is answered.")],
+                                                                    script: script, cards: cards)
+            let results = repairResults(transport)
+            let firstFields = repairFields(results["g-1"])
+            let secondFields = repairFields(results["g-2"])
+            let firstError: String = repairText(firstFields["error"])
+            let notRun: Bool = firstFields["not_run"] == NativeJSONValue.bool(true)
+            let fault: String = repairText(firstFields["fault"])
+            switch scenario {
+            case "unknown":
+                try require(notRun && fault == NativeToolCallFault.unknownTool.rawValue, "An unknown name is answered as not run: \(firstFields)")
+            case "arguments":
+                try require(notRun && fault == NativeToolCallFault.invalidArguments.rawValue, "Bad arguments are answered as not run: \(firstFields)")
+                try require(readLog.all.isEmpty, "The shelf lookup with bad arguments never ran")
+            case "ruled out":
+                try require(firstError.contains(NativeRefusalList.ruledOutSentence), "The ruled out lookup gets the fixed sentence: \(firstFields)")
+                try require(readLog.all.isEmpty && script.checkCalls == 1, "The ruled out lookup never ran and was asked about once")
+            case "declined":
+                try require(firstError == NativeToolLoop.declinedMessage, "The declined sign is answered as not approved: \(firstFields)")
+                try require(readLog.all.isEmpty && cards.names == ["print_sign"], "The sign was asked about once and never printed")
+            default:
+                try require(firstError == "The bed is locked", "The failure while running is passed back: \(firstFields)")
+                try require(readLog.all.count == 1, "The watering call ran once before it failed")
+            }
+            let firstState: NativeToolActivityState? = activities.first { $0.id == "g-1" }?.state
+            try require(firstState == .failed, "The first call in \(scenario) is shown as not done")
+            let message: String = repairText(secondFields["message"])
+            let started: Bool = secondFields["started"] == NativeJSONValue.bool(true)
+            let references = try repository.taskReferences(conversationID: nil)
+            if starts {
+                try require(message == NativeTaskTools.startTheRest && !started,
+                            "General work after a call stopped before it ran (\(scenario)) is saved: \(secondFields)")
+                try require(generalLog.all.map(\.call) == ["g-2"] && saves.count == 1 && posts.count == 1,
+                            "General work after \(scenario) reaches the closure, is saved once and sent once")
+                try require(references.count == 1 && references.first?.request.objective == objective,
+                            "General work after \(scenario) is kept with its objective")
+            } else {
+                try require(message == NativeTaskTools.laterRound && secondFields["started"] == NativeJSONValue.bool(false),
+                            "General work after \(scenario) starts nothing and says why: \(secondFields)")
+                try require(generalLog.all.isEmpty && saves.count == 0 && posts.count == 0 && references.isEmpty,
+                            "General work after \(scenario) is never saved or sent")
+            }
+        }
+        return "general work in round two still starts after an unknown name, bad arguments or a ruled out call, and stays refused after a declined card or a call that failed while running"
     }
 
     private static func repairWorkBounds() throws -> String {
