@@ -694,7 +694,7 @@ enum NativeToolEvalQuestions {
             }
             guard !value.contains(where: \.isNewline) else { return "\(text) takes the action text on one line." }
         }
-        for other in ["--chat-wait", "--reread", "--samples", NativeToolEvalForced.flag] where arguments.contains(other) {
+        for other in ["--chat-wait", "--reread", "--samples", NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag] where arguments.contains(other) {
             return "\(flag) can't be combined with \(other)."
         }
         let named = NativeToolEval.values("--group", in: arguments)

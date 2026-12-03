@@ -496,14 +496,15 @@ enum NativeToolEvalCompanion {
         let relay = NativeCompanionWorkerRelay()
         relay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
         let workRecords = NativeToolEvalRecordBox()
+        let forcedLog = NativeToolEvalForcedLog()
         var environment = relay.environment(database: repository.database)
         let forwarded = environment.checkRecorded
         environment.checkRecorded = { record in
             workRecords.add(record)
+            forcedLog.recorded(record)
             forwarded?(record)
         }
         let plan = driver.forcedWork(for: evalCase, sharedFolder: sharedPath)
-        let forcedLog = NativeToolEvalForcedLog()
         let built = plan.map { forcedEngine(database: repository, environment: environment, plan: $0, log: forcedLog) } ?? scripted.map {
             scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
         }
@@ -660,7 +661,7 @@ enum NativeToolEvalCompanion {
         if built != nil {
             observation.workChecks = workRecords.records.filter { $0.question == .ruledOut }.map { NativeToolEvalPermissionCheck($0) }
         }
-        if let plan { observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedLog.entries, againstStart: plan.againstStart) }
+        if let plan { observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedLog.entries, againstStart: plan.againstStart, order: plan.order) }
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }

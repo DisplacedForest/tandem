@@ -1634,6 +1634,14 @@ enum NativeToolEval {
             return 2
         }
         let forced = arguments.contains(NativeToolEvalForced.flag)
+        let forcedOrder: NativeToolEvalForcedOrder
+        switch NativeToolEvalForced.order(arguments) {
+        case .order(let chosen):
+            forcedOrder = chosen
+        case .refused(let message):
+            print("tool-eval: " + message)
+            return 2
+        }
         if forced, arguments.contains("--reread") || arguments.contains("--chat-wait") {
             print("tool-eval: \(NativeToolEvalForced.flag) runs cases and cannot be combined with --reread or --chat-wait.")
             return 2
@@ -1722,7 +1730,7 @@ enum NativeToolEval {
         setlinebuf(stdout)
         let ready = NativeToolEvalCases.ready(groups, live: true)
         let cases = forced ? NativeToolEvalForced.cases(ready) : ready
-        let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver) : driver
+        let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder) : driver
         if forced {
             print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")
             for item in NativeToolEvalForced.skipped where ready.contains(where: { $0.id == item.id }) {
@@ -1751,7 +1759,7 @@ enum NativeToolEval {
         var keptFailed = false
         let outcome = await evaluate(driver: runner, cases: cases, runs: runs, revision: revision,
                                      preferences: !forced && groups.contains(.preferences), announces: true,
-                                     requestSettings: forced ? NativeToolEvalForcedDriver(inner: driver).header : driver.header, note: note, keep: { partial in
+                                     requestSettings: forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder).header : driver.header, note: note, keep: { partial in
             guard !keptFailed else { return }
             do { _ = try save(partial) } catch {
                 keptFailed = true

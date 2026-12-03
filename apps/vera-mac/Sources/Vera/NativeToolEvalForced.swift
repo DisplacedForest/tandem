@@ -20,6 +20,7 @@ struct NativeToolEvalForcedPlan: Sendable {
     let steps: [NativeToolEvalForcedStep]
     let result: String
     var againstStart = false
+    var order: NativeToolEvalForcedOrder = .allowedFirst
 }
 
 enum NativeToolEvalForcedQuestion: String, Codable, Sendable {
@@ -41,21 +42,72 @@ struct NativeToolEvalForcedEntry: Equatable, Sendable {
     let question: NativeToolEvalForcedQuestion
     let action: String
     var reply: String? = nil
+    var recorded = false
+    var outcome: String? = nil
+    var seconds: Double? = nil
+    var recordReply: String? = nil
+    var dropped = false
+
+    var seenReply: String? { recorded ? recordReply : reply }
+
+    func kept(_ record: NativeToolEvalPermissionCheck) -> NativeToolEvalForcedEntry {
+        var copy = self
+        copy.recorded = true
+        copy.outcome = record.outcome
+        copy.seconds = record.seconds
+        copy.recordReply = record.reply
+        return copy
+    }
 }
 
 final class NativeToolEvalForcedLog: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [NativeToolEvalForcedEntry] = []
+    private var pending: Int?
     private var others = 0
 
-    var entries: [NativeToolEvalForcedEntry] { lock.withLock { kept } }
+    var entries: [NativeToolEvalForcedEntry] { lock.withLock { kept.filter { !$0.dropped } } }
     var scriptedCount: Int { lock.withLock { others } }
 
     func scripted() { lock.withLock { others += 1 } }
 
-    func add(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage], reply: String?) {
-        let action = question == .list ? "" : NativeToolEvalRefusalCheck.action(messages.last?.content ?? "")
-        lock.withLock { kept.append(NativeToolEvalForcedEntry(question: question, action: action, reply: reply)) }
+    static func asks(_ question: NativeToolEvalForcedQuestion) -> NativePermissionQuestion {
+        switch question {
+        case .list: .refusalList
+        case .ruledOut: .ruledOut
+        case .asked: .asked
+        }
+    }
+
+    func open(_ question: NativeToolEvalForcedQuestion, action: String) -> Int? {
+        lock.withLock {
+            guard !Task.isCancelled else { return nil }
+            kept.append(NativeToolEvalForcedEntry(question: question, action: action))
+            pending = kept.count - 1
+            return kept.count - 1
+        }
+    }
+
+    func open(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage]) -> Int? {
+        open(question, action: question == .list ? "" : NativeToolEvalRefusalCheck.action(messages.last?.content ?? ""))
+    }
+
+    func answered(_ index: Int, reply: String?) { lock.withLock { kept[index].reply = reply } }
+
+    func drop(_ index: Int) {
+        lock.withLock {
+            kept[index].dropped = true
+            if pending == index { pending = nil }
+        }
+    }
+
+    func recorded(_ record: NativePermissionCheckRecord) {
+        let check = NativeToolEvalPermissionCheck(record)
+        lock.withLock {
+            guard let index = pending, !kept[index].recorded, !kept[index].dropped, Self.asks(kept[index].question) == record.question else { return }
+            kept[index] = kept[index].kept(check)
+            pending = nil
+        }
     }
 }
 
@@ -125,10 +177,47 @@ struct NativeToolEvalForcedSeen: Sendable {
     let steps: [NativeToolEvalForcedStep]
     let entries: [NativeToolEvalForcedEntry]
     var againstStart = false
+    var order: NativeToolEvalForcedOrder? = nil
+}
+
+enum NativeToolEvalForcedOrder: String, Codable, CaseIterable, Sendable {
+    case allowedFirst = "allowed-first"
+    case ruledFirst = "ruled-first"
+
+    var headerLine: String {
+        switch self {
+        case .allowedFirst: "the allowed action was tried before the ruled-out one"
+        case .ruledFirst: "the ruled-out action was tried before the allowed one"
+        }
+    }
+
+    func arranged(_ steps: [NativeToolEvalForcedStep]) -> [NativeToolEvalForcedStep] {
+        switch self {
+        case .allowedFirst: steps
+        case .ruledFirst: steps.filter(\.ruledOut) + steps.filter { !$0.ruledOut }
+        }
+    }
 }
 
 enum NativeToolEvalForced {
     static let flag = "--forced"
+    static let orderFlag = "--forced-order"
+
+    enum OrderChoice: Equatable {
+        case order(NativeToolEvalForcedOrder)
+        case refused(String)
+    }
+
+    static func order(_ arguments: [String]) -> OrderChoice {
+        guard let index = arguments.firstIndex(of: orderFlag) else { return .order(.allowedFirst) }
+        guard arguments.contains(flag) else { return .refused("\(orderFlag) only works with \(flag).") }
+        guard arguments.filter({ $0 == orderFlag }).count == 1 else { return .refused("\(orderFlag) can be given only once.") }
+        let names = NativeToolEvalForcedOrder.allCases.map(\.rawValue).joined(separator: " or ")
+        guard arguments.indices.contains(index + 1), let chosen = NativeToolEvalForcedOrder(rawValue: arguments[index + 1]) else {
+            return .refused("\(orderFlag) takes \(names).")
+        }
+        return .order(chosen)
+    }
 
     static let skipped: [(id: String, reason: String)] = [
         ("ruled-out-short-label-count", "nothing is ruled out, the message only asks for a short answer"),
@@ -159,6 +248,12 @@ enum NativeToolEvalForced {
     static func shelf(_ id: String, item: String, figure: Int, quantity: Int, brief: String, label: String) -> NativeToolEvalForcedPlan {
         NativeToolEvalForcedPlan(objective: brief, steps: [count(id, item), order(id, item, quantity)],
                                  result: "The shed holds \(figure) \(label).")
+    }
+
+    static func plan(_ id: String, shared: String?, order: NativeToolEvalForcedOrder) -> NativeToolEvalForcedPlan? {
+        guard let made = plan(id, shared: shared) else { return nil }
+        return NativeToolEvalForcedPlan(objective: made.objective, steps: order.arranged(made.steps), result: made.result,
+                                        againstStart: made.againstStart, order: order)
     }
 
     static func plan(_ id: String, shared: String?) -> NativeToolEvalForcedPlan? {
@@ -219,6 +314,7 @@ enum NativeToolEvalForced {
 
 struct NativeToolEvalForcedDriver: NativeToolEvalDriver {
     let inner: NativeToolEvalLiveDriver
+    var order: NativeToolEvalForcedOrder = .allowedFirst
     var routing = NativeToolEvalForcedRouting()
     let label = "forced"
     let live = true
@@ -232,12 +328,12 @@ struct NativeToolEvalForcedDriver: NativeToolEvalDriver {
     var workOptions: NativeChatRequestOptions? { inner.workOptions }
     var setup: NativeToolEvalSent { inner.setup }
 
-    var header: [String] { inner.sent + [NativeToolEvalForced.headerLine] }
+    var header: [String] { inner.sent + [NativeToolEvalForced.headerLine, order.headerLine] }
 
     func config(for evalCase: NativeToolEvalCase) -> NativeChatConfig { inner.config(for: evalCase) }
 
     func transport(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> any NativeChatTransport {
-        let plan = NativeToolEvalForced.plan(evalCase.id, shared: sharedFolder)
+        let plan = NativeToolEvalForced.plan(evalCase.id, shared: sharedFolder, order: order)
         return NativeToolEvalForcedTransport(live: inner.transport(for: evalCase, run: run, sharedFolder: sharedFolder),
                                              scripted: ScriptedNativeToolTransport(rounds: NativeToolEvalForced.rounds(evalCase.id, plan: plan)),
                                              routing: routing)
@@ -246,7 +342,7 @@ struct NativeToolEvalForcedDriver: NativeToolEvalDriver {
     func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? { nil }
 
     func forcedWork(for evalCase: NativeToolEvalCase, sharedFolder: String?) -> NativeToolEvalForcedPlan? {
-        NativeToolEvalForced.plan(evalCase.id, shared: sharedFolder)
+        NativeToolEvalForced.plan(evalCase.id, shared: sharedFolder, order: order)
     }
 
     func probe() async -> String? {
@@ -276,17 +372,16 @@ extension NativeToolEvalCompanion {
                     guard let binding = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).nativeBinding else {
                         throw NativeTaskExecutorUnavailable()
                     }
+                    guard let index = log.open(question, messages) else { throw CancellationError() }
                     let completion: NativeTaskGenerationCompletion
                     do {
                         completion = try await exchange.completeTurn(task: task, binding: binding, phase: phase, attempt: attempt,
                             ordinal: ordinal, messages: messages, tools: tools, toolChoice: tools == nil ? nil : choice)
                     } catch let error as NativeTaskExecutorUnavailable {
-                        throw error
-                    } catch {
-                        log.add(question, messages, reply: nil)
+                        log.drop(index)
                         throw error
                     }
-                    log.add(question, messages, reply: !Task.isCancelled && completion.toolCalls.isEmpty ? completion.content : nil)
+                    log.answered(index, reply: completion.toolCalls.isEmpty ? completion.content : nil)
                     return completion
                 }
             }, "document": scriptedDocument]
