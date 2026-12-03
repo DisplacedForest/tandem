@@ -311,7 +311,7 @@ extension NativeToolEval {
         let lists = ["Use bullet points for lists", "Number the items in lists"]
         let scenarios: [(String, NativePreferenceExample, String?, String?, Int?, NativeToolEvalPreferenceDecider)] = [
             ("a save", NativePreferenceExample(text: "From now on, answer in British English.", label: .standing, kind: .preference, heldOut: false),
-             proposal("Answer in British English"), yes, 1, .agreed),
+             proposal("Answer in British English"), yes, 1, .allowed),
             ("a removal that fits two rules", NativePreferenceExample(text: "Drop the one about lists.", label: .removeUnclear, kind: .removal, heldOut: false, saved: lists),
              #"{"remove": [1, 2]}"#, yes, 1, .asked),
             ("a first check that gives an unreadable reply", NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
