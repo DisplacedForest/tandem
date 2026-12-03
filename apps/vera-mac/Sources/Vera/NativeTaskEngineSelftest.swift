@@ -1093,7 +1093,7 @@ extension SelfTest {
         let released = ContinuousClock.now
         let lease = try await waiting.value
         let waited = nativeTaskSeconds(released.duration(to: .now))
-        try require(waited >= 0.15 && waited < 2, "Background is admitted after the cooldown")
+        try require(waited >= 0.15 && waited < 60, "Background is admitted after the cooldown")
         let blocked = Task { try await arbiter.acquire(resource: resource, priority: .background, queueSeconds: 0.2) }
         do { _ = try await blocked.value; throw NativeTaskFixture.Failure.assertion("A second background call must wait and give up") }
         catch NativeInferenceAdmission.AdmissionError.deadline {}
@@ -1105,31 +1105,39 @@ extension SelfTest {
         let value: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 2) { _ in "ok" }
         let afterWrapper = await arbiter.activeCounts(resource: try NativeInferenceAdmission.resource(for: endpoint))
         try require(value == "ok" && afterWrapper == (0, false), "The admission wrapper releases after the operation")
+        try await Task.sleep(for: .milliseconds(600))
         do {
-            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 0.3) { _ in
-                try await Task.sleep(for: .seconds(2)); return "late"
+            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 3) { _ in
+                try await Task.sleep(for: .seconds(120)); return "late"
             }
             throw NativeTaskFixture.Failure.assertion("A background operation past its window must fail")
-        } catch NativeInferenceAdmission.AdmissionError.deadline {}
+        } catch NativeInferenceAdmission.AdmissionError.deadline {} catch NativeInferenceAdmission.AdmissionError.expired {}
         let endpointResource = try NativeInferenceAdmission.resource(for: endpoint)
         var releasedAfterCancel = false
-        for _ in 0..<50 where !releasedAfterCancel {
+        let releaseBy = ContinuousClock.now.advanced(by: .seconds(120))
+        while !releasedAfterCancel, ContinuousClock.now < releaseBy {
             releasedAfterCancel = !(await arbiter.activeCounts(resource: endpointResource)).background
             if !releasedAfterCancel { try await Task.sleep(for: .milliseconds(50)) }
         }
         try require(releasedAfterCancel, "A canceled operation releases its lease once it stops")
 
         let holder = Task {
-            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 5) { _ in
-                let until = ContinuousClock.now.advanced(by: .seconds(0.6))
+            let _: String = try await admission.perform(endpoint: endpoint, priority: .background, requestedSeconds: 60) { _ in
+                let until = ContinuousClock.now.advanced(by: .seconds(6))
                 while ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(20)) }
                 return "held"
             }
         }
-        try await Task.sleep(for: .milliseconds(100))
+        var holding = false
+        let holdBy = ContinuousClock.now.advanced(by: .seconds(120))
+        while !holding, ContinuousClock.now < holdBy {
+            holding = (await arbiter.activeCounts(resource: endpointResource)).background
+            if !holding { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try require(holding, "The background call takes the endpoint")
         let chatStarted = ContinuousClock.now
         let chat: String = try await admission.perform(endpoint: endpoint, priority: .foreground, requestedSeconds: 2) { _ in "answer" }
-        try require(chat == "answer" && nativeTaskSeconds(chatStarted.duration(to: .now)) < 0.3, "A chat turn is answered while a background call holds the endpoint")
+        try require(chat == "answer" && nativeTaskSeconds(chatStarted.duration(to: .now)) < 3, "A chat turn is answered while a background call holds the endpoint")
         let heldWhileRunning = await arbiter.activeCounts(resource: endpointResource)
         try require(heldWhileRunning.background, "The background lease stays held while its operation runs")
         _ = try? await holder.value

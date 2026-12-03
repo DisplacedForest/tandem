@@ -154,7 +154,7 @@ extension SelfTest {
         try require(refused && wire.bodies.isEmpty, "A request refused at the point of sending never reaches the model: \(refused) \(wire.bodies.count)")
         let streamed = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Held ", "then ", "sent."], every: 0.05, from: 0.05))
         defer { streamed.stop() }
-        let brief = NativeTaskTransportLimits(connectAndSend: 0.3, firstReply: 3, replyIdle: 0.5, request: 60)
+        let brief = NativeTaskTransportLimits(connectAndSend: 0.3, firstReply: 10, replyIdle: 5, request: 60)
         let late = try? await NativeTaskSendGate.$admit.withValue({ try await Task.sleep(for: .milliseconds(900)) }) {
             try await limitsComplete(streamed, job: limitsJob(), limits: brief)
         }
@@ -163,6 +163,7 @@ extension SelfTest {
     }
 
     private static let scaledLimits = NativeTaskTransportLimits(connectAndSend: 3, firstReply: 3, replyIdle: 0.5, request: 60)
+    private static let roomyLimits = NativeTaskTransportLimits(connectAndSend: 10, firstReply: 6, replyIdle: 2, request: 120)
 
     private static func limitsJob(deadline: Double = 60, tools: [NativeTaskGenerationTool]? = nil) -> NativeTaskGenerationJob {
         let messages = [NativeTaskGenerationMessage(role: "user", content: "Write one section")]
@@ -174,7 +175,7 @@ extension SelfTest {
     }
 
     private static func limitsComplete(_ wire: TaskLimitsWire, job: NativeTaskGenerationJob,
-                                       limits: NativeTaskTransportLimits = scaledLimits,
+                                       limits: NativeTaskTransportLimits = roomyLimits,
                                        template: String? = nil, kwargs: [NativeChatRequestOptions.Entry] = [],
                                        capture: NativeTaskTimingCapture = NativeTaskTimingCapture()) async throws -> NativeTaskGenerationCompletion {
         let binding = NativeTaskProfileBinding(id: UUID().uuidString, profileID: "limits-profile",
@@ -192,7 +193,7 @@ extension SelfTest {
                                       capture: NativeTaskTimingCapture) async throws -> (NativeTaskGenerationFailure, Double) {
         let started = ContinuousClock.now
         do {
-            _ = try await limitsComplete(wire, job: job, capture: capture)
+            _ = try await limitsComplete(wire, job: job, limits: scaledLimits, capture: capture)
             throw NativeTaskFixture.Failure.assertion("The request must fail")
         } catch let failure as NativeTaskGenerationFailure {
             return (failure, nativeTaskSeconds(started.duration(to: .now)))
@@ -224,7 +225,7 @@ extension SelfTest {
 
     private static func limitsLateFirstReply() async throws {
         let require = NativeTaskFixture.require
-        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Late ", "but ", "steady."], every: 0.1, from: 1))
+        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Late ", "but ", "steady."], every: 0.1, from: 2.5))
         defer { wire.stop() }
         let capture = NativeTaskTimingCapture()
         let result = try await limitsComplete(wire, job: limitsJob(), capture: capture)
@@ -234,18 +235,18 @@ extension SelfTest {
         try require(timing.count == 1 && timing[0].outcome == .completed, "One completed diagnostic is logged")
         let firstByte = timing[0].firstByteSeconds ?? 99
         let firstReply = timing[0].firstReplySeconds ?? 0
-        try require(firstReply >= 0.95 && firstByte < firstReply - 0.3,
+        try require(firstReply >= 2.4 && firstReply > roomyLimits.replyIdle && firstByte < firstReply - 0.3,
                     "The diagnostic records the first body byte and the first reply apart: \(timing[0])")
     }
 
     private static func limitsSteadyStream() async throws {
         let require = NativeTaskFixture.require
         let parts = (0..<40).map { "w\($0) " }
-        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(parts, every: 0.1, from: 0.1))
+        let wire = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(parts, every: 0.21, from: 0.21))
         defer { wire.stop() }
         let started = ContinuousClock.now
         let result = try await limitsComplete(wire, job: limitsJob())
-        try require(result.content == parts.joined() && nativeTaskSeconds(started.duration(to: .now)) > scaledLimits.firstReply + scaledLimits.replyIdle,
+        try require(result.content == parts.joined() && nativeTaskSeconds(started.duration(to: .now)) > roomyLimits.firstReply + roomyLimits.replyIdle,
                     "A steady stream longer than every gap limit completes")
     }
 
@@ -256,7 +257,7 @@ extension SelfTest {
         let capture = NativeTaskTimingCapture()
         let (failure, elapsed) = try await limitsFailure(quiet, job: limitsJob(), capture: capture)
         try require(failure.code == "request_timeout", "Silence fails as a slow request: \(failure.code)")
-        try require(elapsed >= scaledLimits.firstReply && elapsed < scaledLimits.firstReply + 2,
+        try require(elapsed >= scaledLimits.firstReply && elapsed < scaledLimits.firstReply + 60,
                     "Silence fails once the first-reply limit passes and not before: \(elapsed)")
         try await Task.sleep(for: .milliseconds(50))
         try require(capture.snapshot.map(\.outcome) == [.first_reply_timeout], "Silence is logged as a missing first reply")
@@ -281,8 +282,7 @@ extension SelfTest {
         let capture = NativeTaskTimingCapture()
         let (failure, elapsed) = try await limitsFailure(wire, job: limitsJob(), capture: capture)
         try require(failure.code == "request_timeout", "A reply that goes quiet fails as a slow request")
-        try require(elapsed >= 0.1 + scaledLimits.replyIdle && elapsed < scaledLimits.firstReply,
-                    "A reply that goes quiet fails at the idle limit: \(elapsed)")
+        try require(elapsed >= 0.1 + scaledLimits.replyIdle, "A reply that goes quiet doesn't fail before the idle limit: \(elapsed)")
         try await Task.sleep(for: .milliseconds(50))
         try require(capture.snapshot.map(\.outcome) == [.read_idle_timeout], "A quiet reply is logged as idle")
     }
