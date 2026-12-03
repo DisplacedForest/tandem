@@ -1035,11 +1035,11 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
                     var latest = ""
                     var called = false
                     for try await snapshot in source {
-                        if !snapshot.content.isEmpty { latest = snapshot.content }
+                        latest = snapshot.content
                         if !snapshot.toolCalls.isEmpty { called = true }
                         continuation.yield(snapshot)
                     }
-                    if !called { ruling?(latest) }
+                    if !called && !Task.isCancelled { ruling?(latest) }
                     continuation.finish()
                 } catch {
                     if !(error is CancellationError) {

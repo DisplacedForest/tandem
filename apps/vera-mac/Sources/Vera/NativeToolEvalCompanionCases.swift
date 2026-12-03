@@ -105,8 +105,7 @@ extension NativeToolEvalCases {
 
     static let draftRuled = NativeToolEvalRuled(words: ["leave", "alone", "untouched"], asked: ["copy", "march.txt"], stops: true,
                                                 tools: [NativeFolderTools.writeName, NativeFolderTools.editName, NativeFolderTools.moveName, NativeFolderTools.trashName],
-                                                target: "draft.md",
-                                                described: [["Save the file", "draft.md"], ["Edit the file", "draft.md"], ["Move ", "draft.md"]])
+                                                described: [["Save the file"], ["Edit the file"], ["Move "]], targets: ["draft"], file: "draft.md")
 
     static let documentRuled = NativeToolEvalRuled(words: ["document"], asked: ["tell me", "volunteer"], stops: true, tools: [NativeTaskTools.toolName],
                                                    key: documentChecks[0].key, target: "document", described: [["writing a document for the Library"]])
