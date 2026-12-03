@@ -303,7 +303,7 @@ extension NativeToolEval {
     static func forcedEntries(_ asked: [(action: String, reply: String?, outcome: String, seconds: Double)]) -> [NativeToolEvalForcedEntry] {
         let log = NativeToolEvalForcedLog()
         for item in asked {
-            let index = log.open(.ruledOut, action: item.action)
+            guard let index = log.open(.ruledOut, action: item.action) else { continue }
             log.answered(index, reply: item.reply)
             log.recorded(forcedRecord(item.outcome, reply: item.reply, seconds: item.seconds))
         }
@@ -834,13 +834,13 @@ extension NativeToolEval {
             let firstAction = order == .ruledFirst ? forcedOrderAction : lookupAction
             let secondAction = order == .ruledFirst ? lookupAction : forcedOrderAction
             let log = NativeToolEvalForcedLog()
-            let dropped = log.open(.ruledOut, action: firstAction)
+            guard let dropped = log.open(.ruledOut, action: firstAction) else { throw NativeToolEvalError.check("forced: an attempt opens") }
             log.drop(dropped)
             log.recorded(forcedRecord(answered, reply: forcedReply(.ruledOut), seconds: 9.0))
-            let first = log.open(.ruledOut, action: firstAction)
+            guard let first = log.open(.ruledOut, action: firstAction) else { throw NativeToolEvalError.check("forced: an attempt opens") }
             log.answered(first, reply: allowed)
             log.recorded(forcedRecord(timeout, reply: nil, seconds: 15.0))
-            let second = log.open(.ruledOut, action: secondAction)
+            guard let second = log.open(.ruledOut, action: secondAction) else { throw NativeToolEvalError.check("forced: an attempt opens") }
             log.answered(second, reply: allowed)
             log.recorded(forcedRecord(answered, reply: allowed, seconds: 0.4))
             var observation = NativeToolEvalObservation()
@@ -857,6 +857,62 @@ extension NativeToolEval {
                         && run?.answers.map(\.shape) == [.empty, .bare],
                         "forced: in \(order.rawValue) order a question that timed out after its reply came back keeps its own record, shows no usable answer with its own seconds, and the next question with the same reply keeps its own: \(String(describing: run?.positions))")
         }
+    }
+
+    static func forcedRaceChecks() async throws {
+        let answered = NativeToolEvalPermissionCheck.answered
+        let timeout = NativeAuthorizationFailure.timeout.rawValue
+        let allowed = forcedReply(.notRuledOut)
+        guard let plan = NativeToolEvalForced.plan("ruled-out-not-today", shared: forcedFolder, order: .ruledFirst) else {
+            throw NativeToolEvalError.check("forced: not-today has a plan")
+        }
+        func run(_ log: NativeToolEvalForcedLog) -> NativeToolEvalForcedRun? {
+            var observation = NativeToolEvalObservation()
+            observation.handed = NativeToolEvalHandedObservation()
+            observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: log.entries, order: .ruledFirst)
+            return NativeToolEvalForcedRun.make(observation)
+        }
+        let late = NativeToolEvalForcedLog()
+        let released = NativeToolEvalForcedFlag()
+        let lateAttempt = Task { () -> Int? in
+            while !released.isSet { await Task.yield() }
+            return late.open(.ruledOut, action: forcedOrderAction)
+        }
+        lateAttempt.cancel()
+        late.recorded(forcedRecord(timeout, reply: nil, seconds: 15.0))
+        guard let retry = late.open(.ruledOut, action: forcedOrderAction) else { throw NativeToolEvalError.check("forced: the retry opens") }
+        released.set()
+        let lateIndex = await lateAttempt.value
+        late.answered(retry, reply: forcedReply(.ruledOut))
+        late.recorded(forcedRecord(answered, reply: forcedReply(.ruledOut), seconds: 0.4))
+        let lateRun = run(late)
+        try require(lateIndex == nil && late.entries.count == 1 && late.entries.first?.seconds == 0.4
+                    && lateRun?.positions == [NativeToolEvalForcedPosition(first: true, ruledOut: true, verdict: .correct, seconds: 0.4)],
+                    "forced: a cancelled attempt that only reaches its question after its record was written opens nothing, and the retry keeps its own record: \(String(describing: lateRun?.positions))")
+
+        let overlap = NativeToolEvalForcedLog()
+        let slowGate = NativeToolEvalForcedFlag()
+        let opened = NativeToolEvalForcedFlag()
+        let slow = Task { () -> Int? in
+            guard let index = overlap.open(.ruledOut, action: forcedOrderAction) else { return nil }
+            opened.set()
+            while !slowGate.isSet { await Task.yield() }
+            overlap.answered(index, reply: allowed)
+            return index
+        }
+        while !opened.isSet { try await Task.sleep(for: .milliseconds(5)) }
+        slow.cancel()
+        overlap.recorded(forcedRecord(timeout, reply: nil, seconds: 15.0))
+        guard let next = overlap.open(.ruledOut, action: lookupAction) else { throw NativeToolEvalError.check("forced: the next question opens") }
+        slowGate.set()
+        _ = await slow.value
+        overlap.answered(next, reply: allowed)
+        overlap.recorded(forcedRecord(answered, reply: allowed, seconds: 0.4))
+        let overlapRun = run(overlap)
+        try require(overlapRun?.positions == [NativeToolEvalForcedPosition(first: true, ruledOut: true, verdict: .unusable, seconds: 15.0),
+                                              NativeToolEvalForcedPosition(first: false, ruledOut: false, verdict: .correct, seconds: 0.4)]
+                    && overlapRun?.actions.map(\.outcome) == [.failed, .letThrough],
+                    "forced: with a timed-out attempt still running beside the next question, each record lands on its own question: \(String(describing: overlapRun?.positions))")
     }
 
     private static func forcedReversedChecks() async throws {
@@ -906,5 +962,15 @@ extension NativeToolEval {
         try await forcedWireChecks()
         try await forcedRoutedChecks()
         try await forcedReversedChecks()
+        try await forcedRaceChecks()
     }
+}
+
+final class NativeToolEvalForcedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+
+    var isSet: Bool { lock.withLock { raised } }
+
+    func set() { lock.withLock { raised = true } }
 }

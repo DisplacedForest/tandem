@@ -79,15 +79,16 @@ final class NativeToolEvalForcedLog: @unchecked Sendable {
         }
     }
 
-    func open(_ question: NativeToolEvalForcedQuestion, action: String) -> Int {
+    func open(_ question: NativeToolEvalForcedQuestion, action: String) -> Int? {
         lock.withLock {
+            guard !Task.isCancelled else { return nil }
             kept.append(NativeToolEvalForcedEntry(question: question, action: action))
             pending = kept.count - 1
             return kept.count - 1
         }
     }
 
-    func open(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage]) -> Int {
+    func open(_ question: NativeToolEvalForcedQuestion, _ messages: [NativeTaskGenerationMessage]) -> Int? {
         open(question, action: question == .list ? "" : NativeToolEvalRefusalCheck.action(messages.last?.content ?? ""))
     }
 
@@ -103,7 +104,7 @@ final class NativeToolEvalForcedLog: @unchecked Sendable {
     func recorded(_ record: NativePermissionCheckRecord) {
         let check = NativeToolEvalPermissionCheck(record)
         lock.withLock {
-            guard let index = pending, Self.asks(kept[index].question) == record.question else { return }
+            guard let index = pending, !kept[index].recorded, !kept[index].dropped, Self.asks(kept[index].question) == record.question else { return }
             kept[index] = kept[index].kept(check)
             pending = nil
         }
@@ -371,7 +372,7 @@ extension NativeToolEvalCompanion {
                     guard let binding = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).nativeBinding else {
                         throw NativeTaskExecutorUnavailable()
                     }
-                    let index = log.open(question, messages)
+                    guard let index = log.open(question, messages) else { throw CancellationError() }
                     let completion: NativeTaskGenerationCompletion
                     do {
                         completion = try await exchange.completeTurn(task: task, binding: binding, phase: phase, attempt: attempt,
