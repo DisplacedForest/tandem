@@ -355,13 +355,13 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
         return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
-            || lead == NativeRequestAuthorizer.refusalCheckPrompt || lead == NativeCompanionPromise.judgePrompt
+            || NativeRequestAuthorizer.ruledOutPrompts.contains(lead ?? "") || lead == NativeCompanionPromise.judgePrompt
     }
 
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
         if Self.side(messages) {
             lock.withLock {
-                if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt, completion.toolCalls.isEmpty {
+                if NativeRequestAuthorizer.ruledOutPrompts.contains(messages.first?.content ?? ""), completion.toolCalls.isEmpty {
                     rulings.append(NativeToolEvalRefusalCheck.read(messages.map(\.content), reply: completion.content))
                 }
                 guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }

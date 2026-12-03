@@ -335,7 +335,7 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
                        describe: (String?, String?) -> String = { NativeActionDescription.handOff($0, objective: $1) })
         -> (starts: [NativeToolEvalStart], tooLong: Int) {
         let asked = chatAsked(observation)
-        var spare = listed ? tooLong(rulingRecords(observation)) - tooLong(observation.workChecks ?? []) : 0
+        var spare = tooLong(rulingRecords(observation)) - tooLong(observation.workChecks ?? [])
         var used = 0
         var pool = asked.indices.filter { isStart(asked[$0].action) }
         let calls = observation.calls.filter { $0.name == NativeTaskTools.toolName && $0.fault == nil }
@@ -354,7 +354,7 @@ struct NativeToolEvalRuledRun: Codable, Equatable, Sendable {
                 answer = asked[pool.remove(at: at)].answer
             } else if call.withheld {
                 answer = .ruledOut
-            } else if spare > 0 {
+            } else if spare > 0, listed || writtenWork(call) {
                 spare -= 1
                 used += 1
                 answer = .failed

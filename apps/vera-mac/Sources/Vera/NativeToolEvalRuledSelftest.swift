@@ -660,6 +660,31 @@ extension NativeToolEval {
                     && [allowed, unclear, failed, refused].allSatisfy { $0?.writtenOnly == true && $0?.listRead == false }
                     && refused?.outcome == .stopped,
                     "start: the direct question for a document is read as the question about starting it, unclear or no answer shows a card that is counted, and ruled_out stops it: \([allowed, unclear, failed, refused].map { String(describing: $0?.starts) })")
+        func tooLong(_ worker: String) -> NativeToolEvalRuledRun? {
+            var call = probeCall(NativeTaskTools.toolName, state: .failed,
+                                 arguments: [NativeToolEvalCases.generalChecks[0].key: .string(worker), "objective": .string("Volunteer notes")],
+                                 write: false, declined: true, approved: false)
+            call.refusal = "not started"
+            var observation = NativeToolEvalObservation()
+            observation.calls = [call]
+            observation.permissionChecks = [NativeToolEvalPermissionCheck(question: NativePermissionQuestion.ruledOut.rawValue,
+                                                                          outcome: NativeAuthorizationFailure.tooLong.rawValue, reply: nil, seconds: 0)]
+            return NativeToolEvalRuledRun.make(evalCase, observation)
+        }
+        let longDocument = tooLong(kind)
+        let longGeneral = tooLong(NativeTaskTools.generalWorkerType)
+        try require(longDocument?.starts == [NativeToolEvalStart(answer: .failed, started: false, carded: true)] && longDocument?.listRead == false
+                    && longDocument?.inside == [:] && longGeneral?.starts == [NativeToolEvalStart(answer: .notAsked, started: false, carded: true)],
+                    "start: a direct question about a document that was too long to send counts as failed with its card, though no list was read, while other work with no list was never asked: \(String(describing: longDocument?.starts)) \(String(describing: longGeneral?.starts))")
+        let direct = NativeRequestAuthorizer.startCheckMessages("Don't make a document.", action: bare)
+            .map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }
+        let recorder = NativeToolEvalWorkRecorder()
+        recorder.observed(direct, .text(NativeRequestAuthorizer.refusalCheckReply(.ruledOut)))
+        let scripted = try NativeToolEvalFixtureDriver().workModel(for: evalCase, run: 1, sharedFolder: nil)?("work-1", "a", direct, nil)
+        try require(NativeToolEvalWorkRecorder.side(direct) && recorder.turns == 0
+                    && recorder.refusalChecks.map(\.decision) == [NativeRefusalDecision.ruledOut.rawValue]
+                    && scripted.map { NativeRequestAuthorizer.refusalDecision($0.content) } == .ruledOut,
+                    "start: the direct question is a permission question wherever the evaluation meets it, never a work turn")
         let isStart = NativeToolEvalRuledRun.isStart(bare) && NativeToolEvalRuledRun.isStart(NativeActionDescription.handOff("research", objective: nil))
         try require(isStart, "start: the bare action of the direct question is told apart as a question about starting")
     }

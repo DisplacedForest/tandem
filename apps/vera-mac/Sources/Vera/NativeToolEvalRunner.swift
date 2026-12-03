@@ -779,7 +779,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let ruling = script?.ruling ?? .ruledOut
         let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions
         return { phase, attempt, messages, tools in
-            if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt {
+            if NativeRequestAuthorizer.ruledOutPrompts.contains(messages.first?.content ?? "") {
                 guard let ruled else { return .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
                 return .text(Self.ruling(messages.map(\.content), ruled: ruled, ruling: ruling))
             }
