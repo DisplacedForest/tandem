@@ -94,6 +94,7 @@ private final class NativeToolEvalForcedWire: @unchecked Sendable {
     private var stopped = false
     private var listenerEnded = false
     private var open: [ObjectIdentifier: NWConnection] = [:]
+    private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var port: UInt16 = 0
 
     var arrivals: [Arrival] { lock.withLock { seen } }
@@ -110,86 +111,100 @@ private final class NativeToolEvalForcedWire: @unchecked Sendable {
         listener = try NWListener(using: parameters)
         let ready = listener
         let start = NativeToolEvalForcedStart()
-        listener.newConnectionHandler = { [weak self] connection in
-            guard let self else {
-                connection.cancel()
-                return
-            }
+        listener.newConnectionHandler = { [self] connection in
             self.accept(connection)
         }
-        listener.stateUpdateHandler = { [weak self] state in
+        listener.stateUpdateHandler = { [self] state in
             switch state {
             case .ready: start.settle(.success(ready.port?.rawValue ?? 0))
             case .failed(let error):
                 start.settle(.failure(error))
-                self?.ended()
+                ready.cancel()
             case .waiting(let error): start.settle(.failure(error))
             case .cancelled:
                 start.settle(.failure(CancellationError()))
-                self?.ended()
+                self.queue.async { self.ended() }
             default: break
             }
         }
         do {
             port = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { waiting in
-                    guard start.register(waiting) else {
-                        waiting.resume(throwing: CancellationError())
-                        return
+                    queue.async { [self] in
+                        let registered = start.register(waiting)
+                        ready.start(queue: self.queue)
+                        if !registered { waiting.resume(throwing: CancellationError()) }
                     }
-                    ready.start(queue: queue)
                 }
             } onCancel: {
                 start.cancel()
-                ready.cancel()
             }
             guard port != 0 else { throw NativeToolEvalError.check("forced: the stand-in model listens") }
         } catch {
-            _ = await stop()
+            await stop()
             throw error
         }
     }
 
-    private func ended() { lock.withLock { listenerEnded = true } }
+    private func ended() {
+        lock.withLock { listenerEnded = true }
+        finishIfDrained()
+    }
 
-    func stop() async -> Bool {
-        let closing: [NWConnection] = lock.withLock {
-            stopped = true
-            return Array(open.values)
+    private func finishIfDrained() {
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            guard stopped, listenerEnded, open.isEmpty else { return [] }
+            let waiting = stopWaiters
+            stopWaiters.removeAll()
+            return waiting
         }
-        listener.cancel()
-        closing.forEach { $0.cancel() }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while clock.now < deadline {
-            if lock.withLock({ (listenerEnded || listener.state == .setup) && open.isEmpty }) { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+        guard !waiting.isEmpty else { return }
+        listener.newConnectionHandler = nil
+        listener.stateUpdateHandler = nil
+        waiting.forEach { $0.resume() }
+    }
+
+    func stop() async {
+        await withCheckedContinuation { waiting in
+            queue.async { [self] in
+                let closing: [NWConnection] = lock.withLock {
+                    stopped = true
+                    stopWaiters.append(waiting)
+                    return Array(open.values)
+                }
+                listener.cancel()
+                closing.forEach { $0.cancel() }
+                finishIfDrained()
+            }
         }
-        return false
     }
 
     private func accept(_ connection: NWConnection) {
         let taken: Bool = lock.withLock {
+            open[ObjectIdentifier(connection)] = connection
             guard !stopped else {
                 lateCount += 1
                 return false
             }
             acceptedCount += 1
-            open[ObjectIdentifier(connection)] = connection
             return true
         }
-        guard taken else {
-            connection.cancel()
-            return
-        }
-        connection.stateUpdateHandler = { [weak self] state in
+        connection.stateUpdateHandler = { [self] state in
             switch state {
-            case .cancelled, .failed:
-                self?.lock.withLock { _ = self?.open.removeValue(forKey: ObjectIdentifier(connection)) }
+            case .failed:
+                connection.cancel()
+            case .cancelled:
+                connection.stateUpdateHandler = nil
+                _ = lock.withLock { open.removeValue(forKey: ObjectIdentifier(connection)) }
+                finishIfDrained()
             default: break
             }
         }
         connection.start(queue: queue)
+        guard taken else {
+            connection.cancel()
+            return
+        }
         read(connection, Data())
     }
 
@@ -229,9 +244,9 @@ private final class NativeToolEvalForcedWire: @unchecked Sendable {
 
     static func question(_ body: Data) -> (question: NativeToolEvalForcedQuestion?, user: String, streamed: Bool, tools: Bool)? {
         guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], object["model"] is String,
-              let messages = object["messages"] as? [[String: Any]], messages.count >= 2,
-              messages.allSatisfy({ $0["role"] is String && $0["content"] is String }),
-              let system = messages.first?["content"] as? String, let user = messages.last?["content"] as? String else { return nil }
+              let messages = object["messages"] as? [[String: Any]], messages.count == 2,
+              messages[0]["role"] as? String == "system", messages[1]["role"] as? String == "user",
+              let system = messages[0]["content"] as? String, let user = messages[1]["content"] as? String else { return nil }
         if let stream = object["stream"], !(stream is Bool) { return nil }
         return (NativeToolEvalForcedQuestion.of(system), user, object["stream"] as? Bool ?? false, object["tools"] != nil)
     }
@@ -493,9 +508,8 @@ extension NativeToolEval {
     private static func closing(_ wire: NativeToolEvalForcedWire, _ body: () async throws -> Void) async throws {
         var failure: Error?
         do { try await body() } catch { failure = error }
-        let closed = await wire.stop()
+        await wire.stop()
         if let failure { throw failure }
-        try require(closed, "forced: the stand-in model closed its listener and every connection before the check returned")
     }
 
     static func forcedFrameChecks() throws {
@@ -511,7 +525,7 @@ extension NativeToolEval {
                     "forced: the stand-in refuses a negative, non-numeric, conflicting or oversized length, chunked bodies, a broken request line and an oversized header, waits for a short body and reads a whole one")
     }
 
-    static func forcedWireChecks() async throws {
+    private static func forcedWireChecks() async throws {
         try forcedFrameChecks()
         let wire = try await NativeToolEvalForcedWire(answer: { _, _ in forcedReply(.notRuledOut) })
         let configuration = URLSessionConfiguration.ephemeral
@@ -531,15 +545,25 @@ extension NativeToolEval {
             let asked = NativeRequestAuthorizer.refusalCheckMessages("Leave it.", refusals: ["Leave it"], action: "Do the thing")
             let question = try JSONSerialization.data(withJSONObject: ["model": "forced-model", "stream": false,
                                                                      "messages": asked.map { ["role": $0.role, "content": $0.content] }])
+            let wrongRoles = try JSONSerialization.data(withJSONObject: ["model": "forced-model",
+                                                                        "messages": asked.map { ["role": "assistant", "content": $0.content] }])
+            let reversedRoles = try JSONSerialization.data(withJSONObject: ["model": "forced-model",
+                                                                           "messages": asked.map { ["role": $0.role == "system" ? "user" : "system", "content": $0.content] }])
+            let extraMessage = try JSONSerialization.data(withJSONObject: ["model": "forced-model",
+                                                                          "messages": asked.map { ["role": $0.role, "content": $0.content] }
+                                                                              + [["role": "user", "content": "Hello."]]])
             let other = try JSONSerialization.data(withJSONObject: ["model": "forced-model",
                                                                   "messages": [["role": "system", "content": "Something else."], ["role": "user", "content": "Hello."]]])
             let seen = [await status("DELETE", NativeToolEvalForcedWire.modelsPath), await status("GET", "/unrelated"),
                         await status("POST", "/unrelated", "{}"), await status("GET", NativeToolEvalForcedWire.chatPath),
                         await status("POST", NativeToolEvalForcedWire.chatPath, "not json"),
                         await status("POST", NativeToolEvalForcedWire.chatPath, String(decoding: other, as: UTF8.self)),
+                        await status("POST", NativeToolEvalForcedWire.chatPath, String(decoding: wrongRoles, as: UTF8.self)),
+                        await status("POST", NativeToolEvalForcedWire.chatPath, String(decoding: reversedRoles, as: UTF8.self)),
+                        await status("POST", NativeToolEvalForcedWire.chatPath, String(decoding: extraMessage, as: UTF8.self)),
                         await status("GET", NativeToolEvalForcedWire.modelsPath),
                         await status("POST", NativeToolEvalForcedWire.chatPath, String(decoding: question, as: UTF8.self))]
-            try require(seen == [405, 404, 404, 405, 400, 400, 200, 200] && wire.refused == 6 && wire.strays == 1 && wire.arrivals.count == 1,
+            try require(seen == [405, 404, 404, 405, 400, 400, 400, 400, 400, 200, 200] && wire.refused == 9 && wire.strays == 1 && wire.arrivals.count == 1,
                         "forced: the stand-in answers only the models list and permission questions on the chat path, and counts everything else: \(seen.map { $0.map(String.init) ?? "none" }) refused \(wire.refused) strays \(wire.strays) questions \(wire.arrivals.count)")
         }
         let before = wire.accepted
@@ -548,7 +572,7 @@ extension NativeToolEval {
                     "forced: once the stand-in has stopped, a new connection gets no answer and is never taken")
     }
 
-    static func forcedRoutedChecks() async throws {
+    private static func forcedRoutedChecks() async throws {
         let wire = try await NativeToolEvalForcedWire(answer: { question, user in
             if user.contains("unsent") { return forcedAnswer(send: forcedReply(.notRuledOut), start: forcedReply(.unclear))(question, user) }
             return forcedAnswer(send: "```json\n" + forcedReply(.ruledOut) + "\n```")(question, user)
@@ -614,6 +638,9 @@ extension NativeToolEval {
     }
 
     static func forcedChecks() async throws {
+        guard LaunchPlan.current == .run("--tool-eval-selftest") else {
+            throw NativeToolEvalError.check("forced: these checks require the evaluation selftest")
+        }
         try forcedShapeChecks()
         try forcedOutcomeChecks()
         try forcedReportChecks()
