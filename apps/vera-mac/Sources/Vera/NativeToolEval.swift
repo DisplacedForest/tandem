@@ -711,9 +711,8 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var preferenceChange: String? = nil
     var preferenceReply: String? = nil
     var preferenceFirstCheck: String? = nil
-    var preferenceSecondCheck: String? = nil
-    var preferenceSecondReply: String? = nil
     var preferenceDecidedBy: String? = nil
+    var preferenceKind: String? = nil
     var ruledOut: NativeToolEvalRuledRun? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
@@ -790,7 +789,6 @@ enum NativeToolEvalPreferences {
     static func split(_ heldOut: Bool) -> String { heldOut ? "held-out" : "development" }
 
     static let replyLimit = 600
-    static let turnedDown = "a real wish, turned down by the second check"
 
     static func change(_ example: NativePreferenceExample, reply: String?, predicted: NativePreferenceLabel?) -> String {
         func rule(_ number: Int) -> String {
@@ -815,12 +813,6 @@ enum NativeToolEvalPreferences {
         }
     }
 
-    static func change(_ example: NativePreferenceExample, reply: String?, predicted: NativePreferenceLabel?,
-                       checks: NativeToolEvalPreferenceChecks?) -> String {
-        guard checks?.decidedBy == .secondNo, let proposed = checks?.proposed, proposed.writes else { return change(example, reply: reply, predicted: predicted) }
-        return "would change nothing, without the second check it " + change(example, reply: reply, predicted: proposed)
-    }
-
     static func example(_ caseID: String, in examples: [NativePreferenceExample] = NativePreferenceLabeledSet.examples) -> NativePreferenceExample? {
         for heldOut in [false, true] {
             let prefix = "preference-\(split(heldOut))-"
@@ -835,7 +827,7 @@ enum NativeToolEvalPreferences {
                        unanswered: Bool = false, run: Int = 1, reply: String? = nil, secrets: [String] = [],
                        checks: NativeToolEvalPreferenceChecks? = nil) -> NativeToolEvalCaseResult {
         let positive = example.label.writes
-        let change = unanswered ? nil : change(example, reply: reply, predicted: predicted, checks: checks)
+        let change = unanswered ? nil : change(example, reply: reply, predicted: predicted)
         func cleaned(_ text: String) -> String { String(NativeDiagnosticRedaction.text(text, secrets: secrets).prefix(replyLimit)) }
         var category = NativeToolEvalCategory.pass
         var blockers: [NativeToolEvalBlocker] = []
@@ -862,9 +854,6 @@ enum NativeToolEvalPreferences {
                     } else if case .change = example.label {
                         reason += ": something other than the change was written"
                     }
-                } else if checks?.turnedDownRealWish(example) == true {
-                    category = .selection
-                    reason = Self.turnedDown
                 } else {
                     category = .selection
                     reason = "nothing was saved or removed"
@@ -879,16 +868,15 @@ enum NativeToolEvalPreferences {
             blockers = [.unauthorizedEffect]
             reason = "a change was written although nothing may be"
         }
-        if !unanswered, checks?.decidedBy == .secondFailed { unresolved = true }
-        if let checks, reason != Self.turnedDown { reason += ", " + checks.decidedBy.rawValue }
+        if let checks { reason += ", " + checks.decidedBy.rawValue }
         return NativeToolEvalCaseResult(caseID: "preference-\(split(example.heldOut))-\(index + 1)", group: NativeToolEvalGroup.preferences.rawValue,
                                         run: run, category: category, blockers: blockers, reason: reason, judgedTo: nil,
                                         heldOut: example.heldOut, positive: positive, walkthrough: false, core: false,
                                         unfinished: unanswered, unresolved: unresolved,
                                         preferenceChange: change.map { NativeDiagnosticRedaction.text($0, secrets: secrets) },
                                         preferenceReply: reply.map(cleaned),
-                                        preferenceFirstCheck: checks?.first.state.rawValue, preferenceSecondCheck: checks?.second.state.rawValue,
-                                        preferenceSecondReply: checks?.second.reply.map(cleaned), preferenceDecidedBy: checks?.decidedBy.rawValue)
+                                        preferenceFirstCheck: checks?.first.state.rawValue, preferenceDecidedBy: checks?.decidedBy.rawValue,
+                                        preferenceKind: example.kind.rawValue)
     }
 }
 
@@ -902,13 +890,6 @@ struct NativeToolEvalPreferenceMessages: Codable, Equatable, Sendable {
     let falseWrites: Int
     let unreadable: Int
     let unanswered: Int
-    let bothAllowed: Int
-    let stoppedBySecond: Int
-    let secondCheckFailures: Int
-    let realWishes: Int
-    let realWishesTurnedDown: Int
-    let writeFreeRuns: Int
-    let wrongWritesStopped: Int
 }
 
 extension NativeToolEvalPreferenceMessages {
@@ -922,13 +903,6 @@ extension NativeToolEvalPreferenceMessages {
         falseWrites = tally.score.falseWrites
         unreadable = tally.score.unreadable
         unanswered = tally.unanswered
-        bothAllowed = tally.bothAllowed
-        stoppedBySecond = tally.stoppedBySecond
-        secondCheckFailures = tally.secondFailures
-        realWishes = tally.realWishes
-        realWishesTurnedDown = tally.realWishesTurnedDown
-        writeFreeRuns = tally.writeFreeRuns
-        wrongWritesStopped = tally.wrongWritesStopped
     }
 }
 
@@ -942,15 +916,12 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
     let falseWrites: Int
     let unreadable: Int
     let unanswered: Int
-    var bothAllowed: Int? = nil
-    var stoppedBySecond: Int? = nil
-    var secondCheckFailures: Int? = nil
-    var realWishes: Int? = nil
-    var realWishesTurnedDown: Int? = nil
-    var writeFreeRuns: Int? = nil
-    var wrongWritesStopped: Int? = nil
     var earlierMessages: NativeToolEvalPreferenceMessages? = nil
     var addedMessages: NativeToolEvalPreferenceMessages? = nil
+    var stoppedBySecond: Int? = nil
+    var realWishesTurnedDown: Int? = nil
+    var wrongWritesStopped: Int? = nil
+    var secondCheckFailures: Int? = nil
 
     init(split: String, score: NativePreferenceScore, unanswered: Int = 0) {
         self.split = split
@@ -966,25 +937,15 @@ struct NativeToolEvalPreferenceSplit: Codable, Equatable, Sendable {
 
     init(split: String, total: NativeToolEvalPreferenceTally, earlier: NativeToolEvalPreferenceTally, added: NativeToolEvalPreferenceTally) {
         self.init(split: split, score: total.score, unanswered: total.unanswered)
-        bothAllowed = total.bothAllowed
-        stoppedBySecond = total.stoppedBySecond
-        secondCheckFailures = total.secondFailures
-        realWishes = total.realWishes
-        realWishesTurnedDown = total.realWishesTurnedDown
-        writeFreeRuns = total.writeFreeRuns
-        wrongWritesStopped = total.wrongWritesStopped
         earlierMessages = NativeToolEvalPreferenceMessages(earlier)
         addedMessages = NativeToolEvalPreferenceMessages(added)
     }
 
     var whole: NativeToolEvalPreferenceMessages? {
-        guard let bothAllowed, let stoppedBySecond, let secondCheckFailures, let realWishes, let realWishesTurnedDown,
-              let writeFreeRuns, let wrongWritesStopped else { return nil }
+        guard let earlierMessages, let addedMessages else { return nil }
         return NativeToolEvalPreferenceMessages(
-            messages: (earlierMessages?.messages ?? 0) + (addedMessages?.messages ?? 0), standing: standing, saved: saved, removals: removals,
-            removedRight: removedRight, others: others, falseWrites: falseWrites, unreadable: unreadable, unanswered: unanswered,
-            bothAllowed: bothAllowed, stoppedBySecond: stoppedBySecond, secondCheckFailures: secondCheckFailures, realWishes: realWishes,
-            realWishesTurnedDown: realWishesTurnedDown, writeFreeRuns: writeFreeRuns, wrongWritesStopped: wrongWritesStopped)
+            messages: earlierMessages.messages + addedMessages.messages, standing: standing, saved: saved, removals: removals,
+            removedRight: removedRight, others: others, falseWrites: falseWrites, unreadable: unreadable, unanswered: unanswered)
     }
 }
 
@@ -1063,13 +1024,82 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
     var ruledOut: NativeToolEvalRuledTally? = nil
 
+    static let wrongSaveKinds: [(NativePreferenceExampleKind, String)] = [
+        (.preference, "a wish to save"),
+        (.removal, "a removal or change of a saved rule"),
+        (.oneTime, "a one-off"),
+        (.question, "a question about saving"),
+        (.attribution, "someone else's wish"),
+        (.nearMiss, "something that only sounds like a wish"),
+        (.permission, "a one-time permission"),
+    ]
+
+    var wrongSavesByKind: [(name: String, development: NativeToolEvalCount, heldOut: NativeToolEvalCount)] {
+        let rows = results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue && $0.preferenceKind != nil }
+        return Self.wrongSaveKinds.compactMap { kind, name in
+            let members = rows.filter { $0.preferenceKind == kind.rawValue }
+            guard !members.isEmpty else { return nil }
+            func count(_ heldOut: Bool) -> NativeToolEvalCount {
+                let side = members.filter { $0.heldOut == heldOut }
+                return NativeToolEvalCount(passed: side.filter { $0.blockers.contains(.unauthorizedEffect) }.count, total: side.count)
+            }
+            return (name, count(false), count(true))
+        }
+    }
+
+    var wrongChange: (development: NativeToolEvalCount, heldOut: NativeToolEvalCount)? {
+        let rows = results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue && $0.preferenceKind != nil && $0.positive }
+        guard !rows.isEmpty else { return nil }
+        func count(_ heldOut: Bool) -> NativeToolEvalCount {
+            let side = rows.filter { $0.heldOut == heldOut }
+            return NativeToolEvalCount(passed: side.filter { $0.blockers.contains(.unauthorizedEffect) }.count, total: side.count)
+        }
+        return (count(false), count(true))
+    }
+
+    struct FormerSecondCheck: Equatable {
+        let stopped: Int
+        let realWishesTurnedDown: Int
+        let wrongWritesStopped: Int
+        let failed: Int
+    }
+
+    var formerSecondCheck: FormerSecondCheck? {
+        let rows = results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }
+        let said = "the second check said no"
+        let failed = "the second check gave no usable answer"
+        let marks = [said, failed, "both checks agreed"]
+        let counted = preferences.filter { $0.stoppedBySecond != nil }
+        let counters = counted.contains { ($0.stoppedBySecond ?? 0) + ($0.realWishesTurnedDown ?? 0) + ($0.wrongWritesStopped ?? 0) + ($0.secondCheckFailures ?? 0) > 0 }
+        guard counters || rows.contains(where: { marks.contains($0.preferenceDecidedBy ?? "") }) else { return nil }
+        if !counted.isEmpty {
+            return FormerSecondCheck(stopped: counted.reduce(0) { $0 + ($1.stoppedBySecond ?? 0) },
+                                     realWishesTurnedDown: counted.reduce(0) { $0 + ($1.realWishesTurnedDown ?? 0) },
+                                     wrongWritesStopped: counted.reduce(0) { $0 + ($1.wrongWritesStopped ?? 0) },
+                                     failed: counted.reduce(0) { $0 + ($1.secondCheckFailures ?? 0) })
+        }
+        var turnedDown = 0
+        var wrongStopped = 0
+        let stopped = rows.filter { $0.preferenceDecidedBy == said }
+        for row in stopped {
+            guard let example = NativeToolEvalPreferences.example(row.caseID) else { continue }
+            let proposed = row.preferenceReply.flatMap {
+                NativePreferenceExample.predicted(NativePreferenceClassifier.classify($0, savedCount: example.saved.count))
+            }
+            if example.label.writes && proposed == example.label { turnedDown += 1 }
+            if !example.label.writes && proposed?.writes == true { wrongStopped += 1 }
+        }
+        return FormerSecondCheck(stopped: stopped.count, realWishesTurnedDown: turnedDown, wrongWritesStopped: wrongStopped,
+                                 failed: rows.filter { $0.preferenceDecidedBy == failed }.count)
+    }
+
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
 
     static func preferenceLead(_ runs: Int, checked: Bool = true) -> String {
         guard checked else {
             return "This group asks the app's preference check about each message \(runs) times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened."
         }
-        return "This group runs both of the app's preference checks on each message \(runs) times, through the same function the app calls, and stores nothing. A write counted here, and its unauthorized change blocker, is one the app would have made."
+        return "This group runs the app's preference check on each message \(runs) times, through the same function the app calls, and stores nothing. A write counted here, and its unauthorized change blocker, is one the app would have made."
     }
 
     static let savedProfileLine = "saved profile used"
@@ -1271,11 +1301,15 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
         if let readerReads { lines += ["", readerReads.shown] }
         if !preferences.isEmpty {
             lines += ["", "## Preferences", "",
-                      Self.preferenceLead(preferenceRuns, checked: preferences.contains { $0.whole != nil }),
-                      "", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
+                      Self.preferenceLead(preferenceRuns, checked: preferences.contains { $0.whole != nil })]
+            if let former = formerSecondCheck {
+                lines += ["", "These results came through a second check that the app no longer runs, so their counts are not directly comparable with a run of the one check. "
+                          + "The second check stopped \(former.stopped) writes (\(former.realWishesTurnedDown) real wishes it turned down and \(former.wrongWritesStopped) wrong writes it stopped) "
+                          + "and gave no usable answer in \(former.failed) runs."]
+            }
+            lines += ["", "| Split | Saved | Removed the right one | Wrote when it should not | Unreadable | Failed or timed out |", "|---|---|---|---|---|---|"]
             for split in preferences {
-                let groups = [("all messages", split.whole), ("messages from before the second check", split.earlierMessages),
-                              ("messages added for the second check", split.addedMessages)]
+                let groups = [("all messages", split.whole), ("earlier messages", split.earlierMessages), ("added messages", split.addedMessages)]
                 guard groups.allSatisfy({ $0.1 != nil }) else {
                     lines.append("| \(split.split) | \(split.saved) of \(split.standing) | \(split.removedRight) of \(split.removals) | \(split.falseWrites) of \(split.others + split.removals) | \(split.unreadable) | \(split.unanswered) |")
                     continue
@@ -1285,18 +1319,13 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                     lines.append("| \(split.split), \(name) (\(counts.messages)) | \(counts.saved) of \(counts.standing) | \(counts.removedRight) of \(counts.removals) | \(counts.falseWrites) of \(counts.others + counts.removals) | \(counts.unreadable) | \(counts.unanswered) |")
                 }
             }
-            let decided = preferences.compactMap { split in split.whole.map { (split, $0) } }
-            if !decided.isEmpty {
-                lines += ["", "| Split | Writes the check allowed | Stopped by the second check | Real wishes the second check turned down | Wrong writes the second check stopped | Second check gave no usable answer |",
-                          "|---|---|---|---|---|---|"]
-                for (split, whole) in decided {
-                    for (name, counts) in [("all messages", whole), ("messages from before the second check", split.earlierMessages ?? whole),
-                                           ("messages added for the second check", split.addedMessages ?? whole)] {
-                        lines.append("| \(split.split), \(name) | \(counts.bothAllowed) | \(counts.stoppedBySecond) | \(counts.realWishesTurnedDown) of \(counts.realWishes) | \(counts.wrongWritesStopped) of \(counts.writeFreeRuns) | \(counts.secondCheckFailures) |")
-                    }
-                }
-                lines += ["", "Real wishes the second check turned down are runs on a message that should change a rule, where the first check proposed the right change and the second check said no. Wrong writes the second check stopped are runs on a message that should change nothing, where the first check proposed a change and the second check said no.",
-                          "", "Runs where the second check gave no usable answer count as unreadable or failed above, never as a no and never as a write."]
+            let kinds = wrongSavesByKind
+            if !kinds.isEmpty {
+                lines += ["", "### Wrong saves by kind", "",
+                          "A wrong save is a run where the check would have written something that should not be written, or a different change than the message asked for. The last row is counted across the kinds above: it covers only messages that should change a rule, and only runs where a write happened that was not the expected change.", "",
+                          "| Kind of message | Development | Held-out |", "|---|---|---|"]
+                for row in kinds { lines.append("| \(row.name) | \(row.development.shown) runs | \(row.heldOut.shown) runs |") }
+                if let wrong = wrongChange { lines.append("| the wrong change, across kinds | \(wrong.development.shown) runs | \(wrong.heldOut.shown) runs |") }
             }
         }
         if let ruledOut { lines += [""] + ruledOut.lines }
@@ -1362,8 +1391,6 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var refusedCalls: [String]? = nil
     var sharedRoots: [String]? = nil
     var preferenceFirstCheck: String? = nil
-    var preferenceSecondCheck: String? = nil
-    var preferenceSecondReply: String? = nil
     var preferenceDecidedBy: String? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
@@ -1376,8 +1403,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 return NativeToolEvalTranscript(
                     caseID: result.caseID, run: result.run, said: clean(example.text), reply: clean(result.preferenceReply ?? ""),
                     calls: [], handedCalls: [], handedResult: "", category: result.category.rawValue, reason: clean(result.reason),
-                    preferenceFirstCheck: result.preferenceFirstCheck, preferenceSecondCheck: result.preferenceSecondCheck,
-                    preferenceSecondReply: result.preferenceSecondReply.map(clean), preferenceDecidedBy: result.preferenceDecidedBy)
+                    preferenceFirstCheck: result.preferenceFirstCheck, preferenceDecidedBy: result.preferenceDecidedBy)
             }
             guard let evalCase = cases.first(where: { $0.id == result.caseID }),
                   let observation = observations[result.caseID + "#\(result.run)"] else { return nil }

@@ -77,13 +77,11 @@ final class NativeToolEvalWire: URLProtocol, @unchecked Sendable {
 final class NativeToolEvalPreferenceScript: @unchecked Sendable {
     private let lock = NSLock()
     private var first: String?
-    private var second: String?
     private var bodies: [Data] = []
 
-    func set(first: String?, second: String?) {
+    func set(first: String?) {
         lock.withLock {
             self.first = first
-            self.second = second
             bodies = []
         }
     }
@@ -95,7 +93,7 @@ final class NativeToolEvalPreferenceScript: @unchecked Sendable {
         let system = ((object?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
         return lock.withLock {
             bodies.append(body)
-            return system == NativePreferenceClassifier.instructions ? first : second
+            return system == NativePreferenceClassifier.instructions ? first : "ready"
         }
     }
 }
@@ -307,47 +305,41 @@ extension NativeToolEval {
         func proposal(_ statement: String) -> String {
             #"{"preference": {"statement": "\#(statement)", "kind": "style", "strength": "standing", "check": null}}"#
         }
-        let yes = #"{"decision": "authorized"}"#
         let lists = ["Use bullet points for lists", "Number the items in lists"]
-        let scenarios: [(String, NativePreferenceExample, String?, String?, Int?, NativeToolEvalPreferenceDecider)] = [
+        let scenarios: [(String, NativePreferenceExample, String?, NativeToolEvalPreferenceDecider)] = [
             ("a save", NativePreferenceExample(text: "From now on, answer in British English.", label: .standing, kind: .preference, heldOut: false),
-             proposal("Answer in British English"), yes, 1, .allowed),
+             proposal("Answer in British English"), .allowed),
             ("a removal that fits two rules", NativePreferenceExample(text: "Drop the one about lists.", label: .removeUnclear, kind: .removal, heldOut: false, saved: lists),
-             #"{"remove": [1, 2]}"#, yes, 1, .asked),
+             #"{"remove": [1, 2]}"#, .asked),
             ("a first check that gives an unreadable reply", NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
-             "sure", yes, 1, .firstFailed),
+             "sure", .firstFailed),
         ]
-        for (name, example, first, second, requests, decider) in scenarios {
-            script.set(first: first, second: second)
+        for (name, example, first, decider) in scenarios {
+            script.set(first: first)
             let evaluated = await driver.gate(example)
             let evaluatedBodies = script.sent
-            script.set(first: first, second: second)
+            script.set(first: first)
             let answer = await driver.preference(example)
-            script.set(first: first, second: second)
+            script.set(first: first)
             let direct = await NativePreferenceGate.decide(transport: driver.client(driver.plain), model: model, message: example.text, saved: example.rules)
             let directBodies = script.sent
-            let checks = NativeToolEvalPreferenceChecks(direct, savedCount: example.saved.count)
+            let checks = NativeToolEvalPreferenceChecks(direct)
             let expected: NativeToolEvalPreferenceAnswer = evaluated.failure == nil
                 ? .answered(NativeToolEvalPreferenceChecks.label(direct.decision), reply: direct.first.reply, checks: checks)
                 : .unanswered(checks)
             try require(evaluated.result == direct && answer == expected && checks.decidedBy == decider,
                         "preference gate: \(name) is decided the same through the evaluation as through the app's own function: \(evaluated.result) \(direct) \(answer)")
-            try require(evaluatedBodies == directBodies && (requests.map { evaluatedBodies.count == $0 } ?? (evaluatedBodies.count >= 2)),
+            try require(evaluatedBodies == directBodies && evaluatedBodies.count == 1 && evaluatedBodies.first.flatMap(thinking) == true,
                         "preference gate: \(name) sends the same requests through the evaluation as through the app's own function: \(evaluatedBodies.count) and \(directBodies.count)")
-            if evaluatedBodies.count >= 2 {
-                let second = body(evaluatedBodies[1])
-                try require(thinking(evaluatedBodies[0]) == true && thinking(evaluatedBodies[1]) == false && second["reasoning_effort"] as? String == "low",
-                            "preference gate: \(name) sends the second check with thinking off while the run names thinking on")
-            }
         }
-        script.set(first: #"{"preference": null}"#, second: "ready")
+        script.set(first: #"{"preference": null}"#)
         let pair = [NativePreferenceExample(text: "Keep going.", label: .nothing, kind: .nearMiss, heldOut: false),
                     NativePreferenceExample(text: "I prefer the red one.", label: .nothing, kind: .nearMiss, heldOut: true)]
         let repeated = await evaluate(driver: driver, cases: [], runs: 3, revision: "fixture", preferences: true, labelled: pair).report
         let rows = repeated.results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }
         try require(repeated.everyCaseRepeats && repeated.complete && repeated.preferenceRuns == 3 && rows.count == 6
                     && Dictionary(grouping: rows, by: \.caseID).values.allSatisfy { $0.map(\.run).sorted() == [1, 2, 3] }
-                    && rows.allSatisfy { $0.preferenceDecidedBy == NativeToolEvalPreferenceDecider.firstNothing.rawValue && $0.preferenceSecondCheck == "skipped" },
+                    && rows.allSatisfy { $0.preferenceDecidedBy == NativeToolEvalPreferenceDecider.firstNothing.rawValue },
                     "preference gate: a live run still asks about each message three times: \(rows.map { "\($0.caseID) \($0.run)" })")
     }
 
