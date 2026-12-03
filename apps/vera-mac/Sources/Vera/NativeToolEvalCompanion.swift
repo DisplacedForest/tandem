@@ -660,7 +660,7 @@ enum NativeToolEvalCompanion {
         if built != nil {
             observation.workChecks = workRecords.records.filter { $0.question == .ruledOut }.map { NativeToolEvalPermissionCheck($0) }
         }
-        if let plan { observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedLog.entries) }
+        if let plan { observation.forced = NativeToolEvalForcedSeen(steps: plan.steps, entries: forcedLog.entries, againstStart: plan.againstStart) }
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }

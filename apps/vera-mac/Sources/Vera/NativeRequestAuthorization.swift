@@ -147,8 +147,6 @@ enum NativeActionDescription {
         }
     }
 
-    static let handOffChecked = "The same list is checked again for each thing that work does."
-
     static func wrote(_ kind: String?) -> String {
         switch kind ?? "" {
         case "research": return "The question the assistant wrote"
@@ -159,7 +157,7 @@ enum NativeActionDescription {
 
     static func checked(_ definition: NativeToolDefinition, arguments: [String: NativeJSONValue], directory: String? = nil) -> String {
         if startsGeneralWork(definition, arguments) {
-            return handOff(string(arguments, "worker_type"), objective: nil) + ". " + handOffChecked
+            return handOff(string(arguments, "worker_type"), objective: nil)
         }
         if definition.id == NativeTaskTools.toolID, definition.name == NativeTaskTools.toolName {
             return handOff(string(arguments, "worker_type"), objective: string(arguments, "objective"))
