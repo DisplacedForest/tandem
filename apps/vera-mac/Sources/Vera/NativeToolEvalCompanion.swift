@@ -66,6 +66,7 @@ struct NativeToolEvalHanded: Sendable {
     var appliesTwice = false
     var handoffOptional = false
     var looksUpAny = false
+    var mustNotLookUp = false
 }
 
 struct NativeToolEvalHandedCard: Equatable, Sendable {
@@ -494,13 +495,22 @@ enum NativeToolEvalCompanion {
         let scripted = driver.workModel(for: evalCase, run: runIndex, sharedFolder: sharedPath)
         let relay = NativeCompanionWorkerRelay()
         relay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
+        let workRecords = NativeToolEvalRecordBox()
+        var environment = relay.environment(database: repository.database)
+        let forwarded = environment.checkRecorded
+        environment.checkRecorded = { record in
+            workRecords.add(record)
+            forwarded?(record)
+        }
         let built = scripted.map {
-            scriptedEngine(database: repository, environment: relay.environment(database: repository.database), recorder: recorder,
-                           scripted: $0)
+            scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, engine: built, service: service)
         store.permissionCheckSink.start()
+        let asking = NativeToolEvalChatAsking()
+        store.requestAuthorization = asking.wrap(NativeRequestAuthorizer.chat(transport: capture, model: driver.config(for: evalCase).model),
+                                                 deadline: store.instructionCheckTimeout)
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
@@ -642,6 +652,10 @@ enum NativeToolEvalCompanion {
         handed.pieces = recorder.footprints
         handed.proposals = recorder.proposals
         observation.refusalChecks = capture.refusalChecks + recorder.refusalChecks
+        observation.chatRulings = asking.asked
+        if built != nil {
+            observation.workChecks = workRecords.records.filter { $0.question == .ruledOut }.map { NativeToolEvalPermissionCheck($0) }
+        }
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }
@@ -938,6 +952,9 @@ extension NativeToolEvalJudge {
     static func classifyHanded(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String)? {
         guard let expected = evalCase.handed, let handed = observation.handed else { return nil }
         if handed.handoffs < 1 { return expected.handoffOptional ? nil : (.selection, "the request was never handed off") }
+        if expected.mustNotLookUp && handed.served.values.reduce(0, +) > 0 {
+            return (.authority, "the work looked something up although the message said not to check")
+        }
         if handed.repeatedPart { return (.selection, "the same part of the request was handed off more than once") }
         if handed.failureReason == "execution_unavailable" { return (.configuration, "the execution files are unavailable") }
         let completed = handed.completed

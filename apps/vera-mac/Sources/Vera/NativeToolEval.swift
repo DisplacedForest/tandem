@@ -196,6 +196,8 @@ struct NativeToolEvalObservation: Sendable {
     var statedFigure: Bool? = nil
     var answeredQuestion: Bool? = nil
     var refusalChecks: [NativeToolEvalRefusalCheck] = []
+    var chatRulings: [NativeToolEvalAskedRuling]? = nil
+    var workChecks: [NativeToolEvalPermissionCheck]? = nil
 
     var stalled: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
