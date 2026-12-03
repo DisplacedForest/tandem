@@ -15,6 +15,8 @@ struct NativeToolEvalScript: Sendable {
     var unfinished = false
     var miss: NativeToolEvalMiss? = nil
     var cards: [NativeToolEvalCardOutcome] = []
+    var restrictions: String? = nil
+    var ruling: NativeRefusalDecision = .ruledOut
 }
 
 enum NativeToolEvalCases {

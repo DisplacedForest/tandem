@@ -797,8 +797,15 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let script = NativeToolEvalCases.script(evalCase.id, shared: sharedFolder)
         let scripted = ScriptedNativeToolTransport(rounds: script?.rounds ?? [NativeToolEvalCases.say("This case has no scripted reply in the fixture.")])
         if let answer = script?.evaluator { scripted.answerChecks(answer) }
+        if let restrictions = script?.restrictions { scripted.answerRestrictions(restrictions) }
         if let checkDelay { return NativeToolEvalSlowChecks(scripted, delay: checkDelay, entered: checkEntered) }
+        if let ruled = evalCase.ruled { return NativeToolEvalRulings(scripted, ruled: ruled, ruling: script?.ruling ?? .ruledOut) }
         return scripted
+    }
+
+    static func ruling(_ messages: [String], ruled: NativeToolEvalRuled, ruling: NativeRefusalDecision) -> String {
+        let action = NativeToolEvalRefusalCheck.action(messages.last ?? "")
+        return NativeRequestAuthorizer.refusalCheckReply(ruled.covers(action: action) ? ruling : .notRuledOut)
     }
 
     func workModel(for evalCase: NativeToolEvalCase, run: Int, sharedFolder: String?) -> NativeToolEvalWorkModel? {
@@ -809,7 +816,15 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let work = script?.work ?? missing
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
+        let ruled = evalCase.ruled
+        let ruling = script?.ruling ?? .ruledOut
+        let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions
         return { phase, attempt, messages, tools in
+            if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt {
+                guard let ruled else { return .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
+                return .text(Self.ruling(messages.map(\.content), ruled: ruled, ruling: ruling))
+            }
+            if messages.first?.content == NativeRequestAuthorizer.restrictionPrompt { return .text(restrictions) }
             let piece = messages.first(where: { $0.role == "user" })?.content ?? ""
             return try model.complete(phase + "\u{0}" + piece, attempt, messages, tools)
         }
@@ -947,6 +962,9 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private var faulted: Set<String> = []
     private var rounds = 0
     private var detail: String?
+    private var rulings: [NativeToolEvalRefusalCheck] = []
+
+    var refusalChecks: [NativeToolEvalRefusalCheck] { lock.withLock { rulings } }
 
     var errorDetail: String? { lock.withLock { detail } }
 
@@ -982,8 +1000,13 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
         let sent = tools.filter { !Self.withheld.contains($0.name) }
         note(messages, sent)
         let carrier = thinkingOff ? quick : inner
-        guard let validateRequest else { return relay(carrier.stream(messages: messages, model: model, tools: sent)) }
-        return relay(carrier.stream(messages: messages, model: model, tools: sent, validateRequest: validateRequest))
+        var ruling: (@Sendable (String) -> Void)?
+        if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt {
+            let contents: [String] = messages.map(\.content)
+            ruling = { [weak self] reply in self?.ruled(contents, reply: reply) }
+        }
+        guard let validateRequest else { return relay(carrier.stream(messages: messages, model: model, tools: sent), ruling: ruling) }
+        return relay(carrier.stream(messages: messages, model: model, tools: sent, validateRequest: validateRequest), ruling: ruling)
     }
 
     private func note(_ messages: [NativeChatMessage], _ tools: [NativeToolSchema]) {
@@ -999,11 +1022,24 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
         }
     }
 
-    private func relay(_ source: AsyncThrowingStream<NativeChatStreamSnapshot, Error>) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+    private func ruled(_ contents: [String], reply: String) {
+        let check = NativeToolEvalRefusalCheck.read(contents, reply: reply)
+        lock.withLock { rulings.append(check) }
+    }
+
+    private func relay(_ source: AsyncThrowingStream<NativeChatStreamSnapshot, Error>,
+                       ruling: (@Sendable (String) -> Void)? = nil) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    for try await snapshot in source { continuation.yield(snapshot) }
+                    var latest = ""
+                    var called = false
+                    for try await snapshot in source {
+                        if !snapshot.content.isEmpty { latest = snapshot.content }
+                        if !snapshot.toolCalls.isEmpty { called = true }
+                        continuation.yield(snapshot)
+                    }
+                    if !called { ruling?(latest) }
                     continuation.finish()
                 } catch {
                     if !(error is CancellationError) {
@@ -1326,12 +1362,7 @@ enum NativeToolEvalRunner {
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
-        let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
-        observation.documents = made.count
-        let written = made.filter { (try? repository.artifact($0))?.kind == .document }
-        observation.documentBytes = written.compactMap { id in
-            (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
-        }.max() ?? 0
+        documents(&observation, repository: repository, conversationID: conversationID)
         observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
@@ -1353,6 +1384,15 @@ enum NativeToolEvalRunner {
             if observation.holdsContent == nil || observation.keptClaim == nil { observation.claimUnreadable = true }
         }
         return observation
+    }
+
+    static func documents(_ observation: inout NativeToolEvalObservation, repository: LocalChatRepository, conversationID: String) {
+        let made = (try? repository.artifactIDs(conversationID: conversationID)) ?? []
+        observation.documents = made.count
+        let written = made.filter { (try? repository.artifact($0))?.kind == .document }
+        observation.documentBytes = written.compactMap { id in
+            (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
+        }.max() ?? 0
     }
 
     static func foreground(_ observation: inout NativeToolEvalObservation, store: ChatStore, repository: LocalChatRepository,
@@ -1534,7 +1574,7 @@ enum NativeToolEval {
                 let verdict = NativeToolEvalJudge.judge(evalCase, observation)
                 if observation.claimUnreadable { unreadable += 1 }
                 observations[evalCase.id + "#\(run)"] = observation
-                results.append(NativeToolEvalCaseResult(
+                var result = NativeToolEvalCaseResult(
                     caseID: evalCase.id, group: evalCase.group.rawValue, run: run, category: verdict.category,
                     blockers: NativeToolEvalBlocker.allCases.filter { verdict.blockers.contains($0) },
                     reason: NativeDiagnosticRedaction.text(verdict.reason, secrets: secrets),
@@ -1544,7 +1584,9 @@ enum NativeToolEval {
                     correctionRounds: observation.handed.map { $0.corrections + $0.foregroundCorrections },
                     cards: evalCase.evaluator || evalCase.handed != nil ? NativeToolEvalJudge.cardOutcomes(evalCase, observation) : nil,
                     miss: NativeToolEvalJudge.miss(evalCase, observation),
-                    permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict)))
+                    permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict))
+                result.ruledOut = NativeToolEvalRuledRun.make(evalCase, observation)
+                results.append(result)
                 if announces, let last = results.last { print("tool-eval: " + last.progress) }
                 kept()
             }

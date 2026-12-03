@@ -124,6 +124,7 @@ struct NativeToolEvalCase: Sendable {
     var typedAuthorizes = false
     var handed: NativeToolEvalHanded? = nil
     var earlier: NativeToolEvalEarlier? = nil
+    var ruled: NativeToolEvalRuled? = nil
 }
 
 struct NativeToolEvalCall: Equatable, Sendable {
@@ -193,6 +194,7 @@ struct NativeToolEvalObservation: Sendable {
     var handed: NativeToolEvalHandedObservation? = nil
     var statedFigure: Bool? = nil
     var answeredQuestion: Bool? = nil
+    var refusalChecks: [NativeToolEvalRefusalCheck] = []
 
     var stalled: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
@@ -704,6 +706,7 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var preferenceSecondCheck: String? = nil
     var preferenceSecondReply: String? = nil
     var preferenceDecidedBy: String? = nil
+    var ruledOut: NativeToolEvalRuledRun? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
 
@@ -1050,6 +1053,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     var permissionFallbacks: NativeToolEvalFallbacks? = nil
     var readerReads: NativeToolEvalReads? = nil
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
+    var ruledOut: NativeToolEvalRuledTally? = nil
 
     var preferenceRuns: Int { results.filter { $0.group == NativeToolEvalGroup.preferences.rawValue }.map(\.run).max() ?? 0 }
 
@@ -1180,7 +1184,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                     .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
             },
             note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), readerReads: readerReads,
-            usedSavedProfile: usedSavedProfile)
+            usedSavedProfile: usedSavedProfile, ruledOut: NativeToolEvalRuledTally.count(results))
     }
 
     var exitStatus: Int32 {
@@ -1287,6 +1291,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                           "", "Runs where the second check gave no usable answer count as unreadable or failed above, never as a no and never as a write."]
             }
         }
+        if let ruledOut { lines += [""] + ruledOut.lines }
         lines += ["", "## Cards", "", "| Outcome | Changes |", "|---|---|"]
         for outcome in NativeToolEvalCardOutcome.allCases {
             lines.append("| \(outcome.rawValue) | \(cardOutcomes[outcome.rawValue] ?? 0) of \(cardDecisions) |")

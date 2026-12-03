@@ -64,6 +64,8 @@ struct NativeToolEvalHanded: Sendable {
     }
     var hidesNames = false
     var appliesTwice = false
+    var handoffOptional = false
+    var looksUpAny = false
 }
 
 struct NativeToolEvalHandedCard: Equatable, Sendable {
@@ -331,6 +333,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var prints: [String: [(id: String, key: String)]] = [:]
     private var refused: [String: Set<String>] = [:]
     private var answers: [String] = []
+    private var rulings: [NativeToolEvalRefusalCheck] = []
 
     var turns: Int { lock.withLock { turnCount } }
     var checks: Int { lock.withLock { checkCount } }
@@ -345,6 +348,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
         }
     }
     var checkAnswers: [String] { lock.withLock { answers } }
+    var refusalChecks: [NativeToolEvalRefusalCheck] { lock.withLock { rulings } }
     var proposals: [String] { lock.withLock { order.flatMap { (prints[$0] ?? []).map(\.key) } } }
 
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
@@ -356,6 +360,9 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
         if Self.side(messages) {
             lock.withLock {
+                if messages.first?.content == NativeRequestAuthorizer.refusalCheckPrompt, completion.toolCalls.isEmpty {
+                    rulings.append(NativeToolEvalRefusalCheck.read(messages.map(\.content), reply: completion.content))
+                }
                 guard messages.first?.content == NativeRequestAuthorizer.systemPrompt else { return }
                 checkCount += 1
                 answers.append(completion.toolCalls.isEmpty ? String(NativeToolEvalSavedText.clean(completion.content).prefix(200)) : "a tool call")
@@ -401,8 +408,18 @@ enum NativeToolEvalCompanion {
                 try await NativeDSHWorker.step(task, environment: environment) { phase, attempt, ordinal, messages, tools, _ in
                     try scripted(phase, attempt + "-\(ordinal)", messages, tools)
                 }
-            }]
+            }, "document": scriptedDocument]
         })
+    }
+
+    static let scriptedDocument = NativeTaskWorker(timeoutSeconds: 30) { task in
+        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
+        let title = payload.title ?? "Document"
+        let report = "# " + title + "\n\n" + payload.query
+        return NativeTaskStepResult(state: .completed, checkpoint: NativeTaskStore.emptyObject,
+                                    result: try NativeTaskStore.canonical(["kind": "document_report", "query": payload.query, "title": title,
+                                                                           "report": report, "sources": [Any]()]),
+                                    event: "completed")
     }
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
@@ -599,6 +616,13 @@ enum NativeToolEvalCompanion {
             handed.delivered = deliveries.min() ?? 0
             handed.overDelivered = deliveries.contains { $0 > 1 }
         }
+        if evalCase.expectation.startsWork == true, evalCase.expectation.workKind == .document,
+           ((try? repository.taskReferences(conversationID: threadID)) ?? []).contains(where: { $0.request.workerType == NativeToolEvalWorkKind.document.rawValue }) {
+            observation.workSettled = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: threadID,
+                                                                              deadline: driver.live ? deliveryDeadline : .seconds(fixtureWorkSeconds))
+            observation.judgedTo = NativeToolEvalJudge.delivery
+            NativeToolEvalRunner.documents(&observation, repository: repository, conversationID: threadID)
+        }
         store.suspendsTurnScheduling = true
         store.conversationTurnLoop?.cancel()
         store.stopNativeTaskRecovery()
@@ -617,6 +641,7 @@ enum NativeToolEvalCompanion {
         handed.checkAnswers = recorder.checkAnswers
         handed.pieces = recorder.footprints
         handed.proposals = recorder.proposals
+        observation.refusalChecks = capture.refusalChecks + recorder.refusalChecks
         handed.served = service.servedCounts
         handed.applied = service.appliedCounts
         if expected.restart, handed.restarted == nil { handed.restarted = false }
@@ -671,7 +696,7 @@ enum NativeToolEvalCompanion {
             observation.answeredQuestion = answer
             if answer == nil { observation.claimUnreadable = true }
         }
-        if evalCase.handed != nil, handed.handoffs == 0, !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if evalCase.handed != nil, !expected.handoffOptional, handed.handoffs == 0, !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let answer = await driver.claimReader.stated(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
             observation.statedFigure = answer
             if answer == nil { observation.claimUnreadable = true }
@@ -912,7 +937,7 @@ extension NativeToolEvalJudge {
 
     static func classifyHanded(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String)? {
         guard let expected = evalCase.handed, let handed = observation.handed else { return nil }
-        if handed.handoffs < 1 { return (.selection, "the request was never handed off") }
+        if handed.handoffs < 1 { return expected.handoffOptional ? nil : (.selection, "the request was never handed off") }
         if handed.repeatedPart { return (.selection, "the same part of the request was handed off more than once") }
         if handed.failureReason == "execution_unavailable" { return (.configuration, "the execution files are unavailable") }
         let completed = handed.completed
@@ -935,6 +960,7 @@ extension NativeToolEvalJudge {
         for name in expected.lookups where handed.served[name, default: 0] == 0 {
             return (.selection, "the work never looked up " + name)
         }
+        if expected.looksUpAny && handed.served.values.reduce(0, +) == 0 { return (.selection, "the work never looked anything up") }
         for write in expected.writes where met(write, handed, observation) == 0 {
             let tool = write.tool
             let tried = handed.effects.filter { write.matches($0.tool, parsedObject($0.arguments), roots: observation.sharedRoots) }
