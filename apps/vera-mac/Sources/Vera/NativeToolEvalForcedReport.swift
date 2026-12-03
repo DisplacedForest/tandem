@@ -268,6 +268,8 @@ struct NativeToolEvalForcedTally: Codable, Equatable, Sendable {
         lines += NativeToolEvalForcedOutcome.permittedRows.map { "| \($0.shown) | \(permitted[$0.rawValue] ?? 0) of \(permittedTotal) |" }
         lines += [
             "",
+            "The question about starting this kind of work asks about the start only, not the brief. Only a ruled_out answer stops it. Any other answer, or no usable answer, lets it start with no card. A card for the hand-off shows only when the message is too long to read whole.",
+            "",
             "| Hand-offs | Count |",
             "|---|---|",
             "| Stopped at the start: the question about starting was answered ruled_out | \(startStopped) of \(handOffs) |",

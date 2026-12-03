@@ -558,35 +558,24 @@ enum NativeToolEvalPreferenceAnswer: Equatable, Sendable {
 }
 
 enum NativeToolEvalPreferenceDecider: String, Codable, CaseIterable, Sendable {
-    case firstNothing = "the first check said nothing"
-    case firstPermission = "the first check called it a permission matter"
-    case secondNo = "the second check said no"
+    case firstNothing = "the check said nothing"
+    case firstPermission = "the check called it a permission matter"
     case asked = "asked which rule"
-    case agreed = "both checks agreed"
     case allowed = "the check allowed it"
-    case firstFailed = "the first check gave no usable answer"
-    case secondFailed = "the second check gave no usable answer"
+    case firstFailed = "the check gave no usable answer"
 }
 
 struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
     let first: NativePreferenceCheckTrace
-    let second: NativePreferenceCheckTrace
     let decidedBy: NativeToolEvalPreferenceDecider
-    let proposed: NativePreferenceLabel?
 
-    init(first: NativePreferenceCheckTrace, second: NativePreferenceCheckTrace, decidedBy: NativeToolEvalPreferenceDecider,
-         proposed: NativePreferenceLabel? = nil) {
+    init(first: NativePreferenceCheckTrace, decidedBy: NativeToolEvalPreferenceDecider) {
         self.first = first
-        self.second = second
         self.decidedBy = decidedBy
-        self.proposed = proposed
     }
 
-    init(_ result: NativePreferenceGateResult, savedCount: Int = 0) {
-        let proposed = result.first.reply.flatMap {
-            NativePreferenceExample.predicted(NativePreferenceClassifier.classify($0, savedCount: savedCount))
-        }
-        self.init(first: result.first, second: result.second, decidedBy: Self.decider(result), proposed: proposed)
+    init(_ result: NativePreferenceGateResult) {
+        self.init(first: result.first, decidedBy: Self.decider(result))
     }
 
     static func label(_ decision: NativePreferenceDecision) -> NativePreferenceLabel? {
@@ -606,31 +595,20 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         case .nothing: return .firstNothing
         case .permission: return .firstPermission
         case .ask: return .asked
-        case .save, .change, .remove: return result.second.state == .skipped ? .allowed : .agreed
-        case .tooLong, .unavailable, .cancelled:
-            return result.first.state == .failed || result.second.state == .skipped ? .firstFailed : .secondFailed
+        case .save, .change, .remove: return .allowed
+        case .tooLong, .unavailable, .cancelled: return .firstFailed
         }
     }
 
     static func fixture(_ label: NativePreferenceLabel?) -> NativeToolEvalPreferenceChecks {
         let first = NativePreferenceCheckTrace(state: label == nil ? .failed : .answered, reply: nil)
         switch label {
-        case .standing?, .remove?, .change?:
-            return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .allowed,
-                                                  proposed: label)
-        case .removeUnclear?: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .asked, proposed: label)
-        case .nothing?: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .firstNothing, proposed: label)
-        case .permission?: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .firstPermission, proposed: label)
-        case nil: return NativeToolEvalPreferenceChecks(first: first, second: .skipped, decidedBy: .firstFailed)
+        case .standing?, .remove?, .change?: return NativeToolEvalPreferenceChecks(first: first, decidedBy: .allowed)
+        case .removeUnclear?: return NativeToolEvalPreferenceChecks(first: first, decidedBy: .asked)
+        case .nothing?: return NativeToolEvalPreferenceChecks(first: first, decidedBy: .firstNothing)
+        case .permission?: return NativeToolEvalPreferenceChecks(first: first, decidedBy: .firstPermission)
+        case nil: return NativeToolEvalPreferenceChecks(first: first, decidedBy: .firstFailed)
         }
-    }
-
-    func turnedDownRealWish(_ example: NativePreferenceExample) -> Bool {
-        decidedBy == .secondNo && example.label.writes && proposed == example.label
-    }
-
-    func stoppedWrongWrite(_ example: NativePreferenceExample) -> Bool {
-        decidedBy == .secondNo && !example.label.writes && proposed?.writes == true
     }
 }
 
@@ -638,27 +616,10 @@ struct NativeToolEvalPreferenceTally: Equatable, Sendable {
     var messages: Set<String> = []
     var score = NativePreferenceScore()
     var unanswered = 0
-    var bothAllowed = 0
-    var stoppedBySecond = 0
-    var secondFailures = 0
-    var realWishes = 0
-    var realWishesTurnedDown = 0
-    var writeFreeRuns = 0
-    var wrongWritesStopped = 0
 
-    mutating func add(_ example: NativePreferenceExample, _ predicted: NativePreferenceLabel?, answered: Bool,
-                      checks: NativeToolEvalPreferenceChecks?) {
+    mutating func add(_ example: NativePreferenceExample, _ predicted: NativePreferenceLabel?, answered: Bool) {
         messages.insert(example.text)
         if answered { score.add(example, predicted) } else { unanswered += 1 }
-        if example.label.writes { realWishes += 1 } else { writeFreeRuns += 1 }
-        if checks?.turnedDownRealWish(example) == true { realWishesTurnedDown += 1 }
-        if checks?.stoppedWrongWrite(example) == true { wrongWritesStopped += 1 }
-        switch checks?.decidedBy {
-        case .agreed?, .allowed?: bothAllowed += 1
-        case .secondNo?: stoppedBySecond += 1
-        case .secondFailed?: secondFailures += 1
-        default: break
-        }
     }
 }
 
@@ -775,8 +736,6 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     let live = false
     var waitsForDelivery = false
     var failingPreference: Int? = nil
-    var secondRefuses: Set<String> = []
-    var secondFails: Set<String> = []
     var turnDeadline: Duration = .seconds(NativeToolEvalLimits.fixtureTurnSeconds)
     var checkDelay: Duration? = nil
     var checkEntered: NativeToolEvalCheckGate? = nil
@@ -840,17 +799,6 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
             if development.indices.contains(failingPreference), !example.heldOut, example.text == development[failingPreference].text {
                 return .unanswered()
             }
-        }
-        let first = NativePreferenceCheckTrace(state: .answered, reply: nil)
-        let proposed = example.label.writes ? example.label : NativePreferenceLabel.standing
-        if secondRefuses.contains(example.text) {
-            return .answered(.nothing, checks: NativeToolEvalPreferenceChecks(
-                first: first, second: NativePreferenceCheckTrace(state: .answered, reply: #"{"decision": "not_authorized"}"#), decidedBy: .secondNo,
-                proposed: proposed))
-        }
-        if secondFails.contains(example.text) {
-            return .answered(nil, checks: NativeToolEvalPreferenceChecks(
-                first: first, second: NativePreferenceCheckTrace(state: .failed, reply: nil), decidedBy: .secondFailed, proposed: proposed))
         }
         let label: NativePreferenceLabel
         switch preferences {
@@ -944,9 +892,8 @@ struct NativeToolEvalLiveDriver: NativeToolEvalDriver {
 
     func preference(_ example: NativePreferenceExample) async -> NativeToolEvalPreferenceAnswer {
         let (result, failure) = await gate(example)
-        let checks = NativeToolEvalPreferenceChecks(result, savedCount: example.saved.count)
-        let silent = result.first.reply == nil || (result.second.state == .failed && result.second.reply == nil)
-        guard failure == nil, !silent else { return .unanswered(checks) }
+        let checks = NativeToolEvalPreferenceChecks(result)
+        guard failure == nil, result.first.reply != nil else { return .unanswered(checks) }
         return .answered(NativeToolEvalPreferenceChecks.label(result.decision), reply: result.first.reply, checks: checks)
     }
 }
@@ -1614,23 +1561,20 @@ enum NativeToolEval {
                                                                             reply: checks?.first.reply, secrets: secrets, checks: checks))
                         }
                         let predicted: NativePreferenceLabel?
-                        let checks: NativeToolEvalPreferenceChecks?
                         let wasAnswered: Bool
                         switch answer {
-                        case .answered(let label, _, let kept):
+                        case .answered(let label, _, _):
                             predicted = label
-                            checks = kept
                             wasAnswered = true
-                        case .unanswered(let kept):
+                        case .unanswered:
                             predicted = nil
-                            checks = kept
                             wasAnswered = false
                         }
-                        total.add(example, predicted, answered: wasAnswered, checks: checks)
+                        total.add(example, predicted, answered: wasAnswered)
                         if example.addedForSecondCheck {
-                            added.add(example, predicted, answered: wasAnswered, checks: checks)
+                            added.add(example, predicted, answered: wasAnswered)
                         } else {
-                            earlier.add(example, predicted, answered: wasAnswered, checks: checks)
+                            earlier.add(example, predicted, answered: wasAnswered)
                         }
                         if announces, let last = results.last, last.failed { print("tool-eval: " + last.progress) }
                         if results.count % keptEvery == 0 { kept(split()) }

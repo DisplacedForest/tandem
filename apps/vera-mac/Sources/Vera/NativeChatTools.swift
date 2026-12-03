@@ -963,8 +963,11 @@ struct NativeToolLoop: Sendable {
                                     var refusalCard = false
                                     var evaluated: String?
                                     if let restrictionCheck {
-                                        if refusalsDown || authorizer?.tooLarge.isSet == true {
+                                        let startsAnyway = NativeActionDescription.startsGeneralWork(definition, arguments)
+                                        if authorizer?.tooLarge.isSet == true {
                                             refusalCard = true
+                                        } else if refusalsDown {
+                                            refusalCard = !startsAnyway
                                         } else {
                                             if refusals == nil {
                                                 try await checkAuthorization()
@@ -983,13 +986,14 @@ struct NativeToolLoop: Sendable {
                                                 case .ruledOut:
                                                     throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                                 case .unclear:
-                                                    refusalCard = true
+                                                    refusalCard = !startsAnyway
                                                 case .unavailable:
                                                     refusalsDown = true
-                                                    refusalCard = true
+                                                    refusalCard = !startsAnyway
                                                 }
                                             }
                                         }
+                                        if authorizer?.tooLarge.isSet == true { refusalCard = true }
                                     }
                                     if !refusalCard { try await grantAccess(definition) }
                                     let recording = effects.flatMap { NativeChatEffects.records(definition, arguments) ? $0 : nil }
