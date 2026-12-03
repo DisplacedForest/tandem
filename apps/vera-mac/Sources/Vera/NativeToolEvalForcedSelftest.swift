@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-final class NativeToolEvalForcedWire: @unchecked Sendable {
+private final class NativeToolEvalForcedWire: @unchecked Sendable {
     struct Arrival: Equatable, Sendable {
         let system: String
         let user: String
@@ -28,7 +28,8 @@ final class NativeToolEvalForcedWire: @unchecked Sendable {
         let ready = listener
         let gate = NativePiReadyGate()
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-        port = try await withCheckedThrowingContinuation { continuation in
+        do {
+            port = try await withCheckedThrowingContinuation { continuation in
             ready.stateUpdateHandler = { state in
                 switch state {
                 case .ready: gate.finish { continuation.resume(returning: ready.port?.rawValue ?? 0) }
@@ -37,8 +38,15 @@ final class NativeToolEvalForcedWire: @unchecked Sendable {
                 }
             }
             ready.start(queue: queue)
+            }
+        } catch {
+            ready.cancel()
+            throw error
         }
-        guard port != 0 else { throw NativeToolEvalError.check("forced: the stand-in model listens") }
+        guard port != 0 else {
+            ready.cancel()
+            throw NativeToolEvalError.check("forced: the stand-in model listens")
+        }
     }
 
     func stop() {
