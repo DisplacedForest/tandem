@@ -1603,6 +1603,7 @@ extension NativeToolEval {
                               nativeToolRegistry: NativeToolRegistry(definitions: [send]), artifactPersistenceEnabled: false)
         let gate = NativeToolEvalCheckGate()
         store.requestAuthorization = { messages in
+            if NativeRequestAuthorizer.asksStartCheck(messages) { return NativeRequestAuthorizer.refusalCheckReply(.notRuledOut) }
             if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
             gate.enter()
             try await Task.sleep(for: .seconds(60))

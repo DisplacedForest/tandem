@@ -23,6 +23,7 @@ final class RuleAskCheck: @unchecked Sendable {
 
     var transport: NativeRequestAuthorizer.Transport {
         { messages in
+            if NativeRequestAuthorizer.asksStartCheck(messages) { return NativeRequestAuthorizer.refusalCheckReply(.notRuledOut) }
             if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
             let content: String = messages.last?.content ?? ""
             guard RuleAskCheck.about(content) else { return "{\"decision\": \"authorized\"}" }

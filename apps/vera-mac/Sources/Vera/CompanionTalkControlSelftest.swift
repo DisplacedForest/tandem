@@ -16,6 +16,7 @@ final class CompanionTalkTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksStartCheck(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
         if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.noRestrictions) }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
@@ -67,6 +68,7 @@ final class CompanionTalkVeto: @unchecked Sendable {
 
     var transport: NativeRequestAuthorizer.Transport {
         { messages in
+            if NativeRequestAuthorizer.asksStartCheck(messages) { return NativeRequestAuthorizer.refusalCheckReply(.notRuledOut) }
             if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.noRestrictions }
             let parts = CompanionTalkVeto.parts(messages.last?.content ?? "")
             let yes = await self.answer(parts.said, parts.about)
