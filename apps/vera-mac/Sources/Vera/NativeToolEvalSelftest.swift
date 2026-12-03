@@ -1591,6 +1591,10 @@ extension NativeToolEval {
         try ruledItemChecks()
         try ruledWordChecks()
         try await ruledRoundTwoChecks()
+        try await askingChecks()
+        try startChecks()
+        try startTallyChecks()
+        try memoryChecks()
         let cases = NativeToolEvalCases.companionCases
         let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: coreRuns, revision: "fixture", preferences: false)
         try require(outcome.report.results.count == cases.count, "companion: every case ran once (\(outcome.report.results.count) of \(cases.count))")
