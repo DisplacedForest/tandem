@@ -87,6 +87,20 @@ struct NativeToolEvalWindowReading: Equatable, Sendable {
     let fullSeconds: Double
 }
 
+struct NativeToolEvalCheckpoint {
+    private(set) var failed = false
+
+    mutating func keep(_ write: () throws -> Void) -> String? {
+        do {
+            try write()
+            return nil
+        } catch {
+            defer { failed = true }
+            return failed ? nil : error.localizedDescription
+        }
+    }
+}
+
 @MainActor
 struct NativeToolEvalWindowProbe {
     var settles: [Double]
@@ -1078,7 +1092,7 @@ enum NativeToolEvalWait {
         var samples: [NativeToolEvalWaitSample] = []
         var work: [NativeToolEvalWaitWork] = []
         var done: [Int] = []
-        var keptFailed = false
+        var keeper = NativeToolEvalCheckpoint()
         func snapshot(_ levelsDone: [Int]?) -> NativeToolEvalWaitReport {
             NativeToolEvalWaitReport(model: NativeToolEvalReport.field(driver.model, secrets: secrets), host: host,
                                      revision: NativeToolEvalReport.field(revision, secrets: secrets), started: started,
@@ -1107,10 +1121,9 @@ enum NativeToolEvalWait {
             }
             if let problem = measured.work.problem { print("tool-eval: \(NativeToolEvalWaitReport.load(level)): \(problem)") }
             done.append(level)
-            guard done != NativeToolEvalWaitReport.levels, !keptFailed else { continue }
-            do { _ = try write(snapshot(done), to: folder, named: moment) } catch {
-                keptFailed = true
-                print("tool-eval: results so far could not be written to \(folder.path): \(error.localizedDescription)")
+            guard done != NativeToolEvalWaitReport.levels else { continue }
+            if let problem = keeper.keep({ _ = try write(snapshot(done), to: folder, named: moment) }) {
+                print("tool-eval: results so far could not be written to \(folder.path): \(problem)")
             }
         }
         let report = snapshot(nil)
@@ -1336,6 +1349,17 @@ enum NativeToolEvalWait {
         guard Set(paths.map(\.json)).count == 1, Set(paths.map(\.markdown)).count == 1, names.count == 2,
               names == [paths[2].json.lastPathComponent, paths[2].markdown.lastPathComponent].sorted(), kept == whole, keptText == whole.markdown else {
             throw NativeToolEvalError.check("the chat wait report was not rewritten in place after each load: \(names)")
+        }
+        var keeper = NativeToolEvalCheckpoint()
+        var written: [Int] = []
+        let outcomes = [true, false, true, false].enumerated().map { index, fails in
+            keeper.keep {
+                if fails { throw NativeToolEvalError.check("the folder is not writable") }
+                written.append(index)
+            }
+        }
+        guard outcomes.map({ $0 != nil }) == [true, false, false, false], written == [1, 3] else {
+            throw NativeToolEvalError.check("a failed write of the results so far stopped later ones or was reported twice: \(outcomes) \(written)")
         }
     }
 
