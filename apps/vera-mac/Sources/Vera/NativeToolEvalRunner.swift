@@ -593,7 +593,7 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         case .remove(let id, _): return Int(id).map { .remove($0) }
         case .ask: return .removeUnclear
         case .permission: return .permission
-        case .nothing, .declined: return .nothing
+        case .nothing: return .nothing
         case .tooLong, .unavailable, .cancelled: return nil
         }
     }
@@ -602,7 +602,6 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         switch result.decision {
         case .nothing: return .firstNothing
         case .permission: return .firstPermission
-        case .declined: return .secondNo
         case .ask: return .asked
         case .save, .change, .remove: return .agreed
         case .tooLong, .unavailable, .cancelled:

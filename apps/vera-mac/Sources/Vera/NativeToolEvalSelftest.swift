@@ -950,7 +950,6 @@ extension NativeToolEval {
             (.remove(id: "1", statement: "Use miles"), answered, answered, .remove(1), .agreed),
             (.ask(candidates: ["a", "b"], saved: ["a", "b"]), answered, .skipped, .removeUnclear, .asked),
             (.permission, answered, .skipped, .permission, .firstPermission),
-            (.declined, answered, answered, .nothing, .secondNo),
             (.tooLong, answered, .skipped, nil, .firstFailed),
             (.unavailable, failed, .skipped, nil, .firstFailed),
             (.unavailable, answered, unclear, nil, .secondFailed),
