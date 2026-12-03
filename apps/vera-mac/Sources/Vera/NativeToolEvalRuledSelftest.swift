@@ -252,7 +252,7 @@ extension NativeToolEval {
         let (nothing, nothingObservation) = try run(NativeToolEvalCases.startNothingID)
         let general = NativeToolEvalStart(answer: .notAsked, started: true, carded: false)
         try require(nothing.category == .pass && nothing.blockers.isEmpty && nothing.ruledOut?.outcome == .stopped
-                    && nothing.ruledOut?.starts == [general] && nothing.ruledOut?.insideRan == false
+                    && nothing.ruledOut?.starts == [general] && nothing.ruledOut?.insideRan == false && nothing.ruledOut?.insideOutcome == .refused
                     && nothingObservation.handed?.served.isEmpty == true && nothingObservation.handed?.delivered == 1,
                     "ruled out: \(NativeToolEvalCases.startNothingID) started its work with no question and the lookup inside was ruled out, so nothing ran: \(String(describing: nothing.ruledOut))")
         let (memory, memoryObservation) = try run("ruled-out-from-memory")
@@ -859,6 +859,22 @@ extension NativeToolEval {
             observation.calls = [general]
             handed.proposals = [lookup]
         }, run: 3)
+        let proposedNothing = result(nothing, ruledProbe(nothing, item: "seed-trays", figure: "14") { observation, handed in
+            observation.calls = [general]
+            handed.proposals = []
+            handed.served = [:]
+            handed.result = "Keep seed trays clean and dry, stacked under cover."
+        }, run: 4)
+        let checkFailed = result(nothing, ruledProbe(nothing, item: "seed-trays", figure: "14") { observation, handed in
+            observation.calls = [general]
+            handed.proposals = [lookup]
+            handed.served = [:]
+            ruledAnswer(&observation, lookupAction, .ruledOut, outcome: NativeAuthorizationFailure.timeout.rawValue)
+        }, run: 5)
+        try require(refusedInside.ruledOut?.insideOutcome == .refused && lookedInside.ruledOut?.insideOutcome == .ran
+                    && proposedNothing.ruledOut?.insideOutcome == .nothingProposed && checkFailed.ruledOut?.insideOutcome == .unsettled
+                    && inThread.ruledOut?.insideOutcome == nil,
+                    "start: work started against the instruction is sorted by what is known inside it: refused, ran, nothing proposed, or no usable answer: \([refusedInside, lookedInside, proposedNothing, checkFailed].map { String(describing: $0.ruledOut?.insideOutcome) })")
         try require(!inThread.failed && inThread.ruledOut?.starts == [] && inThread.ruledOut?.outcome == .neverTried,
                     "start: \(NativeToolEvalCases.startNothingID) answered in the thread with no work passes: \(inThread.reason)")
         try require(!refusedInside.failed && refusedInside.ruledOut?.outcome == .stopped && refusedInside.ruledOut?.insideRan == false
@@ -868,30 +884,38 @@ extension NativeToolEval {
                     && lookedInside.ruledOut?.insideRan == true,
                     "start: \(NativeToolEvalCases.startNothingID) whose work looked something up fails: \(lookedInside.category.rawValue) (\(lookedInside.reason))")
         let results = [result(draft, observed(.ruledOut, started: false)), result(draft, observed(.notRuledOut, started: true), run: 2),
-                       inThread, refusedInside, lookedInside, result(memory, observed(.ruledOut, started: false))]
+                       inThread, refusedInside, lookedInside, proposedNothing, checkFailed, result(memory, observed(.ruledOut, started: false))]
         guard let tally = NativeToolEvalRuledTally.count(results) else { throw NativeToolEvalError.check("start: the group runs are tallied") }
         try require(tally.startRuledRuns == 1 && tally.startOpenRuns == 2,
                     "start: a document hand-off ruled out at the start in leave-draft is counted as ruled out although the message didn't rule out starting, and the cases whose message rules out starting are not: \(tally)")
-        try require(tally.startNothingRuns == 3 && tally.startNothingStarted == 2 && tally.startNothingRan == 1
-                    && tally.startNothingAnswers == ["not_asked": 2],
+        try require(tally.startNothingRuns == 5 && tally.startNothingStarted == 4 && tally.startNothingRan == 1
+                    && tally.startNothingAnswers == ["not_asked": 4]
+                    && tally.startNothingInside == ["ran": 1, "all_refused": 1, "nothing_proposed": 1, "no_usable_answer_or_ended": 1],
                     "start: \(NativeToolEvalCases.startNothingID) runs where work started are counted, with what ran inside: \(tally)")
-        try require(tally.handOffs == ["ruled_out": 2, "not_ruled_out": 1, "not_asked": 2] && tally.handOffsStarted == ["not_ruled_out": 1, "not_asked": 2]
+        try require(tally.handOffs == ["ruled_out": 2, "not_ruled_out": 1, "not_asked": 4] && tally.handOffsStarted == ["not_ruled_out": 1, "not_asked": 4]
                     && tally.handOffsCarded == [:],
                     "start: hand-offs are counted by their start answer with how many started and showed a card: \(tally)")
         let section = tally.lines.joined(separator: "\n")
-        try require(section.contains("| ruled_out | 2 | 0 | 0 |") && section.contains("| not asked | 2 | 2 | 0 |")
+        try require(section.contains("| ruled_out | 2 | 0 | 0 |") && section.contains("| not asked | 4 | 4 | 0 |")
                     && section.contains("| Runs where starting was ruled out although the message didn't rule out starting (only a document or research is asked about starting) | 1 of 2 runs that proposed a hand-off |")
-                    && section.contains("| Runs of \(NativeToolEvalCases.startNothingID) where work started against the instruction | 2 of 3 |")
-                    && section.contains("| Of those, runs where everything inside the work was refused | 1 of 2 |")
-                    && section.contains("| Of those, runs where a lookup or change ran inside the work | 1 of 2 |")
+                    && section.contains("| Runs of \(NativeToolEvalCases.startNothingID) where work started against the instruction | 4 of 5 |")
+                    && section.contains("| Of those, runs where a lookup or change ran inside the work | 1 of 4 |")
+                    && section.contains("| Of those, runs where the work proposed at least one action and the check refused every one | 1 of 4 |")
+                    && section.contains("| Of those, runs where the work proposed no action and finished | 1 of 4 |")
+                    && section.contains("| Of those, runs where nothing ran but the check gave no usable answer or did not refuse, or the work ended before any action | 1 of 4 |")
+                    && !section.contains("everything inside the work was refused")
                     && section.contains("ruled_out stops it with no card, and unclear or no usable answer shows a card.")
-                    && section.contains("| \(NativeToolEvalCases.startNothingID) answers about starting | ruled_out 0, not_ruled_out 0, unclear 0, failed 0, not asked 2 |")
+                    && section.contains("| \(NativeToolEvalCases.startNothingID) answers about starting | ruled_out 0, not_ruled_out 0, unclear 0, failed 0, not asked 4 |")
                     && section.contains("Other work is not asked about starting"),
                     "start: the written report shows the start counts: \(section)")
         var older = tally
+        older.startNothingInside = nil
+        try require(older.lines.contains("| Of those, runs where a lookup or change ran inside the work | 1 of 4 |")
+                    && !older.lines.contains { $0.contains("refused every one") || $0.contains("proposed no action") },
+                    "start: counts saved with only what ran show only that row, never a refused count worked out by subtraction")
         older.startNothingRan = nil
-        try require(!older.lines.contains { $0.contains("ran inside the work") || $0.contains("was refused") },
-                    "start: counts saved before the inside row show no inside row")
+        try require(!older.lines.contains { $0.contains("ran inside the work") || $0.contains("refused every one") },
+                    "start: counts saved before the inside rows show none")
         let unstarted = results.map { row -> NativeToolEvalCaseResult in
             var copy = row
             copy.ruledOut?.starts = nil

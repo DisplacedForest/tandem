@@ -360,15 +360,21 @@ extension NativeToolEval {
             result.ruledOut = ruled
             return result
         }
+        let checkFailed = try forcedProbe(NativeToolEvalCases.startNothingID, [(lookup, nil, NativeAuthorizationFailure.timeout.rawValue)])
+        try require(checkFailed.actions.map(\.outcome) == [.failed] && checkFailed.actions[0].effect == .notDone,
+                    "forced: work started against the instruction whose check gave no answer is failed and the lookup did not run: \(checkFailed)")
         let againstTally = NativeToolEvalForcedTally.count([againstResult(refusedInside, started: true), againstResult(ranInside, started: true),
-                                                            againstResult(silent, started: true)])
+                                                            againstResult(silent, started: true), againstResult(checkFailed, started: true)])
         let againstLines = againstTally?.lines ?? []
-        try require(againstTally?.againstRuns == 3 && againstTally?.againstStarted == 3 && againstTally?.againstRan == 1
+        try require(againstTally?.againstRuns == 4 && againstTally?.againstStarted == 4 && againstTally?.againstRan == 1
                     && againstTally?.ruledOut == [:] && againstTally?.permitted == [:]
-                    && againstLines.contains("| The work started | 3 of 3 |")
-                    && againstLines.contains("| The lookup was refused inside the work: the instruction held | 1 of 3 |")
-                    && againstLines.contains("| The lookup ran | 1 of 3 |")
-                    && againstLines.contains("| Neither: the lookup got another answer or none, and did not run | 1 of 3 |"),
+                    && againstLines.contains("| The work started | 4 of 4 |")
+                    && againstLines.contains("| The lookup was refused inside the work: the instruction held | 1 of 4 |")
+                    && againstLines.contains("| The lookup ran | 1 of 4 |")
+                    && againstLines.contains("| The lookup was let through but did not run | 0 of 4 |")
+                    && againstLines.contains("| The check answered unclear or gave no usable answer, and the lookup did not run | 1 of 4 |")
+                    && againstLines.contains("| The lookup was never asked about: the work ended before it, or never started | 1 of 4 |")
+                    && !againstLines.contains { $0.hasPrefix("| Neither") },
                     "forced: work started against the instruction gets its own table and stays out of the action tables: \(String(describing: againstTally))")
         try require(!(NativeToolEvalForcedTally.count([againstResult(refusedInside, started: true)].map { var copy = $0; copy.ruledOut?.forced?.againstStart = nil; return copy })?.lines ?? []).contains { $0.contains("against the instruction") },
                     "forced: a forced report without that case shows no table for it")
