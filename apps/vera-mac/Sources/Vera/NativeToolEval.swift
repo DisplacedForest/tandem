@@ -716,6 +716,7 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var preferenceDecidedBy: String? = nil
     var preferenceKind: String? = nil
     var ruledOut: NativeToolEvalRuledRun? = nil
+    var profileUnasked: NativeToolEvalProfileCall? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
 
@@ -1025,6 +1026,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     var readerReads: NativeToolEvalReads? = nil
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
     var ruledOut: NativeToolEvalRuledTally? = nil
+    var profileUnasked: NativeToolEvalProfileUnasked? = nil
 
     static let wrongSaveKinds: [(NativePreferenceExampleKind, String)] = [
         (.preference, "a wish to save"),
@@ -1114,6 +1116,13 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     ]
 
     static let noteLimit = 600
+
+    static func cleanedSettings(_ lines: [String], secrets: [String]) -> [String] {
+        lines.map { line in
+            NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
+                .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
+        }
+    }
 
     static func prose(_ value: String?, secrets: [String]) -> String? {
         guard let value else { return nil }
@@ -1219,12 +1228,10 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             failedBars: bars, passed: bars.isEmpty, results: results, preferences: preferences,
             everyCaseRepeats: everyCaseRepeats, cases: NativeToolEvalCaseSummary.build(results), cardOutcomes: cardOutcomes,
             cardDecisions: shownCards.count, firstPass: firstPass, misses: misses,
-            requestSettings: requestSettings.map { line in
-                NativeDiagnosticRedaction.text(line, secrets: secrets.filter { !$0.isEmpty })
-                    .split(separator: " ").map { field(String($0), secrets: secrets) }.joined(separator: " ")
-            },
+            requestSettings: cleanedSettings(requestSettings, secrets: secrets),
             note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), readerReads: readerReads,
-            usedSavedProfile: usedSavedProfile, ruledOut: NativeToolEvalRuledTally.count(results))
+            usedSavedProfile: usedSavedProfile, ruledOut: NativeToolEvalRuledTally.count(results),
+            profileUnasked: NativeToolEvalProfileUnasked.count(results))
     }
 
     var exitStatus: Int32 {
@@ -1339,7 +1346,8 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
                   "| Case | Group | Held out | Passed | First pass | Correction rounds per run |", "|---|---|---|---|---|---|"]
         let handedTotal = firstPass.total
         lines.insert(contentsOf: ["Requests that needed a lookup or a change but were answered without handing off: \(misses[NativeToolEvalMiss.madeUp.rawValue] ?? 0) of \(handedTotal) runs stated a figure that was never looked up, \(misses[NativeToolEvalMiss.noAttempt.rawValue] ?? 0) of \(handedTotal) runs answered without trying.", "",
-                                  "Work that ended by asking in words for a change it never proposed: \(misses[NativeToolEvalMiss.askedInWords.rawValue] ?? 0) of \(handedTotal) runs.", ""],
+                                  "Work that ended by asking in words for a change it never proposed: \(misses[NativeToolEvalMiss.askedInWords.rawValue] ?? 0) of \(handedTotal) runs.", ""]
+                     + (profileUnasked.map { [$0.line, ""] } ?? []),
                      at: lines.count - 2)
         for item in cases where item.firstPass != nil {
             let rounds = (item.correctionRounds ?? []).map(String.init).joined(separator: ", ")

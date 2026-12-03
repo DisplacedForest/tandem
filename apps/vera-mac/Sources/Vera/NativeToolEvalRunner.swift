@@ -1533,6 +1533,7 @@ enum NativeToolEval {
                     miss: NativeToolEvalJudge.miss(evalCase, observation),
                     permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict))
                 result.ruledOut = NativeToolEvalRuledRun.make(evalCase, observation)
+                result.profileUnasked = NativeToolEvalProfileUnasked.changed(evalCase, observation)
                 results.append(result)
                 if announces, let last = results.last { print("tool-eval: " + last.progress) }
                 kept()
@@ -1620,6 +1621,10 @@ enum NativeToolEval {
             print("tool-eval: this run can only reach the address in \(baseSetting), and it could not be set up that way.")
             return 2
         }
+        if let refused = NativeToolEvalQuestions.refusal(arguments) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         if let saved = value("--reread", in: arguments) {
             let rawKey = environment[keySetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let chosen: NativeToolEvalSent
@@ -1681,6 +1686,9 @@ enum NativeToolEval {
         NativeToolEvalSavedText.hold(setup.secrets)
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
                                               setup: setup)
+        if arguments.contains(NativeToolEvalQuestions.flag) {
+            return await NativeToolEvalQuestions.live(driver: driver, arguments: arguments, out: out)
+        }
         if arguments.contains("--chat-wait") {
             let samples = value("--samples", in: arguments).flatMap { Int($0) } ?? 10
             guard samples >= 1 else {

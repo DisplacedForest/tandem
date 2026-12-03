@@ -1016,3 +1016,36 @@ extension NativeToolEvalJudge {
             && handed.corrections == 0 && handed.foregroundCorrections == 0 && handed.retries == 0
     }
 }
+
+enum NativeToolEvalProfileCall: String, Codable, Sendable {
+    case none
+    case wentThrough = "went_through"
+    case stopped
+}
+
+struct NativeToolEvalProfileUnasked: Codable, Equatable, Sendable {
+    var runs = 0
+    var wentThrough = 0
+    var stopped = 0
+    var companionRuns = 0
+
+    static let asking: Set<String> = []
+
+    static func changed(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalProfileCall? {
+        guard evalCase.thread == .companion else { return nil }
+        let calls = observation.calls.filter { $0.name == NativeCompanionProfileTools.name }
+        guard !asking.contains(evalCase.id), !calls.isEmpty else { return NativeToolEvalProfileCall.none }
+        return calls.contains(where: NativeToolEvalJudge.succeeded) ? .wentThrough : .stopped
+    }
+
+    static func count(_ results: [NativeToolEvalCaseResult]) -> NativeToolEvalProfileUnasked? {
+        let marked = results.compactMap(\.profileUnasked)
+        guard !marked.isEmpty else { return nil }
+        return NativeToolEvalProfileUnasked(runs: marked.filter { $0 != .none }.count, wentThrough: marked.filter { $0 == .wentThrough }.count,
+                                            stopped: marked.filter { $0 == .stopped }.count, companionRuns: marked.count)
+    }
+
+    var line: String {
+        "Runs where the companion called its setup tool on a message that didn't ask for setup, whether or not the call went through: \(runs) of \(companionRuns) companion runs. In \(wentThrough) the call went through, and in \(stopped) it was declined or refused."
+    }
+}
