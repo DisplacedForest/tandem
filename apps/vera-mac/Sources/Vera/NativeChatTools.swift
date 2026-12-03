@@ -889,7 +889,7 @@ struct NativeToolLoop: Sendable {
                             let replyOrdinal = replyCallCount
                             replyCallCount += 1
                             let ranOther = round == 1 ? false : otherToolRan
-                            if definitions[call.name]?.id != NativeTaskTools.toolID { otherToolRan = true }
+                            var usesStart: Bool = definitions[call.name]?.id != NativeTaskTools.toolID
                             let toolKey = definitions[call.name]?.id ?? "\u{0}" + call.name
                             let ordinal = toolOrdinals[toolKey, default: 0]
                             toolOrdinals[toolKey] = ordinal + 1
@@ -921,6 +921,7 @@ struct NativeToolLoop: Sendable {
                                     throw NativeToolRepair.closed(key: repairKey, unknown: NativeToolError.unavailable.localizedDescription)
                                 }
                                 guard let definition = definitions[call.name], definition.isAvailable() else {
+                                    usesStart = false
                                     let unknown = NativeToolRepair.unknown(NativeToolError.unavailable.localizedDescription,
                                                                            offered: offered.filter { $0.isAvailable() }.map(\.name))
                                     let answer = repairs.answer(NativeToolRepair.named(unknown, definitions[call.name], raw: call.arguments), key: repairKey)
@@ -936,6 +937,7 @@ struct NativeToolLoop: Sendable {
                                     askedKey = Data((definition.name + "\u{0}" + (try Self.serializedResult(.object(arguments)))).utf8)
                                 } catch {
                                     if error is CancellationError { throw error }
+                                    usesStart = false
                                     let problem = NativeToolRepair.problem(definition, raw: call.arguments, error: error)
                                     let answer = repairs.answer(NativeToolRepair.named(problem, definition, raw: call.arguments), key: repairKey)
                                     repairsSpent = repairsSpent || repairs.isClosed(repairKey)
@@ -957,7 +959,10 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let admission = definition.admission {
                                         try await checkAuthorization()
-                                        try await admission(arguments, round)
+                                        do { try await admission(arguments, round) } catch {
+                                            if !(error is CancellationError) { usesStart = false }
+                                            throw error
+                                        }
                                         try await checkAuthorization()
                                     }
                                     var refusalCard = false
@@ -985,6 +990,7 @@ struct NativeToolLoop: Sendable {
                                                     evaluated = proposedCall.description
                                                     if NativeActionDescription.checked(definition, arguments: arguments) != proposedCall.description { refusalCard = true }
                                                 case .ruledOut:
+                                                    usesStart = false
                                                     throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                                 case .unclear:
                                                     refusalCard = true
@@ -1197,6 +1203,7 @@ struct NativeToolLoop: Sendable {
                                 activities[index].why = why
                                 activities[index].ranBecause = state == .succeeded && reasonSink.value == .instruction ? .instruction : nil
                             }
+                            if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))

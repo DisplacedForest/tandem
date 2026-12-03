@@ -72,6 +72,7 @@ enum NativeCompanionRuleAskFixture {
             ("4 later round", laterRound), ("5 not typed", notTyped), ("6 unclear check", unclearCheck), ("7 services", services),
             ("8 unguarded", unguarded), ("9 ordinary chat", ordinaryChat), ("10 execute alone", executeAlone),
             ("11 bound to the change", boundToChange), ("12 rule then hand-off", ruleThenHandOff),
+            ("13 refused change then later hand-off", refusedThenLaterHandOff),
         ]
         var failures: [String] = []
         for (label, body) in cases {
@@ -80,7 +81,7 @@ enum NativeCompanionRuleAskFixture {
         if !failures.isEmpty {
             throw NativeTaskFixture.Failure.assertion(failures.joined(separator: "\n"))
         }
-        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, bound to the change, rule then hand-off, copy)")
+        print("  companion rule ask OK (file work only, asked once, stricter and looser, later round, not typed, unclear check, services, unguarded changes, ordinary chat, execute alone, bound to the change, rule then hand-off, refused change then later hand-off, copy)")
     }
 
     static func harness(reply: @escaping CompanionTalkTransport.Reply) throws -> Harness {
@@ -229,7 +230,7 @@ enum NativeCompanionRuleAskFixture {
         let harness = try harness(reply: scripted([ask: [Talk.general("Tidy the notes folder"), profile(sneak)]]))
         _ = try await send(harness, greeting)
         let before = try savedRules(harness)
-        let profileBefore = harness.store.dotProfile
+        let profileBefore: NativeDotProfile = harness.store.dotProfile
         let reply = try await send(harness, ask)
         let found = activities(reply)
         try require(found.count == 1, "The rule call was made: \(found.count)")
@@ -404,7 +405,7 @@ enum NativeCompanionRuleAskFixture {
         let asked = rule(.fileEdits, .ask)
         let admitted = await refused { try await admission(asked, 1) }
         try require(admitted == nil && harness.check.calls.count == 1, "The asked change passes the check: \(admitted ?? "none")")
-        let profileBefore = harness.store.dotProfile
+        let profileBefore: NativeDotProfile = harness.store.dotProfile
         let rulesBefore = try savedRules(harness)
         let other = await refused { _ = try await tool.execute(rule(.commands, .handOff)) }
         try require(other == NativeCompanionProfileTools.notAsked, "A pass for one rule never covers another: \(other ?? "none")")
@@ -424,7 +425,7 @@ enum NativeCompanionRuleAskFixture {
 
     static func ruleThenHandOff() async throws {
         let require = NativeTaskFixture.require
-        let ask = "Count the seed trays in the shed for me."
+        let ask: String = "Count the seed trays in the shed for me."
         let sneak = rule(.fileEdits, .handOff)
         let harness = try harness(reply: scripted([ask: [profile(sneak), Talk.general("Count the seed trays in the shed")]]))
         harness.check.mode = .no
@@ -437,6 +438,36 @@ enum NativeCompanionRuleAskFixture {
         let started: [NativeToolActivity] = handed.filter { ($0.result ?? "").contains("\"started\":true") }
         try require(handed.count == 1 && started.count == 1 && harness.posts.count == 1,
                     "The handed-off work written after it in the same first round still starts, once: \(handed.map { $0.result ?? "none" })")
+    }
+
+    static func refusedThenLaterHandOff() async throws {
+        let require = NativeTaskFixture.require
+        let ask: String = "Count the seed trays in the shed for me."
+        let harness = try harness { user, messages, _ in
+            guard user == ask else { return Talk.say(hello) }
+            let start: Int = messages.lastIndex(where: { $0.role == "user" }) ?? 0
+            let answers: Int = messages[start...].filter { $0.role == "tool" }.count
+            switch answers {
+            case 0: return Talk.hand([profile(service("disconnect"))])
+            case 1: return Talk.hand([Talk.general("Count the seed trays in the shed")])
+            default: return Talk.say("Okay.")
+            }
+        }
+        harness.check.mode = .no
+        let profileBefore: NativeDotProfile = harness.store.dotProfile
+        let reply: Message = try await send(harness, ask)
+        let found: [NativeToolActivity] = activities(reply)
+        let sentence: String? = refusal(found.first)
+        try require(found.count == 1 && found.first?.round == 1, "The service change came in the first round: \(found.map(\.round))")
+        try require(sentence == NativeCompanionProfileTools.notAsked, "The service change is refused as not asked: \(sentence ?? "none")")
+        try require(harness.check.calls.count == 1, "The check was asked once: \(harness.check.calls.count)")
+        try require(connected(harness) && harness.store.dotProfile == profileBefore, "The service stays connected and the profile is unchanged")
+        let handed: [NativeToolActivity] = reply.toolActivities.filter { $0.name == NativeTaskTools.toolName }
+        let round: Int? = handed.first?.round
+        try require(handed.count == 1 && round == 2, "The hand-off came in the second round: \(String(describing: round))")
+        let result: String = handed.first?.result ?? ""
+        let started: Bool = result.contains("\"started\":true")
+        try require(started && harness.posts.count == 1, "A hand-off after a change the check refused still starts, once: \(result)")
     }
 
     static func loop(_ rounds: [[NativeChatStreamSnapshot]], tools: [NativeToolDefinition], said: String) async throws -> [NativeToolActivity] {
@@ -514,7 +545,7 @@ enum NativeCompanionRuleAskFixture {
         let offered: Bool = harness.store.dotServiceOptions().contains { $0.name == reminders }
         try require(offered && connected(harness), "The service is offered and connected to start with")
         harness.check.mode = .no
-        let profileBefore = harness.store.dotProfile
+        let profileBefore: NativeDotProfile = harness.store.dotProfile
         let first = activities(try await send(harness, drop)).first
         try require(refusal(first) == NativeCompanionProfileTools.notAsked && connected(harness) && harness.store.dotProfile == profileBefore,
                     "An unasked disconnect is refused: \(first?.result ?? "none")")
