@@ -147,8 +147,10 @@ actor NativeTaskGenerationBroker {
             return true
         }
         let admit: @Sendable () async throws -> Void = {
-            while stopPressed(id) { try await Task.sleep(for: .milliseconds(20)) }
-            guard stands() else { throw CancellationError() }
+            repeat {
+                while stopPressed(id) { try await Task.sleep(for: .milliseconds(20)) }
+                guard stands() else { throw CancellationError() }
+            } while stopPressed(id)
         }
         let operation = Task {
             try await NativeInferenceDeadline.run(seconds: job.deadlineSeconds) {
