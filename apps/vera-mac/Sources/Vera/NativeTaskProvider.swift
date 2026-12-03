@@ -58,6 +58,7 @@ struct NativeTaskProvider {
             object["tool_choice"] = "none"
             request.httpBody = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         }
+        try await NativeTaskSendGate.admit?()
         let remaining = try job.reducingDeadline(by: nativeTaskSeconds(started.duration(to: .now))).deadlineSeconds
         request.timeoutInterval = remaining
         let observer = NativeTaskTransportObserver(phase: phase, expectedBytes: request.httpBody?.count ?? 0, overallSeconds: remaining, sink: diagnostics)
@@ -88,7 +89,6 @@ struct NativeTaskProvider {
         }
         do {
             let result = try await withTaskCancellationHandler {
-                try await NativeTaskSendGate.admit?()
                 try Task.checkCancellation()
                 let (bytes, response) = try await session.bytes(for: request, delegate: observer)
                 guard let response = response as? HTTPURLResponse else { throw NativeTaskGenerationFailure(code: "response_unreadable") }

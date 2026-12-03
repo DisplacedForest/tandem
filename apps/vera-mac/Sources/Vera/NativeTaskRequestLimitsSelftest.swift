@@ -152,6 +152,14 @@ extension SelfTest {
         } catch {}
         try await Task.sleep(for: .milliseconds(200))
         try require(refused && wire.bodies.isEmpty, "A request refused at the point of sending never reaches the model: \(refused) \(wire.bodies.count)")
+        let streamed = try await TaskLimitsWire(pieces: TaskLimitsWire.streamed(["Held ", "then ", "sent."], every: 0.05, from: 0.05))
+        defer { streamed.stop() }
+        let brief = NativeTaskTransportLimits(connectAndSend: 0.3, firstReply: 3, replyIdle: 0.5, request: 60)
+        let late = try? await NativeTaskSendGate.$admit.withValue({ try await Task.sleep(for: .milliseconds(900)) }) {
+            try await limitsComplete(streamed, job: limitsJob(), limits: brief)
+        }
+        try require(late?.content == "Held then sent." && streamed.bodies.count == 1,
+                    "A request held at the point of sending for longer than its connection limit still goes through once it is let go: \(String(describing: late?.content))")
     }
 
     private static let scaledLimits = NativeTaskTransportLimits(connectAndSend: 3, firstReply: 3, replyIdle: 0.5, request: 60)

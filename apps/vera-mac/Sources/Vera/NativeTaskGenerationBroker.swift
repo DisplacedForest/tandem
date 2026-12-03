@@ -139,7 +139,6 @@ actor NativeTaskGenerationBroker {
         let stopPressed = self.stopPressed
         let execution = try job.reducingDeadline(by: min(2, job.deadlineSeconds / 10))
         let id = reference.id
-        let sent = NativeTaskSendMark()
         let stands: @Sendable () -> Bool = {
             guard let current = try? repository.taskReference(id: reference.id),
                   !current.cancelRequested, current.snapshot?.state.isTerminal != true, current.snapshot?.held != true,
@@ -147,23 +146,19 @@ actor NativeTaskGenerationBroker {
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return false }
             return true
         }
-        let wait: @Sendable () async throws -> Void = {
+        let admit: @Sendable () async throws -> Void = {
             while stopPressed(id) { try await Task.sleep(for: .milliseconds(20)) }
             guard stands() else { throw CancellationError() }
         }
-        let admit: @Sendable () async throws -> Void = {
-            try await wait()
-            sent.set()
-        }
         let operation = Task {
             try await NativeInferenceDeadline.run(seconds: job.deadlineSeconds) {
-                try await wait()
+                try await admit()
                 return try await NativeTaskSendGate.$admit.withValue(admit) { try await generate(profile, execution) }
             }
         }
         let watcher = Task {
             while !Task.isCancelled {
-                guard stands(), !(sent.isSet && stopPressed(id)) else {
+                guard stands() else {
                     operation.cancel()
                     return
                 }

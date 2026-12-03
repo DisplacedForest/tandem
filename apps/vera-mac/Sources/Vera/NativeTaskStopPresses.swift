@@ -16,15 +16,6 @@ final class NativeTaskStopPresses: @unchecked Sendable {
     func contains(_ id: UUID) -> Bool { lock.withLock { pressed[id] != nil } }
 }
 
-final class NativeTaskSendMark: @unchecked Sendable {
-    private let lock = NSLock()
-    private var sent = false
-
-    func set() { lock.withLock { sent = true } }
-
-    var isSet: Bool { lock.withLock { sent } }
-}
-
 enum NativeTaskSendGate {
     @TaskLocal static var admit: (@Sendable () async throws -> Void)?
 }

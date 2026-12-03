@@ -1,6 +1,15 @@
 import Foundation
 import GRDB
 
+final class NativeTaskSelftestSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+
+    func set() { lock.withLock { on = true } }
+
+    var isSet: Bool { lock.withLock { on } }
+}
+
 final class NativeTaskStopAfterReserving: NativeTaskGenerationRepository, @unchecked Sendable {
     let base: LocalChatRepository
     let phase: String
@@ -456,8 +465,8 @@ enum NativeTaskDeliverySelftest {
                     "After the stop the loaded chat shows the stopped card and the copy, loaded or saved, shows none")
     }
 
-    static func pressedDocument(_ repository: LocalChatRepository, counter: NativeTaskEngineCounter, loaded: NativeTaskSendMark? = nil,
-                                brokerRepository: (any NativeTaskGenerationRepository)? = nil) throws -> NativeTaskEngineHarness {
+    static func pressedDocument(_ repository: LocalChatRepository, counter: NativeTaskEngineCounter, loaded: NativeTaskSelftestSwitch? = nil,
+                                finished: NativeTaskSelftestSwitch? = nil, brokerRepository: (any NativeTaskGenerationRepository)? = nil) throws -> NativeTaskEngineHarness {
         try NativeTaskEngineHarness.make(repository: repository, counter: counter, brokerRepository: brokerRepository) { job in
             if job.phase == "outline" {
                 return "{\"sections\":[{\"heading\":\"Week one\",\"instructions\":\"List the books\"},{\"heading\":\"Week two\",\"instructions\":\"List the books\"}]}"
@@ -466,10 +475,11 @@ enum NativeTaskDeliverySelftest {
             while let loaded, !loaded.isSet { try await Task.sleep(for: .milliseconds(10)) }
             try await NativeTaskSendGate.admit?()
             await counter.bump("sent:\(job.phase)")
-            do { try await Task.sleep(for: .seconds(3600)) } catch {
-                await counter.bump("cut:\(job.phase)")
-                throw error
+            if job.phase == "draft-0", let finished {
+                while !finished.isSet { try await Task.sleep(for: .milliseconds(10)) }
+                return "Week one covers three short novels and a book of essays."
             }
+            try await Task.sleep(for: .seconds(3600))
             return ""
         }
     }
@@ -489,20 +499,23 @@ enum NativeTaskDeliverySelftest {
 
         let repository = try memoryRepository()
         let counter = NativeTaskEngineCounter()
-        let harness = try pressedDocument(repository, counter: counter)
+        let finished = NativeTaskSelftestSwitch()
+        let harness = try pressedDocument(repository, counter: counter, finished: finished)
         try await harness.start()
         let reference = try await harness.service.submit(origin: try origin(repository), request: request, profile: harness.profile)
         let out = try await harness.waitAsync { await counter.count("sent:draft-0") == 1 }
         try require(out, "A section request is out before the press")
-        let before = await writingCalls(counter)
+        let before = await counter.count(prefix: "generate:")
         harness.presses.insert(reference.id)
-        let cut = try await harness.waitAsync { await counter.count(prefix: "cut:") == 1 }
-        try require(cut, "The press alone cuts off the request that is out")
-        try await Task.sleep(for: .milliseconds(600))
-        let during = await writingCalls(counter)
+        finished.set()
+        try await Task.sleep(for: .milliseconds(800))
+        let during = await counter.count(prefix: "generate:")
         try require(during == before && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
-                    "No request begins while the press holds, with no stop saved yet: \(before) \(during)")
+                    "After the press no next request begins when the one that was out comes back, with no stop saved yet: \(before) \(during)")
+        harness.presses.remove(reference.id)
+        let next = try await harness.waitAsync { await counter.count(prefix: "generate:") == before + 1 }
         await harness.stop()
+        try require(next, "Let go with no stop saved, the work asks for its next request")
 
         let second = try memoryRepository()
         let secondCounter = NativeTaskEngineCounter()
@@ -527,7 +540,7 @@ enum NativeTaskDeliverySelftest {
 
         let third = try memoryRepository()
         let thirdCounter = NativeTaskEngineCounter()
-        let loaded = NativeTaskSendMark()
+        let loaded = NativeTaskSelftestSwitch()
         let loading = try pressedDocument(third, counter: thirdCounter, loaded: loaded)
         try await loading.start()
         let last = try await loading.service.submit(origin: try origin(third), request: request, profile: loading.profile)
