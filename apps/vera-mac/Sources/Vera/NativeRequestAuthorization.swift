@@ -305,15 +305,6 @@ struct NativeAuthorizationDecision: Equatable, Sendable {
     }
 }
 
-struct NativeConfirmation: Equatable, Sendable {
-    let verdict: NativeAuthorizationVerdict
-    let source: NativeAuthorizationSource
-    var reply: String? = nil
-
-    var authorizes: Bool { source == .model && verdict == .authorized }
-    var refuses: Bool { source == .model && verdict == .notAuthorized }
-}
-
 enum NativeRefusalDecision: String, Equatable, Sendable {
     case ruledOut = "ruled_out"
     case notRuledOut = "not_ruled_out"
@@ -856,10 +847,6 @@ struct NativeRequestAuthorizer: Sendable {
     }
 
     func confirms(said: String, action: String, earlier: String?) async throws -> Bool {
-        try await confirmation(said: said, action: action, earlier: earlier).authorizes
-    }
-
-    func confirmation(said: String, action: String, earlier: String?) async throws -> NativeConfirmation {
         let source: NativeAuthorizationSource
         var verdict: NativeAuthorizationVerdict?
         let asked = try await ask(.confirmed, Self.talkMessages(said: said, action: action, earlier: earlier))
@@ -871,7 +858,7 @@ struct NativeRequestAuthorizer: Sendable {
             source = verdict == nil ? .failed(.invalidReply) : .model
         }
         await noted(.confirmed, source, asked)
-        return NativeConfirmation(verdict: source == .model ? verdict ?? .unclear : .unclear, source: source, reply: asked.reply)
+        return source == .model && verdict == .authorized
     }
 
     static func chat(transport: any NativeChatTransport, model: String) -> Transport {

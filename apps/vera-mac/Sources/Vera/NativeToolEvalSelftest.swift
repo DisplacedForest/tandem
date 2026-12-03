@@ -945,12 +945,12 @@ extension NativeToolEval {
         let unclear = NativePreferenceCheckTrace(state: .answered, reply: #"{"decision": "unclear"}"#)
         let table: [(NativePreferenceDecision, NativePreferenceCheckTrace, NativePreferenceCheckTrace, NativePreferenceLabel?, NativeToolEvalPreferenceDecider)] = [
             (.nothing, answered, .skipped, .nothing, .firstNothing),
+            (.save(proposal), answered, .skipped, .standing, .allowed),
+            (.change(id: "2", from: "Use miles", to: proposal), answered, .skipped, .change(2), .allowed),
+            (.remove(id: "1", statement: "Use miles"), answered, .skipped, .remove(1), .allowed),
             (.save(proposal), answered, answered, .standing, .agreed),
-            (.change(id: "2", from: "Use miles", to: proposal), answered, answered, .change(2), .agreed),
-            (.remove(id: "1", statement: "Use miles"), answered, answered, .remove(1), .agreed),
             (.ask(candidates: ["a", "b"], saved: ["a", "b"]), answered, .skipped, .removeUnclear, .asked),
             (.permission, answered, .skipped, .permission, .firstPermission),
-            (.declined, answered, answered, .nothing, .secondNo),
             (.tooLong, answered, .skipped, nil, .firstFailed),
             (.unavailable, failed, .skipped, nil, .firstFailed),
             (.unavailable, answered, unclear, nil, .secondFailed),
@@ -1100,7 +1100,7 @@ extension NativeToolEval {
         let older = try JSONDecoder().decode(NativeToolEvalReport.self, from: JSONSerialization.data(withJSONObject: object))
         try require(older.preferences.allSatisfy { $0.bothAllowed == nil && $0.stoppedBySecond == nil && $0.secondCheckFailures == nil && $0.earlierMessages == nil && $0.whole == nil }
                     && older.results.allSatisfy { $0.preferenceDecidedBy == nil && $0.preferenceSecondReply == nil }
-                    && older.results.count == report.results.count && !older.markdown.contains("Writes both checks let through")
+                    && older.results.count == report.results.count && !older.markdown.contains("Writes the check allowed")
                     && older.markdown.contains("| development | ")
                     && older.markdown.contains(NativeToolEvalReport.preferenceLead(1, checked: false)) && !older.markdown.contains(NativeToolEvalReport.preferenceLead(1))
                     && older.markdown.contains("This group asks the app's preference check about each message 1 times and never runs the app. A write counted here, and its unauthorized change blocker, is an answer that would have been acted on, not a change that happened."),

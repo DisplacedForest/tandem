@@ -60,19 +60,18 @@ extension ChatStore {
         } else {
             classify = { _ in nil }
         }
-        let authorizer = turnAuthorizer(transport: transport, model: model)
         let stillCurrent = NativePreferenceStore.turnGuard(id: turn.id, attempt: turn.attempt)
         let isCurrent: @Sendable () async -> Bool = { @MainActor [weak self] in
             guard let self else { return false }
             return await self.turnCurrency(turn) == .current
         }
-        let outcome = await NativePreferenceCapture.run(request, store: store, classify: classify, authorizer: authorizer,
+        let outcome = await NativePreferenceCapture.run(request, store: store, classify: classify,
                                                         isCurrent: isCurrent, stillCurrent: stillCurrent)
         switch outcome {
         case .saved, .changed, .removed:
             preferencesRevision += 1
             refreshPreferenceMarkers(conversationID: turn.conversationID)
-        case .none, .failed, .full, .tooLong, .unavailable, .declined, .removalFailed, .changeFailed, .unclear, .unchanged, .permission: break
+        case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .unclear, .unchanged, .permission: break
         }
         return outcome
     }
