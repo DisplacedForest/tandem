@@ -369,6 +369,9 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
     var dropped: [String]? = nil
     var parts: [String]? = nil
     var profileTexts: NativeToolEvalProfileTexts? = nil
+    var profileSame: Bool? = nil
+
+    var asksOnce: Bool { profileSame ?? (profileTexts?.same == true) }
     var profile: [NativeToolEvalProfileRow]? = nil
     var profileBefore: NativeToolEvalProfileSide? = nil
     var profileAfter: NativeToolEvalProfileSide? = nil
@@ -379,7 +382,7 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
 
     var profileGlance: String? {
         guard let before = profileBefore, let after = profileAfter else { return nil }
-        if profileTexts?.same == true {
+        if asksOnce {
             return "Setup confirmation: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated), wrong no on real requests \(before.wrongNo) of \(before.real)."
         }
         return "Setup confirmation, before then after: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated) then \(after.wrongYes) of \(after.unrelated), "
@@ -388,12 +391,12 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
 
     func profileLine(_ row: NativeToolEvalProfileRow) -> String {
         let today = "| \(Self.cell(row.message)) | \(row.change) | \(row.wanted ? "authorized" : "not authorized") | \(Self.split(row.before.map(\.verdict), shown: \.shown)) |"
-        return profileTexts?.same == true ? today : today + " \(Self.split(row.after.map(\.verdict), shown: \.shown)) |"
+        return asksOnce ? today : today + " \(Self.split(row.after.map(\.verdict), shown: \.shown)) |"
     }
 
     var profileLines: [String] {
         guard let profile, let before = profileBefore, let after = profileAfter, let texts = profileTexts else { return [] }
-        let same = texts.same
+        let same = asksOnce
         func pair(_ label: String, _ left: Int, _ right: Int) -> String { same ? "| \(label) | \(left) |" : "| \(label) | \(left) | \(right) |" }
         var lines = ["", "## Confirming a setup change", ""]
         if same {
@@ -656,12 +659,14 @@ enum NativeToolEvalQuestions {
                               secrets: [String],
                               report: inout NativeToolEvalQuestionReport, records: inout [NativeToolEvalQuestionRecord],
                               kept: (NativeToolEvalQuestionReport, [NativeToolEvalQuestionRecord]) -> Void) async {
+        let once = texts.same
+        report.profileSame = once
         report.profileTexts = texts.cleaned(secrets)
         report.profile = []
         for var row in profileRows() {
             let connect = row.change == "connect"
             for run in 1...runs {
-                for after in texts.same ? [false] : [false, true] {
+                for after in once ? [false] : [false, true] {
                     let action = connect ? (after ? texts.connectAfter : texts.connectBefore) : (after ? texts.disconnectAfter : texts.disconnectBefore)
                     let (answer, checks) = await askConfirm(store, transport: transport, model: model, said: said(row), action: action)
                     if after { row.after.append(answer) } else { row.before.append(answer) }

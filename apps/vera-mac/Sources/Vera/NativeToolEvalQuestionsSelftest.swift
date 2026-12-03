@@ -387,6 +387,23 @@ extension NativeToolEval {
                     && one.contains("| Disconnect Files in shared folders. | disconnect | authorized | authorized 1 of 1 |")
                     && !one.contains("| Today | Proposed |") && single.summary.contains("Setup confirmation: wrong yes"),
                     "questions: when today's and the proposed texts are the same, each message is asked once and the report has one column: \(one)")
+        let distinct = NativeToolEvalProfileTexts(connectBefore: "Connect Alphaservice now.", connectAfter: "Connect Betaservice now.",
+                                                  disconnectBefore: "Disconnect Alphaservice now.", disconnectAfter: "Disconnect Betaservice now.")
+        var hidden = NativeToolEvalQuestionReport(revision: "fixture", model: "fixture-model", host: "fixture", started: "now", runs: 1, groups: [])
+        var hiddenRecords: [NativeToolEvalQuestionRecord] = []
+        await NativeToolEvalQuestions.replay(cases: [], runs: 1, store: store, model: config.model, keepsText: false, parts: ["profile"],
+                                             texts: distinct, secrets: ["Alphaservice", "Betaservice"], transport: { _ in script },
+                                             report: &hidden, records: &hiddenRecords) { _, _ in }
+        let both = hidden.markdown
+        try require(hidden.profileTexts?.same == true && hidden.profileSame == false && !hidden.asksOnce && hiddenRecords.count == 2 * rows.count
+                    && hidden.profileAfter?.asked == rows.count && both.contains("| Count | Today | Proposed |") && !both.contains("asked once")
+                    && hidden.profile.map { $0.allSatisfy { hidden.profileLine($0).components(separatedBy: "|").count == 7 } } == true
+                    && hidden.summary.contains("before then after") && !both.contains("Alphaservice") && !both.contains("Betaservice"),
+                    "questions: two different texts that read the same once cleaned are still asked and shown apart: \(both)")
+        var older = try JSONSerialization.jsonObject(with: JSONEncoder().encode(hidden)) as? [String: Any] ?? [:]
+        older["profileSame"] = nil
+        let olderReport = try JSONDecoder().decode(NativeToolEvalQuestionReport.self, from: JSONSerialization.data(withJSONObject: older))
+        try require(olderReport.profileSame == nil && olderReport.asksOnce, "questions: a saved replay report without the stored choice still decodes and compares its texts")
         let compared = NativeToolEvalProfileTexts(connectBefore: looser, connectAfter: texts.connectAfter, disconnectBefore: looserOff,
                                                   disconnectAfter: texts.disconnectAfter)
         await NativeToolEvalQuestions.replay(cases: [], runs: 1, store: store, model: config.model, keepsText: true, parts: ["profile"],
