@@ -109,7 +109,7 @@ enum NativeCompanionPromiseFixture {
     }
 
     static func pinnedWords() throws {
-        let sentence = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once this reply moves on or when a result comes in, so never say you'll do part of it afterwards."
+        let sentence = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once anything else has been looked up or done in this reply, or when the work's result comes in, so never say you'll do part of it afterwards."
         let later = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
         try require(NativeTaskTools.everythingNow == sentence, "The hand-off sentence is pinned")
         let description: String = NativeTaskTools.generalDescription
@@ -121,7 +121,11 @@ enum NativeCompanionPromiseFixture {
         try require(NativeTaskTools.inOrder == ordered && description.contains(ordered), "The description says how to hand off one thing after another")
         let saved = "Saved. If the message asks for anything this call didn't start, start that now, and never start the same thing twice. "
             + "Otherwise reply with one short first-person sentence saying what you'll do, then end your turn."
-        try require(NativeTaskTools.acknowledged == saved, "The acknowledgement doesn't tell the model to stop while part of the message is unstarted")
+        try require(NativeTaskTools.startTheRest == saved, "The acknowledgement doesn't tell the model to stop while part of the message is unstarted")
+        let plain = "Saved. Reply with one short first-person sentence saying what you'll do, then end your turn."
+        let ends = "Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn."
+        try require(NativeTaskTools.acknowledged == plain && description.contains(ends) && !description.contains("After it starts, give"),
+                    "Research and a document keep the plain acknowledgement, and the description ends the turn only once everything is handed off")
     }
 
     static func sentToCompanion() async throws {
@@ -174,7 +178,7 @@ enum NativeCompanionPromiseFixture {
         let results: [String] = CompanionAskedWorkFixture.results(answer)
         let references = try harness.repository.taskReferences(conversationID: nil)
         let objectives: Set<String> = Set(references.map(\.request.objective))
-        let bothSaved: Bool = results.count == 2 && results.allSatisfy { $0.contains("\"started\":true") }
+        let bothSaved: Bool = results.count == 2 && results.allSatisfy { $0.contains("\"started\":true") && $0.contains("start that now") }
         try require(bothSaved && objectives == [order, count],
                     "A second hand-off in the next step, after only a hand-off, starts too: \(results) \(objectives)")
         let places: [Int] = references.map { $0.origin.index ?? 0 }.sorted()

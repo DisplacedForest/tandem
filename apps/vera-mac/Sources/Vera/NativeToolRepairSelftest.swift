@@ -1094,7 +1094,7 @@ extension SelfTest {
                             && firstFields["fault"] == NativeJSONValue.string(NativeToolCallFault.invalidArguments.rawValue),
                             "A blank general objective is answered correctively before the next round: \(firstFields)")
                 try require(generalLog.all.map(\.call) == ["g-2"] && generalLog.all.map(\.arguments) == [["objective": .string(objective)]]
-                            && secondFields["message"] == NativeJSONValue.string(NativeTaskTools.acknowledged) && secondFields["started"] == NativeJSONValue.bool(false)
+                            && secondFields["message"] == NativeJSONValue.string(NativeTaskTools.startTheRest) && secondFields["started"] == NativeJSONValue.bool(false)
                             && saves.count == 1 && posts.count == 1 && references.count == 1 && references.first?.origin.index == 1
                             && references.first?.request.objective == objective && snapshot?.activities.map(\.state) == [.failed, .succeeded],
                             "A corrected general call reaches the closure in round two and is saved at index one: \(secondFields)")
