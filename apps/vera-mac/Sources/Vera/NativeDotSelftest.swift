@@ -69,7 +69,7 @@ extension SelfTest {
         guard let dotContext = store.dotContext(for: veraID, requestText: "what's next?") else {
             throw NativeTaskFixture.Failure.assertion("The Vera thread gets the standing context")
         }
-        try require(!dotContext.lowercased().contains("goal") && dotContext.hasPrefix("You are the user's standing assistant.") && !dotContext.contains("Ada") && dotContext.contains("Run commands in shared folders: Tandem leaves it to the user.")
+        try require(!dotContext.lowercased().contains("goal") && dotContext.hasPrefix("You are the user's standing assistant.") && !dotContext.contains("Ada") && dotContext.contains("Run commands in shared folders: Not allowed.")
                     && dotContext.contains("always handed to the user") && dotContext.contains(NativeDotContext.coordinatorNote)
                     && dotContext.count <= NativeDotContext.limit, "The standing context leaves the name to the session line and carries the coordinator role and the rules in effect")
         try require(store.dotContext(for: focused.id, requestText: "hi") == nil, "Focused chats never receive the standing context")
@@ -313,23 +313,41 @@ extension SelfTest {
         try require(approved().isEmpty && !stillActs, "Saving a draft removal revokes the prefix")
     }
 
+    nonisolated static let oldRuleChoiceWords: [String] = ["hand off", "hands off", "handed off", "handed back", "acts without asking",
+                                                           "runs without asking", "leaves it to the user", "leave it to the user"]
+
+    static func oldRuleChoiceWord(in text: String) -> String? {
+        let lowered = text.lowercased()
+        return oldRuleChoiceWords.first { lowered.contains($0) }
+    }
+
     private static func checkHeaderSummary() throws {
         let require = NativeTaskFixture.require
         let tightened = NativeRuleResolver(global: .defaults, conversation: NativeConversationRules(choices: [.commands: .handOff]), requestText: "")
         let summary = NativeDotContext.headerSummary(resolver: tightened)
-        try require(summary == "Asks first for Trash, sending, connected service changes and other changes. Hands off commands and risky commands.", "The header summary reads plainly: \(summary)")
+        try require(summary == "Allowed: file edits and reminders. Ask first: Trash, sending, connected service changes and other changes. Not allowed: commands and risky commands.", "The header summary reads plainly: \(summary)")
         let relaxed = NativeRules(choices: [.fileEdits: .act, .commands: .act, .trash: .act, .networkSends: .act, .riskyCommands: .act, .serviceChanges: .act, .otherChanges: .act])
         let quiet = NativeDotContext.headerSummary(resolver: NativeRuleResolver(global: relaxed, conversation: NativeConversationRules(), requestText: ""))
-        try require(quiet == "Acts without asking", "Nothing asking reads plainly: \(quiet)")
+        try require(quiet == "Allowed: file edits, commands, Trash, sending, risky commands, reminders, connected service changes and other changes.", "Nothing asking reads plainly: \(quiet)")
         let mixed = NativeRules(choices: [.fileEdits: .handOff, .commands: .ask, .trash: .ask, .networkSends: .act, .riskyCommands: .act, .serviceChanges: .act, .otherChanges: .act])
         let mixedSummary = NativeDotContext.headerSummary(resolver: NativeRuleResolver(global: mixed, conversation: NativeConversationRules(), requestText: ""))
-        try require(mixedSummary == "Asks first for commands and Trash. Hands off file edits.", "Mixed rules read plainly: \(mixedSummary)")
+        try require(mixedSummary == "Allowed: sending, risky commands, reminders, connected service changes and other changes. Ask first: commands and Trash. Not allowed: file edits.", "Mixed rules read plainly: \(mixedSummary)")
         let raw = NativeActionClass.allCases.map(\.rawValue) + NativeRuleChoice.allCases.map(\.rawValue)
         for choice in NativeRuleChoice.allCases {
             var each = NativeRules.defaults
             for action in NativeActionClass.configurable { each.set(choice, for: action) }
             let eachResolver = NativeRuleResolver(global: each, conversation: NativeConversationRules(), requestText: "")
-            for text in [NativeDotContext.render(resolver: eachResolver), NativeDotContext.headerSummary(resolver: eachResolver)] {
+            let rendered = NativeDotContext.render(resolver: eachResolver)
+            let rulesOnly = rendered.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "")
+            let header = NativeDotContext.headerSummary(resolver: eachResolver)
+            for text in [rulesOnly, header] {
+                try require(oldRuleChoiceWord(in: text) == nil, "The rules text for the model uses the names the user sees: \(oldRuleChoiceWord(in: text) ?? "") in \(text)")
+            }
+            try require(NativeActionClass.configurable.allSatisfy { rendered.contains("\($0.title): \(choice.title).") },
+                        "Every rule line opens with the visible choice \(choice.title)")
+            try require(header == "\(choice.title): file edits, commands, Trash, sending, risky commands, reminders, connected service changes and other changes.",
+                        "The header summary names \(choice.title): \(header)")
+            for text in [rendered, header] {
                 let lowered = text.lowercased()
                 try require(!lowered.contains("pre-approv") && !lowered.contains("preapprov") && !lowered.contains("go ahead") && !lowered.contains("go-ahead"),
                             "The rules text for the model never mentions a go ahead: \(text)")

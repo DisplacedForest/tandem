@@ -60,8 +60,8 @@ extension ChatStore {
         let introduction = !openings.isEmpty
         let nameDeclined = companionName == nil && openings.contains { $0.companionEvent?.observation == NativeCompanionEvent.nameDeclined }
         let questions = nameDeclined
-            ? "what may run without asking. The user chose not to name you yet, so do not ask for a name; if they offer one, save it"
-            : "name, then what may run without asking"
+            ? "which kinds of action are Allowed, Ask first or Not allowed. The user chose not to name you yet, so do not ask for a name; if they offer one, save it"
+            : "name, then which kinds of action are Allowed, Ask first or Not allowed"
         let onboarding = introduction && !dotProfile.setupCompleted
             ? "During setup ask one question at a time: \(questions). Apply answers only through the profile tool. Respect a skipped question and continue normal conversation whenever asked. Finish setup with the profile tool when the user has answered or skipped these questions."
             : "Do not restart onboarding."
