@@ -883,7 +883,7 @@ enum NativeDocumentWorker {
                     checkpoint.reaskReason = nil
                     return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
                 }
-                let response = try await call("rewrite-\(index)", prompt)
+                let response = try await call("revise-\(index)", prompt)
                 let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
                 var reason = parsed.reason
                 if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }

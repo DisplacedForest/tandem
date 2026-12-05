@@ -10,11 +10,12 @@ extension SelfTest {
         try await emptySectionHeadingOnly()
         try await emptySectionCoveredSent()
         try await emptySectionFinalGate()
+        try await emptySectionRewriteFinishes()
         try emptySectionRewritePrompt()
         try emptySectionFitted()
         try emptySectionSplitFits()
         try emptySectionCardFits()
-        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit, a split judged by the prompt that would be sent, a card naming sections always fits)")
+        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a saved empty section rewritten through the broker and finished, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit, a split judged by the prompt that would be sent, a card naming sections always fits)")
     }
 
     private static func emptySectionBodies() throws {
@@ -332,5 +333,48 @@ extension SelfTest {
         try require(gate.unicodeScalars.count <= limit && gate.contains("1 more"), "A long first heading with others still fits")
         try require(NativeDocumentWorker.sectionsMissingMessage(["A", "B"]) == "The sections “A” and “B” have nothing under the heading, so the document isn't finished. The other sections are kept. Write them again?",
                     "Short headings are all named")
+    }
+
+    private static func emptySectionRewriteFinishes() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let harness = try emptySectionHarness(repository, NativeTaskEngineCounter()) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(["Watering", "Seasons", "Pests"]) }
+            if job.phase == "draft-1" { return .text(" ") }
+            if job.phase == "revise-1" { return .text("Water less in winter and move pots away from cold glass.") }
+            return .text("Water when the top inch is dry.")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "The document pauses on its empty draft")
+        guard let engineID = try repository.taskReference(id: reference.id)?.remoteTaskID else {
+            throw NativeTaskFixture.Failure.assertion("The paused document has a saved id")
+        }
+        var saved = NativeDocumentCheckpoint()
+        saved.phase = NativeDocumentPhase.assemble.rawValue
+        saved.outline = ["Watering", "Seasons", "Pests"].map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        saved.drafts = ["", "", ""]
+        saved.revisions = ["Water when the top inch is dry.", "### Spring\n\n### Winter", "Check under the leaves."]
+        saved.retry = true
+        let encoded = String(decoding: try saved.encoded(), as: UTF8.self)
+        try await repository.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ? WHERE id = ?", arguments: [encoded, engineID])
+        }
+        await harness.tracker.retry(reference.id)
+        let named = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionsMissingMessage(["Seasons"]))
+        try require(try await harness.wait(seconds: 120) {
+            try harness.state(reference) == .needsDecision && repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt == named
+        }, "Saved work with an empty section stops at the card naming it")
+        await harness.tracker.retry(reference.id)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "Writing it again finishes the document")
+        let rewrites = await recorder.all().filter { $0.phase == "revise-1" }
+        try require(rewrites.count == 1 && SectionTextFixture.system(rewrites[0]).contains("Write this section again."), "Only the empty section was asked for again")
+        let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
+        try require(report.contains("## Watering\n\nWater when the top inch is dry.") && report.contains("## Seasons\n\nWater less in winter")
+                    && report.contains("## Pests\n\nCheck under the leaves.") && DocumentBody.emptyHeadings(report).isEmpty,
+                    "The rewritten section sits between its kept neighbours: \(report)")
+        await harness.stop()
     }
 }
