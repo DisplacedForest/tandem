@@ -30,6 +30,13 @@ struct ServiceAllowConfirm: Equatable, Hashable, Identifiable, Sendable {
 
     static func undescribed(_ service: String) -> String { "\(service) doesn't describe it." }
 
+    static func unnamedTool(_ tool: NativeServiceTool) -> ServiceAllowConfirm {
+        let said = NativeToolRepair.plain(tool.detail)
+        return ServiceAllowConfirm(question: "Allow everything this tool can do in \(tool.service) without asking?",
+                                   quotes: [Quote(title: "What \(tool.service) says it does",
+                                                  text: said.isEmpty ? undescribed(tool.service) : tool.detail.trimmingCharacters(in: .whitespacesAndNewlines))])
+    }
+
     static func tool(_ tool: NativeServiceTool) -> ServiceAllowConfirm {
         let said = NativeToolRepair.plain(tool.detail)
         return ServiceAllowConfirm(question: "Allow everything \(tool.tool) can do in \(tool.service) without asking?",

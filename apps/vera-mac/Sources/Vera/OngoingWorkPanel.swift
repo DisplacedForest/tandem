@@ -31,6 +31,7 @@ struct OngoingWorkItem: Identifiable, Equatable {
     }
 
     var isActive: Bool { glyph == .running || glyph == .waiting }
+    var isOngoing: Bool { isActive || glyph == .held }
 }
 
 struct OngoingWorkGroup: Identifiable, Equatable {
@@ -50,6 +51,14 @@ enum OngoingWorkMetrics {
 enum OngoingWork {
     static let otherTitle = "Other"
     static let readyToOpen = "Ready to open"
+    static let ongoingTitle = "Ongoing work"
+    static let finishedTitle = "Finished or stopped"
+    static let nothingOngoing = "Nothing running right now."
+    static let waitingRetry = "Waiting for you to retry"
+
+    static func split(_ items: [OngoingWorkItem]) -> (ongoing: [OngoingWorkItem], finished: [OngoingWorkItem]) {
+        (items.filter(\.isOngoing), items.filter { !$0.isOngoing })
+    }
 
     static func presentation(status: NativeTaskCardPresentation.Status, document: Bool,
                              hasArtifact: Bool, title: String? = nil) -> (glyph: OngoingWorkItem.Glyph, state: String) {
@@ -71,8 +80,9 @@ enum OngoingWork {
         let artifact = newFlow.contains(reference.id) ? nil : display?.artifact
         let shown = presentation(status: status, document: document, hasArtifact: artifact != nil, title: display?.card.statusTitle)
         let offered = display.map { NativeDisplayBlocksView.displayed($0.card, connected: connected?.contains(reference.id.uuidString) ?? true).card }
+        let line = display.map { $0.card.asksRetry ? waitingRetry : $0.card.listState(shown.state) } ?? shown.state
         return OngoingWorkItem(reference: reference, title: reference.request.displayTitle,
-                               state: display?.card.listState(shown.state) ?? shown.state, glyph: shown.glyph, artifact: artifact,
+                               state: line, glyph: shown.glyph, artifact: artifact,
                                stopTitle: offered.flatMap { $0.canCancel && [.preparing, .queued, .working].contains($0.status) ? $0.stopTitle : nil })
     }
 
@@ -235,7 +245,7 @@ struct OngoingWorkPanel: View {
                                       connected: store.connectedNativeTaskIDs)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text("Ongoing work")
+                Text(OngoingWork.ongoingTitle)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.warmTextPrimary)
                     .accessibilityAddTraits(.isHeader)
@@ -248,17 +258,11 @@ struct OngoingWorkPanel: View {
             }
             .frame(height: ConversationMetrics.avatarSize)
             .padding(.horizontal, 24).padding(.top, onClose == nil ? 36 : 24).padding(.bottom, 16)
-            if items.isEmpty {
-                Text("Nothing running right now.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.warmTextSecondary)
-                    .padding(.horizontal, 24)
-                Spacer(minLength: 0)
-            } else if renderSafe {
-                list(items)
+            if renderSafe {
+                sections(items)
                 Spacer(minLength: 0)
             } else {
-                ScrollView { list(items) }
+                ScrollView { sections(items) }
             }
             if !store.nativeTaskReferences.isEmpty {
                 Button { showingAll = true } label: {
@@ -278,6 +282,28 @@ struct OngoingWorkPanel: View {
                 onSelect(reference)
             })
             .environmentObject(store)
+        }
+    }
+
+    private func sections(_ items: [OngoingWorkItem]) -> some View {
+        let parts = OngoingWork.split(items)
+        return VStack(alignment: .leading, spacing: 0) {
+            if parts.ongoing.isEmpty {
+                Text(OngoingWork.nothingOngoing)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.warmTextSecondary)
+                    .padding(.horizontal, 24).padding(.bottom, 8)
+            } else {
+                list(parts.ongoing)
+            }
+            if !parts.finished.isEmpty {
+                Text(OngoingWork.finishedTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.warmTextSecondary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 8)
+                list(parts.finished)
+            }
         }
     }
 
