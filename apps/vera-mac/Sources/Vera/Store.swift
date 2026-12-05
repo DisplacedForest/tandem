@@ -43,7 +43,7 @@ final class ChatStore: ObservableObject {
     @Published var memoryRetrievalTraces: [String: NativeMemoryRetrievalTrace] = [:]
     @Published var inspectedMemoryTrace: NativeMemoryRetrievalTrace?
     @Published private(set) var queuedMemoryTurns: [NativeMemoryQueuedTurn] = []
-    var memoryServerFailures: Set<NativeMemoryOperation> = []
+    var memoryAddressFailures: [NativeMemoryOperation: Bool] = [:]
     var memoryServiceKey = ""
     private var drainingMemoryQueue = false
     private(set) var memoryProbeGeneration = 0
@@ -956,14 +956,19 @@ final class ChatStore: ObservableObject {
 
     func settledMemoryState() -> NativeMemoryServiceState {
         guard nativeMemorySettings.enabled else { return .off }
-        if !memoryServerFailures.isEmpty, nativeMemoryService != nil { return .unreachable(queuedMemoryTurns.count) }
+        if !memoryAddressFailures.isEmpty, nativeMemoryService != nil { return .unreachable(queuedMemoryTurns.count) }
         if let service = nativeMemoryService, !service.suggestionsConfigured { return .setupRequired }
         if !memoryProposals.isEmpty { return .pendingReview(memoryProposals.count) }
         return .ready
     }
 
     func memoryAnswered(_ operation: NativeMemoryOperation) {
-        memoryServerFailures.remove(operation)
+        memoryAddressFailures[operation] = nil
+    }
+
+    func memoryAddressFailed(_ error: NativeMemoryServiceError?, _ operation: NativeMemoryOperation) {
+        guard let error, error.isUnreachable else { return }
+        memoryAddressFailures[operation] = error.isServerError
     }
 
     nonisolated static func memoryServiceKey(_ service: (any NativeMemoryServing)?) -> String {
@@ -989,7 +994,7 @@ final class ChatStore: ObservableObject {
         let key = Self.memoryServiceKey(service)
         if key != memoryServiceKey {
             memoryServiceKey = key
-            memoryServerFailures = []
+            memoryAddressFailures = [:]
         }
         reloadNativeMemory()
         runMemoryGroom()
@@ -1012,7 +1017,7 @@ final class ChatStore: ObservableObject {
             let models = try await service.probe()
             guard generation == memoryProbeGeneration else { return memoryEndpointStatus }
             memoryEndpointStatus = .connected(models: models.count)
-            memoryAnswered(.probe)
+            memoryAddressFailures = memoryAddressFailures.filter { $0.value && $0.key != .probe }
             indexApprovedMemoryIfNeeded()
             await drainQueuedMemoryTurns()
             if case .unreachable = memoryServiceState, queuedMemoryTurns.isEmpty { reloadNativeMemory() }
@@ -1021,7 +1026,7 @@ final class ChatStore: ObservableObject {
             guard generation == memoryProbeGeneration else { return memoryEndpointStatus }
             memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
             let failure = error as? NativeMemoryServiceError
-            if failure?.isServerError == true { memoryServerFailures.insert(.probe) }
+            memoryAddressFailed(failure, .probe)
             if failure?.isUnreachable == true, memoryServiceState.isSettled {
                 memoryServiceState = .unreachable(queuedMemoryTurns.count)
             }
@@ -1048,7 +1053,7 @@ final class ChatStore: ObservableObject {
         Self.logMemoryProblem(error, "memory_failed")
         let failure = error as? NativeMemoryServiceError
         if failure == .notConfigured { return settledMemoryState() }
-        if failure?.isServerError == true { memoryServerFailures.insert(operation) }
+        memoryAddressFailed(failure, operation)
         if failure?.isUnreachable == true { return .unreachable(queuedMemoryTurns.count) }
         return .retrievalUnavailable(MemoryScreenCopy.problem(error))
     }
@@ -1611,7 +1616,7 @@ final class ChatStore: ObservableObject {
             reloadNativeMemory()
         } catch let error as NativeMemoryServiceError where error.isEndpointOutage {
             Self.logMemoryProblem(error, "memory_extraction_failed")
-            if error.isServerError { memoryServerFailures.insert(.suggest) }
+            memoryAddressFailed(error, .suggest)
             memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
             enqueueMemoryTurn(NativeMemoryQueuedTurn(
                 user: user, assistant: assistant, source: source, turnKey: turnKey,

@@ -235,6 +235,32 @@ enum MemoryStatesFixture {
         manualStore.requestMemoryChange("Remember that I drink tea in the morning")
         try await NativeSessionFixture.eventually("A manual request that works returns to Ready") { manualStore.memoryServiceState == .ready }
 
+        let downBlank = MemoryStatesService(address: .unreachable, suggestions: false)
+        let downBlankStore = try store(downBlank)
+        await turn(downBlankStore, downBlank)
+        try require(downBlankStore.memoryServiceState == .unreachable(0),
+                    "An unreachable address shows first even when suggestions aren't set up: \(downBlankStore.memoryServiceState)")
+        downBlank.address = .answering
+        _ = await downBlankStore.probeMemoryEndpoint()
+        try require(downBlankStore.memoryServiceState == .setupRequired,
+                    "Once the address answers, set-up shows: \(downBlankStore.memoryServiceState)")
+
+        let scanning = MemoryStatesService(address: .answering, suggestions: true)
+        scanning.suggest = .serverError
+        let scanStore = try store(scanning)
+        var scanSettings = settings()
+        scanSettings.searchPastChats = true
+        scanStore.updateNativeMemory(settings: scanSettings, service: scanning)
+        scanStore.conversations.append(Conversation(id: UUID().uuidString, title: "Tea", messages: [
+            Message(role: .user, text: "I drink green tea every morning before work"),
+            Message(role: .assistant, text: "Green tea before work, noted."),
+        ], updatedAt: Date()))
+        scanStore.searchPastChatsForMemory()
+        try await NativeSessionFixture.eventually("A past-chat scan hits the server error") { scanStore.memoryServiceState == .unreachable(0) }
+        scanning.suggest = .answering
+        scanStore.searchPastChatsForMemory()
+        try await NativeSessionFixture.eventually("A past-chat scan that works returns to Ready") { scanStore.memoryServiceState == .ready }
+
         let waitingRepository = try LocalChatRepository(inMemory: true)
         try waitingRepository.saveProposal(pending())
         let waiting = MemoryStatesService(address: .answering, suggestions: false)
@@ -259,7 +285,7 @@ enum MemoryStatesFixture {
             try require(error == .serverError(500) && error.isUnreachable && error.localizedDescription == MemoryScreenCopy.unreachable,
                         "A 5xx from the address is a server error that reads as unreachable, with no server text: \(error)")
         }
-        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, server errors from the address)")
+        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, server errors from the address)")
     }
 }
 
