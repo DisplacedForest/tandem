@@ -195,7 +195,7 @@ enum PromptIdentitySelftest {
         try await NativeSessionFixture.eventually("The companion replies") {
             tooled.selected?.messages.last?.role == .assistant && tooled.selected?.messages.last?.state == .complete
         }
-        let companionSent = tooledTransport.histories.last?.first { $0.role == "system" }?.content ?? ""
+        let companionSent = tooledTransport.histories.last { $0.first?.content != NativeCompanionPromise.judgePrompt }?.first { $0.role == "system" }?.content ?? ""
         try require(companionSent.contains(NativeFolderTools.noFolderCompanion) && !companionSent.contains(NativeFolderTools.noFolderChat),
                     "The companion's sent prompt has its own no-folder note and not the ordinary chat's")
         guard let garden = tooled.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("The tooled store makes a project") }
