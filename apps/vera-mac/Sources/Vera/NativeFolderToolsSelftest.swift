@@ -87,6 +87,7 @@ extension SelfTest {
         try require(NativeFolderAccess(grants: []).roots.isEmpty, "No grants means no roots")
         let gone = FolderGrant(path: base.appendingPathComponent("vanished").path, name: "vanished", bookmark: nil)
         try require(NativeFolderAccess(grants: [gone]).roots.isEmpty, "A grant whose folder is gone contributes no root")
+        try await runFolderNameRepeatedInPath(base: base, outside: outside)
 
         let swapRoot = base.appendingPathComponent("swap", isDirectory: true)
         try manager.createDirectory(at: swapRoot, withIntermediateDirectories: true)
@@ -341,5 +342,84 @@ extension SelfTest {
         try require(NativeFolderTools.accessNotes(enabledIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID], grants: [grant]).isEmpty,
                     "An enabled shared folder adds no misleading unavailable note")
         print("  native folder tools OK (grants, identity, bookmarks, path guard, symlink refusal, swapped root, list, bounded reads, binary, search caps, write, edit, CRLF, permissions, long names, move, mkdir, ledger, advertisement, scripted loop, revocation, persistence, diff)")
+    }
+
+    static func runFolderNameRepeatedInPath(base: URL, outside: URL) async throws {
+        let require = NativeTaskFixture.require
+        let manager = FileManager.default
+        let shared = base.appendingPathComponent("Tandem Walkthrough", isDirectory: true)
+        try manager.createDirectory(at: shared, withIntermediateDirectories: true)
+        let grant = try FolderGrant.make(url: shared)
+        let access = NativeFolderAccess(grants: [grant])
+        let root = grant.path
+        let ledger = NativeFileChangeLedger()
+        let nested = root + "/Tandem Walkthrough"
+
+        try require(try access.locate("Tandem Walkthrough/notes.txt").components == ["notes.txt"],
+                    "A relative path that starts with the shared folder's own name locates inside the shared folder")
+        _ = try NativeFolderTools.write(try access.locate("Tandem Walkthrough/notes.txt"), content: "one line", ledger: ledger)
+        try require(manager.fileExists(atPath: root + "/notes.txt") && !manager.fileExists(atPath: nested),
+                    "A write named after the shared folder lands in it, with no second folder of the same name")
+        let read = try NativeFolderTools.read(try access.locate("Tandem Walkthrough/notes.txt"), startLine: 1, maximumBytes: 1024)
+        guard case .object(let readFields) = read, case .string(let content)? = readFields["content"] else { throw NativeTaskFixture.Failure.assertion("Read shape") }
+        try require(content == "one line", "A read named after the shared folder reads the file in it")
+        let byName = try access.locate("Tandem Walkthrough")
+        let byLowercaseName = try access.locate("tandem walkthrough/")
+        try require(byName.components.isEmpty && byLowercaseName.components.isEmpty,
+                    "The shared folder's own name alone is the shared folder, in any letter case")
+        let listed = try NativeFolderTools.list(try access.locate("Tandem Walkthrough"), hidden: false)
+        guard case .object(let listing) = listed, case .array(let entries)? = listing["entries"] else { throw NativeTaskFixture.Failure.assertion("Listing shape") }
+        try require(entries.count == 1, "Listing the shared folder by name lists the shared folder")
+        _ = try NativeFolderTools.makeDirectory(try access.locate("Tandem Walkthrough/drafts"), ledger: ledger)
+        try require(manager.fileExists(atPath: root + "/drafts") && !manager.fileExists(atPath: nested),
+                    "Making a folder named after the shared folder makes it directly inside")
+        _ = try NativeFolderTools.move(from: try access.locate("Tandem Walkthrough/notes.txt"), to: try access.locate("TANDEM WALKTHROUGH/drafts/notes.txt"), ledger: ledger)
+        try require(manager.fileExists(atPath: root + "/drafts/notes.txt") && !manager.fileExists(atPath: nested),
+                    "A move named after the shared folder stays inside it")
+
+        do {
+            _ = try NativeFolderTools.write(try access.locate("Tandem Walkthrough/nowhere/plan.txt"), content: "x", ledger: ledger)
+            throw NativeTaskFixture.Failure.assertion("A write under a missing folder fails")
+        } catch let error as NativeFolderAccessError {
+            try require(error == .missingFolder(file: root + "/nowhere/plan.txt", folder: root + "/nowhere"),
+                        "A missing folder names the full file path and the missing folder: \(error)")
+            let message = error.localizedDescription
+            try require(message.contains(root + "/nowhere/plan.txt") && !message.lowercased().contains("create"),
+                        "The missing folder message gives the full path and doesn't say to create it: \(message)")
+        }
+        try require(!manager.fileExists(atPath: root + "/nowhere"), "A failed write creates no folder")
+        _ = try NativeFolderTools.makeDirectory(try access.locate("Tandem Walkthrough/projects/garden"), ledger: ledger)
+        _ = try NativeFolderTools.write(try access.locate("projects/garden/plan.txt"), content: "x", ledger: ledger)
+        try require(manager.fileExists(atPath: root + "/projects/garden/plan.txt"), "A new subfolder that was asked for is still created and used")
+
+        for escape in ["Tandem Walkthrough/../outside/secret.txt", "Tandem Walkthrough/../../etc/hosts", "Tandem Walkthrough/..", "../Tandem Walkthrough/notes.txt"] {
+            do {
+                _ = try access.locate(escape)
+                throw NativeTaskFixture.Failure.assertion("Escape must be refused: \(escape)")
+            } catch NativeFolderAccessError.invalidPath {}
+        }
+
+        let twin = base.appendingPathComponent("Twin", isDirectory: true)
+        try manager.createDirectory(at: twin.appendingPathComponent("Twin"), withIntermediateDirectories: true)
+        let twinAccess = NativeFolderAccess(grants: [try FolderGrant.make(url: twin)])
+        try require(try twinAccess.locate("Twin/a.txt").components == ["Twin", "a.txt"], "A real subfolder with the shared folder's name is kept")
+        _ = try NativeFolderTools.write(try twinAccess.locate("Twin/a.txt"), content: "x", ledger: ledger)
+        try require(manager.fileExists(atPath: twin.resolvingSymlinksInPath().path + "/Twin/a.txt"), "A write to the real same-named subfolder goes into it")
+
+        let linked = base.appendingPathComponent("Linked", isDirectory: true)
+        try manager.createDirectory(at: linked, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: linked.appendingPathComponent("Linked"), withDestinationURL: outside)
+        let linkedAccess = NativeFolderAccess(grants: [try FolderGrant.make(url: linked)])
+        let throughLink = try linkedAccess.locate("Linked/secret.txt")
+        try require(throughLink.components == ["Linked", "secret.txt"], "A same-named symbolic link is not mistaken for the shared folder")
+        do {
+            _ = try NativeFolderTools.read(throughLink, startLine: 1, maximumBytes: 1024)
+            throw NativeTaskFixture.Failure.assertion("A same-named symbolic link is still refused")
+        } catch NativeFolderAccessError.symlink {}
+
+        let write = NativeFolderTools.definitions(grants: { [grant] }, ledger: ledger).first { $0.name == NativeFolderTools.writeName }
+        let described = write?.description ?? ""
+        try require(described.contains("asked for that new folder") && !described.contains("If the folder is missing, create it"),
+                    "The write tool only suggests a new folder the person asked for")
     }
 }

@@ -156,7 +156,7 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: writeName, title: "Write a file",
-                description: "Creates a text file, or replaces all of an existing file's text, inside the folders shared with this chat. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing, create it with \(mkdirName) and retry once; if it is refused, tell the person plainly.",
+                description: "Creates a text file, or replaces all of an existing file's text, inside the folders shared with this chat. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing and the person asked for that new folder, create it with \(mkdirName) and retry once; if they didn't ask for it, tell them which folder is missing. If it is refused, tell the person plainly.",
                 parameters: schema(properties: [
                     "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to create or replace: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                     "content": .object(["type": .string("string"), "minLength": .number(0), "description": .string("The complete new text of the file, at most 1 MB as UTF-8. May be empty.")]),
@@ -188,7 +188,7 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: moveName, title: "Move or rename",
-                description: "Moves or renames one file or folder within the folders shared with this chat. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisites: to must not exist yet and its parent folder must exist; a shared folder itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists or its folder is missing, pick another name or create the folder with \(mkdirName), then retry once.",
+                description: "Moves or renames one file or folder within the folders shared with this chat. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisites: to must not exist yet and its parent folder must exist; a shared folder itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists, pick another name and retry once. If its folder is missing, create it with \(mkdirName) and retry once only when the person asked for that new folder; otherwise tell them which folder is missing.",
                 parameters: schema(properties: [
                     "from": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The existing file or folder: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                     "to": .object(["type": .string("string"), "minLength": .number(1), "description": .string("Where it should end up, including its name: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
@@ -204,7 +204,7 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: mkdirName, title: "Create a folder",
-                description: "Creates a folder, along with any missing folders above it, inside the folders shared with this chat. When to use: the person wants a new folder, or a file needs to be saved where no folder exists yet. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside the shared folders, use a path inside one.",
+                description: "Creates a folder, along with any missing folders above it, inside the folders shared with this chat. When to use: the person wants a new folder, or a file they asked for belongs in a new folder they named. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside the shared folders, use a path inside one.",
                 parameters: schema(properties: [
                     "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to create: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                 ], required: ["path"]),
@@ -429,7 +429,12 @@ enum NativeFolderTools {
     static func write(_ location: NativeFolderLocation, content: String, ledger: NativeFileChangeLedger, commit: () throws -> Void = {}) throws -> NativeJSONValue {
         try requireChangeable(location)
         guard !location.components.isEmpty else { throw NativeFolderAccessError.notADirectory(location.path) }
-        let directory = try NativeFolderIO.parent(of: location)
+        let directory: NativeFolderDescriptor
+        do {
+            directory = try NativeFolderIO.parent(of: location)
+        } catch NativeFolderAccessError.notFound(let folder) {
+            throw NativeFolderAccessError.missingFolder(file: location.path, folder: folder)
+        }
         var existed = false
         var before: String?
         switch NativeFolderIO.lookup(directory, location.name) {
