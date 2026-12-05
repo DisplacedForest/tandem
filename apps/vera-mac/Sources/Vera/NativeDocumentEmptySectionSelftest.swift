@@ -68,6 +68,10 @@ extension SelfTest {
         try require(account == ["Most houseplants die from too much water.", "Signs", "Yellow leaves mean too much.", "Crisp edges mean too little.", "A table of Plant, Every"],
                     "The account is the sub-headings and each block's first sentence: \(account)")
         try require(DocumentBody.account("").isEmpty, "An empty body has no account")
+        try require(DocumentBody.account("- [ ] Inspect leaves. Look underneath.\n- [x] Water roots.") == ["Inspect leaves.", "Water roots."],
+                    "Checklist items are part of the account")
+        try require(NativeDocumentWorker.parseSectionText("- [ ] Inspect leaves.", heading: "Seasons") == .accepted("- [ ] Inspect leaves."),
+                    "A checklist counts as a section's text")
     }
 
     private static func emptySectionHarness(_ repository: LocalChatRepository, _ counter: NativeTaskEngineCounter,
@@ -177,14 +181,15 @@ extension SelfTest {
         await harness.stop()
     }
 
-    private static func emptySectionPayload() throws -> Data {
+    private static func emptySectionPayload(contextTokens: Int? = nil) throws -> Data {
         let request = try NativeResearchTaskRequest(objective: SectionTextFixture.brief, deliverables: SectionTextFixture.inputs, workerType: "document", title: "Handbook")
-        let binding = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+        var binding = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+        binding.contextTokens = contextTokens
         return try JSONEncoder().encode(NativeResearchTaskPayload(request: request, nativeBinding: binding))
     }
 
-    private static func emptySectionRecord(_ checkpoint: NativeDocumentCheckpoint, reply: Data? = nil) throws -> NativeTaskRecord {
-        NativeTaskRecord(id: "fixture", workerType: "document", payload: try emptySectionPayload(), state: .running, checkpoint: try checkpoint.encoded(),
+    private static func emptySectionRecord(_ checkpoint: NativeDocumentCheckpoint, reply: Data? = nil, contextTokens: Int? = nil) throws -> NativeTaskRecord {
+        NativeTaskRecord(id: "fixture", workerType: "document", payload: try emptySectionPayload(contextTokens: contextTokens), state: .running, checkpoint: try checkpoint.encoded(),
                          result: nil, decision: nil, decisionReply: reply, cancelRequested: false, generation: 1, createdAt: 0, updatedAt: 0)
     }
 
@@ -209,6 +214,13 @@ extension SelfTest {
         try require(NativeTaskProjection.documentMilestone(projected) == "Writing section 2 of 3 again.", "The progress line names the section being written again")
         try require(NativeDocumentWorker.sectionsMissingMessage(["A", "B", "C"]).hasPrefix("The sections “A”, “B” and “C” have nothing under the heading")
                     && NativeDocumentWorker.sectionsMissingMessage(["A", "B"]).hasSuffix("Write them again?"), "Several sections read as a list")
+        let retry = try NativeTaskStore.canonical(["action": "retry"])
+        let crowded = try await NativeDocumentWorker.step(try emptySectionRecord(held, reply: retry, contextTokens: 1), exchange: exchange, identity: identity)
+        let crowdedPrompt = (try? NativeTaskStore.object(crowded.decision ?? Data()))?["prompt"] as? String
+        try require(crowded.state == .needsDecision && crowdedPrompt == NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.planGrewMessage),
+                    "A rewrite too big to send says so instead of calling the section empty: \(String(describing: crowdedPrompt))")
+        let kept = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: crowded.checkpoint)
+        try require(kept.rewrite == [1] && kept.revisions == saved.revisions, "The section and the rewrite are kept for the next try")
         var finished = saved
         finished.revisions[1] = "Water less in winter."
         let done = try await NativeDocumentWorker.step(try emptySectionRecord(finished), exchange: exchange, identity: identity)
@@ -234,6 +246,13 @@ extension SelfTest {
         try require(context["section"] as? Int == 2 && context["draft"] == nil, "The rewrite is for the empty section")
         let covered = (context["covered"] as? [[String: Any]])?.map { $0["heading"] as? String } ?? []
         try require(covered == ["Watering", "Pests"], "The rewrite knows what every other section says")
+        var checklist = checkpoint
+        checklist.revisions[0] = "- [ ] Inspect leaves.\n- [x] Water roots."
+        let listed = NativeDocumentWorker.messages(payload: payload, checkpoint: checklist, identity: identity)
+        let listedContext = (try? JSONSerialization.jsonObject(with: Data((listed.last?.content ?? "").utf8)) as? [String: Any]) ?? [:]
+        let first = (listedContext["covered"] as? [[String: Any]])?.first
+        try require(first?["heading"] as? String == "Watering" && first?["points"] as? [String] == ["Inspect leaves.", "Water roots."],
+                    "A checklist section is in the covered list sent with the section")
         try require(NativeDocumentWorker.parseSectionText("### Spring", heading: "Seasons") == .rejected("empty_heading"), "The rewrite is held to the same check")
     }
 

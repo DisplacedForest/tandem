@@ -882,7 +882,10 @@ enum NativeDocumentWorker {
             }
             if let index = checkpoint.rewriting {
                 let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
-                guard policy.fits(prompt) else { return try rewriteStuck(&checkpoint, reason: nil) }
+                guard policy.fits(prompt) else {
+                    checkpoint.reaskReason = nil
+                    return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
+                }
                 let response = try await call("rewrite-\(index)", prompt)
                 let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
                 guard let text = parsed.value else { return try rejected(&checkpoint, reason: parsed.reason, legacy: policy.legacy) }

@@ -77,7 +77,7 @@ enum DocumentBody {
                 blocks.append(.heading(level: Int(cmark_node_get_heading_level(node)), text: text(node)))
             case "thematic_break":
                 blocks.append(.divider)
-            case "block_quote", "item":
+            case "block_quote", "item", "tasklist":
                 nested += inner(node)
                 blocks.append(filled(node) ? .prose(Node(node)) : .divider)
             case "list":
@@ -136,11 +136,11 @@ enum DocumentBody {
         switch kind(node) {
         case "paragraph":
             return [firstSentence(text(node))].filter { !$0.isEmpty }
-        case "list", "block_quote", "item":
+        case "list", "block_quote", "item", "tasklist":
             var points: [String] = []
             var child = cmark_node_first_child(node)
             while let inner = child {
-                if kind(inner) == "item" {
+                if ["item", "tasklist"].contains(kind(inner)) {
                     if let lead = firstBlock(inner) { points.append(lead) }
                 } else {
                     points += summary(inner)
