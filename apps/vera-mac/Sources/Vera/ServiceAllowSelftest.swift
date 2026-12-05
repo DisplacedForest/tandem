@@ -106,9 +106,9 @@ enum ServiceAllowSelftest {
         places.services["mcp_one"] = first
         places.tools["mcp_one"] = first.words
         let here = row(record(.conversation("c")))
-        try require(here.line.plain(name: nil) == "Always allow post_update in Synthetic tracker, in Evening lights" && here.widens && here.confirm == .tool(first), "The row names the tool: \(here)")
-        try require(row(record(.conversation("c"), .forbid)).line.plain(name: nil) == "Never allow post_update in Synthetic tracker, in Evening lights", "A never reads the same way")
-        try require(row(record(.everywhere)).line.plain(name: nil) == "Always allow post_update in Synthetic tracker, everywhere", "An everywhere row says so")
+        try require(here.line.plain(name: nil) == "Always allow post update in Synthetic tracker, in Evening lights" && here.widens && here.confirm == .tool(first), "The row names the tool: \(here)")
+        try require(row(record(.conversation("c"), .forbid)).line.plain(name: nil) == "Never allow post update in Synthetic tracker, in Evening lights", "A never reads the same way")
+        try require(row(record(.everywhere)).line.plain(name: nil) == "Always allow post update in Synthetic tracker, everywhere", "An everywhere row says so")
         try require(!row(record(.conversation("c"), tool: nil)).widens && row(record(.conversation("c"), .forbid, tool: nil)).widens, "An allow for every service never widens")
         let repository = try LocalChatRepository(inMemory: true)
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository)

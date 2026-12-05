@@ -813,7 +813,7 @@ struct ShotView: View {
         return VStack(spacing: 0) {
             HStack {
                 Text("Plugins").font(.system(size: 22, weight: .bold))
-                InfoTip(text: "What Tandem is connected to: each integration unlocks capabilities across the app.", size: 13)
+                InfoTip(text: "What Tandem is connected to: each plugin unlocks capabilities across the app.", size: 13)
                 Text("\(entries.filter(\.enabled).count)/\(entries.count)")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.surface).clipShape(Capsule())

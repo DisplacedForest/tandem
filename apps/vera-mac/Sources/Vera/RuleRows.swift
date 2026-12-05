@@ -80,10 +80,53 @@ enum RuleRows {
         record.action == .serviceChanges && record.wholeTool
     }
 
+    static func readsInternal(_ title: String) -> Bool {
+        let text = plain(title)
+        guard !text.isEmpty else { return false }
+        if text.contains("_") { return true }
+        if text.range(of: "[a-z][A-Z]", options: .regularExpression) != nil { return true }
+        if text.range(of: "[A-Z]{2,}-[A-Z]|[A-Z]-[A-Z]{2,}", options: .regularExpression) != nil { return true }
+        if !text.contains(" "), text.range(of: "[-./:]", options: .regularExpression) != nil { return true }
+        return false
+    }
+
+    static func readable(_ name: String) -> String {
+        guard readsInternal(name) else { return plain(name) }
+        var text = plain(name).replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+        text = text.replacingOccurrences(of: "[_./:]+", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "([A-Za-z])-([A-Za-z])", with: "$1 $2", options: .regularExpression)
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    static func doesWhat(_ detail: String?) -> String {
+        let text = plain(detail ?? "")
+        guard !text.isEmpty else { return "" }
+        var end = text.endIndex
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { _, range, _, stop in
+            end = range.upperBound
+            stop = true
+        }
+        var first = text[..<end].trimmingCharacters(in: .whitespaces)
+        while let last = first.last, ".!:;".contains(last) { first.removeLast() }
+        guard let lead = first.first else { return "" }
+        let second = first.dropFirst().first
+        let keepCase = second.map { $0.isUppercase } ?? true
+        return keepCase ? first : lead.lowercased() + first.dropFirst()
+    }
+
+    static func plainTool(title: String, detail: String?, service: String?) -> String {
+        let name = plain(title)
+        let owner = plain(service ?? "")
+        if !name.isEmpty, !readsInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
+        let what = doesWhat(detail)
+        if owner.isEmpty { return what.isEmpty ? readable(name) : what }
+        return what.isEmpty ? "an action in \(owner)" : "\(owner) (\(what))"
+    }
+
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
         let lead = lead(record.effect)
-        let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
-        let saved = toolName(record)
+        let live = readable(record.toolID.flatMap { tools[$0] } ?? "")
+        let saved = readable(toolName(record))
         let fallback = saved == fallbackTool && record.action == .serviceChanges ? goneService : saved
         return "\(lead) \(live.isEmpty ? fallback : live)"
     }
@@ -174,7 +217,7 @@ enum RuleRows {
 
     static func through(_ record: NativeRuleRecord, tools: [String: String]) -> String {
         guard let id = record.toolID, id != NativeCommandTools.toolID else { return "" }
-        let name = plain(tools[id] ?? "")
+        let name = readable(tools[id] ?? "")
         return " through " + (name.isEmpty ? goneTool : name)
     }
 
@@ -201,7 +244,10 @@ enum RuleRows {
             }
         }
         if wholeServiceTool(record) { return serviceSentence(record, tools: tools) }
-        if record.toolID != nil { return "\(colon(lead)) \(toolName(record))" }
+        if let id = record.toolID {
+            let live = readable(tools[id] ?? "")
+            return "\(colon(lead)) \(live.isEmpty ? readable(toolName(record)) : live)"
+        }
         if let action = record.action, RuleOffer.offerable(action) { return "\(lead) \(RuleOfferCopy.words(action))" }
         if let action = record.action { return "\(colon(lead)) \(lowered(action.title))" }
         return "\(colon(lead)) \(fallbackTool)"
