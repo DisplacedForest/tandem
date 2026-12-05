@@ -41,25 +41,35 @@ enum NativeCompanionPromise {
 }
 
 struct NativeCompanionPromiseCheck: Sendable {
+    enum Verdict: Equatable, Sendable {
+        case promise
+        case finished
+        case unknown
+    }
+
+    static let unjudgedLine = "Nothing was started."
+
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
 
-    func promised(_ reply: String) async throws -> Bool {
-        guard !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              reply.trimmingCharacters(in: .whitespacesAndNewlines).count <= NativeCompanionShape.inlineLimit else { return false }
+    func verdict(_ reply: String) async throws -> Verdict {
         let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
             .map { NativeChatMessage(role: $0.role, content: $0.content) }
         let judge = judge
         do {
-            let verdict = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
+            let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
                 try await judge(messages)
             }
-            return NativeCompanionPromise.parse(verdict) == false
+            switch NativeCompanionPromise.parse(text) {
+            case false?: return .promise
+            case true?: return .finished
+            case nil: return .unknown
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
-            return false
+            return .unknown
         }
     }
 }

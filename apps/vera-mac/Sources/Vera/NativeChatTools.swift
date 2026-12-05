@@ -873,16 +873,19 @@ struct NativeToolLoop: Sendable {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
-                            if !empty, !unfinished, activities.isEmpty, let promise, try await promise.promised(last.content) {
+                            if !empty, !unfinished, activities.isEmpty, let promise {
+                                let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
-                                if !carriedOn, round < Self.maximumRounds, definitions.values.contains(where: { $0.id == NativeTaskTools.toolID }) {
+                                if verdict == .promise, !carriedOn, round < Self.maximumRounds,
+                                   definitions.values.contains(where: { $0.id == NativeTaskTools.toolID }) {
                                     carriedOn = true
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
                                     continue
                                 }
-                                content = NativeCompanionPromise.nothingDone
+                                if verdict == .promise { content = NativeCompanionPromise.nothingDone }
+                                if verdict == .unknown { content = Self.join(content, NativeCompanionPromiseCheck.unjudgedLine) }
                             }
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
                             continuation.finish()

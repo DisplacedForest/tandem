@@ -9,6 +9,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
     private var held = false
     private var restrictionAnswer: @Sendable (String) -> String = { _ in NativeRequestAuthorizer.noRestrictions }
     private var refusalCheckAnswer = NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
+    private var judgeScripted = false
 
     var holding: Bool { lock.withLock { held } }
     let reply: Reply
@@ -21,6 +22,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
 
     func answerRefusalChecks(_ answer: String) { lock.withLock { refusalCheckAnswer = answer } }
 
+    func scriptJudge() { lock.withLock { judgeScripted = true } }
+
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
@@ -30,6 +33,9 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         }
         if NativeRequestAuthorizer.asksRefusalCheck(messages) {
             return NativeRequestAuthorizer.answered(lock.withLock { refusalCheckAnswer })
+        }
+        if messages.first?.content == NativeCompanionPromise.judgePrompt, !lock.withLock({ judgeScripted }) {
+            return NativeRequestAuthorizer.answered("{\"finished\": true}")
         }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
