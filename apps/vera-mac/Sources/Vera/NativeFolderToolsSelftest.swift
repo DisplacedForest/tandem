@@ -406,6 +406,35 @@ extension SelfTest {
         _ = try NativeFolderTools.write(try twinAccess.locate("Twin/a.txt"), content: "x", ledger: ledger)
         try require(manager.fileExists(atPath: twin.resolvingSymlinksInPath().path + "/Twin/a.txt"), "A write to the real same-named subfolder goes into it")
 
+        let racing = base.appendingPathComponent("Racing", isDirectory: true)
+        let racingInner = racing.appendingPathComponent("Racing", isDirectory: true)
+        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
+        let racingGrant = try FolderGrant.make(url: racing)
+        let racingAccess = NativeFolderAccess(grants: [racingGrant])
+        let racingRoot = racingGrant.path
+        func real(_ path: String) -> String { NativeRuleTarget.folder(path)?.value ?? path }
+        let arguments: [String: NativeJSONValue] = ["path": .string("Racing/notes.txt")]
+        func targeted() -> [String] {
+            NativeFolderTools.ruleTargets(arguments, keys: ["path"], access: racingAccess).map(\.value)
+        }
+        let whilePresent = targeted()
+        try require(whilePresent.first == real(racingRoot + "/Racing/notes.txt") && whilePresent.contains(real(racingRoot + "/notes.txt")),
+                    "While the same-named folder exists, the rule check covers it first and the shared folder too: \(whilePresent)")
+        try manager.removeItem(at: racingInner)
+        try require(whilePresent.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
+                    "A same-named folder that disappears after the rule check can't move the write somewhere the check didn't cover")
+        let whileAbsent = targeted()
+        try require(whileAbsent.first == real(racingRoot + "/notes.txt") && whileAbsent.contains(real(racingRoot + "/Racing/notes.txt")),
+                    "While no same-named folder exists, the rule check covers the shared folder first and the nested path too: \(whileAbsent)")
+        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
+        try require(whileAbsent.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
+                    "A same-named folder that appears after the rule check can't move the write somewhere the check didn't cover")
+        let creating = NativeFolderTools.ruleTargets(["path": .string("Racing/new/deeper")], keys: [NativeFolderTools.creatingKey], access: racingAccess).map(\.value)
+        try require(creating.contains(real(racingRoot + "/new/deeper")) && creating.contains(real(racingRoot + "/Racing/new/deeper")) && creating.contains(real(racingRoot + "/new")),
+                    "Making a folder checks every folder either destination would create: \(creating)")
+        try require(NativeFolderTools.ruleTargets(["path": .string(real(racingRoot + "/Racing/notes.txt"))], keys: ["path"], access: racingAccess).map(\.value) == [real(racingRoot + "/Racing/notes.txt")],
+                    "A full path is checked as written")
+
         let linked = base.appendingPathComponent("Linked", isDirectory: true)
         try manager.createDirectory(at: linked, withIntermediateDirectories: true)
         try manager.createSymbolicLink(at: linked.appendingPathComponent("Linked"), withDestinationURL: outside)

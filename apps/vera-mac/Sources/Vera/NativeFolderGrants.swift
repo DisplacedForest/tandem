@@ -274,15 +274,35 @@ struct NativeFolderAccess: Sendable {
         path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
-    static func droppingRepeatedName(_ requested: String, root: FolderGrant) -> String {
-        var parts = requested.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard let first = parts.first else { return requested }
+    enum RepeatedName: Sendable {
+        case whenAbsent, keep, drop
+    }
+
+    static func repeatsName(_ requested: String, root: FolderGrant) -> Bool {
+        guard !requested.hasPrefix("/"), let first = requested.split(separator: "/", omittingEmptySubsequences: true).first else { return false }
         let names = [root.name, URL(fileURLWithPath: root.path).lastPathComponent]
-        guard names.contains(where: { $0.compare(first, options: .caseInsensitive) == .orderedSame }) else { return requested }
-        var info = stat()
-        guard lstat(root.path + "/" + first, &info) != 0, errno == ENOENT else { return requested }
+        return names.contains { $0.compare(String(first), options: .caseInsensitive) == .orderedSame }
+    }
+
+    static func droppingRepeatedName(_ requested: String, root: FolderGrant, _ rule: RepeatedName = .whenAbsent) -> String {
+        guard rule != .keep, repeatsName(requested, root: root) else { return requested }
+        var parts = requested.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if rule == .whenAbsent {
+            var info = stat()
+            guard lstat(root.path + "/" + parts[0], &info) != 0, errno == ENOENT else { return requested }
+        }
         parts.removeFirst()
         return parts.joined(separator: "/")
+    }
+
+    func destinations(_ requested: String) -> [NativeFolderLocation] {
+        var found: [NativeFolderLocation] = []
+        let rules: [RepeatedName] = roots.count == 1 && unavailable.isEmpty && Self.repeatsName(requested, root: roots[0]) ? [.whenAbsent, .keep, .drop] : [.whenAbsent]
+        for rule in rules {
+            guard let location = try? locate(requested, rule), !found.contains(where: { $0.path == location.path }) else { continue }
+            found.append(location)
+        }
+        return found
     }
 
     func readOnlyRoot(under path: String) -> FolderGrant? {
@@ -297,7 +317,7 @@ struct NativeFolderAccess: Sendable {
         if let protected = readOnlyRoot(under: location.path) { throw NativeFolderAccessError.readOnly(protected.path) }
     }
 
-    func locate(_ requested: String) throws -> NativeFolderLocation {
+    func locate(_ requested: String, _ rule: RepeatedName = .whenAbsent) throws -> NativeFolderLocation {
         guard !requested.isEmpty, !requested.contains("\0"), !requested.contains("\n"), !requested.contains("\r"), requested.utf8.count <= 4096,
               !requested.split(separator: "/", omittingEmptySubsequences: true).contains(where: Self.reserved) else {
             throw NativeFolderAccessError.invalidPath(requested)
@@ -311,7 +331,7 @@ struct NativeFolderAccess: Sendable {
         } else {
             guard roots.count + unavailable.count == 1 else { throw NativeFolderAccessError.relativeWithoutAnchor(requested) }
             let root = try only()
-            absolute = root.path + "/" + Self.droppingRepeatedName(requested, root: root)
+            absolute = root.path + "/" + Self.droppingRepeatedName(requested, root: root, rule)
         }
         let standardized = URL(fileURLWithPath: absolute).standardizedFileURL
         if let index = lost.firstIndex(where: { Self.contains(root: $0, path: standardized.path) }) { throw unavailable[index] }

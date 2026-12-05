@@ -300,16 +300,17 @@ enum NativeFolderTools {
         keys.flatMap { key -> [NativeRuleTarget] in
             let creating = key == creatingKey
             guard case .string(let raw)? = arguments[creating ? "path" : key] else { return [] }
-            let location = try? access.locate(raw)
-            let path = location?.path ?? raw
-            var paths = [path]
-            if creating, let location {
-                var current = location
-                while !current.components.isEmpty {
-                    let parent = NativeFolderLocation(root: current.root, components: current.parentComponents)
-                    guard !parent.components.isEmpty, !FileManager.default.fileExists(atPath: parent.path) else { break }
-                    paths.append(parent.path)
-                    current = parent
+            let locations = access.destinations(raw)
+            var paths = locations.isEmpty ? [raw] : locations.map(\.path)
+            if creating {
+                for location in locations {
+                    var current = location
+                    while !current.components.isEmpty {
+                        let parent = NativeFolderLocation(root: current.root, components: current.parentComponents)
+                        guard !parent.components.isEmpty, !FileManager.default.fileExists(atPath: parent.path) else { break }
+                        if !paths.contains(parent.path) { paths.append(parent.path) }
+                        current = parent
+                    }
                 }
             }
             return paths.compactMap { NativeRuleTarget.folder($0) }
