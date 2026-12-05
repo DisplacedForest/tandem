@@ -54,6 +54,7 @@ enum OngoingWork {
     static let ongoingTitle = "Ongoing work"
     static let finishedTitle = "Finished or stopped"
     static let nothingOngoing = "Nothing running right now."
+    static let waitingRetry = "Waiting for you to retry"
 
     static func split(_ items: [OngoingWorkItem]) -> (ongoing: [OngoingWorkItem], finished: [OngoingWorkItem]) {
         (items.filter(\.isOngoing), items.filter { !$0.isOngoing })
@@ -79,8 +80,9 @@ enum OngoingWork {
         let artifact = newFlow.contains(reference.id) ? nil : display?.artifact
         let shown = presentation(status: status, document: document, hasArtifact: artifact != nil, title: display?.card.statusTitle)
         let offered = display.map { NativeDisplayBlocksView.displayed($0.card, connected: connected?.contains(reference.id.uuidString) ?? true).card }
+        let line = display.map { $0.card.asksRetry ? waitingRetry : $0.card.listState(shown.state) } ?? shown.state
         return OngoingWorkItem(reference: reference, title: reference.request.displayTitle,
-                               state: display?.card.listState(shown.state) ?? shown.state, glyph: shown.glyph, artifact: artifact,
+                               state: line, glyph: shown.glyph, artifact: artifact,
                                stopTitle: offered.flatMap { $0.canCancel && [.preparing, .queued, .working].contains($0.status) ? $0.stopTitle : nil })
     }
 

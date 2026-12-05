@@ -75,23 +75,23 @@ enum ServiceRulesStoreSelftest {
         }
         var tagged = record(.allow, tool: "mcp_set", scope: .conversation("c"))
         tagged.target = try tag(binding)
-        try require(row(tagged).line.plain(name: nil) == "Always allow set widget in Fixture hub, in Evening lights", "A tagged allow row names the tool: \(row(tagged).line.plain(name: nil))")
+        try require(row(tagged).line.plain(name: nil) == "Always allow set_widget in Fixture hub, in Evening lights", "A tagged allow row names the tool: \(row(tagged).line.plain(name: nil))")
         var never = record(.forbid, tool: "mcp_set", scope: .conversation("c"))
         never.target = try tag(binding)
-        try require(row(never).line.plain(name: nil) == "Never allow set widget in Fixture hub, in Evening lights", "A tagged never row names the tool")
-        try require(row(tagged).confirm == .tool(service) && row(tagged).widens, "A tagged chat allow widens only through the confirm")
+        try require(row(never).line.plain(name: nil) == "Never allow set_widget in Fixture hub, in Evening lights", "A tagged never row names the tool")
+        try require(row(tagged).confirm == .unnamedTool(service) && row(tagged).widens, "A tagged chat allow widens only through the confirm, asked in plain words")
 
         let pinned: [String: NativeJSONValue] = ["domain": .array([.string("light")]), "area_id": .string("Porch")]
         guard let text = NativeServiceConditions.rule(binding: binding, pinned: pinned, free: ["name", "brightness_pct"]),
               let narrow = NativeRuleTarget.make(.conditions, text) else { throw NativeToolError.failed("The fixture conditions build") }
         let conditional = record(.allow, tool: "mcp_set", target: narrow, statement: "Something stale")
-        let expected = "Always allow set widget in Fixture hub when Area id is Porch, Domain is light, with any Brightness pct or Name, everywhere"
+        let expected = "Always allow set_widget in Fixture hub when Area id is Porch, Domain is light, with any Brightness pct or Name, everywhere"
         try require(row(conditional).line.plain(name: nil) == expected, "A conditional row is built from its record: \(row(conditional).line.plain(name: nil))")
         try require(!row(conditional).line.plain(name: nil).contains(binding) && !row(conditional).line.plain(name: nil).contains("Something stale"),
                     "A conditional row shows no binding and not the stored sentence")
         let one = NativeServiceConditions.rule(binding: binding, pinned: ["level": .number(3)], free: ["mode"]).flatMap { NativeRuleTarget.make(.conditions, $0) }
         try require(RuleRows.sentence(record(.allow, tool: "mcp_set", target: one), tools: places.tools)
-                        == "Always allow set widget in Fixture hub when Level is 3, with any Mode", "A whole number shows without a decimal point")
+                        == "Always allow set_widget in Fixture hub when Level is 3, with any Mode", "A whole number shows without a decimal point")
         try require(RuleRows.shownValue(.array([.string("light"), .string("lock")])) == "light and lock" && RuleRows.shownValue(.bool(true)) == "true"
                     && RuleRows.shownValue(.null) == RuleRows.emptyValue && RuleRows.shownValue(.number(2.5)) == "2.5",
                     "Values read plainly")

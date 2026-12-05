@@ -27,6 +27,8 @@ extension SelfTest {
                     "Waiting work stays ongoing and stopped work moves to the finished list")
         let held = OngoingWorkItem(id: "held", conversationID: here, title: "Set aside", state: "Set aside", glyph: .held, artifact: nil, reference: nil)
         try require(held.isOngoing && !held.isActive, "Set aside work stays in the ongoing list without counting as running")
+        try require(all.ongoing.first { $0.title == "Needs a choice" }?.state == "Waiting for you to retry",
+                    "Ongoing work that only needs a retry says it is waiting for one")
         try require(OngoingWork.ongoingTitle == "Ongoing work" && OngoingWork.finishedTitle == "Finished or stopped", "Each list has a heading that says what it is")
     }
 
@@ -35,7 +37,20 @@ extension SelfTest {
         try require(RuleRows.readsInternal("Call HA-MCP Tool") && RuleRows.readsInternal("call_ha_mcp_tool")
                     && RuleRows.readsInternal("HassTurnOn") && RuleRows.readsInternal("get-state"), "Internal names are recognized")
         try require(!RuleRows.readsInternal("Post to the garden log") && !RuleRows.readsInternal("Turn on a light")
-                    && !RuleRows.readsInternal("Search") && !RuleRows.readsInternal("Wi-Fi status"), "Plain titles are left alone")
+                    && !RuleRows.readsInternal("Search") && !RuleRows.readsInternal("Wi-Fi status") && !RuleRows.readsInternal("Wi-Fi")
+                    && !RuleRows.readsInternal("USB-C status") && !RuleRows.readsInternal("Search GitHub") && !RuleRows.readsInternal("iPhone backup")
+                    && !RuleRows.readsInternal("YouTube"), "Plain titles and ordinary brand names are left alone")
+        try require(RuleRows.readsInternal("setWidget") && RuleRows.readsInternal("get_state") && !RuleRows.readsInternal("Get state"), "Code-style names are caught")
+        let twins = RuleRows.toolNames([
+            (id: "one", title: RuleRows.plainTool(title: "Search", detail: "Searches.", service: "GitHub"), hints: ["api-prod.example"]),
+            (id: "two", title: RuleRows.plainTool(title: "Search", detail: "Searches.", service: "GitHub"), hints: ["api.prod.example"]),
+        ])
+        let first = RuleRows.sentence(NativeRuleRecord(scope: .everywhere, action: .networkSends, toolID: "one", target: nil, effect: .allow, statement: "Allow: Search",
+                                                       origin: .confirmCard, originConversationID: nil, remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date()), tools: twins)
+        let second = RuleRows.sentence(NativeRuleRecord(scope: .everywhere, action: .networkSends, toolID: "two", target: nil, effect: .allow, statement: "Allow: Search",
+                                                        origin: .confirmCard, originConversationID: nil, remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date()), tools: twins)
+        try require(first == "Always allow: Search in GitHub (api-prod.example)" && second == "Always allow: Search in GitHub (api.prod.example)",
+                    "Two tools with the same name keep their service and telling labels as written: \(first) | \(second)")
         let service = NativeServiceTool(tool: "Call HA-MCP Tool", service: "Home Assistant",
                                         detail: "Calls a tool on the Home Assistant server by name. Use it for anything the house can do.")
         let named = RuleRows.plainTool(title: service.tool, detail: service.detail, service: service.service)
@@ -61,6 +76,22 @@ extension SelfTest {
                     "The rule row shows the service and a plain description, not the raw title: \(live)")
         let gone = RuleRows.sentence(record, tools: [:])
         try require(gone == "Always allow Call HA MCP Tool" && !gone.contains("HA-MCP"), "Without the live tool the saved name is made readable: \(gone)")
+        var widen = record
+        widen.scope = .conversation("plain-words-chat")
+        var servicePlaces = RulePlaces()
+        servicePlaces.chats["plain-words-chat"] = "Evening lights"
+        servicePlaces.services["mcp-ha-call"] = service
+        servicePlaces.tools["mcp-ha-call"] = named
+        let confirm = RuleRows.confirm(widen, places: servicePlaces)
+        try require(confirm?.question == "Allow everything this tool can do in Home Assistant without asking?"
+                    && confirm?.quotes.first?.title == "What Home Assistant says it does"
+                    && confirm.map { !($0.question + $0.quotes.map(\.title).joined()).contains("HA-MCP") } == true,
+                    "Applying the rule everywhere asks in plain words: \(String(describing: confirm?.question))")
+        let plainService = NativeServiceTool(tool: "post_update", service: "Synthetic tracker", detail: "Posts an update.")
+        servicePlaces.services["mcp-ha-call"] = NativeServiceTool(tool: "Post an update", service: "Synthetic tracker", detail: "Posts an update.")
+        try require(RuleRows.confirm(widen, places: servicePlaces)?.question == "Allow everything Post an update can do in Synthetic tracker without asking?",
+                    "A plain tool name keeps the existing question")
+        _ = plainService
         let plainRecord = NativeRuleRecord(scope: .everywhere, action: .networkSends, toolID: "garden-log", target: nil, effect: .allow,
                                            statement: "Allow: Post to the garden log", origin: .confirmCard, originConversationID: nil,
                                            remainingUses: nil, expiresAt: nil, status: .active, createdAt: now)
