@@ -8,24 +8,43 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var currentAddress: Address
+    private var embedding: Address
+    private var suggesting: Address
+    private var listing: Address
     private let suggestions: Bool
 
     init(address: Address, suggestions: Bool) {
-        currentAddress = address
+        embedding = address
+        suggesting = address
+        listing = address == .unreachable ? .unreachable : .answering
         self.suggestions = suggestions
     }
 
     var address: Address {
-        get { lock.withLock { currentAddress } }
-        set { lock.withLock { currentAddress = newValue } }
+        get { lock.withLock { embedding } }
+        set { lock.withLock { embedding = newValue; suggesting = newValue; listing = newValue == .unreachable ? .unreachable : .answering } }
+    }
+
+    var embed: Address {
+        get { lock.withLock { embedding } }
+        set { lock.withLock { embedding = newValue } }
+    }
+
+    var suggest: Address {
+        get { lock.withLock { suggesting } }
+        set { lock.withLock { suggesting = newValue } }
+    }
+
+    var list: Address {
+        get { lock.withLock { listing } }
+        set { lock.withLock { listing = newValue } }
     }
 
     var supportsSemanticRecall: Bool { true }
     var embeddingsModelName: String { "embed-model" }
     var suggestionsConfigured: Bool { suggestions }
 
-    private func answer() throws {
+    private func answer(_ address: Address) throws {
         switch address {
         case .answering: return
         case .serverError: throw NativeMemoryServiceError.serverError(500)
@@ -34,12 +53,12 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     }
 
     func embed(_ text: String) async throws -> [Double] {
-        try answer()
+        try answer(embed)
         return [1, 0]
     }
 
     func probe() async throws -> [String] {
-        if address == .unreachable { try answer() }
+        try answer(list)
         return ["embed-model"]
     }
 
@@ -48,7 +67,7 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
         existing: @escaping @Sendable () throws -> [NativeMemoryRecord], now: Date
     ) async throws -> [NativeMemoryProposal] {
         guard suggestions else { throw NativeMemoryServiceError.notConfigured }
-        try answer()
+        try answer(suggest)
         return []
     }
 
@@ -56,7 +75,7 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
         request: String, existing: @escaping @Sendable () throws -> [NativeMemoryRecord], now: Date
     ) async throws -> [NativeMemoryProposal] {
         guard suggestions else { throw NativeMemoryServiceError.notConfigured }
-        try answer()
+        try answer(suggest)
         return []
     }
 }
@@ -79,10 +98,17 @@ enum MemoryStatesFixture {
         return settings
     }
 
-    static func store(_ service: MemoryStatesService) throws -> ChatStore {
+    static func store(_ service: MemoryStatesService, repository: LocalChatRepository? = nil) throws -> ChatStore {
         let chatConfig = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
-        return ChatStore(nativeConfig: chatConfig, nativeTransport: SelfTestNativeTransport(), repository: try LocalChatRepository(inMemory: true),
+        return ChatStore(nativeConfig: chatConfig, nativeTransport: SelfTestNativeTransport(), repository: try repository ?? LocalChatRepository(inMemory: true),
                          nativeMemorySettings: settings(), nativeMemoryService: service)
+    }
+
+    static func pending() -> NativeMemoryProposal {
+        NativeMemoryProposal(id: UUID().uuidString, kind: .create, title: "Morning tea", summary: "Drinks tea in the morning",
+                             details: ["Drinks tea in the morning"], group: .profile, category: .preference, bank: "personal",
+                             durability: .durable, expiry: nil, targetIDs: [], sourceConversationID: nil, sourceMessageID: nil,
+                             createdAt: Date(), status: .pending)
     }
 
     static func turn(_ store: ChatStore, _ service: MemoryStatesService) async {
@@ -160,6 +186,63 @@ enum MemoryStatesFixture {
         await turn(bothStore, both)
         try require(bothStore.memoryServiceState == .setupRequired, "Once the address answers, the set-up state shows: \(bothStore.memoryServiceState)")
 
+        let listFails = MemoryStatesService(address: .answering, suggestions: false)
+        let listStore = try store(listFails)
+        listStore.reloadNativeMemory()
+        try require(listStore.memoryServiceState == .setupRequired, "The blank-model case starts at set-up")
+        listFails.list = .serverError
+        _ = await listStore.probeMemoryEndpoint()
+        listStore.reloadNativeMemory()
+        try require(listStore.memoryServiceState == .unreachable(0),
+                    "A failed address check shows the address problem over set-up, and a reload keeps it: \(listStore.memoryServiceState)")
+        listFails.list = .answering
+        _ = await listStore.probeMemoryEndpoint()
+        try require(listStore.memoryServiceState == .setupRequired, "A working address check returns to set-up: \(listStore.memoryServiceState)")
+
+        let split = MemoryStatesService(address: .answering, suggestions: true)
+        split.suggest = .serverError
+        let splitStore = try store(split)
+        await turn(splitStore, split)
+        try require(splitStore.memoryServiceState == .unreachable(1), "Suggestions failing shows the address problem: \(splitStore.memoryServiceState)")
+        _ = await splitStore.selectApprovedMemory("tea", settings: settings(), service: split)
+        try require(splitStore.memoryServiceState == .unreachable(1),
+                    "Working recall doesn't hide suggestions that still fail: \(splitStore.memoryServiceState)")
+        split.suggest = .answering
+        split.embed = .serverError
+        _ = await splitStore.probeMemoryEndpoint()
+        try require(splitStore.queuedMemoryTurns.isEmpty, "The waiting suggestion is sent once suggestions answer")
+        _ = await splitStore.selectApprovedMemory("tea", settings: settings(), service: split)
+        await splitStore.learnFromCompletedTurn(
+            user: "I drink tea in the evening", assistant: Message(role: .assistant, text: "Noted."),
+            source: nil, turnKey: UUID().uuidString, conversationExcluded: false)
+        try require(splitStore.memoryServiceState == .unreachable(0),
+                    "Working suggestions don't hide recall that still fails: \(splitStore.memoryServiceState)")
+        var toggled = settings()
+        toggled.generateFromChats = false
+        splitStore.updateNativeMemory(settings: toggled, service: split)
+        try require(splitStore.memoryServiceState == .unreachable(0),
+                    "Changing an unrelated memory setting doesn't clear a known server error: \(splitStore.memoryServiceState)")
+        split.embed = .answering
+        _ = await splitStore.selectApprovedMemory("tea", settings: toggled, service: split)
+        try require(splitStore.memoryServiceState == .ready, "Recall answering again returns to Ready: \(splitStore.memoryServiceState)")
+
+        let manual = MemoryStatesService(address: .answering, suggestions: true)
+        manual.suggest = .serverError
+        let manualStore = try store(manual)
+        manualStore.requestMemoryChange("Remember that I drink tea in the morning")
+        try await NativeSessionFixture.eventually("A manual request hits the server error") { manualStore.memoryServiceState == .unreachable(0) }
+        manual.suggest = .answering
+        manualStore.requestMemoryChange("Remember that I drink tea in the morning")
+        try await NativeSessionFixture.eventually("A manual request that works returns to Ready") { manualStore.memoryServiceState == .ready }
+
+        let waitingRepository = try LocalChatRepository(inMemory: true)
+        try waitingRepository.saveProposal(pending())
+        let waiting = MemoryStatesService(address: .answering, suggestions: false)
+        let waitingStore = try store(waiting, repository: waitingRepository)
+        waitingStore.reloadNativeMemory()
+        try require(!waitingStore.memoryProposals.isEmpty && waitingStore.memoryServiceState == .setupRequired,
+                    "A blank model shows set-up even with a suggestion waiting for review: \(waitingStore.memoryServiceState)")
+
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MemoryEndpointWire.self]
         let wired = NativeMemoryService(configuration: NativeMemoryServiceConfiguration(
@@ -176,7 +259,7 @@ enum MemoryStatesFixture {
             try require(error == .serverError(500) && error.isUnreachable && error.localizedDescription == MemoryScreenCopy.unreachable,
                         "A 5xx from the address is a server error that reads as unreachable, with no server text: \(error)")
         }
-        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, server errors from the address)")
+        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, server errors from the address)")
     }
 }
 

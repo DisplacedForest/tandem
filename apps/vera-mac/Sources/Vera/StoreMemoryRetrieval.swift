@@ -182,9 +182,9 @@ extension ChatStore {
             }
             trace.elapsedMilliseconds = elapsedMilliseconds(since: started)
             if let outage {
-                memoryServiceState = memoryFailureState(outage)
+                memoryServiceState = memoryFailureState(outage, .embed)
             } else {
-                if semanticAvailable { memoryAnswered() }
+                if semanticAvailable { memoryAnswered(.embed) }
                 memoryServiceState = settledMemoryState()
             }
             return NativeMemoryRetrievalResult(selected: selected, trace: trace)
@@ -234,12 +234,12 @@ extension ChatStore {
                           nativeMemorySettings.sensitiveHandling == sensitive else { return }
                     guard !(try local.eligibleMemory([NativeMemoryRanked(record: memory, score: 1)], bankScope: "all", sensitive: nativeMemorySettings.sensitiveHandling)).isEmpty else { continue }
                     try local.saveMemoryVector(embedding, model: model, expected: memory)
-                    memoryAnswered()
+                    memoryAnswered(.embed)
                     memoryIndexingProgress = NativeMemoryIndexingProgress(completed: offset + 1, total: missing.count)
                 } catch NativeMemoryEvidenceError.changed {
                     continue
                 } catch {
-                    memoryServiceState = memoryFailureState(error)
+                    memoryServiceState = memoryFailureState(error, .embed)
                     return
                 }
             }

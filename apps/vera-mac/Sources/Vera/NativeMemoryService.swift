@@ -27,6 +27,21 @@ enum NativeMemoryServiceState: Equatable, Sendable {
     }
 }
 
+enum NativeMemoryOperation: Hashable, Sendable {
+    case probe
+    case embed
+    case suggest
+}
+
+extension NativeMemoryServiceState {
+    var isSettled: Bool {
+        switch self {
+        case .ready, .setupRequired, .pendingReview: true
+        default: false
+        }
+    }
+}
+
 enum NativeMemoryEndpointStatus: Equatable, Sendable {
     case notConfigured
     case checking
