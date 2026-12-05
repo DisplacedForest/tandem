@@ -538,9 +538,7 @@ enum NativeDocumentWorker {
         var entries: [[String: Any]] = []
         for (position, text) in written.enumerated() where position != index && position < checkpoint.outline.count {
             guard checkpoint.rewriting != nil || position < index else { continue }
-            let points = DocumentBody.account(text)
-            guard !points.isEmpty else { continue }
-            entries.append(["heading": checkpoint.outline[position].heading, "points": points])
+            entries.append(["heading": checkpoint.outline[position].heading, "points": DocumentBody.account(text)])
         }
         return entries
     }

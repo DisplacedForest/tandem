@@ -104,7 +104,7 @@ enum DocumentBody {
     private static func filled(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
         switch kind(node) {
         case "paragraph", "table_cell":
-            return !text(node).isEmpty
+            return !text(node).isEmpty || holdsImage(node)
         case "code_block":
             let literal = cmark_node_get_literal(node).map { String(cString: $0) } ?? ""
             return !literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -158,8 +158,22 @@ enum DocumentBody {
                 cell = cmark_node_next(current)
             }
             return cells.isEmpty ? [] : ["A table of " + cells.joined(separator: ", ")]
+        case "code_block":
+            let literal = cmark_node_get_literal(node).map { String(cString: $0) } ?? ""
+            let line = literal.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+            return line.map { ["Code starting " + $0] } ?? []
         default:
             return []
+        }
+    }
+
+    private static func holdsImage(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
+        guard let iterator = cmark_iter_new(node) else { return false }
+        defer { cmark_iter_free(iterator) }
+        while true {
+            let event = cmark_iter_next(iterator)
+            if event == CMARK_EVENT_DONE { return false }
+            if event == CMARK_EVENT_ENTER, let current = cmark_iter_get_node(iterator), kind(current) == "image" { return true }
         }
     }
 

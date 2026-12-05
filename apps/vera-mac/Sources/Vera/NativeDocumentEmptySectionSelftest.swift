@@ -49,6 +49,8 @@ extension SelfTest {
             ("a quote", "> Water less in winter."),
             ("a quoted heading with text under it", "> ### Winter\n>\n> Water less."),
             ("a list item with a heading and text", "- ### Winter\n\n  Water less."),
+            ("an image without alt text", "![](https://example.com/diagram.png)"),
+            ("a sub-heading with only an image", "### Diagram\n\n![](https://example.com/diagram.png)"),
             ("text then a setext heading with text", "Water less.\n\nWinter\n------\n\nKeep it cool."),
         ]
         for (name, body) in kept {
@@ -65,9 +67,10 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let body = "Most houseplants die from too much water. Check the soil first.\n\n### Signs\n\n- Yellow leaves mean too much. Let it dry.\n- Crisp edges mean too little.\n\n| Plant | Every |\n| --- | --- |\n| Pothos | Week |\n\n```\nnot summarized\n```"
         let account = DocumentBody.account(body)
-        try require(account == ["Most houseplants die from too much water.", "Signs", "Yellow leaves mean too much.", "Crisp edges mean too little.", "A table of Plant, Every"],
+        try require(account == ["Most houseplants die from too much water.", "Signs", "Yellow leaves mean too much.", "Crisp edges mean too little.", "A table of Plant, Every", "Code starting not summarized"],
                     "The account is the sub-headings and each block's first sentence: \(account)")
         try require(DocumentBody.account("").isEmpty, "An empty body has no account")
+        try require(DocumentBody.account("```sh\n\nbrew install pothos\nbrew upgrade\n```") == ["Code starting brew install pothos"], "A code block is accounted by its first line")
         try require(DocumentBody.account("- [ ] Inspect leaves. Look underneath.\n- [x] Water roots.") == ["Inspect leaves.", "Water roots."],
                     "Checklist items are part of the account")
         try require(NativeDocumentWorker.parseSectionText("- [ ] Inspect leaves.", heading: "Seasons") == .accepted("- [ ] Inspect leaves."),
@@ -253,6 +256,12 @@ extension SelfTest {
         let first = (listedContext["covered"] as? [[String: Any]])?.first
         try require(first?["heading"] as? String == "Watering" && first?["points"] as? [String] == ["Inspect leaves.", "Water roots."],
                     "A checklist section is in the covered list sent with the section")
+        var pictured = checkpoint
+        pictured.revisions[0] = "![](https://example.com/diagram.png)"
+        let pictureContext = (try? JSONSerialization.jsonObject(with: Data((NativeDocumentWorker.messages(payload: payload, checkpoint: pictured, identity: identity).last?.content ?? "").utf8)) as? [String: Any]) ?? [:]
+        let pictureEntry = (pictureContext["covered"] as? [[String: Any]])?.first
+        try require(pictureEntry?["heading"] as? String == "Watering" && (pictureEntry?["points"] as? [String])?.isEmpty == true,
+                    "A section with nothing to summarize still appears in the covered list by its heading")
         try require(NativeDocumentWorker.parseSectionText("### Spring", heading: "Seasons") == .rejected("empty_heading"), "The rewrite is held to the same check")
     }
 
