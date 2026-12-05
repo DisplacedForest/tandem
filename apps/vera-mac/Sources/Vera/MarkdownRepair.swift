@@ -9,7 +9,7 @@ enum MarkdownRepair {
     static func apply(_ text: String) -> String {
         let key = text as NSString
         if let kept = cache.object(forKey: key) { return kept.text }
-        let repaired = pipes(tildes(text))
+        let repaired = tildes(pipes(text))
         cache.setObject(Box(repaired), forKey: key)
         return repaired
     }
@@ -23,12 +23,12 @@ enum MarkdownRepair {
     }
 
     static func pipes(_ text: String) -> String {
-        guard text.contains("|"), text.contains("](") else { return text }
+        guard text.contains("|"), text.contains("](") || text.contains("][") else { return text }
         let candidate = tableRows(text)
         guard candidate != text else { return text }
         let before = Tree.signature(text, doubleTilde: false)
         let after = Tree.signature(candidate, doubleTilde: false)
-        guard before.code == after.code, before.html == after.html, Set(before.links).isSubset(of: Set(after.links)),
+        guard contained(before.code, in: after.code), contained(before.html, in: after.html), contained(before.links, in: after.links),
               after.cells >= before.cells else { return text }
         return candidate
     }
@@ -126,75 +126,30 @@ enum MarkdownRepair {
         return lines.joined(separator: "\n")
     }
 
+    static func contained(_ part: [String], in whole: [String]) -> Bool {
+        var counts: [String: Int] = [:]
+        for item in whole { counts[item, default: 0] += 1 }
+        for item in part {
+            guard let count = counts[item], count > 0 else { return false }
+            counts[item] = count - 1
+        }
+        return true
+    }
+
     static func escapeLinkPipes(_ row: String) -> String {
-        let chars = Array(row)
-        var inside = Array(repeating: false, count: chars.count)
-        var position = 0
-        while position < chars.count {
-            let char = chars[position]
-            if char == "\\" { position += 2; continue }
-            if char == "`" {
-                position = skipCode(chars, position)
-                continue
-            }
-            if char == "[", let end = linkEnd(chars, position) {
-                for marked in position..<end { inside[marked] = true }
-                position = end
-                continue
-            }
-            position += 1
-        }
-        var out = ""
+        let units = Array(row.utf16)
+        let inside = LinkSpans.inside(units)
+        let pipe = UInt16(UInt8(ascii: "|"))
+        let backslash = UInt16(UInt8(ascii: "\\"))
+        var out: [UInt16] = []
+        out.reserveCapacity(units.count)
         var escaped = false
-        for (offset, char) in chars.enumerated() {
-            if char == "|", inside[offset], !escaped { out += "\\|" } else { out.append(char) }
-            escaped = char == "\\" && !escaped
+        for (offset, unit) in units.enumerated() {
+            if unit == pipe, inside[offset], !escaped { out.append(backslash) }
+            out.append(unit)
+            escaped = unit == backslash && !escaped
         }
-        return out
-    }
-
-    private static func skipCode(_ chars: [Character], _ start: Int) -> Int {
-        var run = 0
-        while start + run < chars.count, chars[start + run] == "`" { run += 1 }
-        var scan = start + run
-        while scan < chars.count {
-            guard chars[scan] == "`" else { scan += 1; continue }
-            var length = 0
-            while scan + length < chars.count, chars[scan + length] == "`" { length += 1 }
-            if length == run { return scan + length }
-            scan += length
-        }
-        return start + run
-    }
-
-    private static func linkEnd(_ chars: [Character], _ start: Int) -> Int? {
-        var depth = 0
-        var position = start
-        while position < chars.count {
-            let char = chars[position]
-            if char == "\\" { position += 2; continue }
-            if char == "`" { position = skipCode(chars, position); continue }
-            if char == "[" { depth += 1 }
-            if char == "]" {
-                depth -= 1
-                if depth == 0 { break }
-            }
-            position += 1
-        }
-        guard depth == 0, position + 1 < chars.count, chars[position] == "]", chars[position + 1] == "(" else { return nil }
-        var parens = 0
-        var scan = position + 1
-        while scan < chars.count {
-            let char = chars[scan]
-            if char == "\\" { scan += 2; continue }
-            if char == "(" { parens += 1 }
-            if char == ")" {
-                parens -= 1
-                if parens == 0 { return scan + 1 }
-            }
-            scan += 1
-        }
-        return nil
+        return String(utf16CodeUnits: out, count: out.count)
     }
 
     enum Tree {

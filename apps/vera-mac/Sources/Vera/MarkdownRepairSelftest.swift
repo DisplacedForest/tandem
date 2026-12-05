@@ -115,9 +115,24 @@ extension SelfTest {
         let bracketShape = probe.shape(MarkdownRepair.apply(bracketed))
         try require(bracketShape.rows == [2, 2] && bracketShape.links == ["https://example.org", "https://example.net"] && bracketShape.text.contains("$20"),
                     "Nested brackets and code in a link title keep the table's columns: \(bracketShape)")
+        let combined = "| Source | Cost |\n|---|---|\n| [Plan | Vendor](https://example.com/plan) | about ~$20 a month, up to ~$240 a year (~$24 saved) |"
+        let combinedShape = probe.shape(MarkdownRepair.apply(combined))
+        try require(combinedShape.rows == [2] && combinedShape.struck.isEmpty && combinedShape.text.contains("~$240 a year (~$24 saved)"),
+                    "A cell restored by the pipe repair has its amounts repaired too: \(combinedShape)")
+        let command = "| Source | Command |\n|---|---|\n| [Install guide | Publisher](https://example.com/install) | `npm install` |"
+        let commandRepaired = MarkdownRepair.apply(command)
+        try require(probe.shape(commandRepaired).rows == [2] && MarkdownRepair.Tree.signature(commandRepaired, doubleTilde: false).code == ["npm install"],
+                    "A code cell restored by fixing the table is kept")
+        let codeLabel = "| Source | Cost |\n|---|---|\n| [Understanding `A | B`](https://example.com/guide) | $5 |"
+        let codeLabelShape = probe.shape(MarkdownRepair.apply(codeLabel))
+        try require(codeLabelShape.rows == [2] && codeLabelShape.links == ["https://example.com/guide"], "A link title holding code keeps the table's columns: \(codeLabelShape)")
+        let reference = "| Source | Cost |\n|---|---|\n| [Guide | Publisher][g] | $20 |\n\n[g]: https://example.com/guide"
+        let referenceShape = probe.shape(MarkdownRepair.apply(reference))
+        try require(referenceShape.rows == [2] && referenceShape.links == ["https://example.com/guide"] && referenceShape.text.contains("$20"),
+                    "A reference-style citation keeps the table's columns: \(referenceShape)")
         let started = Date()
         let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
-        _ = MarkdownRepair.apply(hostile)
+        _ = MarkdownRepair.apply(SourceFormatter.apply(hostile))
         try require(Date().timeIntervalSince(started) < 2, "Malformed long text is repaired quickly: \(Date().timeIntervalSince(started))")
         print("  markdown repair OK (single tildes stay literal in replies, documents and tables, double tildes strike, pipes in link titles keep table columns, links in cells work, code, email links and Windows line endings handled, malformed text fast)")
     }

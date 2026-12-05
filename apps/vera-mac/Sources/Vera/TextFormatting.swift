@@ -107,13 +107,12 @@ enum SourceFormatter {
     }
 
     private static func linkify(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + url),
-              let links = try? NSRegularExpression(pattern: "\\[(?:\\\\.|[^\\]\\\\\\n])*\\]\\((?:\\\\.|[^)\\\\\\n])*\\)") else { return text }
+        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + url) else { return text }
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
-        let taken = links.matches(in: text, range: whole).map(\.range)
+        let taken = LinkSpans.inside(text)
         var out = ""; var last = 0
-        for m in re.matches(in: text, range: whole) where !taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+        for m in re.matches(in: text, range: whole) where !taken[m.range.location] {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             let found = ns.substring(with: m.range)
             out += "[\(host(found))](\(found))"
