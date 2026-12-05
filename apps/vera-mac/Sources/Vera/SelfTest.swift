@@ -366,6 +366,11 @@ enum SelfTest {
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_MEMORY_STATES_SELFTEST"] == "1" {
+            do { try await runMemoryStates(); print("MEMORY STATES SELFTEST OK") }
+            catch { print("MEMORY STATES SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_PROMISE_SELFTEST"] == "1" {
             do { try await runNativeCompanionPromise(); print("COMPANION PROMISE SELFTEST OK") }
             catch { print("COMPANION PROMISE SELFTEST FAILED: \(error)"); exit(1) }
@@ -579,6 +584,7 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: memory gate \(error.localizedDescription)"); exit(1) }
         await runNativeMemory()
         await runNativeMemoryEndpoint()
+        do { try await runMemoryStates() } catch { print("SELFTEST ERROR: memory states \(error)"); exit(1) }
         await runNativeMemoryGroom()
         await runShell()
         await runPromptLibrary()
@@ -5319,7 +5325,7 @@ enum SelfTestGroup {
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
-        "\"VERA_PROMISE_SELFTEST\"",
+        "\"VERA_PROMISE_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {

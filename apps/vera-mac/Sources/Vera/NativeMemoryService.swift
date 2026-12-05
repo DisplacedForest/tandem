@@ -27,6 +27,22 @@ enum NativeMemoryServiceState: Equatable, Sendable {
     }
 }
 
+enum NativeMemoryOperation: Hashable, Sendable {
+    case probe
+    case embed
+    case rerank
+    case suggest
+}
+
+extension NativeMemoryServiceState {
+    var isSettled: Bool {
+        switch self {
+        case .ready, .setupRequired, .pendingReview: true
+        default: false
+        }
+    }
+}
+
 enum NativeMemoryEndpointStatus: Equatable, Sendable {
     case notConfigured
     case checking
@@ -297,6 +313,7 @@ protocol NativeMemoryServing: Sendable {
     var supportsSemanticRecall: Bool { get }
     var embeddingsModelName: String { get }
     var rerankModelName: String { get }
+    var suggestionsConfigured: Bool { get }
     func embed(_ text: String) async throws -> [Double]
     func rerank(query: String, documents: [String]) async throws -> [NativeMemoryRerankScore]
     func probe() async throws -> [String]
@@ -384,23 +401,34 @@ enum NativeMemoryServiceError: Error, LocalizedError, Equatable {
     case timeout
     case unavailable(String)
     case unreachable(String)
+    case serverError(Int)
     case sensitiveData
 
     var isEndpointOutage: Bool {
         switch self {
-        case .timeout, .unavailable, .unreachable, .authentication: true
+        case .timeout, .unavailable, .unreachable, .serverError, .authentication: true
         default: false
         }
     }
 
     var isUnreachable: Bool {
-        if case .unreachable = self { return true }
+        switch self {
+        case .unreachable, .serverError: true
+        default: false
+        }
+    }
+
+    var isServerError: Bool {
+        if case .serverError = self { return true }
         return false
     }
 
     static func settingsDetail(_ error: Error) -> String {
-        guard case .unreachable(let detail)? = error as? NativeMemoryServiceError else { return error.localizedDescription }
-        return "The memory endpoint could not be reached: \(detail)"
+        switch error as? NativeMemoryServiceError {
+        case .unreachable(let detail)?: return "The memory endpoint could not be reached: \(detail)"
+        case .serverError(let status)?: return "The memory endpoint answered with an error (HTTP \(status))"
+        default: return error.localizedDescription
+        }
     }
 
     var errorDescription: String? {
@@ -410,7 +438,7 @@ enum NativeMemoryServiceError: Error, LocalizedError, Equatable {
         case .malformed: "The memory model returned a response Tandem could not review"
         case .timeout: "The memory model timed out"
         case .unavailable(let detail): detail
-        case .unreachable: MemoryScreenCopy.unreachable
+        case .unreachable, .serverError: MemoryScreenCopy.unreachable
         case .sensitiveData: "Memory skipped text that looks like a credential or secret"
         }
     }
@@ -422,6 +450,7 @@ extension NativeMemoryServing {
     var rerankModelName: String { "" }
     func rerank(query: String, documents: [String]) async throws -> [NativeMemoryRerankScore] { [] }
     func probe() async throws -> [String] { [] }
+    var suggestionsConfigured: Bool { true }
 }
 
 struct NativeMemoryService: NativeMemoryServing, Sendable {
@@ -431,6 +460,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
 
     var supportsSemanticRecall: Bool { !configuration.embeddingsModel.isEmpty }
     var embeddingsModelName: String { configuration.embeddingsModel }
+    var suggestionsConfigured: Bool { !configuration.extractionModel.isEmpty }
     var rerankModelName: String { configuration.rerankModel }
 
     func probe() async throws -> [String] {
@@ -653,6 +683,7 @@ struct NativeMemoryService: NativeMemoryServing, Sendable {
     private func validate(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw NativeMemoryServiceError.malformed }
         if http.statusCode == 401 || http.statusCode == 403 { throw NativeMemoryServiceError.authentication }
+        if (500..<600).contains(http.statusCode) { throw NativeMemoryServiceError.serverError(http.statusCode) }
         guard (200..<300).contains(http.statusCode) else {
             let detail = NativeDiagnosticRedaction.payload(data, secrets: redactionSecrets).prefix(180)
             throw NativeMemoryServiceError.unavailable("The memory model returned HTTP \(http.statusCode): \(detail)")

@@ -70,12 +70,13 @@ final class MemoryEndpointWireState: @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [(path: String, body: [String: Any]?)] = []
     var modelsStatus = 200
+    var embeddingsStatus = 200
     var refuseConnections = false
     var modelsBody: Data?
 
     var requests: [(path: String, body: [String: Any]?)] { lock.lock(); defer { lock.unlock() }; return recorded }
     func record(_ path: String, _ body: [String: Any]?) { lock.lock(); recorded.append((path, body)); lock.unlock() }
-    func reset() { lock.lock(); recorded = []; modelsStatus = 200; refuseConnections = false; modelsBody = nil; lock.unlock() }
+    func reset() { lock.lock(); recorded = []; modelsStatus = 200; embeddingsStatus = 200; refuseConnections = false; modelsBody = nil; lock.unlock() }
 }
 
 final class MemoryEndpointWire: URLProtocol, @unchecked Sendable {
@@ -111,7 +112,8 @@ final class MemoryEndpointWire: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
                 return
             }
-            body = ["data": [["embedding": [0.5, 0.5]]]]
+            status = Self.state.embeddingsStatus
+            body = status == 200 ? ["data": [["embedding": [0.5, 0.5]]]] : ["error": ["message": "upstream command exited prematurely"]]
         } else {
             body = ["error": ["message": "unexpected"]]
             status = 500
@@ -389,17 +391,29 @@ extension SelfTest {
             let letterBearer = String(repeating: "QzWxyLmnoPab", count: 4)
             for bearer in [digitBearer, letterBearer] {
                 MemoryEndpointWire.state.reset()
+                MemoryEndpointWire.state.modelsStatus = 422
+                MemoryEndpointWire.state.modelsBody = Data("upstream said Bearer \(bearer)".utf8)
+                do {
+                    _ = try await keyed.probe()
+                    fail("probe accepted a 422")
+                } catch let error as NativeMemoryServiceError {
+                    let description = error.localizedDescription
+                    guard description.contains("HTTP 422"), !description.contains(bearer),
+                          description.contains("upstream said"),
+                          description.contains(NativeDiagnosticRedaction.placeholder) else {
+                        fail("plain-text error body leaked a bearer token: \(description)")
+                    }
+                }
+                MemoryEndpointWire.state.reset()
                 MemoryEndpointWire.state.modelsStatus = 500
                 MemoryEndpointWire.state.modelsBody = Data("upstream said Bearer \(bearer)".utf8)
                 do {
                     _ = try await keyed.probe()
                     fail("probe accepted a 500")
                 } catch let error as NativeMemoryServiceError {
-                    let description = error.localizedDescription
-                    guard description.contains("HTTP 500"), !description.contains(bearer),
-                          description.contains("upstream said"),
-                          description.contains(NativeDiagnosticRedaction.placeholder) else {
-                        fail("plain-text error body leaked a bearer token: \(description)")
+                    guard error == .serverError(500), !error.localizedDescription.contains(bearer),
+                          !NativeMemoryServiceError.settingsDetail(error).contains(bearer) else {
+                        fail("a server error carried the server's text: \(error.localizedDescription)")
                     }
                 }
             }
