@@ -52,6 +52,13 @@ struct NativeCompanionPromiseCheck: Sendable {
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
 
+    static func noted(_ content: String) -> String {
+        let appended = content + "\n\n" + unjudgedLine
+        let shown = VeraAsk.parse(Artifact.parse(appended).clean).clean
+        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(unjudgedLine) else { return unjudgedLine + "\n\n" + content }
+        return appended
+    }
+
     func verdict(_ reply: String) async throws -> Verdict {
         let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
             .map { NativeChatMessage(role: $0.role, content: $0.content) }

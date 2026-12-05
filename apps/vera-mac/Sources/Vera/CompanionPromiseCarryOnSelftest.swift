@@ -40,8 +40,10 @@ enum CompanionPromiseCarryOnFixture {
         }
         try await unreadableAfterRetry()
         try await longPromise()
+        try await retriedAfterWorkStarted()
+        try await unclosedBlock()
         try await focusedChat()
-        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, focused chat unchanged)")
+        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, retried after work started, unclosed block, focused chat unchanged)")
     }
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
@@ -256,6 +258,56 @@ enum CompanionPromiseCarryOnFixture {
         let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
         try require(long.count > NativeCompanionShape.inlineLimit && (try references(harness)).count == 1 && answer.text == started,
                     "A long promise is judged and carried on like a short one: \(answer.text)")
+    }
+
+    static func retriedAfterWorkStarted() async throws {
+        let require = NativeTaskFixture.require
+        let attempts = NativeChatRulesCounter()
+        let harness = try scripted { _, messages, _ in
+            if judged(messages) { return CompanionAskedWorkTransport.say("not json") }
+            if messages.last?.role == "user" {
+                attempts.hit()
+                return attempts.count == 1 ? CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(research)])
+                    : CompanionAskedWorkTransport.say(promise)
+            }
+            return nil
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        try require(harness.store.sendText(research, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        try await NativeSessionFixture.eventually("The first attempt starts the work and waits") {
+            harness.transport.holding && ((try? references(harness).count) ?? 0) == 1
+        }
+        guard let original = try references(harness).first,
+              let turn = harness.store.conversationTurns.first(where: { $0.assistantMessageID == original.origin.assistantMessageID }) else {
+            throw NativeTaskFixture.Failure.assertion("The first attempt saved its work")
+        }
+        harness.store.stopAnswer(turn.assistantMessageID)
+        try await NativeSessionFixture.eventually("The answer stops") {
+            harness.store.conversationTurns.first { $0.id == turn.id }?.state == .stopped
+        }
+        harness.store.retryAnswer(turn.assistantMessageID)
+        var reply: Message?
+        try await NativeSessionFixture.eventually("The retried answer completes") {
+            guard let saved = try? harness.repository.messages(conversationID: harness.threadID)
+                .first(where: { $0.id == turn.assistantMessageID }), saved.state == .complete, attempts.count == 2 else { return false }
+            reply = saved
+            return true
+        }
+        try require(reply?.text == promise && judgeCount(harness) == 0 && (try references(harness)).count == 1,
+                    "A retried answer whose request already started work is not told nothing started: \(reply?.text ?? "")")
+    }
+
+    static func unclosedBlock() async throws {
+        let require = NativeTaskFixture.require
+        let opened = promise + "\n\n:::vera-artifact title=\"Notes\"\nDraft"
+        let harness = try scripted { _, messages, _ in
+            if judged(messages) { return CompanionAskedWorkTransport.say("not json") }
+            return CompanionAskedWorkTransport.say(opened)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
+        try require(answer.text.hasPrefix(NativeCompanionPromiseCheck.unjudgedLine),
+                    "When a trailing block would hide it, the nothing-started line goes first and stays visible: \(answer.text)")
     }
 
     static func focusedChat() async throws {

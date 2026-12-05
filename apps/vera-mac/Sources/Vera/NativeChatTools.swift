@@ -885,7 +885,7 @@ struct NativeToolLoop: Sendable {
                                     continue
                                 }
                                 if verdict == .promise { content = NativeCompanionPromise.nothingDone }
-                                if verdict == .unknown { content = Self.join(content, NativeCompanionPromiseCheck.unjudgedLine) }
+                                if verdict == .unknown { content = NativeCompanionPromiseCheck.noted(content) }
                             }
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
                             continuation.finish()

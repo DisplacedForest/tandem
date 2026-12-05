@@ -2590,6 +2590,9 @@ final class ChatStore: ObservableObject {
     func companionPromiseCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
                                model: String) -> NativeCompanionPromiseCheck? {
         guard isVeraThread(turn.conversationID), turn.companionEvent == nil else { return nil }
+        let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
+            .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
+        guard !started else { return nil }
         return NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
     }
 
