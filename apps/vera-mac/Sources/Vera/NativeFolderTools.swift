@@ -89,17 +89,14 @@ enum NativeFolderTools {
             try NativeRuleResolver.gate(live: live(action) ?? planned, planned: planned, action: action, approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
             return { NativeToolCallContext.effectStarts() }
         }
-        let checkGate: @Sendable (NativeActionClass, [String: NativeJSONValue], [String], NativeRuleDecision) throws -> () throws -> Void = { action, arguments, keys, planned in
-            if NativeRuleAdmission.admitted { return {} }
-            if let liveTargets {
-                return try NativeRuleResolver.gate(liveTargets(action, subjects(arguments, keys)), fallback: nil, planned: planned, action: action,
-                                                   approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
-            }
-            try NativeRuleResolver.gate(live: live(action) ?? planned, planned: planned, action: action, approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
-            return { NativeToolCallContext.effectStarts() }
-        }
-        let editGate: @Sendable ([String: NativeJSONValue], [String]) throws -> () throws -> Void = { arguments, keys in
-            try checkGate(.fileEdits, arguments, keys, edits)
+        let gated: @Sendable ([String: NativeJSONValue], [String], NativeActionClass, NativeRuleDecision,
+                              () throws -> [String: NativeFolderLocation]) throws -> ([String: NativeFolderLocation], () throws -> Void) = { arguments, keys, action, planned, resolve in
+            let declared = subjects(arguments, keys)
+            let first = try gateSubjects(action, declared, planned)
+            let locations = try resolve()
+            try requireAdmitted(Array(locations.values))
+            let resolved = subjects(pinned(arguments, locations), keys)
+            return (locations, resolved == declared ? first : try gateSubjects(action, resolved, planned))
         }
         let declared: @Sendable ([String]) -> @Sendable ([String: NativeJSONValue]) -> [[NativeRuleTarget]] = { keys in
             { arguments in subjects(arguments, keys) }
@@ -163,8 +160,8 @@ enum NativeFolderTools {
                 ], required: ["path", "content"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["path"])
-                    let location = try access().locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .fileEdits, edits) { ["path": try access().locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     guard case .string(let content)? = arguments["content"] else { throw NativeToolError.invalidArguments("Content is required") }
                     guard content.utf8.count <= maximumWriteBytes else { throw NativeToolError.invalidArguments("Content exceeds the 1 MB write limit") }
                     return try write(location, content: content, ledger: ledger, commit: commit)
@@ -180,8 +177,8 @@ enum NativeFolderTools {
                 ], required: ["path", "old_text", "new_text"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["path"])
-                    let location = try access().locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .fileEdits, edits) { ["path": try access().locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     guard case .string(let old)? = arguments["old_text"], !old.isEmpty else { throw NativeToolError.invalidArguments("old_text is required") }
                     guard case .string(let new)? = arguments["new_text"] else { throw NativeToolError.invalidArguments("new_text is required") }
                     return try edit(location, old: old, new: new, all: arguments.folderBool("replace_all") ?? false, ledger: ledger, commit: commit)
@@ -195,10 +192,11 @@ enum NativeFolderTools {
                 ], required: ["from", "to"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["from", "to"])
                     let current = access()
-                    let from = try current.locate(try requiredString(arguments, "from"))
-                    let to = try current.locate(try requiredString(arguments, "to"))
+                    let (located, commit) = try gated(arguments, ["from", "to"], .fileEdits, edits) {
+                        ["from": try current.locate(try requiredString(arguments, "from")), "to": try current.locate(try requiredString(arguments, "to"))]
+                    }
+                    guard let from = located["from"], let to = located["to"] else { throw NativeToolError.invalidArguments("from and to are required") }
                     try current.requireNoReadOnlyRoot(under: from)
                     return try move(from: from, to: to, ledger: ledger, commit: commit)
                 }),
@@ -211,10 +209,14 @@ enum NativeFolderTools {
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
                     let declared = subjects(arguments, [creatingKey])
-                    let footprint = NativeRuleAdmission.admitted ? NativeRuleAdmission.footprint : declared.flatMap { $0.map(\.value) }
                     afterDeclaring?()
-                    let commit = try gateSubjects(.fileEdits, declared, edits)
+                    let first = try gateSubjects(.fileEdits, declared, edits)
                     let location = try access().locate(try requiredString(arguments, "path"))
+                    let resolved = subjects(pinned(arguments, ["path": location]), [creatingKey])
+                    let moved = resolved.first != declared.first
+                    let checked = moved ? resolved : declared
+                    let footprint = NativeRuleAdmission.admitted ? NativeRuleAdmission.footprint : checked.flatMap { $0.map(\.value) }
+                    let commit = moved ? try gateSubjects(.fileEdits, resolved, edits) : first
                     return try makeDirectory(location, ledger: ledger, commit: commit, footprint: footprint.map(Set.init))
                 }),
             NativeToolDefinition(
@@ -225,9 +227,9 @@ enum NativeFolderTools {
                 ], required: ["path"]),
                 confirmation: trash.requiresConfirmation ? .required : .none, timeout: timeout, action: .trash, isAvailable: available,
                 execute: { arguments in
-                    let commit = try checkGate(.trash, arguments, ["path"], trash)
                     let current = access()
-                    let location = try current.locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .trash, trash) { ["path": try current.locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     try current.requireNoReadOnlyRoot(under: location)
                     return try moveToTrash(location, ledger: ledger, commit: commit)
                 }),
@@ -293,6 +295,19 @@ enum NativeFolderTools {
         return try FileManager.default.contentsOfDirectory(atPath: folder)
     }
 
+    static func pinned(_ arguments: [String: NativeJSONValue], _ locations: [String: NativeFolderLocation]) -> [String: NativeJSONValue] {
+        var pinned = arguments
+        for (key, location) in locations { pinned[key] = .string(location.path) }
+        return pinned
+    }
+
+    static func requireAdmitted(_ locations: [NativeFolderLocation]) throws {
+        guard NativeRuleAdmission.admitted, let footprint = NativeRuleAdmission.footprint else { return }
+        for location in locations {
+            guard let target = NativeRuleTarget.folder(location.path), footprint.contains(target.value) else { throw destinationChanged(location.path) }
+        }
+    }
+
     static let creatingKey = "path+"
     @TaskLocal static var afterDeclaring: (@Sendable () -> Void)?
 
@@ -301,7 +316,8 @@ enum NativeFolderTools {
             let creating = key == creatingKey
             guard case .string(let raw)? = arguments[creating ? "path" : key] else { return [] }
             let location = try? access.locate(raw)
-            var paths = [location?.path ?? raw]
+            let path = location?.path ?? raw
+            var paths = [path]
             if creating, let location {
                 var current = location
                 while !current.components.isEmpty {
@@ -311,12 +327,7 @@ enum NativeFolderTools {
                     current = parent
                 }
             }
-            var targets = paths.compactMap { NativeRuleTarget.folder($0) }
-            for path in access.repeatedNameDestinations(raw, creating: creating) {
-                guard let target = NativeRuleTarget.make(.folder, path), !targets.contains(target) else { continue }
-                targets.append(target)
-            }
-            return targets
+            return paths.compactMap { NativeRuleTarget.folder($0) }
         }
     }
 
@@ -526,6 +537,10 @@ enum NativeFolderTools {
     }
 
     @TaskLocal static var afterCommit: (@Sendable () -> Void)?
+
+    static func destinationChanged(_ display: String) -> NativeToolError {
+        NativeToolError.failed("Nothing was changed because \(display) isn't where this request was checked for. Ask again if it is still needed.")
+    }
 
     static func footprintChanged(_ display: String) -> NativeToolError {
         NativeToolError.failed("Nothing was created because \(display) changed after this request was checked. Ask again if it is still needed.")

@@ -1,5 +1,14 @@
 import Foundation
 
+final class NativeFileChangeRecorderBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+
+    var values: [String] { lock.withLock { stored } }
+
+    func set(_ values: [String]) { lock.withLock { stored = values } }
+}
+
 final class NativeFileChangeRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [(String, NativeFileChange)] = []
@@ -413,37 +422,47 @@ extension SelfTest {
         let racingAccess = NativeFolderAccess(grants: [racingGrant])
         let racingRoot = racingGrant.path
         func real(_ path: String) -> String { NativeRuleTarget.folder(path)?.value ?? path }
-        let arguments: [String: NativeJSONValue] = ["path": .string("Racing/notes.txt")]
-        func targeted() -> [String] {
-            NativeFolderTools.ruleTargets(arguments, keys: ["path"], access: racingAccess).map(\.value)
+        let request: [String: NativeJSONValue] = ["path": .string("Racing/notes.txt"), "content": .string("x")]
+        try require(NativeFolderTools.ruleTargets(request, keys: ["path"], access: racingAccess).map(\.value) == [real(racingRoot + "/Racing/notes.txt")],
+                    "A path naming the shared folder is checked as one canonical place")
+        let gated = NativeFileChangeRecorderBox()
+        let racingWrite = NativeFolderTools.definitions(grants: { [racingGrant] }, ledger: ledger, liveTargets: { _, subjects in
+            gated.set(subjects.flatMap { $0.map(\.value) })
+            return NativeRuleVerdict(.act(.rule))
+        }).first { $0.name == NativeFolderTools.writeName }
+        guard let racingWrite else { throw NativeTaskFixture.Failure.assertion("Write tool") }
+        try manager.removeItem(at: racingInner)
+        _ = try await racingWrite.execute(request)
+        try require(gated.values == [real(racingRoot + "/notes.txt")] && manager.fileExists(atPath: racingRoot + "/notes.txt"),
+                    "The write's rule check runs on the place it actually writes, after the path is resolved: \(gated.values)")
+        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
+        _ = try await racingWrite.execute(request)
+        try require(gated.values == [real(racingRoot + "/Racing/notes.txt")] && manager.fileExists(atPath: racingRoot + "/Racing/notes.txt"),
+                    "With the same-named folder back, the rule check and the write both use it: \(gated.values)")
+        let checks = NativeFileChangeRecorderBox()
+        let innerLater = real(racingRoot + "/Racing/later.txt")
+        let innerFolder = racingRoot + "/Racing"
+        let vanishing = NativeFolderTools.definitions(grants: { [racingGrant] }, ledger: ledger, liveTargets: { _, subjects in
+            let values = subjects.flatMap { $0.map(\.value) }
+            checks.set(checks.values + values)
+            if values == [innerLater] { try? FileManager.default.removeItem(atPath: innerFolder) }
+            return NativeRuleVerdict(.act(.rule))
+        }).first { $0.name == NativeFolderTools.writeName }
+        guard let vanishing else { throw NativeTaskFixture.Failure.assertion("Write tool") }
+        _ = try await vanishing.execute(["path": .string("Racing/later.txt"), "content": .string("x")])
+        try require(checks.values == [real(racingRoot + "/Racing/later.txt"), real(racingRoot + "/later.txt")] && manager.fileExists(atPath: racingRoot + "/later.txt"),
+                    "A same-named folder that vanishes after the rule check gets the real destination checked again before writing: \(checks.values)")
+        do {
+            _ = try await NativeRuleAdmission.$footprint.withValue([real(racingRoot + "/Racing/notes.txt")]) {
+                try await NativeRuleAdmission.$admitted.withValue(true) { try await racingWrite.execute(request) }
+            }
+            throw NativeTaskFixture.Failure.assertion("Admitted work can't write somewhere it wasn't admitted for")
+        } catch let error as NativeToolError {
+            try require(error.localizedDescription.contains("isn't where this request was checked for"), "Admitted work that would land elsewhere is refused: \(error)")
         }
-        let whilePresent = targeted()
-        try require(whilePresent.first == real(racingRoot + "/Racing/notes.txt") && whilePresent.contains(real(racingRoot + "/notes.txt")),
-                    "While the same-named folder exists, the rule check covers it first and the shared folder too: \(whilePresent)")
-        try manager.removeItem(at: racingInner)
-        try require(whilePresent.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
-                    "A same-named folder that disappears after the rule check can't move the write somewhere the check didn't cover")
-        let whileAbsent = targeted()
-        try require(whileAbsent.first == real(racingRoot + "/notes.txt") && whileAbsent.contains(real(racingRoot + "/Racing/notes.txt")),
-                    "While no same-named folder exists, the rule check covers the shared folder first and the nested path too: \(whileAbsent)")
-        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
-        try require(whileAbsent.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
-                    "A same-named folder that appears after the rule check can't move the write somewhere the check didn't cover")
-        let creating = NativeFolderTools.ruleTargets(["path": .string("Racing/new/deeper")], keys: [NativeFolderTools.creatingKey], access: racingAccess).map(\.value)
-        try require(creating.contains(real(racingRoot + "/new/deeper")) && creating.contains(real(racingRoot + "/Racing/new/deeper")) && creating.contains(real(racingRoot + "/new")),
-                    "Making a folder checks every folder either destination would create: \(creating)")
-        let realRoot = NativeRuleTarget.realFolder(racingRoot) ?? racingRoot
-        try manager.removeItem(at: racingInner)
-        try manager.createSymbolicLink(at: racingInner, withDestinationURL: outside)
-        let whileLinked = targeted()
-        try require(whileLinked.contains(realRoot + "/Racing/notes.txt") && whileLinked.contains(realRoot + "/notes.txt"),
-                    "A same-named link that can't be used now is still checked as the folder it could become: \(whileLinked)")
-        try manager.removeItem(at: racingInner)
-        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
-        try require(whileLinked.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
-                    "A same-named link replaced by a real folder after the rule check can't move the write somewhere the check didn't cover")
-        try require(NativeFolderTools.ruleTargets(["path": .string(real(racingRoot + "/Racing/notes.txt"))], keys: ["path"], access: racingAccess).map(\.value) == [real(racingRoot + "/Racing/notes.txt")],
-                    "A full path is checked as written")
+        _ = try await NativeRuleAdmission.$footprint.withValue([real(racingRoot + "/notes.txt")]) {
+            try await NativeRuleAdmission.$admitted.withValue(true) { try await racingWrite.execute(request) }
+        }
 
         let linked = base.appendingPathComponent("Linked", isDirectory: true)
         try manager.createDirectory(at: linked, withIntermediateDirectories: true)
