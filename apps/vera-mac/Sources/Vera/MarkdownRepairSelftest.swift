@@ -153,6 +153,19 @@ extension SelfTest {
         }
         let fenced = "```\n[a | b](https://example.com)\n```"
         try require(MarkdownRepair.apply(fenced) == fenced, "A link written inside a code block is left as written")
+        for prose in ["[Guide | Publisher][]\n\n[Guide | Publisher]: https://example.com/guide", "[Guide][Publisher|Guide]\n\n[Publisher|Guide]: https://example.com/guide"] {
+            try require(MarkdownRepair.apply(prose) == prose && probe.shape(MarkdownRepair.apply(prose)).links == ["https://example.com/guide"],
+                        "A reference link outside a table is left as written and still works: \(prose)")
+        }
+        let mixed = "See [the `A | B` operator](https://example.com/operators).\n\n| Source | Example |\n|---|---|\n| [Guide | Publisher](https://example.com/guide) | `A \\| B` |"
+        let mixedRepaired = MarkdownRepair.apply(mixed)
+        try require(mixedRepaired.hasPrefix("See [the `A | B` operator](https://example.com/operators).") && probe.shape(mixedRepaired).rows == [2]
+                    && MarkdownRepair.Tree.signature(mixedRepaired, doubleTilde: false).code == ["A | B", "A | B"],
+                    "Code in ordinary text is untouched while the table beside it is repaired: \(MarkdownRepair.Tree.signature(mixedRepaired, doubleTilde: false).code)")
+        let tableReference = "| Source | Cost |\n|---|---|\n| [Guide | Publisher][] | $20 |\n\n[Guide | Publisher]: https://example.com/guide"
+        let tableReferenceShape = probe.shape(MarkdownRepair.apply(tableReference))
+        try require(tableReferenceShape.rows == [2] && tableReferenceShape.links == ["https://example.com/guide"] && tableReferenceShape.text.contains("$20"),
+                    "A collapsed reference inside a table still matches its definition: \(tableReferenceShape)")
         let started = Date()
         let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
         _ = MarkdownRepair.apply(SourceFormatter.apply(hostile))

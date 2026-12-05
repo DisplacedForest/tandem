@@ -131,12 +131,14 @@ enum MarkdownRepair {
     }
 
     static func tableRows(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
+        let lines = text.components(separatedBy: "\n")
         let code = blockLines(text, kinds: ["code_block", "html_block"])
-        for index in lines.indices where !code.contains(index) && lines[index].contains("|") {
-            lines[index] = escapeLinkPipes(lines[index])
-        }
-        return lines.joined(separator: "\n")
+        var trial = lines
+        for index in trial.indices where !code.contains(index) && trial[index].contains("|") { trial[index] = escapeLinkPipes(trial[index]) }
+        let rows = tableLines(trial.joined(separator: "\n")).union(tableLines(text)).subtracting(code)
+        var kept = lines
+        for index in rows where index < kept.count { kept[index] = trial[index] }
+        return kept.joined(separator: "\n")
     }
 
     static func contained(_ part: [String], in whole: [String]) -> Bool {
