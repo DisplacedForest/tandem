@@ -221,15 +221,9 @@ enum NativeDotContext {
         return sentence.prefix(1).uppercased() + sentence.dropFirst() + " \(verb) always handed to the user. " + clickLine
     }
     static let coordinatorNote = NativeCompanionRouting.instruction
-    static let asksHeading = "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:"
+    static let asksHeading = "Each kind of action below is Allowed (it runs with no card), Ask first (Tandem shows the user a card when work you start gets there) or Not allowed (Tandem doesn't do it), the names the user sees in Rules. Don't ask the user for permission yourself, and don't tell the work to ask or confirm. Start work only for what the user asked for:"
 
-    static func wording(_ choice: NativeRuleChoice) -> String {
-        switch choice {
-        case .act: return "runs without asking"
-        case .ask: return "Tandem asks the user with a card"
-        case .handOff: return "Tandem leaves it to the user"
-        }
-    }
+    static func wording(_ choice: NativeRuleChoice) -> String { choice.title }
 
     static func headerNoun(_ action: NativeActionClass) -> String {
         switch action {
@@ -257,12 +251,11 @@ enum NativeDotContext {
         func nouns(_ choice: NativeRuleChoice) -> [String] {
             actions.filter { resolver.choice(for: $0) == choice }.map(headerNoun)
         }
-        var sentences: [String] = []
-        let asks = nouns(.ask)
-        if !asks.isEmpty { sentences.append("Asks first for \(list(asks)).") }
-        let handed = nouns(.handOff)
-        if !handed.isEmpty { sentences.append("Hands off \(list(handed)).") }
-        return sentences.isEmpty ? "Acts without asking" : sentences.joined(separator: " ")
+        let sentences = [NativeRuleChoice.ask, .handOff].compactMap { choice -> String? in
+            let named = nouns(choice)
+            return named.isEmpty ? nil : "\(choice.title): \(list(named))."
+        }
+        return sentences.isEmpty ? "Everything you can set in Rules is Allowed." : sentences.joined(separator: " ")
     }
 
     static let opening = "You are the user's standing assistant."
