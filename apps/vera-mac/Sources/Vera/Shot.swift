@@ -42,6 +42,10 @@ enum Shot {
             SettingsTabShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if view == MarkdownRepairShot.view {
+            MarkdownRepairShot.render(to: path, appearance: appearance)
+            return
+        }
         if view == "rules" || view.hasPrefix("rules-") {
             RulesShot.render(view: view, to: path, appearance: appearance)
             return
@@ -1399,7 +1403,7 @@ struct NativeSettingsShotView: View {
                 }
                 .padding(10).background(Theme.bg).clipShape(RoundedRectangle(cornerRadius: 8))
                 Text("UNAVAILABLE").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                unavailable("Connected services", "Connected services are managed under Integrations.")
+                unavailable("Connected services", "Connected services are managed under Plugins.")
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {

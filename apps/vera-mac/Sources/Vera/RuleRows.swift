@@ -80,10 +80,72 @@ enum RuleRows {
         record.action == .serviceChanges && record.wholeTool
     }
 
+    static func readsInternal(_ title: String) -> Bool {
+        let text = plain(title)
+        guard !text.isEmpty else { return false }
+        if text.contains("_") { return true }
+        if text.range(of: "[A-Z]{2,}-[A-Z]{2,}", options: .regularExpression) != nil { return true }
+        if text.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil { return true }
+        if text.range(of: "^[a-z]{2,}[A-Z][A-Za-z0-9]*$", options: .regularExpression) != nil { return true }
+        return false
+    }
+
+    static func selectorWord(_ word: Substring) -> Bool {
+        let core = word.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "_-")))
+        guard !core.isEmpty else { return false }
+        if core.contains("_") { return true }
+        if core.range(of: "^[a-z]{2,}[A-Z][A-Za-z0-9]*$", options: .regularExpression) != nil { return true }
+        if core.range(of: "^[A-Z]{2,}-[A-Z]{2,}$", options: .regularExpression) != nil { return true }
+        return core.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil
+    }
+
+    static func titleInternal(_ title: String) -> Bool { readsInternal(title) || holdsSelector(title) }
+
+    static func holdsSelector(_ text: String) -> Bool {
+        plain(text).split(separator: " ").contains(where: selectorWord)
+    }
+
+    static func readable(_ name: String) -> String {
+        plain(name).split(separator: " ").map { word -> String in
+            guard selectorWord(word) else { return String(word) }
+            var spaced = String(word).replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+            spaced = spaced.replacingOccurrences(of: "[_]+", with: " ", options: .regularExpression)
+            spaced = spaced.replacingOccurrences(of: "([A-Za-z0-9])-([A-Za-z0-9])", with: "$1 $2", options: .regularExpression)
+            let camel = word.range(of: "^[a-z]{2,}[A-Z]", options: .regularExpression) != nil
+            return camel ? spaced.lowercased() : spaced
+        }.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    static func doesWhat(_ detail: String?) -> String {
+        let text = plain(detail ?? "")
+        guard !text.isEmpty else { return "" }
+        var end = text.endIndex
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { _, range, _, stop in
+            end = range.upperBound
+            stop = true
+        }
+        var first = text[..<end].trimmingCharacters(in: .whitespaces)
+        while let last = first.last, ".!:;".contains(last) { first.removeLast() }
+        guard let lead = first.first else { return "" }
+        let second = first.dropFirst().first
+        let keepCase = second.map { $0.isUppercase } ?? true
+        return keepCase ? first : lead.lowercased() + first.dropFirst()
+    }
+
+    static func plainTool(title: String, detail: String?, service: String?) -> String {
+        let name = plain(title)
+        let owner = plain(service ?? "")
+        if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
+        let what = doesWhat(detail)
+        if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
+        let shown = readable(name)
+        return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
+    }
+
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
         let lead = lead(record.effect)
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
-        let saved = toolName(record)
+        let saved = readable(toolName(record))
         let fallback = saved == fallbackTool && record.action == .serviceChanges ? goneService : saved
         return "\(lead) \(live.isEmpty ? fallback : live)"
     }
@@ -201,7 +263,10 @@ enum RuleRows {
             }
         }
         if wholeServiceTool(record) { return serviceSentence(record, tools: tools) }
-        if record.toolID != nil { return "\(colon(lead)) \(toolName(record))" }
+        if let id = record.toolID {
+            let live = plain(tools[id] ?? "")
+            return "\(colon(lead)) \(live.isEmpty ? readable(toolName(record)) : live)"
+        }
         if let action = record.action, RuleOffer.offerable(action) { return "\(lead) \(RuleOfferCopy.words(action))" }
         if let action = record.action { return "\(colon(lead)) \(lowered(action.title))" }
         return "\(colon(lead)) \(fallbackTool)"
@@ -293,7 +358,7 @@ enum RuleRows {
 
     static func confirm(_ record: NativeRuleRecord, places: RulePlaces) -> ServiceAllowConfirm? {
         guard record.effect == .allow, wholeServiceTool(record), let id = record.toolID, let service = places.services[id] else { return nil }
-        return .tool(service)
+        return titleInternal(service.tool) ? .unnamedTool(service) : .tool(service)
     }
 
     static func widens(_ record: NativeRuleRecord, places: RulePlaces) -> Bool {

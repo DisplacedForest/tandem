@@ -251,8 +251,8 @@ enum MemoryScreenCopySelftest {
         for _ in 0..<200 where swapped.memoryEndpointStatus == .checking { try await Task.sleep(for: .milliseconds(5)) }
         try require(swapped.memoryEndpointStatus == .connected(models: 1) && swapped.memoryServiceState == .ready,
                     "A service swapped in during a check is checked itself: \(swapped.memoryEndpointStatus) \(swapped.memoryServiceState)")
-        let rejected = store.memoryFailureState(NativeMemoryServiceError.authentication)
-        let refused = store.memoryFailureState(NativeMemoryServiceError.unavailable("The memory model returned HTTP 503: sample"))
+        let rejected = store.memoryFailureState(NativeMemoryServiceError.authentication, .suggest)
+        let refused = store.memoryFailureState(NativeMemoryServiceError.unavailable("The memory model returned HTTP 422: sample"), .suggest)
         try require(rejected == .retrievalUnavailable(MemoryScreenCopy.keyRejected) && refused == .retrievalUnavailable(MemoryScreenCopy.couldntDoThat)
                         && MemoryScreenCopy.detail(rejected) == MemoryScreenCopy.keyRejected && !MemoryScreenCopy.detail(refused).contains(MemoryScreenCopy.chatStillWorks),
                     "A rejected key or a refused request is not shown as memory being out of reach")

@@ -75,11 +75,11 @@ enum ServiceRulesStoreSelftest {
         }
         var tagged = record(.allow, tool: "mcp_set", scope: .conversation("c"))
         tagged.target = try tag(binding)
-        try require(row(tagged).line.plain(name: nil) == "Always allow set_widget in Fixture hub, in Evening lights", "A tagged allow row names the tool")
+        try require(row(tagged).line.plain(name: nil) == "Always allow set_widget in Fixture hub, in Evening lights", "A tagged allow row names the tool: \(row(tagged).line.plain(name: nil))")
         var never = record(.forbid, tool: "mcp_set", scope: .conversation("c"))
         never.target = try tag(binding)
         try require(row(never).line.plain(name: nil) == "Never allow set_widget in Fixture hub, in Evening lights", "A tagged never row names the tool")
-        try require(row(tagged).confirm == .tool(service) && row(tagged).widens, "A tagged chat allow widens only through the confirm")
+        try require(row(tagged).confirm == .unnamedTool(service) && row(tagged).widens, "A tagged chat allow widens only through the confirm, asked in plain words")
 
         let pinned: [String: NativeJSONValue] = ["domain": .array([.string("light")]), "area_id": .string("Porch")]
         guard let text = NativeServiceConditions.rule(binding: binding, pinned: pinned, free: ["name", "brightness_pct"]),
@@ -103,7 +103,7 @@ enum ServiceRulesStoreSelftest {
         gone.target = try tag(binding)
         try require(row(gone).line.plain(name: nil) == "Never allow \(RuleRows.goneService), everywhere", "A rule whose service can't be named says so")
         let named = record(.forbid, tool: "mcp_gone", statement: "Never allow: set_widget in Fixture hub")
-        try require(row(named).line.plain(name: nil) == "Never allow set_widget in Fixture hub, everywhere", "A rule with its saved name keeps it")
+        try require(row(named).line.plain(name: nil) == "Never allow set widget in Fixture hub, everywhere", "A rule with its saved name keeps it, made readable")
         let send = record(.forbid, tool: "mcp_gone", target: NativeRuleTarget.make(.recipient, "ana@fixture.example"), action: .networkSends,
                           statement: "Never")
         try require(RuleRows.sentence(send, tools: places.tools).hasSuffix(RuleRows.goneTool), "A send through a missing tool keeps its wording")

@@ -32,7 +32,11 @@ enum NativeFolderTools {
         return (object["path"] ?? object["from"]) as? String
     }
 
-    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true) -> [String] {
+    static let noFolderChat = "No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+
+    static let noFolderCompanion = "No folder is shared with this conversation. Local files and commands need a shared folder. Ask the person to use Work in a folder in this conversation's attachment menu. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+
+    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false) -> [String] {
         var notes: [String] = []
         if !enabledIDs.contains(toolID) {
             notes.append("Tandem can read and edit local files. Files in shared folders is currently off in Settings, Tools. Ask the person to enable Files in shared folders and share the relevant folder when their request needs local files.")
@@ -41,7 +45,7 @@ enum NativeFolderTools {
             notes.append("Tandem can run local shell commands. Commands in shared folders is currently off in Settings, Tools. Ask the person to enable Commands in shared folders and share a working folder when their request needs a local command.")
         }
         if grants.isEmpty, namingNoFolder {
-            notes.append("No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program.")
+            notes.append(companionThread ? noFolderCompanion : noFolderChat)
         }
         return notes
     }
@@ -61,7 +65,7 @@ enum NativeFolderTools {
         }.joined(separator: "\n")
     }
 
-    static let workNoFolders = "No folders are shared for this work, so file paths can't be used."
+    static let workNoFolders = "No folders are shared for this work, so file paths can't be used. If the assignment needs local files, say that the person can share a folder with Work in a folder in the attachment menu of their conversation with you."
 
     static func workFolderNote(_ grants: [FolderGrant]) -> String {
         guard !grants.isEmpty else { return workNoFolders }
@@ -89,17 +93,14 @@ enum NativeFolderTools {
             try NativeRuleResolver.gate(live: live(action) ?? planned, planned: planned, action: action, approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
             return { NativeToolCallContext.effectStarts() }
         }
-        let checkGate: @Sendable (NativeActionClass, [String: NativeJSONValue], [String], NativeRuleDecision) throws -> () throws -> Void = { action, arguments, keys, planned in
-            if NativeRuleAdmission.admitted { return {} }
-            if let liveTargets {
-                return try NativeRuleResolver.gate(liveTargets(action, subjects(arguments, keys)), fallback: nil, planned: planned, action: action,
-                                                   approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
-            }
-            try NativeRuleResolver.gate(live: live(action) ?? planned, planned: planned, action: action, approved: NativeToolCallContext.confirmed ?? planned.requiresConfirmation)
-            return { NativeToolCallContext.effectStarts() }
-        }
-        let editGate: @Sendable ([String: NativeJSONValue], [String]) throws -> () throws -> Void = { arguments, keys in
-            try checkGate(.fileEdits, arguments, keys, edits)
+        let gated: @Sendable ([String: NativeJSONValue], [String], NativeActionClass, NativeRuleDecision,
+                              () throws -> [String: NativeFolderLocation]) throws -> ([String: NativeFolderLocation], () throws -> Void) = { arguments, keys, action, planned, resolve in
+            let declared = subjects(arguments, keys)
+            let first = try gateSubjects(action, declared, planned)
+            let locations = try resolve()
+            try requireAdmitted(Array(locations.values))
+            let resolved = subjects(pinned(arguments, locations), keys)
+            return (locations, resolved == declared ? first : try gateSubjects(action, resolved, planned))
         }
         let declared: @Sendable ([String]) -> @Sendable ([String: NativeJSONValue]) -> [[NativeRuleTarget]] = { keys in
             { arguments in subjects(arguments, keys) }
@@ -156,15 +157,15 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: writeName, title: "Write a file",
-                description: "Creates a text file, or replaces all of an existing file's text, inside the folders shared with this chat. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing, create it with \(mkdirName) and retry once; if it is refused, tell the person plainly.",
+                description: "Creates a text file, or replaces all of an existing file's text, inside the folders shared with this chat. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing and the person asked for that new folder, create it with \(mkdirName) and retry once; if they didn't ask for it, tell them which folder is missing. If it is refused, tell the person plainly.",
                 parameters: schema(properties: [
                     "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to create or replace: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                     "content": .object(["type": .string("string"), "minLength": .number(0), "description": .string("The complete new text of the file, at most 1 MB as UTF-8. May be empty.")]),
                 ], required: ["path", "content"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["path"])
-                    let location = try access().locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .fileEdits, edits) { ["path": try access().locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     guard case .string(let content)? = arguments["content"] else { throw NativeToolError.invalidArguments("Content is required") }
                     guard content.utf8.count <= maximumWriteBytes else { throw NativeToolError.invalidArguments("Content exceeds the 1 MB write limit") }
                     return try write(location, content: content, ledger: ledger, commit: commit)
@@ -180,41 +181,46 @@ enum NativeFolderTools {
                 ], required: ["path", "old_text", "new_text"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["path"])
-                    let location = try access().locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .fileEdits, edits) { ["path": try access().locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     guard case .string(let old)? = arguments["old_text"], !old.isEmpty else { throw NativeToolError.invalidArguments("old_text is required") }
                     guard case .string(let new)? = arguments["new_text"] else { throw NativeToolError.invalidArguments("new_text is required") }
                     return try edit(location, old: old, new: new, all: arguments.folderBool("replace_all") ?? false, ledger: ledger, commit: commit)
                 }),
             NativeToolDefinition(
                 id: toolID, name: moveName, title: "Move or rename",
-                description: "Moves or renames one file or folder within the folders shared with this chat. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisites: to must not exist yet and its parent folder must exist; a shared folder itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists or its folder is missing, pick another name or create the folder with \(mkdirName), then retry once.",
+                description: "Moves or renames one file or folder within the folders shared with this chat. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Prerequisites: to must not exist yet and its parent folder must exist; a shared folder itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists, pick another name and retry once. If its folder is missing, create it with \(mkdirName) and retry once only when the person asked for that new folder; otherwise tell them which folder is missing.",
                 parameters: schema(properties: [
                     "from": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The existing file or folder: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                     "to": .object(["type": .string("string"), "minLength": .number(1), "description": .string("Where it should end up, including its name: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                 ], required: ["from", "to"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
-                    let commit = try editGate(arguments, ["from", "to"])
                     let current = access()
-                    let from = try current.locate(try requiredString(arguments, "from"))
-                    let to = try current.locate(try requiredString(arguments, "to"))
+                    let (located, commit) = try gated(arguments, ["from", "to"], .fileEdits, edits) {
+                        ["from": try current.locate(try requiredString(arguments, "from")), "to": try current.locate(try requiredString(arguments, "to"))]
+                    }
+                    guard let from = located["from"], let to = located["to"] else { throw NativeToolError.invalidArguments("from and to are required") }
                     try current.requireNoReadOnlyRoot(under: from)
                     return try move(from: from, to: to, ledger: ledger, commit: commit)
                 }),
             NativeToolDefinition(
                 id: toolID, name: mkdirName, title: "Create a folder",
-                description: "Creates a folder, along with any missing folders above it, inside the folders shared with this chat. When to use: the person wants a new folder, or a file needs to be saved where no folder exists yet. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside the shared folders, use a path inside one.",
+                description: "Creates a folder, along with any missing folders above it, inside the folders shared with this chat. When to use: the person wants a new folder, or a file they asked for belongs in a new folder they named. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it runs straight away, asks the person first, or is left for the person to do, and folders shared as read-only refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside the shared folders, use a path inside one.",
                 parameters: schema(properties: [
                     "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to create: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
                 ], required: ["path"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
                     let declared = subjects(arguments, [creatingKey])
-                    let footprint = NativeRuleAdmission.admitted ? NativeRuleAdmission.footprint : declared.flatMap { $0.map(\.value) }
                     afterDeclaring?()
-                    let commit = try gateSubjects(.fileEdits, declared, edits)
+                    let first = try gateSubjects(.fileEdits, declared, edits)
                     let location = try access().locate(try requiredString(arguments, "path"))
+                    let resolved = subjects(pinned(arguments, ["path": location]), [creatingKey])
+                    let moved = resolved.first != declared.first
+                    let checked = moved ? resolved : declared
+                    let footprint = NativeRuleAdmission.admitted ? NativeRuleAdmission.footprint : checked.flatMap { $0.map(\.value) }
+                    let commit = moved ? try gateSubjects(.fileEdits, resolved, edits) : first
                     return try makeDirectory(location, ledger: ledger, commit: commit, footprint: footprint.map(Set.init))
                 }),
             NativeToolDefinition(
@@ -225,9 +231,9 @@ enum NativeFolderTools {
                 ], required: ["path"]),
                 confirmation: trash.requiresConfirmation ? .required : .none, timeout: timeout, action: .trash, isAvailable: available,
                 execute: { arguments in
-                    let commit = try checkGate(.trash, arguments, ["path"], trash)
                     let current = access()
-                    let location = try current.locate(try requiredString(arguments, "path"))
+                    let (located, commit) = try gated(arguments, ["path"], .trash, trash) { ["path": try current.locate(try requiredString(arguments, "path"))] }
+                    guard let location = located["path"] else { throw NativeToolError.invalidArguments("path is required") }
                     try current.requireNoReadOnlyRoot(under: location)
                     return try moveToTrash(location, ledger: ledger, commit: commit)
                 }),
@@ -291,6 +297,19 @@ enum NativeFolderTools {
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &directory), directory.boolValue else { return [] }
         return try FileManager.default.contentsOfDirectory(atPath: folder)
+    }
+
+    static func pinned(_ arguments: [String: NativeJSONValue], _ locations: [String: NativeFolderLocation]) -> [String: NativeJSONValue] {
+        var pinned = arguments
+        for (key, location) in locations { pinned[key] = .string(location.path) }
+        return pinned
+    }
+
+    static func requireAdmitted(_ locations: [NativeFolderLocation]) throws {
+        guard NativeRuleAdmission.admitted, let footprint = NativeRuleAdmission.footprint else { return }
+        for location in locations {
+            guard let target = NativeRuleTarget.folder(location.path), footprint.contains(target.value) else { throw destinationChanged(location.path) }
+        }
     }
 
     static let creatingKey = "path+"
@@ -429,7 +448,12 @@ enum NativeFolderTools {
     static func write(_ location: NativeFolderLocation, content: String, ledger: NativeFileChangeLedger, commit: () throws -> Void = {}) throws -> NativeJSONValue {
         try requireChangeable(location)
         guard !location.components.isEmpty else { throw NativeFolderAccessError.notADirectory(location.path) }
-        let directory = try NativeFolderIO.parent(of: location)
+        let directory: NativeFolderDescriptor
+        do {
+            directory = try NativeFolderIO.parent(of: location)
+        } catch NativeFolderAccessError.notFound(let folder) {
+            throw NativeFolderAccessError.missingFolder(file: location.path, folder: folder)
+        }
         var existed = false
         var before: String?
         switch NativeFolderIO.lookup(directory, location.name) {
@@ -517,6 +541,10 @@ enum NativeFolderTools {
     }
 
     @TaskLocal static var afterCommit: (@Sendable () -> Void)?
+
+    static func destinationChanged(_ display: String) -> NativeToolError {
+        NativeToolError.failed("Nothing was changed because \(display) isn't where this request was checked for. Ask again if it is still needed.")
+    }
 
     static func footprintChanged(_ display: String) -> NativeToolError {
         NativeToolError.failed("Nothing was created because \(display) changed after this request was checked. Ask again if it is still needed.")

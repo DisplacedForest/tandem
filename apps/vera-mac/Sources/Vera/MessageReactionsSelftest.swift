@@ -243,7 +243,7 @@ enum MessageReactionsSelftest {
         store.send()
         try await settle(store, "The reply completes")
         try require(store.shownPendingReply == nil, "A successful send clears the pending reply")
-        let request = transport.histories.last ?? []
+        let request = transport.histories.last { $0.first?.content != NativeCompanionPromise.judgePrompt } ?? []
         let quote = MessageReplyQuote.source(answer)
         let user = request.last { $0.role == "user" }?.content ?? ""
         try require(user == MessageReplyCopy.replyLead(quote) + "\n\nIs it open late?", "The reply carries the lead in for the model: \(user)")
@@ -267,7 +267,7 @@ enum MessageReactionsSelftest {
 
         try require(store.sendText("And on weekends?", conversationID: threadID), "A later message is accepted")
         try await settle(store, "The later answer completes")
-        let later = transport.histories.last ?? []
+        let later = transport.histories.last { $0.first?.content != NativeCompanionPromise.judgePrompt } ?? []
         let earlier = later.first { $0.role == "user" && $0.content.hasSuffix("Is it open late?") }?.content ?? ""
         try require(earlier.hasPrefix(MessageReplyCopy.replyLead(quote)), "An earlier reply still in the request keeps its lead in")
         try require(later.last { $0.role == "user" }?.content == "And on weekends?", "A message without a reply has no lead in")
@@ -286,7 +286,7 @@ enum MessageReactionsSelftest {
         try require(store.shownPendingReply?.messageID == answer.id, "The floating window's send leaves the pending reply alone")
         let sent = try repository.messages(conversationID: threadID).last { $0.role == .user }
         try require(sent.map { store.companionMarks.replies[$0.id] == nil } == true, "The floating window's message has no reply")
-        try require(transport.histories.last?.last { $0.role == "user" }?.content == "From the small window", "Its request has no lead in")
+        try require(transport.histories.last { $0.first?.content != NativeCompanionPromise.judgePrompt }?.last { $0.role == "user" }?.content == "From the small window", "Its request has no lead in")
     }
 
     static func ordinaryRun(withMarks: Bool) async throws -> [String] {
@@ -308,7 +308,7 @@ enum MessageReactionsSelftest {
         store.draft = "Is it open late?"
         store.send()
         try await settle(store, "The second ordinary answer completes")
-        let request = transport.histories.last ?? []
+        let request = transport.histories.last { $0.first?.content != NativeCompanionPromise.judgePrompt } ?? []
         return request.map { message in
             let content = message.content.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.hasPrefix("Current date and time:") }.joined(separator: "\n")

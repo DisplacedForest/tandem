@@ -62,7 +62,8 @@ enum CompanionDelegationSelftest {
             let available = try await CompanionAskedWorkFixture.send(harness, "Are you still here?")
             try NativeTaskFixture.require(available.text == "Yes, I'm here.", "The companion stays responsive while DSH is running")
             try NativeTaskFixture.require(transport.records.allSatisfy { !$0.tools.contains(where: { $0.name == "garden_status" }) }, "Service tools are absent from the companion's foreground schemas")
-            let systems = transport.records.compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
+            let systems = transport.records.filter { $0.messages.first?.content != NativeCompanionPromise.judgePrompt }
+                .compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
             try NativeTaskFixture.require(!systems.isEmpty && systems.allSatisfy {
                 $0.contains(NativeCompanionReach.heading + "\n" + NativeCompanionReach.lead) && $0.contains("\n- \"Check the garden\"\n")
                     && $0.contains(NativeCompanionReach.policyLine) && $0.contains(NativeDotContext.asksHeading) && !$0.contains("garden_status")
@@ -81,7 +82,7 @@ enum CompanionDelegationSelftest {
             await manager.disconnect(houseID)
             let sentBefore = transport.records.count
             let afterDisconnect = try await CompanionAskedWorkFixture.send(harness, "Are you still here?")
-            let laterSystems = transport.records.dropFirst(sentBefore).compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
+            let laterSystems = transport.records.dropFirst(sentBefore).filter { $0.messages.first?.content != NativeCompanionPromise.judgePrompt }.compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
             let laterWork = Set(store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.id) ?? [])
             try NativeTaskFixture.require(afterDisconnect.text == "Yes, I'm here." && !laterSystems.isEmpty
                                           && laterSystems.allSatisfy { !$0.contains("\"House\"") && $0.contains("\n- \"Check the garden\"\n") }

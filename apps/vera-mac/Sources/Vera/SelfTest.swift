@@ -366,6 +366,16 @@ enum SelfTest {
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_PROMISE_CARRY_ON_SELFTEST"] == "1" {
+            do { try await runCompanionPromiseCarryOn(); print("COMPANION PROMISE CARRY-ON SELFTEST OK") }
+            catch { print("COMPANION PROMISE CARRY-ON SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["VERA_MEMORY_STATES_SELFTEST"] == "1" {
+            do { try await runMemoryStates(); print("MEMORY STATES SELFTEST OK") }
+            catch { print("MEMORY STATES SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_PROMISE_SELFTEST"] == "1" {
             do { try await runNativeCompanionPromise(); print("COMPANION PROMISE SELFTEST OK") }
             catch { print("COMPANION PROMISE SELFTEST FAILED: \(error)"); exit(1) }
@@ -495,6 +505,8 @@ enum SelfTest {
         do { try await runCompanionWorkAside() } catch { print("SELFTEST ERROR: companion work aside \(error)"); exit(1) }
         do { try runCompanionShortcut() } catch { print("SELFTEST ERROR: companion shortcut \(error)"); exit(1) }
         do { try runOngoingWork() } catch { print("SELFTEST ERROR: ongoing work \(error)"); exit(1) }
+        do { try runMarkdownRepair() } catch { print("SELFTEST ERROR: markdown repair \(error)"); exit(1) }
+        do { try runPlainWords() } catch { print("SELFTEST ERROR: plain words \(error)"); exit(1) }
         do { try await runTransientRetry() } catch { print("SELFTEST ERROR: transient retry \(error)"); exit(1) }
         do { try runConversationPresence() } catch { print("SELFTEST ERROR: conversation presence \(error)"); exit(1) }
         do { try runComposerEditing() } catch { print("SELFTEST ERROR: composer editing \(error)"); exit(1) }
@@ -547,6 +559,7 @@ enum SelfTest {
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
+        do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await HandedOffRefusalSelftest.run() } catch { print("SELFTEST ERROR: handed-off refusals \(error)"); exit(1) }
@@ -581,6 +594,7 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: memory gate \(error.localizedDescription)"); exit(1) }
         await runNativeMemory()
         await runNativeMemoryEndpoint()
+        do { try await runMemoryStates() } catch { print("SELFTEST ERROR: memory states \(error)"); exit(1) }
         await runNativeMemoryGroom()
         await runShell()
         await runPromptLibrary()
@@ -5321,7 +5335,7 @@ enum SelfTestGroup {
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
-        "\"VERA_PROMISE_SELFTEST\"",
+        "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {

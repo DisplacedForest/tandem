@@ -43,6 +43,8 @@ final class ChatStore: ObservableObject {
     @Published var memoryRetrievalTraces: [String: NativeMemoryRetrievalTrace] = [:]
     @Published var inspectedMemoryTrace: NativeMemoryRetrievalTrace?
     @Published private(set) var queuedMemoryTurns: [NativeMemoryQueuedTurn] = []
+    var memoryAddressFailures: [NativeMemoryOperation: Bool] = [:]
+    var memoryServiceKey = ""
     private var drainingMemoryQueue = false
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
@@ -371,6 +373,7 @@ final class ChatStore: ObservableObject {
         self.visionBridgeTransportFactory = visionBridgeTransportFactory
         self.nativeMemorySettings = nativeMemorySettings
         self.nativeMemoryService = nativeMemoryService
+        self.memoryServiceKey = Self.memoryServiceKey(nativeMemoryService)
         self.nativeRules = nativeRules
         nativeRuleSource.setGlobal(nativeRules)
         self.capabilityDeclarations = capabilityDeclarations
@@ -945,16 +948,37 @@ final class ChatStore: ObservableObject {
         do {
             memoryRecords = try memoryRepository.allMemories().filter { $0.status != .deleted }
             memoryProposals = try memoryRepository.pendingProposals()
-            if !nativeMemorySettings.enabled {
-                memoryServiceState = .off
-            } else if !memoryProposals.isEmpty {
-                memoryServiceState = .pendingReview(memoryProposals.count)
-            } else {
-                memoryServiceState = .ready
-            }
+            memoryServiceState = settledMemoryState()
         } catch {
             memoryServiceState = .failed(memoryProblem(error, "memory_library_failed", lead: MemoryScreenCopy.libraryCouldntOpen))
         }
+    }
+
+    func settledMemoryState() -> NativeMemoryServiceState {
+        guard nativeMemorySettings.enabled else { return .off }
+        if !memoryAddressFailures.isEmpty, nativeMemoryService != nil { return .unreachable(queuedMemoryTurns.count) }
+        if let service = nativeMemoryService, !service.suggestionsConfigured { return .setupRequired }
+        if !memoryProposals.isEmpty { return .pendingReview(memoryProposals.count) }
+        return .ready
+    }
+
+    func memoryAnswered(_ operation: NativeMemoryOperation) {
+        memoryAddressFailures[operation] = nil
+    }
+
+    func memoryAddressFailed(_ error: NativeMemoryServiceError?, _ operation: NativeMemoryOperation) {
+        guard let error, error.isUnreachable else { return }
+        memoryAddressFailures[operation] = error.isServerError || memoryAddressFailures[operation] == true
+    }
+
+    nonisolated static func memoryServiceKey(_ service: (any NativeMemoryServing)?) -> String {
+        guard let service else { return "" }
+        if let real = service as? NativeMemoryService {
+            let configuration = real.configuration
+            return [configuration.baseURL.absoluteString, configuration.embeddingsModel, configuration.extractionModel,
+                    configuration.rerankModel].joined(separator: "|")
+        }
+        return String(describing: ObjectIdentifier(service as AnyObject))
     }
 
     func updateNativeRules(_ rules: NativeRules) {
@@ -968,6 +992,11 @@ final class ChatStore: ObservableObject {
         memoryProbeGeneration += 1
         nativeMemorySettings = settings
         nativeMemoryService = service
+        let key = Self.memoryServiceKey(service)
+        if key != memoryServiceKey {
+            memoryServiceKey = key
+            memoryAddressFailures = [:]
+        }
         reloadNativeMemory()
         runMemoryGroom()
         runNativeMemoryMaintenance()
@@ -989,6 +1018,7 @@ final class ChatStore: ObservableObject {
             let models = try await service.probe()
             guard generation == memoryProbeGeneration else { return memoryEndpointStatus }
             memoryEndpointStatus = .connected(models: models.count)
+            memoryAddressFailures = memoryAddressFailures.filter { $0.value && $0.key != .probe }
             indexApprovedMemoryIfNeeded()
             await drainQueuedMemoryTurns()
             if case .unreachable = memoryServiceState, queuedMemoryTurns.isEmpty { reloadNativeMemory() }
@@ -996,7 +1026,9 @@ final class ChatStore: ObservableObject {
             Self.logMemoryProblem(error, "memory_probe_failed")
             guard generation == memoryProbeGeneration else { return memoryEndpointStatus }
             memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
-            if case .ready = memoryServiceState, (error as? NativeMemoryServiceError)?.isUnreachable == true {
+            let failure = error as? NativeMemoryServiceError
+            memoryAddressFailed(failure, .probe)
+            if failure?.isUnreachable == true, memoryServiceState.isSettled {
                 memoryServiceState = .unreachable(queuedMemoryTurns.count)
             }
         }
@@ -1006,6 +1038,8 @@ final class ChatStore: ObservableObject {
     nonisolated static func logMemoryProblem(_ error: Error, _ event: String) {
         if case .unreachable(let detail)? = error as? NativeMemoryServiceError {
             memoryLog.error("memory_unreachable \(event, privacy: .public) \(detail, privacy: .public)")
+        } else if case .serverError(let status)? = error as? NativeMemoryServiceError {
+            memoryLog.error("memory_server_error \(event, privacy: .public) HTTP \(status, privacy: .public)")
         } else {
             memoryLog.error("\(event, privacy: .public) \(error.localizedDescription, privacy: .public)")
         }
@@ -1016,9 +1050,12 @@ final class ChatStore: ObservableObject {
         return MemoryScreenCopy.problem(error, lead: lead)
     }
 
-    func memoryFailureState(_ error: Error) -> NativeMemoryServiceState {
+    func memoryFailureState(_ error: Error, _ operation: NativeMemoryOperation) -> NativeMemoryServiceState {
         Self.logMemoryProblem(error, "memory_failed")
-        if (error as? NativeMemoryServiceError)?.isUnreachable == true { return .unreachable(queuedMemoryTurns.count) }
+        let failure = error as? NativeMemoryServiceError
+        if failure == .notConfigured { return settledMemoryState() }
+        memoryAddressFailed(failure, operation)
+        if failure?.isUnreachable == true { return .unreachable(queuedMemoryTurns.count) }
         return .retrievalUnavailable(MemoryScreenCopy.problem(error))
     }
 
@@ -1102,9 +1139,10 @@ final class ChatStore: ObservableObject {
                     proposals, service: service, repository: memoryRepository,
                     flagged: NativeMemorySensitiveHandling.needsReview(trimmed),
                     allowed: { self.nativeMemorySettings.enabled })
+                memoryAnswered(.suggest)
                 reloadNativeMemory()
             } catch {
-                memoryServiceState = memoryFailureState(error)
+                memoryServiceState = memoryFailureState(error, .suggest)
             }
         }
     }
@@ -1188,9 +1226,10 @@ final class ChatStore: ObservableObject {
                         reviewedBytes += turnBytes
                     }
                 }
+                if reviewedTurns > 0 { memoryAnswered(.suggest) }
                 reloadNativeMemory()
             } catch {
-                memoryServiceState = memoryFailureState(error)
+                memoryServiceState = memoryFailureState(error, .suggest)
             }
         }
     }
@@ -1574,15 +1613,17 @@ final class ChatStore: ObservableObject {
                 flagged: flagged, sourceText: source == nil ? nil : user, allowed: allowed)
             stageDomainCandidates(extraction, source: source, sourceText: user, turnKey: turnKey,
                                   flagged: flagged, projectID: projectID, allowed: allowed)
+            memoryAnswered(.suggest)
             reloadNativeMemory()
         } catch let error as NativeMemoryServiceError where error.isEndpointOutage {
             Self.logMemoryProblem(error, "memory_extraction_failed")
+            memoryAddressFailed(error, .suggest)
             memoryEndpointStatus = .unreachable(NativeMemoryServiceError.settingsDetail(error))
             enqueueMemoryTurn(NativeMemoryQueuedTurn(
                 user: user, assistant: assistant, source: source, turnKey: turnKey,
                 conversationExcluded: conversationExcluded, projectID: projectID))
         } catch {
-            memoryServiceState = memoryFailureState(error)
+            memoryServiceState = memoryFailureState(error, .suggest)
         }
     }
 
@@ -1627,12 +1668,19 @@ final class ChatStore: ObservableObject {
         for proposal in proposals where NativeMemorySafety.proposalIsSafe(proposal) {
             guard nativeMemorySettings.enabled, allowed() else { return }
             var reconciled = proposal
-            if proposal.kind == .create,
-               existing.contains(where: { $0.embedding != nil }),
-               let embedding = try? await service.embed(proposal.details.joined(separator: "\n")) {
-                guard nativeMemorySettings.enabled, allowed() else { return }
-                reconciled = NativeMemoryReconciliation.reconcile(
-                    proposal, candidateEmbedding: embedding, existing: existing)
+            if proposal.kind == .create, existing.contains(where: { $0.embedding != nil }) {
+                var embedding: [Double]?
+                do {
+                    embedding = try await service.embed(proposal.details.joined(separator: "\n"))
+                    memoryAnswered(.embed)
+                } catch {
+                    memoryAddressFailed(error as? NativeMemoryServiceError, .embed)
+                }
+                if let embedding {
+                    guard nativeMemorySettings.enabled, allowed() else { return }
+                    reconciled = NativeMemoryReconciliation.reconcile(
+                        proposal, candidateEmbedding: embedding, existing: existing)
+                }
             }
             if flagged { reconciled = NativeMemorySensitiveHandling.flagged(reconciled) }
             if reconciled.sourceMessageID != nil, let sourceText {
@@ -2587,6 +2635,15 @@ final class ChatStore: ObservableObject {
                                        deadline: instructionCheckTimeout, observe: observe, record: record, room: room)
     }
 
+    func companionPromiseCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
+                               model: String) -> NativeCompanionPromiseCheck? {
+        guard isVeraThread(turn.conversationID), turn.companionEvent == nil else { return nil }
+        let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
+            .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
+        guard !started else { return nil }
+        return NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+    }
+
     var previewAuthorizer: NativeRequestAuthorizer? {
         guard let nativeTransport, let nativeConfig else { return nil }
         return turnAuthorizer(transport: nativeTransport, model: nativeConfig.model)
@@ -2667,6 +2724,7 @@ final class ChatStore: ObservableObject {
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
             contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
+            promise: companionPromiseCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
@@ -2832,7 +2890,7 @@ final class ChatStore: ObservableObject {
                     unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
-                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants),
+                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil))
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)

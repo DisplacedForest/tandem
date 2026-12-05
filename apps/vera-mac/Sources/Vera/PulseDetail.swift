@@ -208,7 +208,7 @@ struct PulseParagraph: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Markdown(SourceFormatter.apply(text))
+            Markdown(MarkdownRepair.apply(SourceFormatter.apply(text)))
                 .markdownTextStyle { ForegroundColor(Theme.textPrimary); FontSize(15) }
                 .markdownTextStyle(\.code) { FontFamilyVariant(.monospaced); BackgroundColor(Theme.surface) }
                 .textSelection(.enabled)

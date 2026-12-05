@@ -15,7 +15,7 @@ extension SelfTest {
             (try fixture.reference(conversationID: here, title: "Stopping", state: "running", cancelRequested: true), .running, "Stopping research", nil),
             (try fixture.reference(conversationID: here, title: "Stopped", state: "canceled"), .problem, "Research stopped", nil),
             (try fixture.reference(conversationID: here, title: "Failed", state: "failed"), .problem, "Couldn't finish", nil),
-            (try fixture.reference(conversationID: here, title: "Decision", state: "needs_decision", decision: fixture.decision), .waiting, "Couldn't finish", nil),
+            (try fixture.reference(conversationID: here, title: "Decision", state: "needs_decision", decision: fixture.decision), .waiting, OngoingWork.waitingRetry, nil),
             (try fixture.reference(conversationID: here, title: "Plan", workerType: "document", state: "completed",
                                    result: fixture.documentResult("Plan")), .done, "Ready to open", nil),
         ]

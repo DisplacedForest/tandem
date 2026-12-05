@@ -111,7 +111,7 @@ struct NativeMCPStarterCatalog: Sendable {
 
     static func bundled() throws -> NativeMCPStarterCatalog {
         guard let url = VeraResources.url(resourceName, ext: "json") else {
-            throw NativeToolError.failed("The integration catalogue is missing from this build.")
+            throw NativeToolError.failed("The plugin catalogue is missing from this build.")
         }
         return try load(Data(contentsOf: url))
     }
@@ -119,7 +119,7 @@ struct NativeMCPStarterCatalog: Sendable {
     static func load(_ data: Data) throws -> NativeMCPStarterCatalog {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["entries"] as? [Any] else {
-            throw NativeToolError.failed("The integration catalogue could not be read.")
+            throw NativeToolError.failed("The plugin catalogue could not be read.")
         }
         var entries: [NativeMCPStarterEntry] = []
         var skipped: [NativeMCPStarterSkip] = []
