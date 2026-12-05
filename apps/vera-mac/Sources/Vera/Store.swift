@@ -2587,6 +2587,12 @@ final class ChatStore: ObservableObject {
                                        deadline: instructionCheckTimeout, observe: observe, record: record, room: room)
     }
 
+    func companionPromiseCheck(_ turn: NativeConversationTurn, typed: String, transport: any NativeChatTransport,
+                               model: String) -> NativeCompanionPromiseCheck? {
+        guard isVeraThread(turn.conversationID), turn.companionEvent == nil else { return nil }
+        return NativeCompanionPromiseCheck(assignment: typed, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+    }
+
     var previewAuthorizer: NativeRequestAuthorizer? {
         guard let nativeTransport, let nativeConfig else { return nil }
         return turnAuthorizer(transport: nativeTransport, model: nativeConfig.model)
@@ -2667,6 +2673,7 @@ final class ChatStore: ObservableObject {
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
             contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
+            promise: companionPromiseCheck(turn, typed: typed.said, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile

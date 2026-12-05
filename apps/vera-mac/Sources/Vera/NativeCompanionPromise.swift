@@ -40,6 +40,27 @@ enum NativeCompanionPromise {
     }
 }
 
+struct NativeCompanionPromiseCheck: Sendable {
+    let assignment: String
+    let judge: NativeRequestAuthorizer.Transport
+
+    func promised(_ reply: String) async -> Bool {
+        guard !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              NativeCompanionShape.decide(keep: false, text: reply) == NativeCompanionShape.answer else { return false }
+        let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
+            .map { NativeChatMessage(role: $0.role, content: $0.content) }
+        let judge = judge
+        do {
+            let verdict = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
+                try await judge(messages)
+            }
+            return NativeCompanionPromise.parse(verdict) == false
+        } catch {
+            return false
+        }
+    }
+}
+
 extension NativeCompanionRun {
     func untouched(_ checkpoint: NativeCompanionCheckpoint) -> Bool {
         guard checkpoint.finishing != true, checkpoint.calls == 0, checkpoint.effects.isEmpty, checkpoint.repairs == nil else { return false }

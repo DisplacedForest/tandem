@@ -745,6 +745,7 @@ struct NativeToolLoop: Sendable {
     let systemAccess: @Sendable (String, NativeToolAccess) async -> Void
     let contextTokens: @Sendable () async -> Int?
     let outputTokens: Int?
+    let promise: NativeCompanionPromiseCheck?
 
     private static func schemaBytes(_ schemas: [NativeToolSchema]) -> Int {
         schemas.reduce(0) { $0 + $1.name.utf8.count + $1.description.utf8.count + ((try? $1.parameters.piData())?.count ?? 0) }
@@ -765,8 +766,10 @@ struct NativeToolLoop: Sendable {
         effects: NativeChatEffectHook? = nil,
         contextTokens: @escaping @Sendable () async -> Int? = { nil },
         outputTokens: Int? = nil,
+        promise: NativeCompanionPromiseCheck? = nil,
         systemAccess: @escaping @Sendable (String, NativeToolAccess) async -> Void = { _, _ in }
     ) {
+        self.promise = promise
         self.contextTokens = contextTokens
         self.outputTokens = outputTokens
         self.transport = transport
@@ -809,6 +812,7 @@ struct NativeToolLoop: Sendable {
                     var declinedCalls: Set<Data> = []
                     var neverRan = NativeToolNeverRan()
                     var turnRecord = NativeToolTurnRecord()
+                    var carriedOn = false
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
@@ -869,6 +873,21 @@ struct NativeToolLoop: Sendable {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
+                            if !empty, !unfinished, activities.isEmpty, let promise,
+                               definitions.values.contains(where: { $0.id == NativeTaskTools.toolID }) {
+                                if !carriedOn, round < Self.maximumRounds, await promise.promised(last.content) {
+                                    try Task.checkCancellation()
+                                    carriedOn = true
+                                    history = NativeRequestShape.withOpeningInstruction(
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
+                                    content = ""
+                                    continue
+                                }
+                                if carriedOn, await promise.promised(last.content) {
+                                    try Task.checkCancellation()
+                                    content = NativeCompanionPromise.nothingDone
+                                }
+                            }
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
                             continuation.finish()
                             return

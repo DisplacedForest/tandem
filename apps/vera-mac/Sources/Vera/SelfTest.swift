@@ -366,6 +366,11 @@ enum SelfTest {
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_PROMISE_CARRY_ON_SELFTEST"] == "1" {
+            do { try await runCompanionPromiseCarryOn(); print("COMPANION PROMISE CARRY-ON SELFTEST OK") }
+            catch { print("COMPANION PROMISE CARRY-ON SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_PROMISE_SELFTEST"] == "1" {
             do { try await runNativeCompanionPromise(); print("COMPANION PROMISE SELFTEST OK") }
             catch { print("COMPANION PROMISE SELFTEST FAILED: \(error)"); exit(1) }
@@ -545,6 +550,7 @@ enum SelfTest {
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
+        do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await HandedOffRefusalSelftest.run() } catch { print("SELFTEST ERROR: handed-off refusals \(error)"); exit(1) }
@@ -5319,7 +5325,7 @@ enum SelfTestGroup {
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
-        "\"VERA_PROMISE_SELFTEST\"",
+        "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {
