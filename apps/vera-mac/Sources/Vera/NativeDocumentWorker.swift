@@ -269,14 +269,30 @@ enum NativeDocumentWorker {
     }
 
     static func sectionMissingMessage(_ heading: String) -> String {
-        "The section “\(heading)” still has nothing under its heading after asking again. The other sections are kept."
+        named([heading]) { names, _ in "The section \(names[0]) still has nothing under its heading after asking again. The other sections are kept." }
     }
 
     static func sectionsMissingMessage(_ headings: [String]) -> String {
-        let names = headings.map { "“\($0)”" }
-        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
-        let subject = names.count == 1 ? "The section \(list) has" : "The sections \(list) have"
-        return "\(subject) nothing under the heading, so the document isn't finished. The other sections are kept. Write \(names.count == 1 ? "it" : "them") again?"
+        named(headings) { names, more in
+            let shown = more > 0 ? names + ["\(more) more"] : names
+            let list = shown.count == 1 ? shown[0] : shown.dropLast().joined(separator: ", ") + " and " + shown[shown.count - 1]
+            let several = headings.count > 1
+            return "\(several ? "The sections \(list) have" : "The section \(list) has") nothing under the heading, so the document isn't finished. The other sections are kept. Write \(several ? "them" : "it") again?"
+        }
+    }
+
+    static func named(_ headings: [String], _ build: ([String], Int) -> String) -> String {
+        let limit = NativeTaskProjection.decisionPromptScalars
+        func fits(_ text: String) -> Bool { NativeTaskWorkerFailures.retryPrompt(text).unicodeScalars.count <= limit }
+        for count in stride(from: headings.count, to: 0, by: -1) {
+            let text = build(headings.prefix(count).map { "“\($0)”" }, headings.count - count)
+            if fits(text) { return text }
+        }
+        let rest = max(0, headings.count - 1)
+        let frame = NativeTaskWorkerFailures.retryPrompt(build(["“…”"], rest)).unicodeScalars.count
+        let room = max(0, limit - frame)
+        let first = headings.first ?? ""
+        return build(["“" + String(String.UnicodeScalarView(first.unicodeScalars.prefix(room))) + "…”"], rest)
     }
 
     private static func canAskAgain(_ checkpoint: NativeDocumentCheckpoint) -> Bool {
@@ -527,6 +543,11 @@ enum NativeDocumentWorker {
             entries.append(["heading": checkpoint.outline[position].heading, "points": points])
         }
         return entries
+    }
+
+    static func sendable(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint, identity: NativeWorkerIdentity,
+                         fits: ([NativeTaskGenerationMessage]) -> Bool) -> Bool {
+        fits(fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: fits))
     }
 
     static func messages(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint,
@@ -834,7 +855,8 @@ enum NativeDocumentWorker {
                                          cause: "section_too_long")
                 }
                 let response = try await call("outline", prompt)
-                return try split(&checkpoint, response: response, index: index, fits: { policy.fits(messages(payload: payload, checkpoint: $0, identity: identity)) })
+                return try split(&checkpoint, response: response, index: index,
+                                 fits: { sendable(payload: payload, checkpoint: $0, identity: identity, fits: policy.fits) })
             }
             guard policy.fits(prompt) else {
                 guard checkpoint.bulletCount == nil else {

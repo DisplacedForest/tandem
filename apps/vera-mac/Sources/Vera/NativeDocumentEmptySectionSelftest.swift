@@ -12,7 +12,9 @@ extension SelfTest {
         try await emptySectionFinalGate()
         try emptySectionRewritePrompt()
         try emptySectionFitted()
-        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit)")
+        try emptySectionSplitFits()
+        try emptySectionCardFits()
+        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit, a split judged by the prompt that would be sent, a card naming sections always fits)")
     }
 
     private static func emptySectionBodies() throws {
@@ -25,6 +27,12 @@ extension SelfTest {
             ("a sub-heading with nothing under it at the end", "Water when the top inch is dry.\n\n### Winter"),
             ("a top level heading first", "# Houseplant Handbook\n\nWater when the top inch is dry."),
             ("only a hidden comment", "<!-- seasonal notes go here -->"),
+            ("an empty quote", ">"),
+            ("a quoted heading with nothing under it", "> ### Winter"),
+            ("a quote whose heading is empty before its text ends", "Water less.\n\n> Note\n>\n> ### Winter"),
+            ("an empty list item", "-"),
+            ("a list item that is only a heading", "- ### Winter"),
+            ("an empty code fence", "```sh\n```"),
         ]
         for (name, body) in refused {
             try require(NativeDocumentWorker.parseSectionText(body, heading: "Seasonal Care Shifts") == .rejected("empty_heading"),
@@ -38,6 +46,10 @@ extension SelfTest {
             ("a code block", "```sh\nwater --weekly\n```"),
             ("text then a rule", "Water less in winter.\n\n---"),
             ("a sub-heading ending in a hash", "### C#\n\nLanguage-specific details."),
+            ("a quote", "> Water less in winter."),
+            ("a quoted heading with text under it", "> ### Winter\n>\n> Water less."),
+            ("a list item with a heading and text", "- ### Winter\n\n  Water less."),
+            ("text then a setext heading with text", "Water less.\n\nWinter\n------\n\nKeep it cool."),
         ]
         for (name, body) in kept {
             try require(NativeDocumentWorker.parseSectionText(body, heading: "Seasonal Care Shifts") == .accepted(body), "A section body with \(name) is kept")
@@ -246,5 +258,40 @@ extension SelfTest {
                     "The instruction about the covered list goes when the list does")
         let stuck = NativeDocumentWorker.fitted(payload: payload, checkpoint: checkpoint, identity: identity) { _ in false }
         try require(stuck == full, "When nothing fits the full prompt is returned for the existing too-long path")
+    }
+
+    private static func emptySectionSplitFits() throws {
+        let require = NativeTaskFixture.require
+        let request = try NativeResearchTaskRequest(objective: SectionTextFixture.brief, deliverables: SectionTextFixture.inputs, workerType: "document", title: "Handbook")
+        let payload = NativeResearchTaskPayload(request: request, nativeBinding: nil)
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        var proposed = NativeDocumentCheckpoint()
+        proposed.phase = NativeDocumentPhase.draft.rawValue
+        proposed.outline = ["Watering", "Light", "Pests one", "Pests two"].map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        proposed.drafts = [String(repeating: "Water when the top inch is dry. ", count: 200), "Bright indirect light."]
+        let bare = NativeDocumentWorker.messages(payload: payload, checkpoint: proposed, identity: identity, skipCovered: 1)
+        let room = NativeResourcePolicy.encodedSize(bare)
+        let fits: ([NativeTaskGenerationMessage]) -> Bool = { NativeResourcePolicy.encodedSize($0) <= room }
+        try require(!fits(NativeDocumentWorker.messages(payload: payload, checkpoint: proposed, identity: identity)), "With every account the prompt is too big")
+        try require(NativeDocumentWorker.sendable(payload: payload, checkpoint: proposed, identity: identity, fits: fits),
+                    "A split is accepted when its sections can be sent without the oldest accounts")
+        try require(!NativeDocumentWorker.sendable(payload: payload, checkpoint: proposed, identity: identity) { _ in false }, "A split that can't be sent at all is still refused")
+    }
+
+    private static func emptySectionCardFits() throws {
+        let require = NativeTaskFixture.require
+        let limit = NativeTaskProjection.decisionPromptScalars
+        let long = String(repeating: "Seasonal care through the long winter ", count: 80)
+        let single = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage(long))
+        try require(single.unicodeScalars.count <= limit && single.contains("…”") && single.contains("The other sections are kept"),
+                    "A very long heading is shortened so the card still shows: \(single.unicodeScalars.count)")
+        let many = (1...120).map { "Section heading number \($0) about plants" }
+        let several = NativeDocumentWorker.sectionsMissingMessage(many)
+        try require(several.unicodeScalars.count <= limit && several.contains("“Section heading number 1 about plants”") && several.contains(" more have nothing under the heading"),
+                    "Many empty sections name as many as fit and count the rest: \(several.unicodeScalars.count)")
+        let gate = NativeDocumentWorker.sectionsMissingMessage([long, "Pests"])
+        try require(gate.unicodeScalars.count <= limit && gate.contains("1 more"), "A long first heading with others still fits")
+        try require(NativeDocumentWorker.sectionsMissingMessage(["A", "B"]) == "The sections “A” and “B” have nothing under the heading, so the document isn't finished. The other sections are kept. Write them again?",
+                    "Short headings are all named")
     }
 }

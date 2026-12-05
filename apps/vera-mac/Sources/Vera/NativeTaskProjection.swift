@@ -111,7 +111,7 @@ enum NativeTaskProjection {
             }
         case .needsDecision:
             guard let decision = snapshot.decision, !decision.id.isEmpty,
-                  decision.prompt.unicodeScalars.count <= 2000 else {
+                  decision.prompt.unicodeScalars.count <= decisionPromptScalars else {
                 throw NativeTaskHTTPError.invalidResponse
             }
             if dot, carriesOn(snapshot) {
@@ -281,6 +281,8 @@ enum NativeTaskProjection {
         let sectionWord = written == 1 ? "section" : "sections"
         return written > 0 ? "Saved \(written) \(sectionWord) of \(planned)." : "The outline is saved."
     }
+
+    static let decisionPromptScalars = 2000
 
     static let condensingLine = "Condensing the material so it fits."
 

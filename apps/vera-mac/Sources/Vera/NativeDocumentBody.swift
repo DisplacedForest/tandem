@@ -15,19 +15,21 @@ enum DocumentBody {
     }
 
     static func emptyHeadings(_ markdown: String) -> [String] {
-        parsed(markdown) { blocks in
-            var empty: [String] = []
-            for (position, block) in blocks.enumerated() {
-                guard case .heading(let level, let text) = block else { continue }
-                var filled = false
-                for later in blocks[(position + 1)...] {
-                    if case .heading(let next, _) = later, next <= level { break }
-                    if case .prose = later { filled = true; break }
-                }
-                if !filled { empty.append(text) }
+        parsed(markdown) { blocks, nested in nested + unfilled(blocks) } ?? []
+    }
+
+    private static func unfilled(_ blocks: [Block]) -> [String] {
+        var empty: [String] = []
+        for (position, block) in blocks.enumerated() {
+            guard case .heading(let level, let text) = block else { continue }
+            var filled = false
+            for later in blocks[(position + 1)...] {
+                if case .heading(let next, _) = later, next <= level { break }
+                if case .prose = later { filled = true; break }
             }
-            return empty
-        } ?? []
+            if !filled { empty.append(text) }
+        }
+        return empty
     }
 
     static func sectionEmpty(heading: String, body: String) -> Bool {
@@ -35,7 +37,7 @@ enum DocumentBody {
     }
 
     static func account(_ markdown: String) -> [String] {
-        parsed(markdown) { blocks in
+        parsed(markdown) { blocks, _ in
             var points: [String] = []
             for block in blocks {
                 switch block {
@@ -51,7 +53,7 @@ enum DocumentBody {
         } ?? []
     }
 
-    private static func parsed<Value>(_ markdown: String, _ read: ([Block]) -> Value) -> Value? {
+    private static func parsed<Value>(_ markdown: String, _ read: ([Block], [String]) -> Value) -> Value? {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
         defer { cmark_parser_free(parser) }
@@ -61,22 +63,63 @@ enum DocumentBody {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let root = cmark_parser_finish(parser) else { return nil }
         defer { cmark_node_free(root) }
+        var nested: [String] = []
+        let blocks = children(root, nested: &nested)
+        return read(blocks, nested)
+    }
+
+    private static func children(_ parent: UnsafeMutablePointer<cmark_node>, nested: inout [String]) -> [Block] {
         var blocks: [Block] = []
-        var child = cmark_node_first_child(root)
+        var child = cmark_node_first_child(parent)
         while let node = child {
             switch kind(node) {
             case "heading":
                 blocks.append(.heading(level: Int(cmark_node_get_heading_level(node)), text: text(node)))
             case "thematic_break":
                 blocks.append(.divider)
-            case "html_block":
-                if !visible(node) { blocks.append(.divider) } else { blocks.append(.prose(Node(node))) }
+            case "block_quote", "item":
+                nested += inner(node)
+                blocks.append(filled(node) ? .prose(Node(node)) : .divider)
+            case "list":
+                var item = cmark_node_first_child(node)
+                while let current = item {
+                    nested += inner(current)
+                    item = cmark_node_next(current)
+                }
+                blocks.append(filled(node) ? .prose(Node(node)) : .divider)
             default:
-                blocks.append(.prose(Node(node)))
+                blocks.append(filled(node) ? .prose(Node(node)) : .divider)
             }
             child = cmark_node_next(node)
         }
-        return read(blocks)
+        return blocks
+    }
+
+    private static func inner(_ container: UnsafeMutablePointer<cmark_node>) -> [String] {
+        var nested: [String] = []
+        let blocks = children(container, nested: &nested)
+        return nested + unfilled(blocks)
+    }
+
+    private static func filled(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
+        switch kind(node) {
+        case "paragraph", "table_cell":
+            return !text(node).isEmpty
+        case "code_block":
+            let literal = cmark_node_get_literal(node).map { String(cString: $0) } ?? ""
+            return !literal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "html_block":
+            return visible(node)
+        case "heading", "thematic_break":
+            return false
+        default:
+            var child = cmark_node_first_child(node)
+            while let current = child {
+                if filled(current) { return true }
+                child = cmark_node_next(current)
+            }
+            return false
+        }
     }
 
     private static func visible(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
