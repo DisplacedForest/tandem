@@ -105,7 +105,7 @@ enum MarkdownRepair {
         return out
     }
 
-    static func tableLines(_ text: String) -> Set<Int> { blockLines(text, kinds: ["table"]) }
+    static func tableLines(_ text: String) -> Set<Int> { blockLines(text, kinds: ["table_header", "table_row"]) }
 
     static func blockLines(_ text: String, kinds: Set<String>) -> Set<Int> {
         cmark_gfm_core_extensions_ensure_registered()
@@ -123,6 +123,18 @@ enum MarkdownRepair {
             if event == CMARK_EVENT_DONE { break }
             guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator),
                   let kind = cmark_node_get_type_string(node).map({ String(cString: $0) }), kinds.contains(kind) else { continue }
+            if kind == "table_header" {
+                let line: Int
+                if let row = cmark_node_next(node) {
+                    line = Int(cmark_node_get_start_line(row)) - 3
+                } else if let table = cmark_node_parent(node) {
+                    line = Int(cmark_node_get_end_line(table)) - 2
+                } else {
+                    continue
+                }
+                if line >= 0 { lines.insert(line) }
+                continue
+            }
             let first = Int(cmark_node_get_start_line(node)) - 1
             let last = Int(cmark_node_get_end_line(node)) - 1
             if first >= 0, last >= first { lines.formUnion(first...last) }

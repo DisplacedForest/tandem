@@ -94,6 +94,31 @@ extension SelfTest {
         let maps = "Directions: https://maps.example/dir?waypoints=New+York|Philadelphia"
         try require(SourceFormatter.apply(maps) == "Directions: [maps.example](https://maps.example/dir?waypoints=New+York|Philadelphia)",
                     "Outside a table an address keeps its pipe: \(SourceFormatter.apply(maps))")
+        let directions = "Directions: https://maps.example/dir?waypoints=Paris|Berlin\n| Plan | Cost |\n|---|---|\n| Basic | $20 |"
+        for (name, sample) in [("paragraph", directions),
+                               ("list", "- " + directions.replacingOccurrences(of: "\n", with: "\n  ")),
+                               ("quote", "> " + directions.replacingOccurrences(of: "\n", with: "\n> "))] {
+            try require(MarkdownRepair.tableLines(sample) == [1, 3], "Only the header and body row are table lines in a \(name)")
+            let formatted = SourceFormatter.apply(sample)
+            for (path, prepared) in [("formatted", formatted), ("repaired", MarkdownRepair.apply(formatted))] {
+                let shape = probe.shape(prepared)
+                try require(prepared.contains("[maps.example](https://maps.example/dir?waypoints=Paris|Berlin)")
+                            && shape.links == ["https://maps.example/dir?waypoints=Paris|Berlin"],
+                            "Directions immediately before a table keep their full address in a \(path) \(name): \(prepared)")
+                try require(shape.rows == [2] && shape.text.contains("Plan") && shape.text.contains("Cost")
+                            && shape.text.contains("Basic") && shape.text.contains("$20"),
+                            "The table immediately after directions keeps its header and row in a \(path) \(name): \(shape)")
+            }
+        }
+        let headerOnly = "Directions: https://maps.example/dir?waypoints=Paris|Berlin\n| Plan | Cost |\n|---|---|"
+        try require(MarkdownRepair.tableLines(headerOnly) == [1]
+                    && SourceFormatter.apply(headerOnly).contains("[maps.example](https://maps.example/dir?waypoints=Paris|Berlin)"),
+                    "A table with only a header leaves the preceding directions intact")
+        let sourcesBeforeTable = "https://one.example https://two.example\n\n| Plan | Source |\n|---|---|\n| Basic | https://a.example/x|next |"
+        let sourcesFormatted = SourceFormatter.apply(sourcesBeforeTable)
+        try require(sourcesFormatted.contains("- [one.example](https://one.example)\n- [two.example](https://two.example)")
+                    && sourcesFormatted.contains("[a.example](https://a.example/x)|next"),
+                    "Turning earlier addresses into bullets preserves the later table's cell edges: \(sourcesFormatted)")
         try require(SourceFormatter.apply("| A | B |\n|---|---|\n| https://a.example/x|next |").contains("[a.example](https://a.example/x)|next"),
                     "Inside a table a bare address stops at the cell's edge")
 
