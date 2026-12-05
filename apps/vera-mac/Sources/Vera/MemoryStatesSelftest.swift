@@ -11,9 +11,12 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     private var embedding: Address
     private var suggesting: Address
     private var listing: Address
+    private var reranking: Address = .answering
+    private let rerankName: String
     private let suggestions: Bool
 
-    init(address: Address, suggestions: Bool) {
+    init(address: Address, suggestions: Bool, rerank: String = "") {
+        rerankName = rerank
         embedding = address
         suggesting = address
         listing = address == .unreachable ? .unreachable : .answering
@@ -33,6 +36,18 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     var suggest: Address {
         get { lock.withLock { suggesting } }
         set { lock.withLock { suggesting = newValue } }
+    }
+
+    var rerankAddress: Address {
+        get { lock.withLock { reranking } }
+        set { lock.withLock { reranking = newValue } }
+    }
+
+    var rerankModelName: String { rerankName }
+
+    func rerank(query: String, documents: [String]) async throws -> [NativeMemoryRerankScore] {
+        try answer(rerankAddress)
+        return documents.indices.map { NativeMemoryRerankScore(index: $0, score: 0.5) }
     }
 
     var list: Address {
@@ -261,6 +276,27 @@ enum MemoryStatesFixture {
         scanStore.searchPastChatsForMemory()
         try await NativeSessionFixture.eventually("A past-chat scan that works returns to Ready") { scanStore.memoryServiceState == .ready }
 
+        let rerankRepository = try LocalChatRepository(inMemory: true)
+        try rerankRepository.saveMemory(NativeMemoryRecord(id: UUID().uuidString, title: "Morning tea", summary: "Drinks tea in the morning",
+                                                           details: ["Drinks tea in the morning"], group: .profile, category: .preference,
+                                                           bank: "personal", durability: .durable, expiry: nil, status: .approved, embedding: nil,
+                                                           sourceConversationID: nil, sourceMessageID: nil, createdAt: Date(), updatedAt: Date()),
+                                        decision: .accepted, note: "Approved memory proposal")
+        let reranking = MemoryStatesService(address: .answering, suggestions: true, rerank: "rerank-model")
+        reranking.rerankAddress = .serverError
+        let rerankStore = try store(reranking, repository: rerankRepository)
+        rerankStore.reloadNativeMemory()
+        _ = await rerankStore.selectApprovedMemory("what tea do I drink in the morning", settings: settings(), service: reranking)
+        try require(rerankStore.memoryServiceState == .unreachable(0), "A server error from reranking shows the address problem: \(rerankStore.memoryServiceState)")
+        reranking.rerankAddress = .unreachable
+        _ = await rerankStore.selectApprovedMemory("what tea do I drink in the morning", settings: settings(), service: reranking)
+        _ = await rerankStore.probeMemoryEndpoint()
+        try require(rerankStore.memoryServiceState == .unreachable(0),
+                    "A later connection failure and a working address check don't clear a server error still unresolved: \(rerankStore.memoryServiceState)")
+        reranking.rerankAddress = .answering
+        _ = await rerankStore.selectApprovedMemory("what tea do I drink in the morning", settings: settings(), service: reranking)
+        try require(rerankStore.memoryServiceState == .ready, "Reranking answering again returns to Ready: \(rerankStore.memoryServiceState)")
+
         let waitingRepository = try LocalChatRepository(inMemory: true)
         try waitingRepository.saveProposal(pending())
         let waiting = MemoryStatesService(address: .answering, suggestions: false)
@@ -285,7 +321,7 @@ enum MemoryStatesFixture {
             try require(error == .serverError(500) && error.isUnreachable && error.localizedDescription == MemoryScreenCopy.unreachable,
                         "A 5xx from the address is a server error that reads as unreachable, with no server text: \(error)")
         }
-        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, server errors from the address)")
+        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, reranking, sticky server errors, server errors from the address)")
     }
 }
 

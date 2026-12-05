@@ -968,7 +968,7 @@ final class ChatStore: ObservableObject {
 
     func memoryAddressFailed(_ error: NativeMemoryServiceError?, _ operation: NativeMemoryOperation) {
         guard let error, error.isUnreachable else { return }
-        memoryAddressFailures[operation] = error.isServerError
+        memoryAddressFailures[operation] = error.isServerError || memoryAddressFailures[operation] == true
     }
 
     nonisolated static func memoryServiceKey(_ service: (any NativeMemoryServing)?) -> String {

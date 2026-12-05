@@ -30,6 +30,7 @@ enum NativeMemoryServiceState: Equatable, Sendable {
 enum NativeMemoryOperation: Hashable, Sendable {
     case probe
     case embed
+    case rerank
     case suggest
 }
 

@@ -149,6 +149,7 @@ extension ChatStore {
                         let scores = try await NativeMemoryDeadline.run(milliseconds: remaining) {
                             try await semanticService.rerank(query: semanticText, documents: documents)
                         }
+                        memoryAnswered(.rerank)
                         if scores.isEmpty {
                             trace.rerankNote = "No rerank ran: the memory model returned no scores."
                         } else {
@@ -161,6 +162,7 @@ extension ChatStore {
                         trace.rerankNote = "No rerank ran: the rerank request ran past the retrieval deadline, so the fused order stands."
                     } catch {
                         Self.logMemoryProblem(error, "memory_rerank_failed")
+                        memoryAddressFailed(error as? NativeMemoryServiceError, .rerank)
                         trace.rerankNote = MemoryScreenCopy.rerankFailed
                     }
                 }
