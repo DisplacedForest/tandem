@@ -775,8 +775,8 @@ extension SelfTest {
         try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "An empty answer pauses after two more tries")
         let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
         let attempts = await counter.count("generate:draft-0")
-        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
-        try require(prompt == expected && attempts == 3, "An empty answer shares the asking-again tries and ends at the unusable card: \(attempts)")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Layout"))
+        try require(prompt == expected && attempts == 3, "An empty answer shares the asking-again tries and ends at the card naming the section: \(attempts)")
         await harness.stop()
     }
 

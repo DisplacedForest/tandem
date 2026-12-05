@@ -644,9 +644,10 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var splitting: Bool? = nil
     var unrevised: [Int] = []
     var oversize: [Int]? = nil
+    var rewrite: [Int]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting
+        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite
         case shrinkStep = "shrink_step"
         case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
@@ -664,6 +665,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         revisions = try container.decodeIfPresent([String].self, forKey: .revisions) ?? []
         unrevised = try container.decodeIfPresent([Int].self, forKey: .unrevised) ?? []
         oversize = try container.decodeIfPresent([Int].self, forKey: .oversize)
+        rewrite = try? container.decodeIfPresent([Int].self, forKey: .rewrite)
         nativeUnavailable = try container.decodeIfPresent(String.self, forKey: .nativeUnavailable)
         failureReason = try container.decodeIfPresent(String.self, forKey: .failureReason)
         effects = (try? container.decodeIfPresent([NativeCompanionEffectNote].self, forKey: .effects)) ?? []

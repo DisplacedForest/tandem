@@ -216,12 +216,12 @@ extension SelfTest {
         let reference = try await harness.submitDocument(title: "Never", brief: UncappedFixture.brief, inputs: UncappedFixture.inputs)
         try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A draft never usable stops at a card")
         let snapshot = try repository.taskProjection(id: reference.id)!.snapshot!
-        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
-        try require(snapshot.decision?.prompt == expected, "The card gives the plain sentence: \(String(describing: snapshot.decision?.prompt))")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Tools"))
+        try require(snapshot.decision?.prompt == expected, "The card names the empty section: \(String(describing: snapshot.decision?.prompt))")
         let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: reference.id)!, snapshot: snapshot).card
         try require(card.milestone == expected && card.canRetry && card.status == .needsInput, "The card shows the sentence with Retry")
         let checkpoint = try uncappedCheckpoint(harness, reference)
-        try require(checkpoint.drafts == ["Draft for draft-0."] && checkpoint.pauseCause == "section_unusable", "The earlier section is kept")
+        try require(checkpoint.drafts == ["Draft for draft-0."] && checkpoint.pauseCause == "section_empty", "The earlier section is kept")
         let tries: [NativeTaskGenerationJob] = await recorder.all().filter { $0.phase == "draft-1" }
         try require(tries.count == 3, "The step was asked exactly three times: \(tries.count)")
         await release.bump("retry")
@@ -707,8 +707,8 @@ extension SelfTest {
         let tries: Int = await recorder.all().filter { $0.phase == "draft-1" }.count
         try require(tries == 3, "Exactly three requests for the step: \(tries)")
         let prompt: String? = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
-        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
-        try require(prompt == expected, "The card is the unusable-reply card: \(String(describing: prompt))")
+        let expected: String = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Tools"))
+        try require(prompt == expected, "The last reply was empty, so the card names the section: \(String(describing: prompt))")
         await harness.stop()
     }
 

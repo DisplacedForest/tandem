@@ -111,7 +111,7 @@ enum NativeTaskProjection {
             }
         case .needsDecision:
             guard let decision = snapshot.decision, !decision.id.isEmpty,
-                  decision.prompt.unicodeScalars.count <= 2000 else {
+                  decision.prompt.unicodeScalars.count <= decisionPromptScalars else {
                 throw NativeTaskHTTPError.invalidResponse
             }
             if dot, carriesOn(snapshot) {
@@ -282,6 +282,8 @@ enum NativeTaskProjection {
         return written > 0 ? "Saved \(written) \(sectionWord) of \(planned)." : "The outline is saved."
     }
 
+    static let decisionPromptScalars = 2000
+
     static let condensingLine = "Condensing the material so it fits."
 
     static func unrevisedLine(_ count: Int) -> String {
@@ -304,6 +306,7 @@ enum NativeTaskProjection {
             return "Drafting section \(min(checkpoint.drafts.count + 1, planned)) of \(planned)."
         case .revise:
             guard planned > 0 else { return "Planning the outline." }
+            if let section = checkpoint.rewrite?.first, section < planned { return "Writing section \(section + 1) of \(planned) again." }
             return "Revising section \(min(checkpoint.revisions.count + 1, planned)) of \(planned)."
         case .assemble: return scheduled ? "Putting it together." : "Putting the document together."
         case .outline, nil: return "Planning the outline."

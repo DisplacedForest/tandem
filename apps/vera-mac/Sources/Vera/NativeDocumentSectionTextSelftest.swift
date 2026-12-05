@@ -100,7 +100,7 @@ extension SelfTest {
         try await sectionTextEmptyAskedAgain()
         try sectionTextOutline()
         try sectionTextUpgrade()
-        print("  document section text OK (ten of the eleven recorded reply shapes and a note first, plain Markdown kept as written apart from trimming and line endings, examples and code kept as content, only a plain or markdown wrapper fence removed, the old object, plain requests, empty asked again then the card, outline unchanged, saved reasons from before)")
+        print("  document section text OK (ten of the eleven recorded reply shapes and a note first, plain Markdown kept as written apart from trimming and line endings, examples and code kept as content, only a plain or markdown wrapper fence removed, the old object, plain requests, empty asked again then a card naming the section, outline unchanged, saved reasons from before)")
     }
 
     private static func sectionTextHarness(_ repository: LocalChatRepository, _ counter: NativeTaskEngineCounter,
@@ -277,8 +277,8 @@ extension SelfTest {
         try require(!SectionTextFixture.system(drafts[0]).contains(NativeDocumentWorker.emptyReason)
                     && SectionTextFixture.system(drafts[1]).contains(NativeDocumentWorker.emptyReason), "Asking again says the reply was empty")
         let snapshot = try repository.taskProjection(id: reference.id)?.snapshot
-        let expected = NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.sectionUnusableAgainMessage)
-        try require(snapshot?.decision?.prompt == expected, "The card is the existing one: \(String(describing: snapshot?.decision?.prompt))")
+        let expected = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Layout"))
+        try require(snapshot?.decision?.prompt == expected, "The card names the empty section: \(String(describing: snapshot?.decision?.prompt))")
         await harness.stop()
     }
 
