@@ -297,6 +297,22 @@ enum MemoryStatesFixture {
         _ = await rerankStore.selectApprovedMemory("what tea do I drink in the morning", settings: settings(), service: reranking)
         try require(rerankStore.memoryServiceState == .ready, "Reranking answering again returns to Ready: \(rerankStore.memoryServiceState)")
 
+        let wire = URLSessionConfiguration.ephemeral
+        wire.protocolClasses = [MemoryEndpointWire.self]
+        func real(rerank: String) -> NativeMemoryService {
+            NativeMemoryService(configuration: NativeMemoryServiceConfiguration(
+                baseURL: URL(string: "https://memory.example/v1")!, apiKey: nil, embeddingsModel: "embed-model",
+                extractionModel: "extract-model", rerankModel: rerank), session: OutboundGuard.session(configuration: wire))
+        }
+        let chatConfig = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        let realStore = ChatStore(nativeConfig: chatConfig, nativeTransport: SelfTestNativeTransport(), repository: try LocalChatRepository(inMemory: true),
+                                  nativeMemorySettings: settings(), nativeMemoryService: real(rerank: "rerank-model"))
+        realStore.memoryAddressFailed(.serverError(500), .rerank)
+        realStore.updateNativeMemory(settings: settings(), service: real(rerank: "rerank-model"))
+        try require(realStore.memoryServiceState == .unreachable(0), "Saving the same memory settings keeps the rerank failure: \(realStore.memoryServiceState)")
+        realStore.updateNativeMemory(settings: settings(), service: real(rerank: ""))
+        try require(realStore.memoryServiceState == .ready, "Removing the failing rerank model clears its failure: \(realStore.memoryServiceState)")
+
         let waitingRepository = try LocalChatRepository(inMemory: true)
         try waitingRepository.saveProposal(pending())
         let waiting = MemoryStatesService(address: .answering, suggestions: false)
@@ -321,7 +337,7 @@ enum MemoryStatesFixture {
             try require(error == .serverError(500) && error.isUnreachable && error.localizedDescription == MemoryScreenCopy.unreachable,
                         "A 5xx from the address is a server error that reads as unreachable, with no server text: \(error)")
         }
-        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, reranking, sticky server errors, server errors from the address)")
+        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, reranking, sticky server errors, removing a failing model, server errors from the address)")
     }
 }
 

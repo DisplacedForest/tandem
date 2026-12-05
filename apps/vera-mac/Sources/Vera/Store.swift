@@ -975,7 +975,8 @@ final class ChatStore: ObservableObject {
         guard let service else { return "" }
         if let real = service as? NativeMemoryService {
             let configuration = real.configuration
-            return [configuration.baseURL.absoluteString, configuration.embeddingsModel, configuration.extractionModel].joined(separator: "|")
+            return [configuration.baseURL.absoluteString, configuration.embeddingsModel, configuration.extractionModel,
+                    configuration.rerankModel].joined(separator: "|")
         }
         return String(describing: ObjectIdentifier(service as AnyObject))
     }
