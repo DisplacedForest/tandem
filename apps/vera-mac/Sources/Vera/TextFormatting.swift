@@ -90,28 +90,33 @@ enum PulseMarkers {
 enum SourceFormatter {
     static func apply(_ text: String) -> String { linkify(breakRuns(text)) }
 
-    /// Break a run of 2+ space-separated bare URLs onto their own bullet lines.
+    private static let url = "https?://[^\\s)>\\]|]+"
+
     private static func breakRuns(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "https?://[^\\s)>\\]]+(?:[ \\t]+https?://[^\\s)>\\]]+)+") else { return text }
-        let original = text as NSString
-        var s = text
-        for m in re.matches(in: text, range: NSRange(location: 0, length: original.length)).reversed() {
-            let urls = original.substring(with: m.range).split { $0 == " " || $0 == "\t" }.map(String.init)
-            let bullets = "\n\n" + urls.map { "- \($0)" }.joined(separator: "\n")
-            s = (s as NSString).replacingCharacters(in: m.range, with: bullets)
-        }
-        return s
+        text.components(separatedBy: "\n").map { line in
+            guard !line.contains("|"), let re = try? NSRegularExpression(pattern: url + "(?:[ \\t]+" + url + ")+") else { return line }
+            let original = line as NSString
+            var s = line
+            for m in re.matches(in: line, range: NSRange(location: 0, length: original.length)).reversed() {
+                let urls = original.substring(with: m.range).split { $0 == " " || $0 == "\t" }.map(String.init)
+                let bullets = "\n\n" + urls.map { "- \($0)" }.joined(separator: "\n")
+                s = (s as NSString).replacingCharacters(in: m.range, with: bullets)
+            }
+            return s
+        }.joined(separator: "\n")
     }
 
-    /// Replace bare URLs (not already inside a markdown/autolink) with `[host](url)`.
     private static func linkify(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<])https?://[^\\s)>\\]]+") else { return text }
+        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + url),
+              let links = try? NSRegularExpression(pattern: "\\[(?:\\\\.|[^\\]\\\\\\n])*\\]\\((?:\\\\.|[^)\\\\\\n])*\\)") else { return text }
         let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let taken = links.matches(in: text, range: whole).map(\.range)
         var out = ""; var last = 0
-        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        for m in re.matches(in: text, range: whole) where !taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            let url = ns.substring(with: m.range)
-            out += "[\(host(url))](\(url))"
+            let found = ns.substring(with: m.range)
+            out += "[\(host(found))](\(found))"
             last = m.range.location + m.range.length
         }
         out += ns.substring(from: last)

@@ -298,7 +298,7 @@ struct NativeArtifactMarkdown: View, Equatable {
         .code { FontFamilyVariant(.monospaced); BackgroundColor(Theme.surface) }
         .link { ForegroundColor(Theme.accent) }
 
-    var content: MarkdownContent { MarkdownContent(text) }
+    var content: MarkdownContent { MarkdownContent(MarkdownRepair.apply(text)) }
 
     var body: some View {
         Markdown(content)
