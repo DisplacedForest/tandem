@@ -25,6 +25,7 @@ enum RulesShot {
         store.ensureVeraThread()
         store.prepareRuleRecords()
         if variant == "rules-saved-service" { seedService(store) }
+        if variant == "rules-saved-plain" { seedPlain(store) }
         if variant == "rules-saved-service-tagged" { seedTaggedService(store) }
         if variant == "rules-saved" || variant == "rules-saved-kind" || showsMenu { seed(store, folder: directory.appendingPathComponent("Seedlings").path) }
         if variant == "rules-questions-failing" { store.permissionCheckFailures = ChatStore.permissionFailuresBeforeNotice }
@@ -138,6 +139,18 @@ enum RulesShot {
         guard let data = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
         do { try data.write(to: AppLocations.checkedOutput(path)); print("wrote \(path)"); exit(0) }
         catch { exit(1) }
+    }
+
+    static var plainDeclarations: [NativeToolDeclaration] {
+        let file = #"{"name":"call_ha_mcp_tool","title":"Call HA-MCP Tool","description":"Calls a tool on the Home Assistant server by name. Use it for anything the house can do.","endpoint":"https://home.example/call","method":"POST","confirmation":"required","parameters":{"type":"object","properties":{"tool":{"type":"string"}},"required":["tool"],"additionalProperties":false}}"#
+        return (try? NativeCapabilityTools.parse(data: Data(file.utf8), source: "home.json")).map { [$0] } ?? []
+    }
+
+    static func seedPlain(_ store: ChatStore) {
+        guard let declaration = plainDeclarations.first else { return }
+        store.reloadCapabilityTools(plainDeclarations)
+        store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: declaration.id, effect: .allow,
+                                             statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard))
     }
 
     static func seedService(_ store: ChatStore) {

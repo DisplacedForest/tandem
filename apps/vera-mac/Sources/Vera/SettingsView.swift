@@ -480,8 +480,8 @@ enum ModelSettingsCopy {
 
 enum SettingsToolsCopy {
     static let empty = "No tools are available."
-    static let services = "Connected services are managed under Integrations."
-    static let openIntegrations = "Open Integrations"
+    static let services = "Connected services are managed under Plugins."
+    static let openIntegrations = "Open Plugins"
     static let openSearch = "Open Search"
     static let openImage = "Open Image"
 

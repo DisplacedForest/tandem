@@ -181,12 +181,13 @@ extension ChatStore {
             let host = URL(string: declaration.endpoint)?.host ?? ""
             let spoken = declaration.name.replacingOccurrences(of: "_", with: " ")
             entries.removeAll { $0.id == declaration.id }
-            entries.append((id: declaration.id, title: declaration.title, hints: [host, spoken].filter { !$0.isEmpty }))
+            entries.append((id: declaration.id, title: RuleRows.plainTool(title: declaration.title, detail: declaration.summary ?? declaration.description, service: nil),
+                            hints: [host, spoken].filter { !$0.isEmpty }))
         }
         places.services = ruleServiceTools()
         for (id, service) in places.services {
             entries.removeAll { $0.id == id }
-            entries.append((id: id, title: service.words, hints: [service.host ?? ""].filter { !$0.isEmpty }))
+            entries.append((id: id, title: RuleRows.plainTool(title: service.tool, detail: service.detail, service: service.service), hints: [service.host ?? ""].filter { !$0.isEmpty }))
         }
         places.tools = RuleRows.toolNames(entries)
         for record in records where !places.contains(record.scope) && ruleScopeExists(record.scope) != false {

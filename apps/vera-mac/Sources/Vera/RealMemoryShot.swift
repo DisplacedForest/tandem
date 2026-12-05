@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 final class RealMemoryShotWire: URLProtocol, @unchecked Sendable {
-    enum Mode { case reachable, unreachable, waiting }
+    enum Mode { case reachable, unreachable, waiting, serverError }
     nonisolated(unsafe) static var mode = Mode.reachable
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -15,14 +15,15 @@ final class RealMemoryShotWire: URLProtocol, @unchecked Sendable {
         case .unreachable:
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost, userInfo: [
                 NSLocalizedDescriptionKey: "Could not connect to the server.", NSURLErrorFailingURLErrorKey: request.url as Any]))
-        case .reachable:
+        case .reachable, .serverError:
             let path = request.url?.path ?? ""
-            let body: [String: Any] = path.hasSuffix("/models")
+            let failing = Self.mode == .serverError && !path.hasSuffix("/models")
+            let body: [String: Any] = failing ? ["error": ["message": "upstream command exited prematurely"]] : path.hasSuffix("/models")
                 ? ["data": [["id": RealMemoryShot.extraction], ["id": RealMemoryShot.embeddings]]]
                 : path.hasSuffix("/embeddings") ? ["data": [["embedding": [0.12, 0.48, 0.31, 0.77]]]]
                 : ["choices": [["message": ["content": #"{"proposals":[],"domain_entries":[]}"#]]]]
             let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
-            if let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+            if let url = request.url, let response = HTTPURLResponse(url: url, statusCode: failing ? 500 : 200, httpVersion: "HTTP/1.1",
                                                                       headerFields: ["Content-Type": "application/json"]) {
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             }
@@ -110,22 +111,24 @@ enum RealMemoryShot {
 
     static func render(view: String, to path: String, appearance: String) {
         let name = String(view.dropFirst(prefix.count))
-        let known = ["approved", "suggestions", "detail", "review", "off", "unreachable", "empty", "no-match", "working", "secret", "setup", "scan-off"]
+        let known = ["approved", "suggestions", "detail", "review", "off", "unreachable", "empty", "no-match", "working", "secret", "setup", "scan-off",
+                     "server-error", "suggestions-unset"]
         guard known.contains(name) else { exit(1) }
         let scheme: ColorScheme = appearance == "light" ? .light : .dark
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        RealMemoryShotWire.mode = name == "unreachable" ? .unreachable : name == "working" ? .waiting : .reachable
+        RealMemoryShotWire.mode = name == "unreachable" ? .unreachable : name == "working" ? .waiting : name == "server-error" ? .serverError : .reachable
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("real-memory-shot-" + UUID().uuidString)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         guard let repository = try? LocalChatRepository(inMemory: true, artifactDirectory: directory.appendingPathComponent("files"),
                                                         projectsDirectory: directory.appendingPathComponent("projects")) else { exit(1) }
-        let settings = NativeMemorySettings(enabled: name != "off", embeddingsModel: embeddings, extractionModel: extraction, bankScope: "all",
+        let chosenExtraction = name == "suggestions-unset" ? "" : extraction
+        let settings = NativeMemorySettings(enabled: name != "off", embeddingsModel: embeddings, extractionModel: chosenExtraction, bankScope: "all",
                                             searchPastChats: name != "scan-off", generateFromChats: true)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RealMemoryShotWire.self]
         let service: NativeMemoryService? = name == "setup" ? nil : NativeMemoryService(configuration: NativeMemoryServiceConfiguration(
-            baseURL: URL(string: "http://memory.example/v1")!, apiKey: nil, embeddingsModel: embeddings, extractionModel: extraction),
+            baseURL: URL(string: "http://memory.example/v1")!, apiKey: nil, embeddingsModel: embeddings, extractionModel: chosenExtraction),
             session: OutboundGuard.session(configuration: configuration))
         let conversations = seedConversations(repository)
         if name != "empty" {
@@ -145,7 +148,7 @@ enum RealMemoryShot {
         let width: CGFloat = 1000
         let heights: [String: CGFloat] = ["approved": 1560, "suggestions": 1900, "detail": 900, "review": 900, "empty": 1060,
                                           "off": 1560, "unreachable": 1560, "no-match": 1060, "working": 1560, "secret": 1560,
-                                          "setup": 1560, "scan-off": 1560]
+                                          "setup": 1560, "scan-off": 1560, "server-error": 1560, "suggestions-unset": 1560]
         let size = NSSize(width: width, height: heights[name] ?? 1560)
         let sheet: AnyView? = switch name {
         case "detail": AnyView(MemoryDetailView(memory: store.memoryRecords.first { $0.id == detailRecord.id } ?? detailRecord))
@@ -182,6 +185,8 @@ enum RealMemoryShot {
             store.requestMemoryChange("Remember the garage wifi password: maple-otter-42")
         case "scan-off":
             store.scanPastChatsIfAllowed()
+        case "server-error":
+            Task { _ = await store.selectApprovedMemory("When are my dentist cleanings?", settings: settings, service: service) }
         case "no-match":
             type("piano lessons", into: "Search memory", in: hosting, window: host)
         default: break
