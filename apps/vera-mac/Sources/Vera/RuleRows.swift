@@ -99,6 +99,8 @@ enum RuleRows {
         return core.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil
     }
 
+    static func titleInternal(_ title: String) -> Bool { readsInternal(title) || holdsSelector(title) }
+
     static func holdsSelector(_ text: String) -> Bool {
         plain(text).split(separator: " ").contains(where: selectorWord)
     }
@@ -133,7 +135,7 @@ enum RuleRows {
     static func plainTool(title: String, detail: String?, service: String?) -> String {
         let name = plain(title)
         let owner = plain(service ?? "")
-        if !name.isEmpty, !readsInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
+        if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
         if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
         let shown = readable(name)
@@ -356,7 +358,7 @@ enum RuleRows {
 
     static func confirm(_ record: NativeRuleRecord, places: RulePlaces) -> ServiceAllowConfirm? {
         guard record.effect == .allow, wholeServiceTool(record), let id = record.toolID, let service = places.services[id] else { return nil }
-        return readsInternal(service.tool) ? .unnamedTool(service) : .tool(service)
+        return titleInternal(service.tool) ? .unnamedTool(service) : .tool(service)
     }
 
     static func widens(_ record: NativeRuleRecord, places: RulePlaces) -> Bool {

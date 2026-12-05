@@ -72,6 +72,22 @@ extension SelfTest {
                     && RuleRows.readable("post_update in Synthetic tracker") == "post update in Synthetic tracker"
                     && RuleRows.readable("Search GitHub in Code") == "Search GitHub in Code"
                     && RuleRows.readable("Call HA-MCP Tool") == "Call HA MCP Tool", "A saved name is made readable word by word, leaving ordinary words alone")
+        for title in ["Call get-state", "Call getState", "Run call_service now"] {
+            let tool = NativeServiceTool(tool: title, service: "Home Assistant", detail: "Reads the state of a device.")
+            let label = RuleRows.plainTool(title: tool.tool, detail: tool.detail, service: tool.service)
+            var embedded = RulePlaces()
+            embedded.chats["plain-words-chat"] = "Evening lights"
+            embedded.services["mcp-embedded"] = tool
+            embedded.tools["mcp-embedded"] = label
+            let rule = NativeRuleRecord(scope: .conversation("plain-words-chat"), action: .serviceChanges, toolID: "mcp-embedded", target: nil, effect: .allow,
+                                        statement: "Always allow: \(title) in Home Assistant", origin: .confirmCard, originConversationID: nil,
+                                        remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+            let line = RuleRows.sentence(rule, tools: embedded.tools)
+            let asked = RuleRows.confirm(rule, places: embedded)
+            try require(line == "Always allow Home Assistant (reads the state of a device)" && asked?.question == "Allow everything this tool can do in Home Assistant without asking?"
+                        && asked.map { !($0.question + $0.quotes.map(\.title).joined()).contains(title) } == true,
+                        "A title with a selector inside is replaced in the row and its widening question: \(title) -> \(line)")
+        }
         let savedSelector = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-gone", target: nil, effect: .allow,
                                              statement: "Always allow: setWidget in Home Assistant", origin: .confirmCard, originConversationID: nil,
                                              remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
