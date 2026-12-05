@@ -85,7 +85,7 @@ struct ArtifactPreview: View {
         case .mermaid: ArtifactWebView(html: Self.wrapMermaid(artifact.content))
         case .markdown:
             ScrollView {
-                Markdown(artifact.content)
+                Markdown(MarkdownRepair.apply(artifact.content))
                     .markdownTextStyle { ForegroundColor(Theme.textPrimary); FontSize(14) }
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(16)

@@ -42,6 +42,10 @@ enum Shot {
             SettingsTabShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if view == MarkdownRepairShot.view {
+            MarkdownRepairShot.render(to: path, appearance: appearance)
+            return
+        }
         if view == "rules" || view.hasPrefix("rules-") {
             RulesShot.render(view: view, to: path, appearance: appearance)
             return
