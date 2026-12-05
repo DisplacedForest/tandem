@@ -140,6 +140,19 @@ extension SelfTest {
             try require(shape.rows == [2] && shape.links == ["https://example.com/guide"] && shape.text.contains("$20"),
                         "A link title holding an address keeps the table's columns in a \(name): \(shape)")
         }
+        let heading = "Maps | Directions\n-----------------\nhttps://maps.example/dir?waypoints=Paris|Berlin"
+        try require(SourceFormatter.apply(heading).contains("(https://maps.example/dir?waypoints=Paris|Berlin)"),
+                    "A heading that only looks like a table doesn't cut an address short: \(SourceFormatter.apply(heading))")
+        for (name, nested) in [("list", "1. Sources\n\n    | Source | Cost |\n    |---|---|\n    | [Guide | Publisher](https://example.com/guide) | $20 |"),
+                               ("quote", "> | Source | Cost |\n> |---|---|\n> | [Guide | Publisher](https://example.com/guide) | $20 |")] {
+            for (path, prepared) in [("reply", MarkdownRepair.apply(SourceFormatter.apply(nested))), ("document", MarkdownRepair.apply(nested))] {
+                let shape = probe.shape(prepared)
+                try require(shape.rows == [2] && shape.links == ["https://example.com/guide"] && shape.text.contains("$20"),
+                            "A citation table inside a \(name) keeps its columns in a \(path): \(shape)")
+            }
+        }
+        let fenced = "```\n[a | b](https://example.com)\n```"
+        try require(MarkdownRepair.apply(fenced) == fenced, "A link written inside a code block is left as written")
         let started = Date()
         let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
         _ = MarkdownRepair.apply(SourceFormatter.apply(hostile))

@@ -105,29 +105,37 @@ enum MarkdownRepair {
         return out
     }
 
-    private static let delimiterRow = try! NSRegularExpression(pattern: #"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
+    static func tableLines(_ text: String) -> Set<Int> { blockLines(text, kinds: ["table"]) }
 
-    static func tableLines(_ lines: [String]) -> Set<Int> {
-        var found: Set<Int> = []
-        var index = 0
-        while index + 1 < lines.count {
-            let next = lines[index + 1]
-            let isDelimiter = next.contains("-") && delimiterRow.firstMatch(in: next, range: NSRange(location: 0, length: (next as NSString).length)) != nil
-            guard lines[index].contains("|"), isDelimiter else { index += 1; continue }
-            found.insert(index)
-            var row = index + 2
-            while row < lines.count, !lines[row].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                found.insert(row)
-                row += 1
-            }
-            index = row
+    static func blockLines(_ text: String, kinds: Set<String>) -> Set<Int> {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT | CMARK_OPT_SOURCEPOS) else { return [] }
+        defer { cmark_parser_free(parser) }
+        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
+            if let syntax = cmark_find_syntax_extension(name) { cmark_parser_attach_syntax_extension(parser, syntax) }
         }
-        return found
+        cmark_parser_feed(parser, text, text.utf8.count)
+        guard let root = cmark_parser_finish(parser), let iterator = cmark_iter_new(root) else { return [] }
+        defer { cmark_iter_free(iterator); cmark_node_free(root) }
+        var lines: Set<Int> = []
+        while true {
+            let event = cmark_iter_next(iterator)
+            if event == CMARK_EVENT_DONE { break }
+            guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator),
+                  let kind = cmark_node_get_type_string(node).map({ String(cString: $0) }), kinds.contains(kind) else { continue }
+            let first = Int(cmark_node_get_start_line(node)) - 1
+            let last = Int(cmark_node_get_end_line(node)) - 1
+            if first >= 0, last >= first { lines.formUnion(first...last) }
+        }
+        return lines
     }
 
     static func tableRows(_ text: String) -> String {
         var lines = text.components(separatedBy: "\n")
-        for index in tableLines(lines) { lines[index] = escapeLinkPipes(lines[index]) }
+        let code = blockLines(text, kinds: ["code_block", "html_block"])
+        for index in lines.indices where !code.contains(index) && lines[index].contains("|") {
+            lines[index] = escapeLinkPipes(lines[index])
+        }
         return lines.joined(separator: "\n")
     }
 

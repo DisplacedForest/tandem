@@ -96,7 +96,7 @@ enum SourceFormatter {
 
     private static func lines(_ text: String, _ change: (String, Bool) -> String) -> String {
         let all = text.components(separatedBy: "\n")
-        let tables = MarkdownRepair.tableLines(all)
+        let tables = MarkdownRepair.tableLines(text)
         return all.enumerated().map { index, line in change(line, tables.contains(index)) }.joined(separator: "\n")
     }
 
