@@ -273,18 +273,27 @@ enum NativeDotContext {
         "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:",
     ]
 
-    static let earlierWording: [(words: String, choice: NativeRuleChoice)] = [
-        ("act without asking", .act), ("runs without asking", .act),
-        ("ask the user before acting", .ask), ("Tandem asks the user with a card", .ask),
-        ("hand off to the user", .handOff), ("Tandem leaves it to the user", .handOff),
+    static let earlierWording: [String: NativeRuleChoice] = [
+        "act without asking": .act, "runs without asking": .act,
+        "act only when the request pre-approves it, otherwise ask first": .ask,
+        "ask the user before acting": .ask, "Tandem asks the user with a card": .ask,
+        "hand off to the user": .handOff, "Tandem leaves it to the user": .handOff,
     ]
+
+    static let earlierTitles: [String: NativeActionClass] = [
+        "Edit files in granted folders": .fileEdits, "Run commands in granted folders": .commands,
+    ]
+
+    static func ruleAction(titled title: String) -> NativeActionClass? {
+        NativeActionClass.allCases.first { $0.title == title } ?? earlierTitles[title]
+    }
 
     static func currentRuleWording(_ line: String) -> String {
         if earlierHeadings.contains(line) { return asksHeading }
-        for earlier in earlierWording where line.hasSuffix(": \(earlier.words).") {
-            return String(line.dropLast(earlier.words.count + 1)) + earlier.choice.title + "."
-        }
-        return line
+        guard line.hasSuffix("."), let split = line.range(of: ": ") else { return line }
+        let words = String(line[split.upperBound...].dropLast())
+        guard let action = ruleAction(titled: String(line[..<split.lowerBound])), let choice = earlierWording[words] else { return line }
+        return "\(action.title): \(choice.title)."
     }
 
     static func render(resolver: NativeRuleResolver) -> String {

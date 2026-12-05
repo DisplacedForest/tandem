@@ -271,6 +271,25 @@ extension SelfTest {
                         && !resumed.contains("What asks first here"),
                         "No earlier rule wording survives in a resumed turn")
         }
+        let literal = [
+            "Edit files in granted folders: act without asking.",
+            "Run commands in granted folders: act only when the request pre-approves it, otherwise ask first.",
+            "Move files to the Trash: ask the user before acting.",
+            "Run risky commands: hand off to the user.",
+            "Send on your behalf: Tandem asks the user with a card.",
+            "Change your reminders: runs without asking.",
+            "Make other changes: Tandem leaves it to the user.",
+        ]
+        let translated = literal.map(NativeDotContext.currentRuleWording)
+        try require(translated == [
+            "Edit files in shared folders: Allowed.", "Run commands in shared folders: Ask first.", "Move files to the Trash: Ask first.",
+            "Run risky commands: Not allowed.", "Send on your behalf: Ask first.", "Change your reminders: Allowed.", "Make other changes: Not allowed.",
+        ], "Every earlier saved rule line, under earlier titles too, reads with the names the user sees: \(translated)")
+        let unrelated = NativeDotContext.earlierWording.keys.sorted().map { "Unrelated note: \($0)." }
+            + ["Edit files in shared folders: act without asking, mostly.", "Run commands in shared folders: Allowed."]
+        try require(unrelated.map(NativeDotContext.currentRuleWording) == unrelated
+                    && NativeDotContext.retired(unrelated.joined(separator: "\n")) == unrelated.joined(separator: "\n"),
+                    "A line that only ends like an earlier rule is kept byte for byte")
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("companion-retired-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
