@@ -251,11 +251,10 @@ enum NativeDotContext {
         func nouns(_ choice: NativeRuleChoice) -> [String] {
             actions.filter { resolver.choice(for: $0) == choice }.map(headerNoun)
         }
-        let sentences = [NativeRuleChoice.ask, .handOff].compactMap { choice -> String? in
+        return NativeRuleChoice.allCases.compactMap { choice -> String? in
             let named = nouns(choice)
             return named.isEmpty ? nil : "\(choice.title): \(list(named))."
-        }
-        return sentences.isEmpty ? "Everything you can set in Rules is Allowed." : sentences.joined(separator: " ")
+        }.joined(separator: " ")
     }
 
     static let opening = "You are the user's standing assistant."
@@ -265,7 +264,27 @@ enum NativeDotContext {
             .filter { !$0.hasPrefix("Your standing goal:") && $0 != "No standing goal has been set yet." }
             .map { $0.replacingOccurrences(of: "work on the goal is handed to", with: "longer work is handed to") }
             .map { $0.range(of: #"^You are .+, the user's standing assistant\.$"#, options: .regularExpression) == nil ? $0 : opening }
+            .map(currentRuleWording)
             .joined(separator: "\n")
+    }
+
+    static let earlierHeadings: Set<String> = [
+        "What asks first here:",
+        "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:",
+    ]
+
+    static let earlierWording: [(words: String, choice: NativeRuleChoice)] = [
+        ("act without asking", .act), ("runs without asking", .act),
+        ("ask the user before acting", .ask), ("Tandem asks the user with a card", .ask),
+        ("hand off to the user", .handOff), ("Tandem leaves it to the user", .handOff),
+    ]
+
+    static func currentRuleWording(_ line: String) -> String {
+        if earlierHeadings.contains(line) { return asksHeading }
+        for earlier in earlierWording where line.hasSuffix(": \(earlier.words).") {
+            return String(line.dropLast(earlier.words.count + 1)) + earlier.choice.title + "."
+        }
+        return line
     }
 
     static func render(resolver: NativeRuleResolver) -> String {

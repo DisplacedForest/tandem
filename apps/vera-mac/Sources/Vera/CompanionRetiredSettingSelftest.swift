@@ -255,8 +255,22 @@ extension SelfTest {
             let kept = old.components(separatedBy: "\n").filter { !$0.lowercased().contains(retiredWord) && !$0.hasSuffix("the user's standing assistant.") }
             try require(kept.allSatisfy { cleaned.components(separatedBy: "\n").contains($0) }, "Every other stored line survives unchanged")
         }
-        try require(NativeDotContext.retired("Stored block\nRun commands in shared folders: hand off to the user.")
-                    == "Stored block\nRun commands in shared folders: hand off to the user.", "A current stored block is returned unchanged")
+        try require(NativeDotContext.retired("Stored block\nRun commands in shared folders: Not allowed.")
+                    == "Stored block\nRun commands in shared folders: Not allowed.", "A current stored block is returned unchanged")
+        let earlierWords: [[NativeRuleChoice: String]] = [
+            [.act: "act without asking", .ask: "ask the user before acting", .handOff: "hand off to the user"],
+            [.act: "runs without asking", .ask: "Tandem asks the user with a card", .handOff: "Tandem leaves it to the user"],
+        ]
+        for (heading, words) in zip(NativeDotContext.earlierHeadings.sorted(), earlierWords) {
+            let lines = NativeActionClass.configurable.map { "\($0.title): \(words[resolver.choice(for: $0)] ?? "")." }
+            let saved = ([NativeDotContext.opening, NativeDotContext.coordinatorNote, heading] + lines + [NativeDotContext.floorLine(resolver.global)])
+                .joined(separator: "\n")
+            let resumed = NativeDotContext.retired(saved)
+            try require(resumed == current, "A context saved with earlier rule wording resumes with the names the user sees: \(resumed)")
+            try require(oldRuleChoiceWord(in: resumed.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "")) == nil
+                        && !resumed.contains("What asks first here"),
+                        "No earlier rule wording survives in a resumed turn")
+        }
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("companion-retired-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
