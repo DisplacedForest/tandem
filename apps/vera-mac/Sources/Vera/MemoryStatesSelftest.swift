@@ -14,6 +14,7 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     private var reranking: Address = .answering
     private let rerankName: String
     private let suggestions: Bool
+    private var offering = false
 
     init(address: Address, suggestions: Bool, rerank: String = "") {
         rerankName = rerank
@@ -44,6 +45,19 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     }
 
     var rerankModelName: String { rerankName }
+
+    var offers: Bool {
+        get { lock.withLock { offering } }
+        set { lock.withLock { offering = newValue } }
+    }
+
+    private func offered(_ now: Date) -> [NativeMemoryProposal] {
+        guard offers else { return [] }
+        return [NativeMemoryProposal(id: UUID().uuidString, kind: .create, title: "Evening tea", summary: "Drinks tea in the evening",
+                                     details: ["Drinks tea in the evening"], group: .profile, category: .preference, bank: "personal",
+                                     durability: .durable, expiry: nil, targetIDs: [], sourceConversationID: nil, sourceMessageID: nil,
+                                     createdAt: now, status: .pending)]
+    }
 
     func rerank(query: String, documents: [String]) async throws -> [NativeMemoryRerankScore] {
         try answer(rerankAddress)
@@ -83,7 +97,7 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     ) async throws -> [NativeMemoryProposal] {
         guard suggestions else { throw NativeMemoryServiceError.notConfigured }
         try answer(suggest)
-        return []
+        return offered(now)
     }
 
     func proposal(
@@ -91,7 +105,7 @@ final class MemoryStatesService: NativeMemoryServing, @unchecked Sendable {
     ) async throws -> [NativeMemoryProposal] {
         guard suggestions else { throw NativeMemoryServiceError.notConfigured }
         try answer(suggest)
-        return []
+        return offered(now)
     }
 }
 
@@ -313,6 +327,27 @@ enum MemoryStatesFixture {
         realStore.updateNativeMemory(settings: settings(), service: real(rerank: ""))
         try require(realStore.memoryServiceState == .ready, "Removing the failing rerank model clears its failure: \(realStore.memoryServiceState)")
 
+        let checkRepository = try LocalChatRepository(inMemory: true)
+        try checkRepository.saveMemory(NativeMemoryRecord(id: UUID().uuidString, title: "Morning tea", summary: "Drinks tea in the morning",
+                                                          details: ["Drinks tea in the morning"], group: .profile, category: .preference,
+                                                          bank: "personal", durability: .durable, expiry: nil, status: .approved, embedding: [1, 0],
+                                                          sourceConversationID: nil, sourceMessageID: nil, createdAt: Date(), updatedAt: Date()),
+                                       decision: .accepted, note: "Approved memory proposal")
+        let checking = MemoryStatesService(address: .answering, suggestions: true)
+        checking.offers = true
+        checking.embed = .serverError
+        let checkStore = try store(checking, repository: checkRepository)
+        checkStore.requestMemoryChange("Remember that I drink tea in the evening")
+        try await NativeSessionFixture.eventually("A new suggestion whose check hits a server error shows the address problem") {
+            checkStore.memoryServiceState == .unreachable(0)
+        }
+        checking.embed = .answering
+        checkStore.requestMemoryChange("Remember that I drink tea in the evening")
+        try await NativeSessionFixture.eventually("A new suggestion whose check works shows it waiting for review") {
+            if case .pendingReview = checkStore.memoryServiceState { return true }
+            return false
+        }
+
         let waitingRepository = try LocalChatRepository(inMemory: true)
         try waitingRepository.saveProposal(pending())
         let waiting = MemoryStatesService(address: .answering, suggestions: false)
@@ -337,7 +372,7 @@ enum MemoryStatesFixture {
             try require(error == .serverError(500) && error.isUnreachable && error.localizedDescription == MemoryScreenCopy.unreachable,
                         "A 5xx from the address is a server error that reads as unreachable, with no server text: \(error)")
         }
-        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, reranking, sticky server errors, removing a failing model, server errors from the address)")
+        print("  memory states OK (set up suggestions, server error, unreachable, both, recovery from each, chat answers in each, failed address check, one operation failing, manual requests, waiting suggestions, unrelated setting changes, unreachable with no model, past-chat scan, reranking, sticky server errors, removing a failing model, checking a new suggestion, server errors from the address)")
     }
 }
 

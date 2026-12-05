@@ -1668,12 +1668,19 @@ final class ChatStore: ObservableObject {
         for proposal in proposals where NativeMemorySafety.proposalIsSafe(proposal) {
             guard nativeMemorySettings.enabled, allowed() else { return }
             var reconciled = proposal
-            if proposal.kind == .create,
-               existing.contains(where: { $0.embedding != nil }),
-               let embedding = try? await service.embed(proposal.details.joined(separator: "\n")) {
-                guard nativeMemorySettings.enabled, allowed() else { return }
-                reconciled = NativeMemoryReconciliation.reconcile(
-                    proposal, candidateEmbedding: embedding, existing: existing)
+            if proposal.kind == .create, existing.contains(where: { $0.embedding != nil }) {
+                var embedding: [Double]?
+                do {
+                    embedding = try await service.embed(proposal.details.joined(separator: "\n"))
+                    memoryAnswered(.embed)
+                } catch {
+                    memoryAddressFailed(error as? NativeMemoryServiceError, .embed)
+                }
+                if let embedding {
+                    guard nativeMemorySettings.enabled, allowed() else { return }
+                    reconciled = NativeMemoryReconciliation.reconcile(
+                        proposal, candidateEmbedding: embedding, existing: existing)
+                }
             }
             if flagged { reconciled = NativeMemorySensitiveHandling.flagged(reconciled) }
             if reconciled.sourceMessageID != nil, let sourceText {
