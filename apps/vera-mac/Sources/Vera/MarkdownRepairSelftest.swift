@@ -87,11 +87,15 @@ extension SelfTest {
                         "Every source in the table is a working link in a \(name): \(shape.links)")
             try require(shape.text.contains("Seed Viability Chart | Johnny's Selected Seeds") && !shape.text.contains("]("), "Link titles keep their pipe and no fragments show in a \(name)")
         }
-        let urls = SourceFormatter.apply("| a | https://one.example https://two.example |")
+        let urls = SourceFormatter.apply("| a | b |\n|---|---|\n| a | https://one.example https://two.example |")
         try require(!urls.contains("\n- ") && urls.contains("[one.example](https://one.example)"), "A run of addresses inside a table row isn't turned into bullets: \(urls)")
         let nested = SourceFormatter.apply("[https://plain.example/page](https://plain.example/page)")
         try require(nested == "[https://plain.example/page](https://plain.example/page)", "An address that is already link text isn't linked again: \(nested)")
-        try require(SourceFormatter.apply("see https://a.example/x|next") == "see [a.example](https://a.example/x)|next", "A bare address stops at a pipe")
+        let maps = "Directions: https://maps.example/dir?waypoints=New+York|Philadelphia"
+        try require(SourceFormatter.apply(maps) == "Directions: [maps.example](https://maps.example/dir?waypoints=New+York|Philadelphia)",
+                    "Outside a table an address keeps its pipe: \(SourceFormatter.apply(maps))")
+        try require(SourceFormatter.apply("| A | B |\n|---|---|\n| https://a.example/x|next |").contains("[a.example](https://a.example/x)|next"),
+                    "Inside a table a bare address stops at the cell's edge")
 
         let untouched = ["```\nlet x = ~1\n```", "Use `~/notes` here", "    indented ~code~", "<https://a.example/~u>", "https://a.example/~u and https://b.example/~v",
                          "~~~\nfenced ~ code\n~~~", "Already \\~ escaped"]
@@ -127,9 +131,15 @@ extension SelfTest {
         let codeLabelShape = probe.shape(MarkdownRepair.apply(codeLabel))
         try require(codeLabelShape.rows == [2] && codeLabelShape.links == ["https://example.com/guide"], "A link title holding code keeps the table's columns: \(codeLabelShape)")
         let reference = "| Source | Cost |\n|---|---|\n| [Guide | Publisher][g] | $20 |\n\n[g]: https://example.com/guide"
-        let referenceShape = probe.shape(MarkdownRepair.apply(reference))
+        let referenceShape = probe.shape(MarkdownRepair.apply(SourceFormatter.apply(reference)))
         try require(referenceShape.rows == [2] && referenceShape.links == ["https://example.com/guide"] && referenceShape.text.contains("$20"),
                     "A reference-style citation keeps the table's columns: \(referenceShape)")
+        let autolinked = "| Source | Cost |\n|---|---|\n| [Guide | www.example.com](https://example.com/guide) | $20 |"
+        for (name, prepared) in [("reply", MarkdownRepair.apply(SourceFormatter.apply(autolinked))), ("document", MarkdownRepair.apply(autolinked))] {
+            let shape = probe.shape(prepared)
+            try require(shape.rows == [2] && shape.links == ["https://example.com/guide"] && shape.text.contains("$20"),
+                        "A link title holding an address keeps the table's columns in a \(name): \(shape)")
+        }
         let started = Date()
         let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
         _ = MarkdownRepair.apply(SourceFormatter.apply(hostile))

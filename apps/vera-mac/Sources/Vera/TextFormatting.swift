@@ -90,11 +90,19 @@ enum PulseMarkers {
 enum SourceFormatter {
     static func apply(_ text: String) -> String { linkify(breakRuns(text)) }
 
-    private static let url = "https?://[^\\s)>\\]|]+"
+    private static let url = "https?://[^\\s)>\\]]+"
+    private static let cellURL = "https?://[^\\s)>\\]|]+"
+    private static let definition = try? NSRegularExpression(pattern: "^ {0,3}\\[[^\\]]+\\]:")
+
+    private static func lines(_ text: String, _ change: (String, Bool) -> String) -> String {
+        let all = text.components(separatedBy: "\n")
+        let tables = MarkdownRepair.tableLines(all)
+        return all.enumerated().map { index, line in change(line, tables.contains(index)) }.joined(separator: "\n")
+    }
 
     private static func breakRuns(_ text: String) -> String {
-        text.components(separatedBy: "\n").map { line in
-            guard !line.contains("|"), let re = try? NSRegularExpression(pattern: url + "(?:[ \\t]+" + url + ")+") else { return line }
+        lines(text) { line, table in
+            guard !table, let re = try? NSRegularExpression(pattern: url + "(?:[ \\t]+" + url + ")+") else { return line }
             let original = line as NSString
             var s = line
             for m in re.matches(in: line, range: NSRange(location: 0, length: original.length)).reversed() {
@@ -103,23 +111,26 @@ enum SourceFormatter {
                 s = (s as NSString).replacingCharacters(in: m.range, with: bullets)
             }
             return s
-        }.joined(separator: "\n")
+        }
     }
 
     private static func linkify(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + url) else { return text }
-        let ns = text as NSString
-        let whole = NSRange(location: 0, length: ns.length)
-        let taken = LinkSpans.inside(text)
-        var out = ""; var last = 0
-        for m in re.matches(in: text, range: whole) where !taken[m.range.location] {
-            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            let found = ns.substring(with: m.range)
-            out += "[\(host(found))](\(found))"
-            last = m.range.location + m.range.length
+        lines(text) { line, table in
+            let ns = line as NSString
+            let whole = NSRange(location: 0, length: ns.length)
+            if definition?.firstMatch(in: line, range: whole) != nil { return line }
+            guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + (table ? cellURL : url)) else { return line }
+            let taken = LinkSpans.inside(line)
+            var out = ""; var last = 0
+            for m in re.matches(in: line, range: whole) where !taken[m.range.location] {
+                out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+                let found = ns.substring(with: m.range)
+                out += "[\(host(found))](\(found))"
+                last = m.range.location + m.range.length
+            }
+            out += ns.substring(from: last)
+            return out
         }
-        out += ns.substring(from: last)
-        return out
     }
 
     private static func host(_ url: String) -> String {

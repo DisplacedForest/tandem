@@ -28,8 +28,7 @@ enum MarkdownRepair {
         guard candidate != text else { return text }
         let before = Tree.signature(text, doubleTilde: false)
         let after = Tree.signature(candidate, doubleTilde: false)
-        guard contained(before.code, in: after.code), contained(before.html, in: after.html), contained(before.links, in: after.links),
-              after.cells >= before.cells else { return text }
+        guard contained(before.code, in: after.code), contained(before.html, in: after.html), after.cells >= before.cells else { return text }
         return candidate
     }
 
@@ -108,21 +107,27 @@ enum MarkdownRepair {
 
     private static let delimiterRow = try! NSRegularExpression(pattern: #"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"#)
 
-    static func tableRows(_ text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
+    static func tableLines(_ lines: [String]) -> Set<Int> {
+        var found: Set<Int> = []
         var index = 0
         while index + 1 < lines.count {
             let next = lines[index + 1]
             let isDelimiter = next.contains("-") && delimiterRow.firstMatch(in: next, range: NSRange(location: 0, length: (next as NSString).length)) != nil
             guard lines[index].contains("|"), isDelimiter else { index += 1; continue }
-            lines[index] = escapeLinkPipes(lines[index])
+            found.insert(index)
             var row = index + 2
             while row < lines.count, !lines[row].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines[row] = escapeLinkPipes(lines[row])
+                found.insert(row)
                 row += 1
             }
             index = row
         }
+        return found
+    }
+
+    static func tableRows(_ text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        for index in tableLines(lines) { lines[index] = escapeLinkPipes(lines[index]) }
         return lines.joined(separator: "\n")
     }
 
