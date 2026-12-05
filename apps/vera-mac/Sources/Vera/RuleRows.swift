@@ -90,12 +90,28 @@ enum RuleRows {
         return false
     }
 
+    static func selectorWord(_ word: Substring) -> Bool {
+        let core = word.trimmingCharacters(in: .punctuationCharacters.subtracting(CharacterSet(charactersIn: "_-")))
+        guard !core.isEmpty else { return false }
+        if core.contains("_") { return true }
+        if core.range(of: "^[a-z]{2,}[A-Z][A-Za-z0-9]*$", options: .regularExpression) != nil { return true }
+        if core.range(of: "^[A-Z]{2,}-[A-Z]{2,}$", options: .regularExpression) != nil { return true }
+        return core.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil
+    }
+
+    static func holdsSelector(_ text: String) -> Bool {
+        plain(text).split(separator: " ").contains(where: selectorWord)
+    }
+
     static func readable(_ name: String) -> String {
-        guard readsInternal(name) else { return plain(name) }
-        var text = plain(name).replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
-        text = text.replacingOccurrences(of: "[_./:]+", with: " ", options: .regularExpression)
-        text = text.replacingOccurrences(of: "([A-Za-z])-([A-Za-z])", with: "$1 $2", options: .regularExpression)
-        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        plain(name).split(separator: " ").map { word -> String in
+            guard selectorWord(word) else { return String(word) }
+            var spaced = String(word).replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+            spaced = spaced.replacingOccurrences(of: "[_]+", with: " ", options: .regularExpression)
+            spaced = spaced.replacingOccurrences(of: "([A-Za-z0-9])-([A-Za-z0-9])", with: "$1 $2", options: .regularExpression)
+            let camel = word.range(of: "^[a-z]{2,}[A-Z]", options: .regularExpression) != nil
+            return camel ? spaced.lowercased() : spaced
+        }.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func doesWhat(_ detail: String?) -> String {
@@ -119,7 +135,7 @@ enum RuleRows {
         let owner = plain(service ?? "")
         if !name.isEmpty, !readsInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
-        if !what.isEmpty, !readsInternal(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
+        if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
         let shown = readable(name)
         return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
     }

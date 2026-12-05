@@ -64,6 +64,19 @@ extension SelfTest {
                     "With no description the title is kept, made readable, with the service")
         let leaky = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "Calls call_ha_mcp_tool.", service: "Home Assistant")
         try require(leaky == "Call HA MCP Tool in Home Assistant" && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
+        for detail in ["Calls callHaMcpTool.", "Calls get-state.", "Runs HA-MCP calls.", "Calls (call_ha_mcp_tool) by name."] {
+            let shown = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: detail, service: "Home Assistant")
+            try require(shown == "Call HA MCP Tool in Home Assistant", "A description holding a selector anywhere isn't used: \(detail) -> \(shown)")
+        }
+        try require(RuleRows.readable("setWidget in Home Assistant") == "set widget in Home Assistant"
+                    && RuleRows.readable("post_update in Synthetic tracker") == "post update in Synthetic tracker"
+                    && RuleRows.readable("Search GitHub in Code") == "Search GitHub in Code"
+                    && RuleRows.readable("Call HA-MCP Tool") == "Call HA MCP Tool", "A saved name is made readable word by word, leaving ordinary words alone")
+        let savedSelector = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-gone", target: nil, effect: .allow,
+                                             statement: "Always allow: setWidget in Home Assistant", origin: .confirmCard, originConversationID: nil,
+                                             remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        let savedLine = RuleRows.sentence(savedSelector, tools: [:])
+        try require(!savedLine.contains("setWidget") && savedLine.contains("set widget in Home Assistant"), "A saved composite name loses its selector: \(savedLine)")
         try require(RuleRows.plainTool(title: "OpenStreetMap", detail: "Looks up places.", service: "Maps") == "OpenStreetMap in Maps",
                     "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
