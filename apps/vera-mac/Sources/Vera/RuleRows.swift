@@ -84,13 +84,9 @@ enum RuleRows {
         let text = plain(title)
         guard !text.isEmpty else { return false }
         if text.contains("_") { return true }
-        for word in text.split(separator: " ") {
-            let humps = word.ranges(of: /[a-z][A-Z]/).count
-            if humps >= 2 || (humps == 1 && word.first?.isLowercase == true && word.count > 6) { return true }
-        }
         if text.range(of: "[A-Z]{2,}-[A-Z]{2,}", options: .regularExpression) != nil { return true }
-        if !text.contains(" "), text.range(of: "[./:]", options: .regularExpression) != nil { return true }
         if text.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil { return true }
+        if text.range(of: "^[a-z]{2,}[A-Z][A-Za-z0-9]*$", options: .regularExpression) != nil { return true }
         return false
     }
 
@@ -123,8 +119,9 @@ enum RuleRows {
         let owner = plain(service ?? "")
         if !name.isEmpty, !readsInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
-        if owner.isEmpty { return what.isEmpty ? readable(name) : what }
-        return what.isEmpty ? "an action in \(owner)" : "\(owner) (\(what))"
+        if !what.isEmpty, !readsInternal(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
+        let shown = readable(name)
+        return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
     }
 
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {

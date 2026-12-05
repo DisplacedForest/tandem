@@ -283,6 +283,9 @@ enum ServiceAllowSelftest {
 
         guard let narrow = store.addRuleRecord(NativeRuleRecord(scope: .conversation(mixed), action: .serviceChanges, toolID: ids["move_update"], effect: .allow, statement: "Always allow: move_update")),
               let narrowRow = store.ruleRows().first(where: { $0.id == narrow.id }), let needed = narrowRow.confirm else { throw NativeTaskFixture.Failure.assertion("The row can be widened") }
+        try require(narrowRow.sentence == "Always allow move update in Synthetic tracker" && !narrowRow.sentence.contains("_"),
+                    "A connected service's row names the tool in plain words through the live service: \(narrowRow.sentence)")
+        try require(needed.question == "Allow everything this tool can do in Synthetic tracker without asking?", "Its widening question is plain too: \(needed.question)")
         try require(!store.widenRule(narrowRow) && !store.widenRule(narrowRow, confirmed: ServiceAllowConfirmed(digest: "wrong"))
                     && store.ruleRecords.first { $0.id == narrow.id }?.scope == .conversation(mixed), "Apply everywhere without its confirm saves nothing")
         try require(store.widenRule(narrowRow, confirmed: needed.confirmed) && store.ruleRecords.first { $0.id == narrow.id }?.scope == .everywhere, "Apply everywhere saves once confirmed")

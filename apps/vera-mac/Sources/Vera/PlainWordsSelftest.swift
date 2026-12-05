@@ -35,12 +35,14 @@ extension SelfTest {
     private static func plainWordsRuleRows() throws {
         let require = NativeTaskFixture.require
         try require(RuleRows.readsInternal("Call HA-MCP Tool") && RuleRows.readsInternal("call_ha_mcp_tool")
-                    && RuleRows.readsInternal("HassTurnOn") && RuleRows.readsInternal("get-state"), "Internal names are recognized")
+                    && RuleRows.readsInternal("setWidget") && RuleRows.readsInternal("get-state"), "Internal names are recognized")
         try require(!RuleRows.readsInternal("Post to the garden log") && !RuleRows.readsInternal("Turn on a light")
                     && !RuleRows.readsInternal("Search") && !RuleRows.readsInternal("Wi-Fi status") && !RuleRows.readsInternal("Wi-Fi")
                     && !RuleRows.readsInternal("USB-C status") && !RuleRows.readsInternal("Search GitHub") && !RuleRows.readsInternal("iPhone backup")
-                    && !RuleRows.readsInternal("YouTube"), "Plain titles and ordinary brand names are left alone")
-        try require(RuleRows.readsInternal("setWidget") && RuleRows.readsInternal("get_state") && !RuleRows.readsInternal("Get state"), "Code-style names are caught")
+                    && !RuleRows.readsInternal("YouTube") && !RuleRows.readsInternal("Search iMessage") && !RuleRows.readsInternal("OpenStreetMap")
+                    && !RuleRows.readsInternal("Node.js") && !RuleRows.readsInternal("eBay") && !RuleRows.readsInternal("HassTurnOn"),
+                    "Plain titles and ordinary product names are left alone")
+        try require(RuleRows.readsInternal("get_state") && !RuleRows.readsInternal("Get state"), "Code-style names are caught")
         let twins = RuleRows.toolNames([
             (id: "one", title: RuleRows.plainTool(title: "Search", detail: "Searches.", service: "GitHub"), hints: ["api-prod.example"]),
             (id: "two", title: RuleRows.plainTool(title: "Search", detail: "Searches.", service: "GitHub"), hints: ["api.prod.example"]),
@@ -58,8 +60,12 @@ extension SelfTest {
                     "An internal service title becomes the service and what it does: \(named)")
         try require(RuleRows.plainTool(title: "Turn on a light", detail: "Turns on a light.", service: "Home Assistant") == "Turn on a light in Home Assistant",
                     "A plain service title keeps the existing wording")
-        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == "an action in Home Assistant",
-                    "With no description the service is still named")
+        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == "Call HA MCP Tool in Home Assistant",
+                    "With no description the title is kept, made readable, with the service")
+        let leaky = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "Calls call_ha_mcp_tool.", service: "Home Assistant")
+        try require(leaky == "Call HA MCP Tool in Home Assistant" && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
+        try require(RuleRows.plainTool(title: "OpenStreetMap", detail: "Looks up places.", service: "Maps") == "OpenStreetMap in Maps",
+                    "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "call ha mcp tool", "With nothing else the name is made readable")
