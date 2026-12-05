@@ -236,7 +236,7 @@ Two conventions:
 - **Endpoints are `*_BASE`, credentials are `*_KEY`.** Older names still work; the config report flags them with their replacement.
 - **Unset means off, visibly.** A capability without its endpoint reports itself as not configured. It never fakes output and never affects other capabilities.
 
-Integrations (Home Assistant and the rest) can be set in `.env` for headless installs; the app's integration store in step 3 is the recommended path.
+Integrations (Home Assistant and the rest) can be set in `.env` for headless installs; the Plugins store in Settings in step 3 is the recommended path.
 
 ### The household roster
 
@@ -387,7 +387,7 @@ While a chat has at least one shared folder and the model supports tool calling,
 - List a folder.
 - Read a text file. A call returns 64 KB by default and 256 KB at most. Continue a longer file with a start line. Binary files are refused.
 - Search a shared folder for a literal, case-insensitive text fragment. It returns up to 100 matches, walks a bounded number of files, and skips hidden files and symlinks.
-- Write a file.
+- Write a file. The folder that holds it has to exist already. A write into a missing folder fails and names the full path, and nothing is created.
 - Edit a file by exact replacement. The old text has to appear exactly once unless replace_all is set.
 - Move or rename a file or folder. It never overwrites and never deletes.
 - Create a folder.
@@ -397,7 +397,7 @@ There is no delete tool. Whether writes, edits and Trash moves ask first is set 
 
 If a shared folder is moved to another drive, deleted, put in the Trash, or sits on a drive that isn't connected, it stays shared. A folder that's renamed or moved on the same drive is followed and keeps working. Its chip shows a warning, its row in Settings, Rules says what's wrong, and the file tools name the folder instead of saying nothing is shared. Reconnecting the drive or putting the folder back is enough. Otherwise use **Choose again** on that row to point the share at the folder's new place, or **Stop sharing**. Tandem never recreates the folder or picks another one for you. A folder that can be read but not changed still works for reading, and a write says so. Under a shared folder, the file tools refuse a path that goes through an existing Trash folder.
 
-Every path goes through one guard. It's made absolute (a relative path resolves against the shared folder when there is exactly one), the deepest existing ancestor is resolved through symlinks, and the real path must sit inside a shared folder. Anything else is refused with the path named, including a symlink that points outside the shared folder and any path starting with ~. The model receives the refusal as the tool result. File names and contents the tools return are treated as untrusted data.
+Every path goes through one guard. It's made absolute (a relative path resolves against the shared folder when there is exactly one, and a relative path that starts with the shared folder's own name means the shared folder itself unless it really holds a folder by that name), the deepest existing ancestor is resolved through symlinks, and the real path must sit inside a shared folder. Anything else is refused with the path named, including a symlink that points outside the shared folder and any path starting with ~. The model receives the refusal as the tool result. File names and contents the tools return are treated as untrusted data.
 
 Each changed file shows on the turn as a card: Created, Edited, Moved to, or Created folder. It has a line summary (+added -removed), a before and after diff, and Open and Reveal buttons. Small diffs open automatically and larger ones sit behind **Show changes**. Diff content is capped at 64 KB per side. The cards are saved with the message, so the diffs are still there after a relaunch.
 
@@ -638,7 +638,7 @@ vera-api's Profile Graph learns from conversation transcripts. Alongside the sch
 
 When vera-api is configured, Pulse and the other ambient surfaces continue operating independently. The two opt-in surfaces afterward each live inside the feature they drive:
 
-- **Plugins**: the integration store, a tab in **Settings** (⌘,). Each card is one integration: enter URL + key, **Test**, **Save & Enable**. The app writes vera-api's config in the same step. Experimental features (whole-house event modeling, media curation) sit behind their parent integration with an explicit consent sheet, off until consented.
+- **Plugins**: the store for server-side integrations, a tab in **Settings** (⌘,). Each card is one integration: enter URL + key, **Test**, **Save & Enable**. The app writes vera-api's config in the same step. Experimental features (whole-house event modeling, media curation) sit behind their parent integration with an explicit consent sheet, off until consented.
 - **Veins**: Pulse's ambient monitors, opened from the **Veins** button in the Pulse header. **Tandem ships with none**: a vein is something you build for your own life (a river gauge, a service-status watch, a geopolitics bar, whatever deserves an ambient eye), and your catalog starts empty. Every vein is a schema-validated JSON definition living one file per vein at `/data/veins.d/<kind>.json`, managed through the API (`GET /pulse/veins/schema` serves the contract, `POST /pulse/veins` creates). A vein carries a `pipeline` of blocks (the built-ins `web_search`, `http_fetch`, `ha_state`, `trip_band`, `llm_judge`, `llm_compose`, `situation_cluster`, `present`, plus code-backed blocks capabilities register, plus any Python modules you drop in the data volume's `blocks.d/`, the code extension point for bespoke sources, each calling `vein_engine.register` at import) and a cron `schedule`, and the vein engine runs it: dropping a valid definition file in place is all it takes to have a running ambient monitor, and a definition marked `standing` keeps one always-present card updated in place instead of alerting. Each pipeline vein registers a scheduler job as `vein_<kind>`, `POST /pulse/veins/{kind}/run` fires it on demand (`dry_run=true` returns the would-be cards without posting), and the engine owns quiet discipline: one card per distinct situation (updated, never stacked), a seen-memory so watchers don't re-alert on a standing story (`VEIN_SEEN_DECAY_DAYS`, default 7), and a schedule floor for LLM-bearing pipelines (`VEIN_LLM_FLOOR_MINUTES`, default 30; engine state in `VEIN_ENGINE_DB_PATH`). Per-vein enable/options state lives separately in `/data/veins.json`. The Veins pane shows only what this deployment can actually run: a vein whose definition requires an integration appears once that integration is connected (`GET /pulse/veins/catalog` returns exposed veins, `?all=true` adds the requirement-unmet ones for the pane's Add-a-vein browse sheet), and removing the integration hides the vein again while keeping its settings. Veins you author yourself always show, whatever their requirements. You don't have to write definitions by hand: `POST /pulse/veins/builder/turn` runs the authoring conversation against whatever model `VERA_BASE`/`VERA_MODEL` name (describe what you want watched; each turn returns prose plus a schema-validated draft), and `POST /pulse/veins/builder/dry_run` executes an unsaved draft once and returns what would have posted, persisting nothing. With no model configured both endpoints report disabled cleanly. After a vein exists, its Configure sheet can reopen it in the builder to edit the definition in place or delete it outright (`PUT /pulse/veins/{kind}/definition`, `DELETE /pulse/veins/{kind}`), so the whole lifecycle lives in the app.
 
 **Sharing veins.** A vein is a file, so it travels. Export one from its detail sheet (or `GET /pulse/veins/{kind}/export`) and you get a `<kind>.vein.json` with deployment specifics stripped: provider URLs, env-seeded option defaults, and any secret-shaped strings are cleared, so the file is safe to hand to anyone. Import one from the Add-a-vein sheet (or `POST /pulse/veins/import`): it validates against the schema, re-resolves requirements on your deployment, warns about anything unmet or any pipeline block this build lacks (the vein simply cannot enable until it exists), and lands the vein **disabled**. Review it, then enable it exactly like a vein you built yourself. A file from a newer deployment format is refused with a clear message rather than imported half-understood.
@@ -647,7 +647,7 @@ Both are UI over vera-api's API; headless deployments can do everything with `cu
 
 ## 4. Integrations, one by one
 
-Each integration unlocks its capability when its test passes; each degrades to "off" when absent. All are configurable from the integration store or `.env`:
+Each integration unlocks its capability when its test passes; each degrades to "off" when absent. All are configurable from the Plugins store in Settings or `.env`:
 
 | Integration | Unlocks | Notes |
 |---|---|---|

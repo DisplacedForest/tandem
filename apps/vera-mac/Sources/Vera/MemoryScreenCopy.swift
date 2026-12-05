@@ -209,7 +209,7 @@ enum MemoryScreenCopy {
             case .malformed: return unreadableReply
             case .timeout: return tooSlow
             case .sensitiveData: return skippedSecret
-            case .unavailable, .unreachable: return nil
+            case .unavailable, .unreachable, .serverError: return nil
             }
         }
         if let failure = error as? NativeMemoryEvidenceError { return failure.errorDescription.map(sentence) }

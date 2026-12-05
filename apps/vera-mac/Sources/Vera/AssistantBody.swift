@@ -183,7 +183,7 @@ private struct StableProseMarkdown: View, Equatable {
         }
 
     var body: some View {
-        Markdown(SourceFormatter.apply(text))
+        Markdown(MarkdownRepair.apply(SourceFormatter.apply(text)))
             .markdownTheme(Self.proseTheme)
             .textSelection(.enabled)
     }
