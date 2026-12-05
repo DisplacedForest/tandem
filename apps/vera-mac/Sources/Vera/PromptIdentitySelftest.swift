@@ -164,7 +164,8 @@ enum PromptIdentitySelftest {
         try require(!blank.text.contains("Nothing saved yet."),
                     "Empty placeholders are never sent")
 
-        let tooled = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: NativeSessionFixtureTransport(),
+        let tooledTransport = NativeSessionFixtureTransport()
+        let tooled = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: tooledTransport,
                                repository: try LocalChatRepository(inMemory: true),
                                nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID],
                                nativeCapabilityOverrides: [NativeSessionFixture.config.model: ModelCapabilityProfile(
@@ -179,6 +180,29 @@ enum PromptIdentitySelftest {
         let ungranted = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
         try require(!listsAnyFileTool(ungranted) && !ungranted.contains("Folders shared with this chat"),
                     "Without a shared folder the full prompt has no folder or command tools and no folder note")
+        try require(ungranted.contains(NativeFolderTools.noFolderChat) && !ungranted.contains(NativeFolderTools.noFolderCompanion),
+                    "An ordinary chat without a project keeps the no-folder note with both ways")
+        tooled.ensureVeraThread()
+        let companionUngranted = tooled.fullPromptPreview(companion: true, now: fixed, timeZone: zone).text
+        let companionNoFolder = companionUngranted.components(separatedBy: "\n").filter { $0.contains("No folder is shared") }
+            .map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 }
+        try require(companionNoFolder == [NativeFolderTools.noFolderCompanion]
+                    && !NativeFolderTools.noFolderCompanion.localizedCaseInsensitiveContains("project")
+                    && NativeFolderTools.noFolderCompanion.contains("Work in a folder"),
+                    "The companion's no-folder note names only Work in a folder in its own conversation: \(companionNoFolder)")
+        tooled.openVeraThread()
+        try require(tooled.sendText("Save a list of seeds for me."), "The companion accepts a message")
+        try await NativeSessionFixture.eventually("The companion replies") {
+            tooled.selected?.messages.last?.role == .assistant && tooled.selected?.messages.last?.state == .complete
+        }
+        let companionSent = tooledTransport.histories.last?.first { $0.role == "system" }?.content ?? ""
+        try require(companionSent.contains(NativeFolderTools.noFolderCompanion) && !companionSent.contains(NativeFolderTools.noFolderChat),
+                    "The companion's sent prompt has its own no-folder note and not the ordinary chat's")
+        guard let garden = tooled.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("The tooled store makes a project") }
+        tooled.newConversation(inProject: garden.id)
+        let inProject = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
+        try require(inProject.contains(NativeFolderTools.noFolderChat) && !inProject.contains(NativeFolderTools.noFolderCompanion),
+                    "An ordinary chat in a project keeps the no-folder note that names both ways")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prompt-identity-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -218,5 +242,7 @@ enum PromptIdentitySelftest {
                     "With work running the companion view has the work section and rule")
         try require(withoutHandles(withoutClock(sent)) == withoutHandles(withoutClock(shown)),
                     "The companion sends exactly the prompt the view shows while work is running, apart from each turn's own work handles")
+        try require(!sent.contains("No folder is shared with this chat") && !sent.contains("share a folder with its project"),
+                    "The companion's sent prompt never carries the ordinary chat's no-folder note")
     }
 }
