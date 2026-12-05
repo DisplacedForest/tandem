@@ -4,6 +4,7 @@ import Foundation
 extension SelfTest {
     static func runDocumentEmptySection() async throws {
         try emptySectionBodies()
+        try emptySectionRestatedHeading()
         try emptySectionAccount()
         try await emptySectionFilledOnRetry()
         try await emptySectionStaysEmpty()
@@ -15,7 +16,7 @@ extension SelfTest {
         try emptySectionFitted()
         try emptySectionSplitFits()
         try emptySectionCardFits()
-        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a saved empty section rewritten through the broker and finished, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit, a split judged by the prompt that would be sent, a card naming sections always fits)")
+        print("  document empty section OK (headings with nothing under them refused, a section that opens by restating its heading in other words keeps its text, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a saved empty section rewritten through the broker and finished, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit, a split judged by the prompt that would be sent, a card naming sections always fits)")
     }
 
     private static func emptySectionBodies() throws {
@@ -26,7 +27,6 @@ extension SelfTest {
             ("a rule and nothing else", "---"),
             ("the next section's heading at the end", "Water when the top inch is dry.\n\n## Seasonal Care Shifts"),
             ("a sub-heading with nothing under it at the end", "Water when the top inch is dry.\n\n### Winter"),
-            ("a top level heading first", "# Houseplant Handbook\n\nWater when the top inch is dry."),
             ("only a hidden comment", "<!-- seasonal notes go here -->"),
             ("an empty quote", ">"),
             ("a quoted heading with nothing under it", "> ### Winter"),
@@ -62,6 +62,29 @@ extension SelfTest {
         try require(DocumentBody.emptyHeadings("# Handbook\n\n## Watering\n\nWater weekly.\n\n## Seasons\n\n## Pests\n\nCheck leaves.") == ["Seasons"],
                     "The whole document check names the heading with nothing under it")
         try require(DocumentBody.emptyHeadings("# Handbook\n\n## Watering\n\nWater weekly.").isEmpty, "A complete document has no empty heading")
+    }
+
+    private static func emptySectionRestatedHeading() throws {
+        let require = NativeTaskFixture.require
+        let restated: [(String, String, String)] = [
+            ("3. Tools and the shed", "## Tools and the Shed", "Hang every tool back on its hook."),
+            ("Stage 3 \u{2014} Fermenting the Seed Pulp", "## Stage 3: Fermenting the Seed Pulp", "Scoop the pulp into a jar and leave it three days."),
+            ("Introduction & How to Use This Calendar", "## Introduction and How to Use This Calendar", "Find your last frost date first."),
+            ("Thursday \u{2014} Packing for the Sister's Move (Afternoon)", "## Thursday: Packing for the Sister's Move", "Bring the tape and the marker."),
+            ("Watering", "# Watering Your Plants", "Water when the top inch is dry."),
+            ("Watering", "Watering your plants\n--------------------", "Water when the top inch is dry."),
+        ]
+        let wrong = restated.compactMap { heading, opening, text -> String? in
+            let parsed = NativeDocumentWorker.parseSectionText("\(opening)\n\n\(text)", heading: heading)
+            return parsed == .accepted(text) ? nil : "\(heading) gave \(parsed)"
+        }
+        try require(wrong.isEmpty, "A section that opens by restating its heading in other words keeps its text: \(wrong)")
+        let nested = NativeDocumentWorker.parseSectionText("## Tools and the Shed\n\n### Hooks\n\nHang every tool back.", heading: "3. Tools and the shed")
+        try require(nested == .accepted("### Hooks\n\nHang every tool back."), "A restated heading is dropped and the sub-headings under it stay: \(nested)")
+        let bare = NativeDocumentWorker.parseSectionText("## Tools and the Shed", heading: "3. Tools and the shed")
+        try require(bare != .accepted("## Tools and the Shed") && bare != .accepted(""), "A restated heading with nothing after it is still an empty section: \(bare)")
+        let deeper = NativeDocumentWorker.parseSectionText("### Tools and the Shed\n\nHang every tool back.", heading: "3. Tools and the shed")
+        try require(deeper == .accepted("### Tools and the Shed\n\nHang every tool back."), "A deeper sub-heading first is part of the section's text: \(deeper)")
     }
 
     private static func emptySectionAccount() throws {

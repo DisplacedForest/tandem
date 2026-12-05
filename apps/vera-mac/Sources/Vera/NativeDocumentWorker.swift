@@ -679,7 +679,10 @@ enum NativeDocumentWorker {
             guard let inner = SectionReply.text(in: body) else { return .rejected("not_json") }
             text = SectionReply.blankLinesTrimmed(inner)
         }
-        if let heading { text = SectionReply.withoutHeading(text, heading: heading) }
+        if let heading {
+            text = SectionReply.withoutHeading(text, heading: heading)
+            text = SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))
+        }
         guard !text.isEmpty else { return .rejected("empty") }
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
         if let heading, DocumentBody.sectionEmpty(heading: heading, body: text) { return .rejected("empty_heading") }

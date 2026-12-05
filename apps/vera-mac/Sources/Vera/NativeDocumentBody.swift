@@ -32,6 +32,21 @@ enum DocumentBody {
         return empty
     }
 
+    static func withoutOpeningHeading(_ markdown: String, deepest level: Int) -> String {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return markdown }
+        defer { cmark_parser_free(parser) }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let root = cmark_parser_finish(parser) else { return markdown }
+        defer { cmark_node_free(root) }
+        guard let first = cmark_node_first_child(root), kind(first) == "heading",
+              Int(cmark_node_get_heading_level(first)) <= level else { return markdown }
+        let last = Int(cmark_node_get_end_line(first))
+        let lines = markdown.components(separatedBy: "\n")
+        guard last >= 1, last <= lines.count else { return markdown }
+        return lines.dropFirst(last).joined(separator: "\n")
+    }
+
     static func sectionEmpty(heading: String, body: String) -> Bool {
         !emptyHeadings("## \(heading)\n\n\(body)").isEmpty
     }
