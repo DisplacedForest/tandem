@@ -500,6 +500,7 @@ enum SelfTest {
         do { try await runCompanionWorkAside() } catch { print("SELFTEST ERROR: companion work aside \(error)"); exit(1) }
         do { try runCompanionShortcut() } catch { print("SELFTEST ERROR: companion shortcut \(error)"); exit(1) }
         do { try runOngoingWork() } catch { print("SELFTEST ERROR: ongoing work \(error)"); exit(1) }
+        do { try runMarkdownRepair() } catch { print("SELFTEST ERROR: markdown repair \(error)"); exit(1) }
         do { try runPlainWords() } catch { print("SELFTEST ERROR: plain words \(error)"); exit(1) }
         do { try await runTransientRetry() } catch { print("SELFTEST ERROR: transient retry \(error)"); exit(1) }
         do { try runConversationPresence() } catch { print("SELFTEST ERROR: conversation presence \(error)"); exit(1) }

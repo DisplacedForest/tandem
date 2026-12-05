@@ -88,14 +88,24 @@ enum PulseMarkers {
 /// Tidies the bare-URL "Sources" wall that web-search replies append: a run of ≥2 URLs becomes
 /// a bulleted list, and every bare URL is shortened to a clickable `[host](url)` link.
 enum SourceFormatter {
-    static func apply(_ text: String) -> String { linkify(breakRuns(text)) }
+    static func apply(_ text: String) -> String {
+        let tables = text.contains("|") ? MarkdownRepair.tableLines(text).union(MarkdownRepair.tableLines(MarkdownRepair.tableRows(text))) : []
+        return text.components(separatedBy: "\n").enumerated().map { index, line in
+            let table = tables.contains(index)
+            let prepared = table ? line : breakRuns(line)
+            return prepared.components(separatedBy: "\n").map { linkify($0, table: table) }.joined(separator: "\n")
+        }.joined(separator: "\n")
+    }
 
-    /// Break a run of 2+ space-separated bare URLs onto their own bullet lines.
-    private static func breakRuns(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "https?://[^\\s)>\\]]+(?:[ \\t]+https?://[^\\s)>\\]]+)+") else { return text }
-        let original = text as NSString
-        var s = text
-        for m in re.matches(in: text, range: NSRange(location: 0, length: original.length)).reversed() {
+    private static let url = "https?://[^\\s)>\\]]+"
+    private static let cellURL = "https?://[^\\s)>\\]|]+"
+    private static let definition = try? NSRegularExpression(pattern: "^ {0,3}\\[[^\\]]+\\]:")
+
+    private static func breakRuns(_ line: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: url + "(?:[ \\t]+" + url + ")+") else { return line }
+        let original = line as NSString
+        var s = line
+        for m in re.matches(in: line, range: NSRange(location: 0, length: original.length)).reversed() {
             let urls = original.substring(with: m.range).split { $0 == " " || $0 == "\t" }.map(String.init)
             let bullets = "\n\n" + urls.map { "- \($0)" }.joined(separator: "\n")
             s = (s as NSString).replacingCharacters(in: m.range, with: bullets)
@@ -103,15 +113,17 @@ enum SourceFormatter {
         return s
     }
 
-    /// Replace bare URLs (not already inside a markdown/autolink) with `[host](url)`.
-    private static func linkify(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<])https?://[^\\s)>\\]]+") else { return text }
-        let ns = text as NSString
+    private static func linkify(_ line: String, table: Bool) -> String {
+        let ns = line as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        if definition?.firstMatch(in: line, range: whole) != nil { return line }
+        guard let re = try? NSRegularExpression(pattern: "(?<![\\(<\\[])" + (table ? cellURL : url)) else { return line }
+        let taken = LinkSpans.inside(line)
         var out = ""; var last = 0
-        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        for m in re.matches(in: line, range: whole) where !taken[m.range.location] {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            let url = ns.substring(with: m.range)
-            out += "[\(host(url))](\(url))"
+            let found = ns.substring(with: m.range)
+            out += "[\(host(found))](\(found))"
             last = m.range.location + m.range.length
         }
         out += ns.substring(from: last)

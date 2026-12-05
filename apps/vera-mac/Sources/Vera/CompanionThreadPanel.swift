@@ -290,7 +290,7 @@ struct CompanionThreadPanel: View {
             }
             Text(item.state).font(.system(size: 13)).foregroundStyle(Theme.warmTextSecondary)
             if let outcome = detail.outcome {
-                Markdown(outcome)
+                Markdown(MarkdownRepair.apply(outcome))
                     .markdownTextStyle { ForegroundColor(Theme.warmTextPrimary); FontSize(13) }
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
