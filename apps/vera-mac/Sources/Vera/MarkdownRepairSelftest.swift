@@ -99,6 +99,26 @@ extension SelfTest {
             try require(MarkdownRepair.apply(sample) == sample, "Code, addresses and escapes are left as written: \(sample)")
         }
         try require(MarkdownRepair.apply("Plain text with no tildes or links.") == "Plain text with no tildes or links.", "Ordinary text is unchanged")
-        print("  markdown repair OK (single tildes stay literal in replies, documents and tables, double tildes strike, pipes in link titles keep table columns, links in cells work, code and addresses untouched)")
+        let nestedCode = ["> ```sh\n> cd ~/notes\n> ```\n\nAbout ~$20/mo (~$240/yr).", "- ```sh\n  cd ~/notes\n  ```\n\nAbout ~$20/mo (~$240/yr).",
+                          "Run `cd\n~/notes` then ~$20/mo (~$240/yr).", "Use ``a ```~b~` ~c~ `` here."]
+        for sample in nestedCode {
+            let repaired = MarkdownRepair.apply(sample)
+            try require(probe.shape(repaired).text.contains("\\~") == false && MarkdownRepair.Tree.signature(repaired, doubleTilde: false).code
+                        == MarkdownRepair.Tree.signature(sample, doubleTilde: false).code, "Code inside quotes, lists and spans keeps its text exactly: \(sample)")
+        }
+        let email = "Write to <sales~us@example.com> or ~$20/mo (~$240/yr)."
+        try require(probe.shape(MarkdownRepair.apply(email)).links.contains("mailto:sales~us@example.com"), "An email link keeps its address")
+        let crlf = "```\r\ncode\r\n```\r\n\r\n| Plan | Cost |\r\n|---|---|\r\n| Basic | ~$20/mo (~$240/yr) |\r\n"
+        let crlfShape = probe.shape(MarkdownRepair.apply(crlf))
+        try require(crlfShape.struck.isEmpty && crlfShape.text.contains("~$20/mo (~$240/yr)"), "Text after a closed code block with Windows line endings is still repaired")
+        let bracketed = "| Source | Cost |\n|---|---|\n| [Guide [PDF] | Extension](https://example.org) | $20 |\n| [`Guide` | Extension](https://example.net) | $30 |"
+        let bracketShape = probe.shape(MarkdownRepair.apply(bracketed))
+        try require(bracketShape.rows == [2, 2] && bracketShape.links == ["https://example.org", "https://example.net"] && bracketShape.text.contains("$20"),
+                    "Nested brackets and code in a link title keep the table's columns: \(bracketShape)")
+        let started = Date()
+        let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
+        _ = MarkdownRepair.apply(hostile)
+        try require(Date().timeIntervalSince(started) < 2, "Malformed long text is repaired quickly: \(Date().timeIntervalSince(started))")
+        print("  markdown repair OK (single tildes stay literal in replies, documents and tables, double tildes strike, pipes in link titles keep table columns, links in cells work, code, email links and Windows line endings handled, malformed text fast)")
     }
 }
