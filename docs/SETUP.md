@@ -387,7 +387,7 @@ While a chat has at least one shared folder and the model supports tool calling,
 - List a folder.
 - Read a text file. A call returns 64 KB by default and 256 KB at most. Continue a longer file with a start line. Binary files are refused.
 - Search a shared folder for a literal, case-insensitive text fragment. It returns up to 100 matches, walks a bounded number of files, and skips hidden files and symlinks.
-- Write a file.
+- Write a file. The folder that holds it has to exist already. A write into a missing folder fails and names the full path, and nothing is created.
 - Edit a file by exact replacement. The old text has to appear exactly once unless replace_all is set.
 - Move or rename a file or folder. It never overwrites and never deletes.
 - Create a folder.
@@ -397,7 +397,7 @@ There is no delete tool. Whether writes, edits and Trash moves ask first is set 
 
 If a shared folder is moved to another drive, deleted, put in the Trash, or sits on a drive that isn't connected, it stays shared. A folder that's renamed or moved on the same drive is followed and keeps working. Its chip shows a warning, its row in Settings, Rules says what's wrong, and the file tools name the folder instead of saying nothing is shared. Reconnecting the drive or putting the folder back is enough. Otherwise use **Choose again** on that row to point the share at the folder's new place, or **Stop sharing**. Tandem never recreates the folder or picks another one for you. A folder that can be read but not changed still works for reading, and a write says so. Under a shared folder, the file tools refuse a path that goes through an existing Trash folder.
 
-Every path goes through one guard. It's made absolute (a relative path resolves against the shared folder when there is exactly one), the deepest existing ancestor is resolved through symlinks, and the real path must sit inside a shared folder. Anything else is refused with the path named, including a symlink that points outside the shared folder and any path starting with ~. The model receives the refusal as the tool result. File names and contents the tools return are treated as untrusted data.
+Every path goes through one guard. It's made absolute (a relative path resolves against the shared folder when there is exactly one, and a relative path that starts with the shared folder's own name means the shared folder itself unless it really holds a folder by that name), the deepest existing ancestor is resolved through symlinks, and the real path must sit inside a shared folder. Anything else is refused with the path named, including a symlink that points outside the shared folder and any path starting with ~. The model receives the refusal as the tool result. File names and contents the tools return are treated as untrusted data.
 
 Each changed file shows on the turn as a card: Created, Edited, Moved to, or Created folder. It has a line summary (+added -removed), a before and after diff, and Open and Reveal buttons. Small diffs open automatically and larger ones sit behind **Show changes**. Diff content is capped at 64 KB per side. The cards are saved with the message, so the diffs are still there after a relaunch.
 

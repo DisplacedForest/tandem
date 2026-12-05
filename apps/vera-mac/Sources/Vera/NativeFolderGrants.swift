@@ -184,6 +184,7 @@ enum NativeFolderAccessError: Error, LocalizedError, Equatable {
     case outsideGrants(String)
     case symlink(String)
     case notFound(String)
+    case missingFolder(file: String, folder: String)
     case exists(String)
     case binary(String)
     case tooLarge(String, Int)
@@ -205,6 +206,7 @@ enum NativeFolderAccessError: Error, LocalizedError, Equatable {
         case .outsideGrants(let path): return "\(path) is outside every folder shared with this chat."
         case .symlink(let path): return "\(path) goes through a symbolic link, which the file tools do not follow."
         case .notFound(let path): return "\(path) does not exist."
+        case .missingFolder(let file, let folder): return "\(file) wasn't saved because the folder \(folder) doesn't exist."
         case .exists(let path): return "\(path) already exists."
         case .binary(let path): return "\(path) is not a text file."
         case .tooLarge(let path, let limit): return "\(path) is larger than the \(limit / 1024) KB limit."
@@ -272,6 +274,17 @@ struct NativeFolderAccess: Sendable {
         path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
+    static func droppingRepeatedName(_ requested: String, root: FolderGrant) -> String {
+        var parts = requested.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard let first = parts.first else { return requested }
+        let names = [root.name, URL(fileURLWithPath: root.path).lastPathComponent]
+        guard names.contains(where: { $0.compare(first, options: .caseInsensitive) == .orderedSame }) else { return requested }
+        var info = stat()
+        guard lstat(root.path + "/" + first, &info) != 0, errno == ENOENT else { return requested }
+        parts.removeFirst()
+        return parts.joined(separator: "/")
+    }
+
     func readOnlyRoot(under path: String) -> FolderGrant? {
         roots.first { $0.readOnly && Self.contains(root: path, path: $0.path) }
     }
@@ -297,7 +310,8 @@ struct NativeFolderAccess: Sendable {
             throw NativeFolderAccessError.outsideGrants(requested)
         } else {
             guard roots.count + unavailable.count == 1 else { throw NativeFolderAccessError.relativeWithoutAnchor(requested) }
-            absolute = try only().path + "/" + requested
+            let root = try only()
+            absolute = root.path + "/" + Self.droppingRepeatedName(requested, root: root)
         }
         let standardized = URL(fileURLWithPath: absolute).standardizedFileURL
         if let index = lost.firstIndex(where: { Self.contains(root: $0, path: standardized.path) }) { throw unavailable[index] }
