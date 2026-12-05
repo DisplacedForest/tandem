@@ -71,6 +71,8 @@ extension SelfTest {
                     "The account is the sub-headings and each block's first sentence: \(account)")
         try require(DocumentBody.account("").isEmpty, "An empty body has no account")
         try require(DocumentBody.account("```sh\n\nbrew install pothos\nbrew upgrade\n```") == ["Code starting brew install pothos"], "A code block is accounted by its first line")
+        try require(DocumentBody.account("1. ~~~sh\n   brew install jq\n   ~~~\n2. Then run it.") == ["Code starting brew install jq", "Then run it."],
+                    "A list item that is only code is accounted by its first line")
         try require(DocumentBody.account("- [ ] Inspect leaves. Look underneath.\n- [x] Water roots.") == ["Inspect leaves.", "Water roots."],
                     "Checklist items are part of the account")
         try require(NativeDocumentWorker.parseSectionText("- [ ] Inspect leaves.", heading: "Seasons") == .accepted("- [ ] Inspect leaves."),
@@ -224,6 +226,15 @@ extension SelfTest {
                     "A rewrite too big to send says so instead of calling the section empty: \(String(describing: crowdedPrompt))")
         let kept = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: crowded.checkpoint)
         try require(kept.rewrite == [1] && kept.revisions == saved.revisions, "The section and the rewrite are kept for the next try")
+        var bullets = NativeDocumentCheckpoint()
+        bullets.phase = NativeDocumentPhase.assemble.rawValue
+        bullets.bulletCount = 1
+        bullets.outline = [NativeDocumentSection(heading: "Handbook", instructions: "Write the complete requested list.")]
+        bullets.drafts = [""]
+        bullets.revisions = ["- &nbsp;"]
+        let blank = try await NativeDocumentWorker.step(try emptySectionRecord(bullets), exchange: exchange, identity: identity)
+        let blankHeld = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: blank.checkpoint)
+        try require(blank.state == .needsDecision && blank.result == nil && blankHeld.rewrite == [0], "A saved list with no text under it isn't finished either")
         var finished = saved
         finished.revisions[1] = "Water less in winter."
         let done = try await NativeDocumentWorker.step(try emptySectionRecord(finished), exchange: exchange, identity: identity)

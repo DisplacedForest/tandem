@@ -687,8 +687,7 @@ enum NativeDocumentWorker {
     }
 
     static func emptySections(_ checkpoint: NativeDocumentCheckpoint) -> [Int] {
-        guard checkpoint.bulletCount == nil else { return [] }
-        return zip(checkpoint.outline, checkpoint.revisions).enumerated().compactMap { position, pair in
+        zip(checkpoint.outline, checkpoint.revisions).enumerated().compactMap { position, pair in
             DocumentBody.sectionEmpty(heading: pair.0.heading, body: pair.1) ? position : nil
         }
     }
@@ -886,7 +885,9 @@ enum NativeDocumentWorker {
                 }
                 let response = try await call("rewrite-\(index)", prompt)
                 let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
-                guard let text = parsed.value else { return try rejected(&checkpoint, reason: parsed.reason, legacy: policy.legacy) }
+                var reason = parsed.reason
+                if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
+                guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
                 checkpoint.revisions[index] = text
                 checkpoint.rewrite?.removeFirst()
                 if checkpoint.rewrite?.isEmpty == true {

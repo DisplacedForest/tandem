@@ -180,8 +180,7 @@ enum DocumentBody {
     private static func firstBlock(_ item: UnsafeMutablePointer<cmark_node>) -> String? {
         var child = cmark_node_first_child(item)
         while let inner = child {
-            let lead = firstSentence(text(inner))
-            if !lead.isEmpty { return lead }
+            if let lead = summary(inner).first { return lead }
             child = cmark_node_next(inner)
         }
         return nil
