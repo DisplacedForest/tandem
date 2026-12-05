@@ -23,7 +23,7 @@ enum MarkdownRepair {
     }
 
     static func pipes(_ text: String) -> String {
-        guard text.contains("|"), text.contains("](") || text.contains("][") else { return text }
+        guard text.contains("|"), text.contains("](") || text.contains("][") || text.contains("]:") else { return text }
         let candidate = tableRows(text)
         guard candidate != text else { return text }
         let before = Tree.signature(text, doubleTilde: false)
@@ -134,7 +134,8 @@ enum MarkdownRepair {
         let lines = text.components(separatedBy: "\n")
         let code = blockLines(text, kinds: ["code_block", "html_block"])
         var trial = lines
-        for index in trial.indices where !code.contains(index) && trial[index].contains("|") { trial[index] = escapeLinkPipes(trial[index]) }
+        let labels = definitions(lines)
+        for index in trial.indices where !code.contains(index) && trial[index].contains("|") { trial[index] = escapeLinkPipes(trial[index], labels: labels) }
         let rows = tableLines(trial.joined(separator: "\n")).union(tableLines(text)).subtracting(code)
         var kept = lines
         for index in rows where index < kept.count { kept[index] = trial[index] }
@@ -151,9 +152,19 @@ enum MarkdownRepair {
         return true
     }
 
-    static func escapeLinkPipes(_ row: String) -> String {
+    private static let definition = try! NSRegularExpression(pattern: #"^ {0,3}\[((?:\\.|[^\]\\])+)\]:"#)
+
+    static func definitions(_ lines: [String]) -> Set<String> {
+        Set(lines.compactMap { line -> String? in
+            let ns = line as NSString
+            guard let match = definition.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            return LinkSpans.label(ns.substring(with: match.range(at: 1)))
+        })
+    }
+
+    static func escapeLinkPipes(_ row: String, labels: Set<String> = []) -> String {
         let units = Array(row.utf16)
-        let inside = LinkSpans.inside(units)
+        let inside = LinkSpans.inside(units, labels: labels)
         let pipe = UInt16(UInt8(ascii: "|"))
         let backslash = UInt16(UInt8(ascii: "\\"))
         var out: [UInt16] = []

@@ -10,7 +10,11 @@ enum LinkSpans {
 
     static func inside(_ text: String) -> [Bool] { inside(Array(text.utf16)) }
 
-    static func inside(_ chars: [UInt16]) -> [Bool] {
+    static func label(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    static func inside(_ chars: [UInt16], labels: Set<String> = []) -> [Bool] {
         let count = chars.count
         var marks = Array(repeating: 0, count: count + 1)
         func mark(_ from: Int, _ through: Int) {
@@ -34,19 +38,23 @@ enum LinkSpans {
                 continue
             }
             if char == openBracket { opens.append(position) }
-            if char == closeBracket, let start = opens.popLast(), position + 1 < count {
-                if chars[position + 1] == leftParen, let close = parens[position + 1] {
+            if char == closeBracket, let start = opens.popLast() {
+                if position + 1 < count, chars[position + 1] == leftParen, let close = parens[position + 1] {
                     mark(start, close)
                     opens.removeAll()
                     position = close + 1
                     continue
                 }
-                if chars[position + 1] == openBracket, position + 2 <= count, nextClose[position + 2] >= 0 {
+                if position + 1 < count, chars[position + 1] == openBracket, position + 2 <= count, nextClose[position + 2] >= 0 {
                     let end = nextClose[position + 2]
                     mark(start, end)
                     opens.removeAll()
                     position = end + 1
                     continue
+                }
+                if !labels.isEmpty, labels.contains(label(String(decoding: chars[(start + 1)..<position], as: UTF16.self))) {
+                    mark(start, position)
+                    opens.removeAll()
                 }
             }
             position += 1

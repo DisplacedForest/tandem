@@ -166,6 +166,18 @@ extension SelfTest {
         let tableReferenceShape = probe.shape(MarkdownRepair.apply(tableReference))
         try require(tableReferenceShape.rows == [2] && tableReferenceShape.links == ["https://example.com/guide"] && tableReferenceShape.text.contains("$20"),
                     "A collapsed reference inside a table still matches its definition: \(tableReferenceShape)")
+        let headerBroken = "| Feature | [Basic | Acme](https://acme.example/basic) |\n|---|---|\n| Sources | https://one.example https://two.example |"
+        let headerShape = probe.shape(MarkdownRepair.apply(SourceFormatter.apply(headerBroken)))
+        try require(headerShape.rows == [2] && headerShape.links == ["https://acme.example/basic", "https://one.example", "https://two.example"],
+                    "A table whose header holds a link pipe keeps its address cell in a reply: \(headerShape)")
+        let shortcut = "| Source | Cost |\n|---|---|\n| [Guide | Publisher] | $20 |\n\n[Guide | Publisher]: https://example.com/guide"
+        for (name, prepared) in [("reply", MarkdownRepair.apply(SourceFormatter.apply(shortcut))), ("document", MarkdownRepair.apply(shortcut))] {
+            let shape = probe.shape(prepared)
+            try require(shape.rows == [2] && shape.links == ["https://example.com/guide"] && shape.text.contains("$20"),
+                        "A shortcut reference keeps the table's columns in a \(name): \(shape)")
+        }
+        try require(MarkdownRepair.apply("| A | B |\n|---|---|\n| [draft | v2] | x |") == "| A | B |\n|---|---|\n| [draft | v2] | x |",
+                    "Brackets with no matching definition are ordinary text and keep the table as written")
         let started = Date()
         let hostile = String(repeating: "[", count: 16_000) + String(repeating: "x", count: 16_000) + " ~a~ | b"
         _ = MarkdownRepair.apply(SourceFormatter.apply(hostile))
