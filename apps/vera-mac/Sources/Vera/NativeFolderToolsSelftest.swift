@@ -432,6 +432,16 @@ extension SelfTest {
         let creating = NativeFolderTools.ruleTargets(["path": .string("Racing/new/deeper")], keys: [NativeFolderTools.creatingKey], access: racingAccess).map(\.value)
         try require(creating.contains(real(racingRoot + "/new/deeper")) && creating.contains(real(racingRoot + "/Racing/new/deeper")) && creating.contains(real(racingRoot + "/new")),
                     "Making a folder checks every folder either destination would create: \(creating)")
+        let realRoot = NativeRuleTarget.realFolder(racingRoot) ?? racingRoot
+        try manager.removeItem(at: racingInner)
+        try manager.createSymbolicLink(at: racingInner, withDestinationURL: outside)
+        let whileLinked = targeted()
+        try require(whileLinked.contains(realRoot + "/Racing/notes.txt") && whileLinked.contains(realRoot + "/notes.txt"),
+                    "A same-named link that can't be used now is still checked as the folder it could become: \(whileLinked)")
+        try manager.removeItem(at: racingInner)
+        try manager.createDirectory(at: racingInner, withIntermediateDirectories: true)
+        try require(whileLinked.contains(real(try racingAccess.locate("Racing/notes.txt").path)),
+                    "A same-named link replaced by a real folder after the rule check can't move the write somewhere the check didn't cover")
         try require(NativeFolderTools.ruleTargets(["path": .string(real(racingRoot + "/Racing/notes.txt"))], keys: ["path"], access: racingAccess).map(\.value) == [real(racingRoot + "/Racing/notes.txt")],
                     "A full path is checked as written")
 

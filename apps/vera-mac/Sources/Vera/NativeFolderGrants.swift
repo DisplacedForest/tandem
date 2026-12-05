@@ -295,14 +295,25 @@ struct NativeFolderAccess: Sendable {
         return parts.joined(separator: "/")
     }
 
-    func destinations(_ requested: String) -> [NativeFolderLocation] {
-        var found: [NativeFolderLocation] = []
-        let rules: [RepeatedName] = roots.count == 1 && unavailable.isEmpty && Self.repeatsName(requested, root: roots[0]) ? [.whenAbsent, .keep, .drop] : [.whenAbsent]
-        for rule in rules {
-            guard let location = try? locate(requested, rule), !found.contains(where: { $0.path == location.path }) else { continue }
-            found.append(location)
+    func repeatedNameDestinations(_ requested: String, creating: Bool = false) -> [String] {
+        guard roots.count == 1, unavailable.isEmpty, Self.repeatsName(requested, root: roots[0]),
+              !requested.split(separator: "/", omittingEmptySubsequences: true).contains(where: Self.reserved) else { return [] }
+        let root = roots[0]
+        let base = NativeRuleTarget.realFolder(root.path) ?? root.path
+        var paths: [String] = []
+        for rule in [RepeatedName.keep, .drop] {
+            let relative = Self.droppingRepeatedName(requested, root: root, rule).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            var components = relative
+            while !components.isEmpty {
+                let path = base + "/" + components.joined(separator: "/")
+                if !paths.contains(path) { paths.append(path) }
+                guard creating else { break }
+                components.removeLast()
+                var info = stat()
+                guard !components.isEmpty, lstat(base + "/" + components.joined(separator: "/"), &info) != 0 else { break }
+            }
         }
-        return found
+        return paths
     }
 
     func readOnlyRoot(under path: String) -> FolderGrant? {
