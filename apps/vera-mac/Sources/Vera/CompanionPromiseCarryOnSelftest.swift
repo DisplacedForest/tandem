@@ -21,6 +21,8 @@ enum CompanionPromiseCarryOnFixture {
 
     typealias Harness = CompanionAskedWorkFixture.Harness
 
+    nonisolated static let sent: Set<String> = [research, storing, "What is 7 plus 8?"]
+
     static func run() async throws {
         try await startsOnSecondTurn()
         try await neverStarts()
@@ -29,8 +31,14 @@ enum CompanionPromiseCarryOnFixture {
             try await leftAlone(reply, label)
         }
         try await promiseWithCall()
+        try await formattedPromise()
+        try await notFromComposer()
+        try await noHandOffTool()
+        for (verdictText, label) in [("not json", "an unreadable judgement"), ("{\"finished\": \"no\"}", "a judgement of the wrong shape")] {
+            try await unreadableJudge(verdictText, label)
+        }
         try await focusedChat()
-        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, focused chat unchanged)")
+        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, focused chat unchanged)")
     }
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
@@ -48,11 +56,15 @@ enum CompanionPromiseCarryOnFixture {
     }
 
     static func judgeCount(_ harness: Harness) -> Int {
-        harness.transport.records.filter { judged($0.messages) }.count
+        judgeCount(harness.transport)
+    }
+
+    static func judgeCount(_ transport: CompanionAskedWorkTransport) -> Int {
+        transport.records.filter { judged($0.messages) }.count
     }
 
     static func turns(_ harness: Harness) -> [CompanionAskedWorkTransport.Record] {
-        harness.transport.records.filter { !judged($0.messages) && !$0.tools.isEmpty }
+        harness.transport.records.filter { !judged($0.messages) && sent.contains($0.user) }
     }
 
     static func references(_ harness: Harness) throws -> [NativeTaskReference] {
@@ -84,8 +96,9 @@ enum CompanionPromiseCarryOnFixture {
     static func neverStarts() async throws {
         let require = NativeTaskFixture.require
         let again = "I'll get that research going for you now."
-        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+        let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
             if judged(messages) { return verdict(messages, promises: [promise, again]) }
+            if user == "What is 7 plus 8?" { return CompanionAskedWorkTransport.say("15") }
             return CompanionAskedWorkTransport.say(carried(messages) ? again : promise)
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
@@ -95,7 +108,8 @@ enum CompanionPromiseCarryOnFixture {
         try require(try references(harness).isEmpty && answer.toolActivities.isEmpty, "Nothing is started")
         try require(turns(harness).count == 2 && judgeCount(harness) == 2, "Exactly one extra turn: \(turns(harness).count)")
         let next = try await CompanionAskedWorkFixture.send(harness, "What is 7 plus 8?")
-        try require(turns(harness).count == 3, "The next message gets a fresh reply with no carry-on: \(next.text)")
+        try require(next.text == "15" && turns(harness).count == 3 && !carried(turns(harness).last?.messages ?? []),
+                    "The next message gets a fresh reply with no carry-on: \(next.text)")
     }
 
     static func carriedOnThenDeclines() async throws {
@@ -136,6 +150,63 @@ enum CompanionPromiseCarryOnFixture {
         try require(try references(harness).count == 1, "A promise that comes with a call starts the work once")
         try require(judgeCount(harness) == 0 && !turns(harness).contains { carried($0.messages) },
                     "A reply that made a call is never judged or carried on")
+    }
+
+    static func formattedPromise() async throws {
+        let require = NativeTaskFixture.require
+        let formatted = "## Peat-free mixes\n\n" + promise
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            if judged(messages) { return verdict(messages, promises: [formatted]) }
+            if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say(started) }
+            if carried(messages) { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(research)]) }
+            return CompanionAskedWorkTransport.say(formatted)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
+        try require(try references(harness).count == 1 && answer.text == started,
+                    "A promise under a heading is still judged and carried on: \(answer.text)")
+    }
+
+    static func notFromComposer() async throws {
+        let require = NativeTaskFixture.require
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            if judged(messages) { return verdict(messages, promises: [promise]) }
+            if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say(started) }
+            if carried(messages) { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(research)]) }
+            return CompanionAskedWorkTransport.say(promise)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: false)
+        try require(judgeCount(harness) == 1 && answer.text != promise,
+                    "A message sent another way, such as answering a question, is checked too: \(answer.text)")
+    }
+
+    static func noHandOffTool() async throws {
+        let require = NativeTaskFixture.require
+        let mainCalls = CompanionTalkBox(0)
+        let transport = CompanionAskedWorkTransport { _, messages, _ in
+            if judged(messages) { return verdict(messages, promises: [promise]) }
+            mainCalls.value += 1
+            return CompanionAskedWorkTransport.say(promise)
+        }
+        let check = NativeCompanionPromiseCheck(assignment: research,
+                                                judge: NativeRequestAuthorizer.chat(transport: transport, model: "fixture"))
+        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), promise: check)
+        let final = try await NativeBoundedToolFixture.collect(loop, enabled: [])
+        try require(final.content == NativeCompanionPromise.nothingDone && mainCalls.value == 1 && judgeCount(transport) == 1,
+                    "Without the hand-off tool a promise becomes the nothing-started line, with no extra turn: \(final.content)")
+    }
+
+    static func unreadableJudge(_ verdictText: String, _ label: String) async throws {
+        let require = NativeTaskFixture.require
+        let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
+            if judged(messages) { return CompanionAskedWorkTransport.say(verdictText) }
+            return CompanionAskedWorkTransport.say(carried(messages) ? started : storingAnswer)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, storing, typed: true)
+        try require(try answer.text == storingAnswer && turns(harness).count == 1 && references(harness).isEmpty,
+                    "With \(label) the reply is left as written and nothing is started: \(answer.text)")
     }
 
     static func focusedChat() async throws {

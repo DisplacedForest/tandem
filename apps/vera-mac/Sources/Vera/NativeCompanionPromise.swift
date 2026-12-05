@@ -44,9 +44,9 @@ struct NativeCompanionPromiseCheck: Sendable {
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
 
-    func promised(_ reply: String) async -> Bool {
+    func promised(_ reply: String) async throws -> Bool {
         guard !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              NativeCompanionShape.decide(keep: false, text: reply) == NativeCompanionShape.answer else { return false }
+              reply.trimmingCharacters(in: .whitespacesAndNewlines).count <= NativeCompanionShape.inlineLimit else { return false }
         let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
             .map { NativeChatMessage(role: $0.role, content: $0.content) }
         let judge = judge
@@ -55,7 +55,10 @@ struct NativeCompanionPromiseCheck: Sendable {
                 try await judge(messages)
             }
             return NativeCompanionPromise.parse(verdict) == false
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
+            try Task.checkCancellation()
             return false
         }
     }
