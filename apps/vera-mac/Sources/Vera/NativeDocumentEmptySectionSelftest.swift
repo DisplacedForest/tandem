@@ -1,0 +1,250 @@
+import Foundation
+
+@MainActor
+extension SelfTest {
+    static func runDocumentEmptySection() async throws {
+        try emptySectionBodies()
+        try emptySectionAccount()
+        try await emptySectionFilledOnRetry()
+        try await emptySectionStaysEmpty()
+        try await emptySectionHeadingOnly()
+        try await emptySectionCoveredSent()
+        try await emptySectionFinalGate()
+        try emptySectionRewritePrompt()
+        try emptySectionFitted()
+        print("  document empty section OK (headings with nothing under them refused, a short account of each written section, an empty section asked again and filled, one that stays empty names its section and keeps the rest, earlier sections sent with each section, the finished document checked before it's ready, a rewrite asks for that section only, accounts dropped oldest first when the prompt doesn't fit)")
+    }
+
+    private static func emptySectionBodies() throws {
+        let require = NativeTaskFixture.require
+        let refused: [(String, String)] = [
+            ("only the section's heading in other words", "### Seasonal Care Shifts: Through the Year"),
+            ("only sub-headings", "### Spring\n\n### Summer\n\n### Autumn"),
+            ("a rule and nothing else", "---"),
+            ("the next section's heading at the end", "Water when the top inch is dry.\n\n## Seasonal Care Shifts"),
+            ("a sub-heading with nothing under it at the end", "Water when the top inch is dry.\n\n### Winter"),
+            ("a top level heading first", "# Houseplant Handbook\n\nWater when the top inch is dry."),
+            ("only a hidden comment", "<!-- seasonal notes go here -->"),
+        ]
+        for (name, body) in refused {
+            try require(NativeDocumentWorker.parseSectionText(body, heading: "Seasonal Care Shifts") == .rejected("empty_heading"),
+                        "A section body with \(name) is refused")
+        }
+        let kept: [(String, String)] = [
+            ("a paragraph", "Water less in winter."),
+            ("sub-headings with text under each", "### Spring\n\nRepot now.\n\n### Winter\n\nWater less."),
+            ("a list", "- Pothos\n- Snake plant"),
+            ("a table", "| Plant | Light |\n| --- | --- |\n| Pothos | Low |"),
+            ("a code block", "```sh\nwater --weekly\n```"),
+            ("text then a rule", "Water less in winter.\n\n---"),
+            ("a sub-heading ending in a hash", "### C#\n\nLanguage-specific details."),
+        ]
+        for (name, body) in kept {
+            try require(NativeDocumentWorker.parseSectionText(body, heading: "Seasonal Care Shifts") == .accepted(body), "A section body with \(name) is kept")
+        }
+        try require(NativeDocumentWorker.parseSectionText("### Spring\n\n### Summer") == .accepted("### Spring\n\n### Summer"),
+                    "Without a section heading the reader keeps the text as before")
+        try require(DocumentBody.emptyHeadings("# Handbook\n\n## Watering\n\nWater weekly.\n\n## Seasons\n\n## Pests\n\nCheck leaves.") == ["Seasons"],
+                    "The whole document check names the heading with nothing under it")
+        try require(DocumentBody.emptyHeadings("# Handbook\n\n## Watering\n\nWater weekly.").isEmpty, "A complete document has no empty heading")
+    }
+
+    private static func emptySectionAccount() throws {
+        let require = NativeTaskFixture.require
+        let body = "Most houseplants die from too much water. Check the soil first.\n\n### Signs\n\n- Yellow leaves mean too much. Let it dry.\n- Crisp edges mean too little.\n\n| Plant | Every |\n| --- | --- |\n| Pothos | Week |\n\n```\nnot summarized\n```"
+        let account = DocumentBody.account(body)
+        try require(account == ["Most houseplants die from too much water.", "Signs", "Yellow leaves mean too much.", "Crisp edges mean too little.", "A table of Plant, Every"],
+                    "The account is the sub-headings and each block's first sentence: \(account)")
+        try require(DocumentBody.account("").isEmpty, "An empty body has no account")
+    }
+
+    private static func emptySectionHarness(_ repository: LocalChatRepository, _ counter: NativeTaskEngineCounter,
+                                            reply: @escaping @Sendable (NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) throws -> NativeTaskEngineHarness {
+        try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter,
+                                              identity: { _ in NativeWorkerIdentity(assistantName: nil, ownerName: nil) }, complete: reply)
+    }
+
+    private static func emptySectionContext(_ job: NativeTaskGenerationJob) -> [String: Any] {
+        guard let user = job.messages.last?.content, let data = user.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
+
+    private static func emptySectionFilledOnRetry() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let harness = try emptySectionHarness(repository, NativeTaskEngineCounter()) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(["Watering", "Seasons"]) }
+            if job.phase == "draft-1" {
+                let earlier = await recorder.all().filter { $0.phase == "draft-1" }.count
+                return .text(earlier == 1 ? "### Spring\n\n### Winter" : "### Spring\n\nRepot now.\n\n### Winter\n\nWater less.")
+            }
+            if job.phase.hasPrefix("revise") { return .text(SectionTextFixture.draft(in: job) ?? "") }
+            return .text("Water when the top inch is dry.")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "A section filled on the second ask finishes")
+        let drafts = await recorder.all().filter { $0.phase == "draft-1" }
+        try require(drafts.count == 2 && SectionTextFixture.system(drafts[1]).contains(NativeDocumentWorker.emptyHeadingReason),
+                    "The empty section was asked for again with the reason")
+        let report = try repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
+        try require(report.contains("## Seasons\n\n### Spring\n\nRepot now.") && DocumentBody.emptyHeadings(report).isEmpty, "The saved document has text under every heading")
+        await harness.stop()
+    }
+
+    private static func emptySectionStaysEmpty() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let harness = try emptySectionHarness(repository, NativeTaskEngineCounter()) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(["Watering", "Seasonal Care Shifts", "Pests"]) }
+            if job.phase == "draft-1" { return .text("### Spring\n\n### Summer") }
+            return .text("Water when the top inch is dry.")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A section that stays empty stops at a card")
+        let snapshot = try repository.taskProjection(id: reference.id)?.snapshot
+        let expected = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Seasonal Care Shifts"))
+        try require(snapshot?.decision?.prompt == expected, "The card names the section: \(String(describing: snapshot?.decision?.prompt))")
+        try require(expected.contains("“Seasonal Care Shifts”") && expected.contains("The other sections are kept"), "The card says the rest is kept")
+        try require(snapshot?.checkpoint.drafts == ["Water when the top inch is dry."], "The written section is kept")
+        try require(snapshot?.result == nil && snapshot?.state != .completed, "The document isn't ready")
+        try require(await recorder.all().filter { $0.phase == "draft-2" }.isEmpty, "Writing doesn't skip past the empty section")
+        await harness.stop()
+    }
+
+    private static func emptySectionHeadingOnly() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let harness = try emptySectionHarness(repository, NativeTaskEngineCounter()) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(["Seasons"]) }
+            return .text("## Seasons")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "A reply that is only its heading stops at a card")
+        let drafts = await recorder.all().filter { $0.phase == "draft-0" }
+        try require(drafts.count == 3 && SectionTextFixture.system(drafts[1]).contains(NativeDocumentWorker.emptyReason), "Only its heading reads as empty and is asked again")
+        let snapshot = try repository.taskProjection(id: reference.id)?.snapshot
+        try require(snapshot?.decision?.prompt == NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionMissingMessage("Seasons")), "The card names the section")
+        await harness.stop()
+    }
+
+    private static func emptySectionCoveredSent() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let harness = try emptySectionHarness(repository, NativeTaskEngineCounter()) { job in
+            await recorder.record(job)
+            if job.phase == "outline" { return SectionTextFixture.plan(["Watering", "Light", "Closing"]) }
+            if job.phase.hasPrefix("revise") { return .text(SectionTextFixture.draft(in: job) ?? "") }
+            let index = SectionTextFixture.index(job.phase)
+            return .text(["Water when the top inch is dry. Never let pots stand in water.", "Bright indirect light suits most plants.", "Start with a pothos."][index])
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .completed }, "The document finishes")
+        let jobs = await recorder.all()
+        let first = jobs.first { $0.phase == "draft-0" }
+        let third = jobs.first { $0.phase == "draft-2" }
+        let lastRevision = jobs.first { $0.phase == "revise-2" }
+        try require(first.map { emptySectionContext($0)["covered"] == nil } == true, "The first section has nothing before it")
+        let covered = third.flatMap { emptySectionContext($0)["covered"] as? [[String: Any]] } ?? []
+        try require(covered.map { $0["heading"] as? String } == ["Watering", "Light"], "The third section is told which sections came before")
+        try require((covered.first?["points"] as? [String]) == ["Water when the top inch is dry."], "Each earlier section comes with a short account")
+        try require(third.map { SectionTextFixture.system($0).contains("Do not repeat it.") } == true, "The instruction says not to repeat what came before")
+        let revised = lastRevision.flatMap { emptySectionContext($0)["covered"] as? [[String: Any]] } ?? []
+        try require(revised.map { $0["heading"] as? String } == ["Watering", "Light"], "A revision is told what the revised sections before it say")
+        await harness.stop()
+    }
+
+    private static func emptySectionPayload() throws -> Data {
+        let request = try NativeResearchTaskRequest(objective: SectionTextFixture.brief, deliverables: SectionTextFixture.inputs, workerType: "document", title: "Handbook")
+        let binding = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+        return try JSONEncoder().encode(NativeResearchTaskPayload(request: request, nativeBinding: binding))
+    }
+
+    private static func emptySectionRecord(_ checkpoint: NativeDocumentCheckpoint, reply: Data? = nil) throws -> NativeTaskRecord {
+        NativeTaskRecord(id: "fixture", workerType: "document", payload: try emptySectionPayload(), state: .running, checkpoint: try checkpoint.encoded(),
+                         result: nil, decision: nil, decisionReply: reply, cancelRequested: false, generation: 1, createdAt: 0, updatedAt: 0)
+    }
+
+    private static func emptySectionFinalGate() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let exchange = NativeTaskGenerationExchange(store: NativeTaskStore(database: repository.database), admission: { .local(NativeInferenceArbiter(cooldown: 0)) })
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        var saved = NativeDocumentCheckpoint()
+        saved.phase = NativeDocumentPhase.assemble.rawValue
+        saved.outline = ["Watering", "Seasonal Care Shifts", "Pests"].map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        saved.drafts = ["", "", ""]
+        saved.revisions = ["Water weekly.", "### Spring\n\n### Winter", "Check the leaves."]
+        let paused = try await NativeDocumentWorker.step(try emptySectionRecord(saved), exchange: exchange, identity: identity)
+        try require(paused.state == .needsDecision && paused.result == nil, "A saved document with an empty section isn't finished")
+        let prompt = (try? NativeTaskStore.object(paused.decision ?? Data()))?["prompt"] as? String
+        try require(prompt == NativeDocumentWorker.sectionsMissingMessage(["Seasonal Care Shifts"]), "The card names the section: \(String(describing: prompt))")
+        try require(prompt?.hasSuffix("Write it again?") == true && prompt?.contains("The other sections are kept") == true, "The card offers to write it again and keeps the rest")
+        let held = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: paused.checkpoint)
+        try require(held.rewrite == [1] && held.revisions == saved.revisions, "Only that section is marked to write again and every section is kept")
+        let projected = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: paused.checkpoint)
+        try require(NativeTaskProjection.documentMilestone(projected) == "Writing section 2 of 3 again.", "The progress line names the section being written again")
+        try require(NativeDocumentWorker.sectionsMissingMessage(["A", "B", "C"]).hasPrefix("The sections “A”, “B” and “C” have nothing under the heading")
+                    && NativeDocumentWorker.sectionsMissingMessage(["A", "B"]).hasSuffix("Write them again?"), "Several sections read as a list")
+        var finished = saved
+        finished.revisions[1] = "Water less in winter."
+        let done = try await NativeDocumentWorker.step(try emptySectionRecord(finished), exchange: exchange, identity: identity)
+        try require(done.state == .completed, "A complete saved document finishes as before")
+    }
+
+    private static func emptySectionRewritePrompt() throws {
+        let require = NativeTaskFixture.require
+        let request = try NativeResearchTaskRequest(objective: SectionTextFixture.brief, deliverables: SectionTextFixture.inputs, workerType: "document", title: "Handbook")
+        let payload = NativeResearchTaskPayload(request: request, nativeBinding: nil)
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        var checkpoint = NativeDocumentCheckpoint()
+        checkpoint.phase = NativeDocumentPhase.revise.rawValue
+        checkpoint.outline = ["Watering", "Seasons", "Pests"].map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        checkpoint.drafts = ["", "", ""]
+        checkpoint.revisions = ["Water weekly.", "### Spring", "Check the leaves."]
+        checkpoint.rewrite = [1]
+        try require(checkpoint.rewriting == 1 && checkpoint.sectionIndex == 1 && checkpoint.stepKey == "revise:rewrite:1", "The rewrite step is its own step")
+        let messages = NativeDocumentWorker.messages(payload: payload, checkpoint: checkpoint, identity: identity)
+        let system = messages.first?.content ?? ""
+        let context = (try? JSONSerialization.jsonObject(with: Data((messages.last?.content ?? "").utf8)) as? [String: Any]) ?? [:]
+        try require(system.contains("Write this section again.") && !system.contains("Your last reply"), "The rewrite asks for the section again without blaming a reply")
+        try require(context["section"] as? Int == 2 && context["draft"] == nil, "The rewrite is for the empty section")
+        let covered = (context["covered"] as? [[String: Any]])?.map { $0["heading"] as? String } ?? []
+        try require(covered == ["Watering", "Pests"], "The rewrite knows what every other section says")
+        try require(NativeDocumentWorker.parseSectionText("### Spring", heading: "Seasons") == .rejected("empty_heading"), "The rewrite is held to the same check")
+    }
+
+    private static func emptySectionFitted() throws {
+        let require = NativeTaskFixture.require
+        let request = try NativeResearchTaskRequest(objective: SectionTextFixture.brief, deliverables: SectionTextFixture.inputs, workerType: "document", title: "Handbook")
+        let payload = NativeResearchTaskPayload(request: request, nativeBinding: nil)
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        var checkpoint = NativeDocumentCheckpoint()
+        checkpoint.phase = NativeDocumentPhase.draft.rawValue
+        checkpoint.outline = ["Watering", "Light", "Pests"].map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        checkpoint.drafts = ["Water weekly.", "Bright indirect light."]
+        let full = NativeDocumentWorker.messages(payload: payload, checkpoint: checkpoint, identity: identity)
+        let one = NativeDocumentWorker.messages(payload: payload, checkpoint: checkpoint, identity: identity, skipCovered: 1)
+        let none = NativeDocumentWorker.messages(payload: payload, checkpoint: checkpoint, identity: identity, skipCovered: 2)
+        let oneSize = NativeResourcePolicy.encodedSize(one)
+        let fitted = NativeDocumentWorker.fitted(payload: payload, checkpoint: checkpoint, identity: identity) { NativeResourcePolicy.encodedSize($0) <= oneSize }
+        try require(fitted == one && fitted != full, "The oldest account is dropped first when the prompt doesn't fit")
+        let headings = ((try? JSONSerialization.jsonObject(with: Data((one.last?.content ?? "").utf8)) as? [String: Any])?["covered"] as? [[String: Any]])?.map { $0["heading"] as? String }
+        try require(headings == ["Light"], "The newest account is the one kept")
+        try require(!(none.first?.content ?? "").contains("Do not repeat it.") && (full.first?.content ?? "").contains("Do not repeat it."),
+                    "The instruction about the covered list goes when the list does")
+        let stuck = NativeDocumentWorker.fitted(payload: payload, checkpoint: checkpoint, identity: identity) { _ in false }
+        try require(stuck == full, "When nothing fits the full prompt is returned for the existing too-long path")
+    }
+}

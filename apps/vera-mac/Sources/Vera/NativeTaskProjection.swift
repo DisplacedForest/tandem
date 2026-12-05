@@ -304,6 +304,7 @@ enum NativeTaskProjection {
             return "Drafting section \(min(checkpoint.drafts.count + 1, planned)) of \(planned)."
         case .revise:
             guard planned > 0 else { return "Planning the outline." }
+            if let section = checkpoint.rewrite?.first, section < planned { return "Writing section \(section + 1) of \(planned) again." }
             return "Revising section \(min(checkpoint.revisions.count + 1, planned)) of \(planned)."
         case .assemble: return scheduled ? "Putting it together." : "Putting the document together."
         case .outline, nil: return "Planning the outline."
