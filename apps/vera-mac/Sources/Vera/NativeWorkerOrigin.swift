@@ -3,6 +3,7 @@ import GRDB
 
 struct NativeWorkerOriginFacts: Equatable, Sendable {
     var conversationIsCompanion: Bool?
+    var conversationID: String?
 }
 
 enum NativeWorkerOrigin {
@@ -13,7 +14,7 @@ enum NativeWorkerOrigin {
     static func facts(task: NativeTaskRecord, db: Database) -> NativeWorkerOriginFacts {
         var facts = NativeWorkerOriginFacts()
         let row = try? Row.fetchOne(db, sql: """
-            SELECT c.origin_type, c.origin_id FROM native_engine_tasks t
+            SELECT c.id, c.origin_type, c.origin_id FROM native_engine_tasks t
             JOIN native_task_outbox o ON o.id = t.creation_key
             JOIN conversations c ON c.id = o.conversation_id
             WHERE t.id = ?
@@ -22,6 +23,7 @@ enum NativeWorkerOrigin {
             let type: String? = row["origin_type"]
             let id: String? = row["origin_id"]
             facts.conversationIsCompanion = type == ChatStore.veraThreadOriginType && id == ChatStore.veraThreadOriginID
+            facts.conversationID = row["id"]
         }
         return facts
     }
@@ -40,7 +42,11 @@ enum NativeWorkerOrigin {
 
     static func resolver(_ source: NativeWorkerIdentitySource, database: DatabaseQueue) -> @Sendable (NativeTaskRecord) -> NativeWorkerIdentity {
         { (task: NativeTaskRecord) -> NativeWorkerIdentity in
-            NativePreferenceStore.identity(identity(source.current, task: task, database: database), database: database)
+            var identity = NativePreferenceStore.identity(identity(source.current, task: task, database: database), database: database)
+            let conversationID = try? database.read { db in facts(task: task, db: db).conversationID }
+            let scheduleID = (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.scheduleID
+            identity.readRules = source.ruleReader(conversationID: conversationID ?? nil, taskID: task.id, scheduleID: scheduleID)
+            return identity
         }
     }
 }

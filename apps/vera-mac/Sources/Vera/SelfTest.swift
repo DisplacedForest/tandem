@@ -371,6 +371,11 @@ enum SelfTest {
             catch { print("COMPANION PROMISE CARRY-ON SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_HUNG_GENERATION_SELFTEST"] == "1" {
+            do { try await runHungGeneration(); print("HUNG GENERATION SELFTEST OK") }
+            catch { print("HUNG GENERATION SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_MEMORY_STATES_SELFTEST"] == "1" {
             do { try await runMemoryStates(); print("MEMORY STATES SELFTEST OK") }
             catch { print("MEMORY STATES SELFTEST FAILED: \(error)"); exit(1) }
@@ -560,6 +565,7 @@ enum SelfTest {
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
+        do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
         do { try await HandedOffRefusalSelftest.run() } catch { print("SELFTEST ERROR: handed-off refusals \(error)"); exit(1) }
@@ -569,6 +575,7 @@ enum SelfTest {
         do { try await runStoppedStep() } catch { print("SELFTEST ERROR: stopped step \(error)"); exit(1) }
         do { try await runOpenedStep() } catch { print("SELFTEST ERROR: opened step \(error)"); exit(1) }
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
+        do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
@@ -5331,7 +5338,7 @@ enum SelfTestGroup {
     static let dispatchKeys: Set<String> = [
         "\"TANDEM_DSH_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
-        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
+        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",

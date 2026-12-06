@@ -17,6 +17,7 @@ struct NativeDSHModelRequest: Decodable, Sendable {
     let messages: [NativeTaskGenerationMessage]
     let tools: [NativeToolSchema]?
     let toolChoice: String?
+    let purpose: String?
 }
 
 struct NativeDSHModelResult: Encodable, Sendable {
@@ -111,6 +112,49 @@ enum NativeDSHWorker {
         return nil
     }
 
+    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, previous: String? = nil, passThrough: Bool = false,
+                        tools: [NativeToolSchema]?, contextTokens: Int, outputTokens: Int) throws -> [NativeTaskGenerationMessage] {
+        guard let index = messages.firstIndex(where: { $0.role == "system" }),
+              let range = messages[index].content.range(of: opening) ?? previous.flatMap({ messages[index].content.range(of: $0) }) else {
+            if passThrough { return messages }
+            throw NativeDSHFailure(code: "protocol")
+        }
+        var result = messages
+        if messages[index].content[range] != fresh {
+            var content = messages[index].content
+            content.replaceSubrange(range, with: fresh)
+            result[index] = NativeTaskGenerationMessage(role: "system", content: content, toolCalls: messages[index].toolCalls, toolCallID: messages[index].toolCallID)
+        }
+        guard fresh.contains(NativeRulePrompt.header) else { return result }
+        guard requestTokens(result, tools: tools) <= contextTokens - outputTokens else {
+            throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+        }
+        return result
+    }
+
+    static let runtimeCharactersPerToken = 4
+
+    static let runtimeFramingTokens = 4
+
+    static func runtimeTokens(_ characters: Int) -> Int {
+        (characters + runtimeCharactersPerToken - 1) / runtimeCharactersPerToken
+    }
+
+    static func requestTokens(_ messages: [NativeTaskGenerationMessage], tools: [NativeToolSchema]?) -> Int {
+        let framing = runtimeFramingTokens
+        let text = messages.reduce(0) { total, message in
+            if message.role == "system" {
+                return total + (message.content.isEmpty ? 0 : runtimeTokens(message.content.utf16.count) + framing)
+            }
+            let body = message.content.isEmpty ? 0 : runtimeTokens(message.content.utf16.count) + framing
+            let calls = (message.toolCalls ?? []).reduce(0) { $0 + runtimeTokens($1.name.utf16.count) + runtimeTokens($1.arguments.utf16.count) + framing }
+            return total + body + calls + framing
+        }
+        guard let tools, !tools.isEmpty else { return text }
+        let schema = (try? nativeTaskEncoded(tools).count) ?? 0
+        return text + runtimeTokens(schema) + framing
+    }
+
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
         min(65536, max(1, (contextTokens ?? 131072) / 2))
     }
@@ -195,9 +239,13 @@ enum NativeDSHWorker {
             let outputTokens = payload.nativeBinding?.outputTokens ?? defaultOutputTokens(contextTokens: contextTokens)
             guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
+            let startedAt = environment.now()
+            let previous = checkpoint.dshOpening
+            let stoppedOnRepairs = checkpoint.stoppedOnRepairs
+            let opening = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
-                systemPrompt: run.systemPrompt(finishing: closing, stoppedOnRepairs: checkpoint.stoppedOnRepairs),
+                systemPrompt: opening,
                 prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
@@ -210,8 +258,18 @@ enum NativeDSHWorker {
                 if let tools {
                     guard tools == offered else { throw NativeDSHFailure(code: "tool_inventory") }
                 }
-                let result = try await wrappedModel("work-\(round)", attempt, ordinal.next(), request.messages,
-                    tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
+                let compaction = request.purpose == "compaction"
+                let fresh = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
+                let messages = try current(request.messages, opening: opening, fresh: fresh, previous: previous, passThrough: compaction,
+                                           tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                let prepare: @Sendable ([NativeTaskGenerationMessage]) throws -> [NativeTaskGenerationMessage] = { waited in
+                    try current(waited, opening: fresh, fresh: try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt),
+                                previous: previous, passThrough: true, tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                }
+                let result = try await NativeTaskRequestPreparation.$prepare.withValue(prepare) {
+                    try await wrappedModel("work-\(round)", attempt, ordinal.next(), messages,
+                        tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
+                }
                 guard result.finishReason != "length" else { throw NativeDSHFailure(code: "response_cut_short") }
                 guard ["stop", "tool_calls"].contains(result.finishReason) else { throw NativeDSHFailure(code: "incomplete") }
                 return try nativeTaskEncoded(NativeDSHModelResult(id: request.id, content: result.content,
@@ -232,6 +290,7 @@ enum NativeDSHWorker {
                 guard !containsUnexecutedCall(content) else { throw NativeDSHFailure(code: "incomplete") }
             } else { throw NativeDSHFailure(code: "protocol") }
             checkpoint.dshRevision = try states.save(nativeTaskEncoded(boundary.snapshot), task: task)
+            checkpoint.dshOpening = opening
             checkpoint.rounds += 1
             checkpoint.automaticRetryRound = nil
             checkpoint.transcript = calls.isEmpty ? [] : [.init(role: "assistant", content: "", toolCalls: calls)]

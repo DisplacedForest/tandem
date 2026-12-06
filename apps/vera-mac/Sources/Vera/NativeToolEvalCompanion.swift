@@ -446,6 +446,7 @@ enum NativeToolEvalCompanion {
                               nativeTaskClient: engine?.client,
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
+        driver.setup.saveRules(store)
         return store
     }
 

@@ -260,6 +260,15 @@ struct NativeToolEvalSent: Equatable, Sendable {
     var prompts: [PromptProfile] = []
     var personaID: String? = nil
     var pendingChanges = false
+    var savedRules: [String] = []
+    static let savedRuleFlag = "--saved-rule"
+
+    @MainActor
+    func saveRules(_ store: ChatStore) {
+        for statement in savedRules {
+            _ = store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: nil, effect: .forbid, statement: statement))
+        }
+    }
 
     var persona: String? {
         let personas = prompts.filter { $0.scope == .persona }
@@ -1151,6 +1160,7 @@ enum NativeToolEvalRunner {
                               nativeTaskClient: driver.live ? nil : fixtureWorkClient(),
                               nativeSearchAvailable: { false },
                               artifactPersistenceEnabled: false)
+        driver.setup.saveRules(store)
         if !evalCase.evaluator {
             store.requestAuthorization = cardsOnly(NativeRequestAuthorizer.chat(transport: capture, model: config.model))
         }
@@ -1705,7 +1715,7 @@ enum NativeToolEval {
         }
         let note = value("--note", in: arguments)
         let key = rawKey.isEmpty ? nil : rawKey
-        let setup: NativeToolEvalSent
+        var setup: NativeToolEvalSent
         switch NativeToolEvalSavedProfile.setup(arguments: arguments, host: base.host, model: model, file: NativeToolEvalSavedProfile.file) {
         case .success(let chosen):
             setup = chosen
@@ -1713,6 +1723,13 @@ enum NativeToolEval {
             print("tool-eval: " + refusal.message)
             return 2
         }
+        let savedRules = values(NativeToolEvalSent.savedRuleFlag, in: arguments)
+        guard savedRules.allSatisfy({ (try? NativeRuleRecord.validated(NativeRuleRecord(action: nil, effect: .forbid, statement: $0), creating: true)) != nil }) else {
+            print("tool-eval: \(NativeToolEvalSent.savedRuleFlag) takes the words of one saved rule, up to \(NativeRuleRecord.maximumStatementCharacters) characters.")
+            return 2
+        }
+        setup.savedRules = savedRules
+        if !savedRules.isEmpty { print("tool-eval: every case starts with saved rules: " + savedRules.joined(separator: " | ")) }
         NativeToolEvalSavedText.hold(setup.secrets)
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
                                               setup: setup)

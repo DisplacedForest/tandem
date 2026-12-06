@@ -747,6 +747,52 @@ struct NativeToolLoop: Sendable {
     let contextTokens: @Sendable () async -> Int?
     let outputTokens: Int?
     let promise: NativeCompanionPromiseCheck?
+    typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Bool)
+    var system: SystemRefresh?
+
+    func refreshing(_ system: @escaping SystemRefresh) -> NativeToolLoop {
+        var loop = self
+        loop.system = system
+        return loop
+    }
+
+    private func current(_ history: [NativeChatMessage], base: inout String?) async throws -> (history: [NativeChatMessage], rules: Bool) {
+        guard let system, let first = history.first, first.role == "system", let opening = base else { return (history, false) }
+        guard first.content.hasPrefix(opening) else { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
+        let fresh: (prompt: String, rules: Bool)
+        do { fresh = try await system() } catch is NativeRulePromptUnavailable {
+            throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage)
+        }
+        base = fresh.prompt
+        let content = fresh.prompt + first.content.dropFirst(opening.count)
+        let replaced = NativeChatMessage(role: "system", content: content, toolCallID: first.toolCallID, toolCalls: first.toolCalls, images: first.images)
+        return ([replaced] + history.dropFirst(), fresh.rules)
+    }
+
+    private func fitRoom(_ history: [NativeChatMessage], rules: Bool, toolBytes: Int, contextTokens: Int?) throws -> [NativeChatMessage] {
+        guard rules, let contextTokens, contextTokens > 0 else { return history }
+        let room = NativeToolResultBudget.promptRoom(contextTokens, outputTokens)
+        var result = history
+        func total() -> Int { NativeToolResultBudget.size(result) + toolBytes }
+        while total() > room, let lastUser = result.lastIndex(where: { $0.role == "user" }),
+              let oldest = result.firstIndex(where: { $0.role != "system" }), oldest < lastUser {
+            result.remove(at: oldest)
+            while oldest < result.count, result[oldest].role != "user", oldest < (result.lastIndex(where: { $0.role == "user" }) ?? 0) {
+                result.remove(at: oldest)
+            }
+        }
+        guard total() <= room else { throw NativeChatClient.ClientError.server(NativeRulePrompt.tooLargeMessage) }
+        return result
+    }
+
+    private func unchanged(_ used: String?) async throws {
+        guard let system, let used else { return }
+        let fresh: (prompt: String, rules: Bool)
+        do { fresh = try await system() } catch is NativeRulePromptUnavailable {
+            throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage)
+        }
+        guard fresh.prompt == used else { throw NativeRulePromptChanged() }
+    }
 
     private static func schemaBytes(_ schemas: [NativeToolSchema]) -> Int {
         schemas.reduce(0) { $0 + $1.name.utf8.count + $1.description.utf8.count + ((try? $1.parameters.piData())?.count ?? 0) }
@@ -795,6 +841,7 @@ struct NativeToolLoop: Sendable {
             let task = Task {
                 do {
                     var history = messages
+                    var systemBase = messages.first.flatMap { $0.role == "system" ? $0.content : nil }
                     var content = ""
                     var activities: [NativeToolActivity] = []
                     var callCount = 0
@@ -821,52 +868,64 @@ struct NativeToolLoop: Sendable {
                         let definitions = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                         let schemas = offered.map(NativeToolAdapter.schema)
                         let context = await contextTokens()
-                        history = NativeToolResultBudget.fitted(history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
                         var last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
-                        do {
-                            for try await snapshot in transport.stream(messages: history, model: model, tools: schemas, validateRequest: {
-                                try await validateModelRequest()
-                                guard active.allSatisfy({ $0.isAvailable() }) else { throw NativeToolError.unavailable }
-                            }) {
-                                try Task.checkCancellation()
-                                last = snapshot
-                                for call in snapshot.toolCalls {
-                                    let definition = definitions[call.name]
-                                    let activity = NativeToolActivity(
-                                        id: call.id,
-                                        toolID: definition?.id ?? call.name,
-                                        name: call.name,
-                                        title: definition?.title ?? call.name,
-                                        round: round,
-                                        request: call.arguments,
-                                        result: nil,
-                                        state: .pending,
-                                        confirmationRequired: definition?.confirmation == .required)
-                                    if let index = activities.firstIndex(where: { $0.id == call.id }) {
-                                        if activities[index].state == .pending { activities[index] = activity }
-                                    } else {
-                                        activities.append(activity)
+                        var refreshes = 0
+                        while true {
+                            let refreshed = try await current(history, base: &systemBase)
+                            history = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
+                            history = try fitRoom(history, rules: refreshed.rules, toolBytes: Self.schemaBytes(schemas), contextTokens: context)
+                            let used = systemBase
+                            last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
+                            do {
+                                for try await snapshot in transport.stream(messages: history, model: model, tools: schemas, validateRequest: {
+                                    try await validateModelRequest()
+                                    guard active.allSatisfy({ $0.isAvailable() }) else { throw NativeToolError.unavailable }
+                                    try await unchanged(used)
+                                }) {
+                                    try Task.checkCancellation()
+                                    last = snapshot
+                                    for call in snapshot.toolCalls {
+                                        let definition = definitions[call.name]
+                                        let activity = NativeToolActivity(
+                                            id: call.id,
+                                            toolID: definition?.id ?? call.name,
+                                            name: call.name,
+                                            title: definition?.title ?? call.name,
+                                            round: round,
+                                            request: call.arguments,
+                                            result: nil,
+                                            state: .pending,
+                                            confirmationRequired: definition?.confirmation == .required)
+                                        if let index = activities.firstIndex(where: { $0.id == call.id }) {
+                                            if activities[index].state == .pending { activities[index] = activity }
+                                        } else {
+                                            activities.append(activity)
+                                        }
                                     }
+                                    continuation.yield(NativeToolTurnSnapshot(
+                                        content: Self.join(content, snapshot.content), activities: activities))
                                 }
-                                continuation.yield(NativeToolTurnSnapshot(
-                                    content: Self.join(content, snapshot.content), activities: activities))
+                                break
+                            } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
+                                refreshes += 1
+                                continue
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                content = Self.join(content, last.content)
+                                let hasResults = activities.contains { $0.result != nil }
+                                Self.failPending(in: &activities, message: error.localizedDescription)
+                                if hasResults {
+                                    try Task.checkCancellation()
+                                    continuation.yield(NativeToolTurnSnapshot(
+                                        content: Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
+                                        activities: activities, isPartial: true))
+                                    continuation.finish()
+                                    return
+                                }
+                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                throw error
                             }
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            content = Self.join(content, last.content)
-                            let hasResults = activities.contains { $0.result != nil }
-                            Self.failPending(in: &activities, message: error.localizedDescription)
-                            if hasResults {
-                                try Task.checkCancellation()
-                                continuation.yield(NativeToolTurnSnapshot(
-                                    content: Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
-                                    activities: activities, isPartial: true))
-                                continuation.finish()
-                                return
-                            }
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
-                            throw error
                         }
                         try Task.checkCancellation()
                         content = Self.join(content, last.content)
@@ -895,7 +954,7 @@ struct NativeToolLoop: Sendable {
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
-                            let answer = try await synthesize(history: history, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
+                            let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
@@ -1228,7 +1287,7 @@ struct NativeToolLoop: Sendable {
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                         }
                         if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
-                            let answer = try await synthesize(history: history, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
+                            let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
@@ -1389,15 +1448,25 @@ struct NativeToolLoop: Sendable {
         }
     }
 
-    private func synthesize(history: [NativeChatMessage], model: String, activities: [NativeToolActivity],
+    private func synthesize(history: [NativeChatMessage], base: String?, model: String, activities: [NativeToolActivity],
                             record: NativeToolTurnRecord, neverRan: String = "") async throws -> (text: String, isPartial: Bool) {
-        let fitted = NativeToolResultBudget.fitted(history, contextTokens: await contextTokens(), outputTokens: outputTokens)
-        let finalHistory = NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan)
+        let context = await contextTokens()
+        var refreshes = 0
+        while true {
         do {
+            var opening = base
+            let refreshed = try await current(history, base: &opening)
+            let fitted = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens)
+            let finalHistory = try fitRoom(NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan),
+                                           rules: refreshed.rules, toolBytes: 0, contextTokens: context)
+            let used = opening
             let answer = try await Self.bounded(timeout: synthesisTimeout) {
                 try await checkAuthorization()
                 var final = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
-                for try await snapshot in transport.stream(messages: finalHistory, model: model, tools: [], validateRequest: validateModelRequest) {
+                for try await snapshot in transport.stream(messages: finalHistory, model: model, tools: [], validateRequest: {
+                    try await validateModelRequest()
+                    try await unchanged(used)
+                }) {
                     try Task.checkCancellation()
                     guard snapshot.toolCalls.isEmpty, snapshot.content.utf8.count <= 65536 else {
                         throw NativeToolError.failed(Self.unusableAnswerMessage)
@@ -1412,11 +1481,15 @@ struct NativeToolLoop: Sendable {
                 return final.content
             }
             return (answer, false)
+        } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
+            refreshes += 1
+            continue
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
             return (Self.unfinished(activities, record, reason: NativeUnfinishedReason(error)), true)
+        }
         }
     }
 

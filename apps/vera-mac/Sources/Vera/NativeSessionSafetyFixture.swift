@@ -211,7 +211,10 @@ enum NativeSessionSafetyFixture {
                     "Foreground configuration carries the environment override credential")
         let adapter = NativeTaskConfiguration(settings: { configStore.nativeSettings },
             savedTemplate: { configStore["chat_template_kwargs"] }, credential: { _ in nil })
-        try require((try? adapter.enroll(config: resolved)).map(adapter.isAvailable) != true,
+        let enrolled = try? adapter.enroll(config: resolved)
+        var overrideAvailable = false
+        if let enrolled { overrideAvailable = await adapter.isAvailable(enrolled) }
+        try require(!overrideAvailable,
                     "The override configuration is not enrolled for background research")
         let transport = NativeSessionFixtureTransport()
         let store = ChatStore(nativeConfig: resolved, nativeTransport: transport,

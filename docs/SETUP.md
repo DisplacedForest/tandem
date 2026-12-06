@@ -185,7 +185,7 @@ Research, document and companion work in the app asks the model for a streamed r
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VERA_BACKGROUND_CONNECT_SECONDS` | `10` | Connecting and sending the request. |
+| `VERA_BACKGROUND_CONNECT_SECONDS` | `10` | Connecting and sending the request. Reading the endpoint's key from the Keychain gets the same limit. If the read hangs, the request waits for the next check instead of holding the app, and only one read per endpoint is ever outstanding. |
 | `VERA_BACKGROUND_FIRST_REPLY_SECONDS` | `180` | From the request being sent to the first reply text, reasoning, tool call or finish. Response headers and empty opening events don't count, so a long prompt can be read in this window. |
 | `VERA_BACKGROUND_REPLY_IDLE_SECONDS` | `45` | Longest silence between response bytes once the reply has started. |
 | `VERA_BACKGROUND_REQUEST_SECONDS` | `600` | Ceiling for one whole request, and the longest it waits in line. |
@@ -467,6 +467,8 @@ Settings, Rules lists every rule you saved from a card under **Rules you saved**
 **Remove** takes a rule back at once. The next action it would have covered asks again, and anything it already let through finishes. The menu on a row can switch a rule off without removing it, so you can switch it back on later. For a rule saved in a chat or a project, the same menu can apply it everywhere. A never asks you once before it widens, since it'll stop that action everywhere. An allow for a service's tool shows the confirm with the service's description, so it can only be applied everywhere while that service is connected, and applying it moves it to Plugins. The list also shows each tool and each whole service that Plugins allows without asking, like "Always allow every change in Garden sensors, everywhere". Those rows only have Remove, which sets Plugins back to asking. Scheduled runs only read, whatever is saved.
 
 Chats you've made stricter than your defaults show up in the same list. Removing one of those puts the chat back on the default.
+
+The model also reads every saved rule that applies where it's working, word for word, next to your preferences. That covers each chat reply, your companion's conversation, work your companion takes on, and research and documents. Rules saved for another chat, project, schedule or piece of work are left out, and so are rules that are switched off, removed or past their time, and allows with a set number of uses. The list is read again before every request to the model, so a rule you add, change or remove reaches the next step of an answer or a piece of work that's already running. If the saved rules can't be read, the model is told so, and anything they would have allowed asks you first. If your rules and the request together don't fit in the model's context, nothing is sent and it says so, instead of leaving rules out. Tandem still enforces the rules itself, so the model reading them doesn't change what's allowed.
 
 Deleting a chat, project or schedule removes the rules that only applied there. Rules that apply everywhere stay, even when the chat you saved them from is gone. Removing a connected service, or changing its address, removes the rules you saved for its tools. Plugins says so before you confirm.
 

@@ -353,6 +353,8 @@ final class ChatStore: ObservableObject {
             nativeTaskBroker = NativeTaskGenerationBroker(repository: taskRepository, client: nativeTaskClient,
                 configuredBase: { taskEngine.base },
                 isProfileAvailable: { await nativeTaskConfiguration.isAvailable($0) },
+                unavailableCode: { await nativeTaskConfiguration.unavailableCode($0) },
+                profileState: { await nativeTaskConfiguration.state($0) },
                 stopPressed: { presses.contains($0) },
                 complete: { profile, job in
                     let config = try await nativeTaskConfiguration.load(profile)
@@ -378,6 +380,7 @@ final class ChatStore: ObservableObject {
         self.memoryServiceKey = Self.memoryServiceKey(nativeMemoryService)
         self.nativeRules = nativeRules
         nativeRuleSource.setGlobal(nativeRules)
+        nativeWorkerIdentity.attach(rules: nativeRuleSource)
         self.capabilityDeclarations = capabilityDeclarations
         self.nativeMCP = nativeMCP
         self.nativeToolRegistry = nativeToolRegistry
@@ -2881,7 +2884,7 @@ final class ChatStore: ObservableObject {
                 }
                 let preferences = activePreferenceStatements()
                 let preferenceNote = currentPreferenceNote(preferenceOutcome, turn: turn)
-                let assembled = NativeContextAssembler.assemble(NativeContextInput(
+                let contextInput = NativeContextInput(
                     persona: persona, userScope: scopes.userScope, preferences: preferences,
                     conversationInstructions: scopes.instructions, projectName: turn.projectName,
                     timestamp: Date(), timeZone: .current,
@@ -2894,13 +2897,29 @@ final class ChatStore: ObservableObject {
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
                     assistantProfile: turnDotContext(turn),
-                    companionReach: companionThread ? companionReach(said: typed.said) : nil))
+                    companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
                 let otherWorkRule = NativeSystemPrompt.otherWorkRule(talking: talk != nil)
-                let systemPrompt = NativeSystemPrompt.compose(
-                    assembled: assembled, companionInstruction: companionProfileInstruction(for: turn),
-                    talkSection: talk?.section, grantNote: grantNote, revisionNote: revisionNote, preferenceNote: preferenceNote,
-                    otherWorkRule: otherWorkRule, companionEventInstruction: turn.companionEvent?.instruction)
+                let companionInstruction = companionProfileInstruction(for: turn)
+                let talkSection = talk?.section
+                let eventInstruction = turn.companionEvent?.instruction
+                let composeSystem: @Sendable (String?) -> String = { rules in
+                    var input = contextInput
+                    input.rules = rules
+                    return NativeSystemPrompt.compose(
+                        assembled: NativeContextAssembler.assemble(input), companionInstruction: companionInstruction,
+                        talkSection: talkSection, grantNote: grantNote, revisionNote: revisionNote, preferenceNote: preferenceNote,
+                        otherWorkRule: otherWorkRule, companionEventInstruction: eventInstruction)
+                }
+                let ruleSource = nativeRuleSource
+                let readRules: @Sendable () throws -> String? = { try NativeRulePrompt.section(ruleSource, conversationID: id) }
+                let openingRules: String?
+                do { openingRules = try readRules() } catch { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
+                let systemPrompt = composeSystem(openingRules)
+                let ruledLoop = toolLoop.refreshing {
+                    let rules = try readRules()
+                    return (composeSystem(rules), rules != nil)
+                }
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
@@ -2910,7 +2929,7 @@ final class ChatStore: ObservableObject {
                 var streamedAny = false
                 while true {
                     do {
-                        for try await snapshot in toolLoop.stream(
+                        for try await snapshot in ruledLoop.stream(
                             messages: history, model: nativeConfig.model, enabledToolIDs: enabledToolIDs
                         ) {
                             if !snapshot.content.isEmpty || !snapshot.activities.isEmpty { streamedAny = true }

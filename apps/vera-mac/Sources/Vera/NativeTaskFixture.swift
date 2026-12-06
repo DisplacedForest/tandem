@@ -209,13 +209,13 @@ enum NativeTaskFixture {
         var settings = NativeChatSettings.fresh
         settings.profiles = [first, second]
         settings.activeProfileID = first.id
-        var unlocked = true
-        let adapter = NativeTaskConfiguration(settings: { settings }, credential: { _ in unlocked ? "synthetic-binding-key" : nil })
+        let unlocked = TaskCredentialBox("synthetic-binding-key")
+        let adapter = NativeTaskConfiguration(settings: { settings }, credential: { _ in unlocked.current })
         let config = NativeChatConfig(baseURL: URL(string: first.baseURL)!, apiKey: "synthetic-binding-key",
             model: first.selectedModel, chatTemplateKwargs: nil)
         let binding = try adapter.enroll(config: config)
         settings.activeProfileID = second.id
-        let captured = try adapter.load(binding)
+        let captured = try await adapter.load(binding)
         try require(captured.model == first.selectedModel && captured.baseURL.absoluteString == first.baseURL,
                     "Active profile changes cannot retarget research")
         let reference = try repository.prepareTaskReference(origin: origin(repository), engine: engine, request: request, profile: binding)
@@ -234,11 +234,12 @@ enum NativeTaskFixture {
         let before = try await repository.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_generations") }
         for failure in ["deleted", "endpoint", "model", "credential"] {
             settings.profiles = [first, second]
-            unlocked = failure != "credential"
+            unlocked.set(failure == "credential" ? nil : "synthetic-binding-key")
             if failure == "deleted" { settings.profiles.removeFirst() }
             if failure == "endpoint" { settings.profiles[0].baseURL = second.baseURL }
             if failure == "model" { settings.profiles[0].selectedModel = second.selectedModel }
-            try require(!adapter.isAvailable(binding), "Unavailable profile must block readiness")
+            let available = await adapter.isAvailable(binding)
+            try require(!available, "Unavailable profile must block readiness")
             await broker.poll()
         }
         let after = try await repository.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_generations") }

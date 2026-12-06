@@ -173,12 +173,13 @@ enum NativeDocumentWorker {
         let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
         var checkpoint = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
         do {
-            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: identity), task: task)
+            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task)
         } catch is NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue writing this document."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if failure.code == NativeRulePrompt.changedCode { return try progress(checkpoint) }
             if failure.code == "request_conflict", checkpoint.conflictStep != checkpoint.stepKey {
                 checkpoint.conflictStep = checkpoint.stepKey
                 checkpoint.attempt = freshAttempt()
@@ -582,6 +583,7 @@ enum NativeDocumentWorker {
         }
         if let reason = reaskSentence(payload: payload, checkpoint: checkpoint, identity: identity) { instruction += " " + reason }
         if checkpoint.phase == NativeDocumentPhase.outline.rawValue { instruction += " " + NativeTaskDelivery.notePrompt }
+        if let rules = identity.rules { instruction += "\n\n" + rules }
         if let preferences = NativePreferencePrompt.section(identity.preferences) { instruction += "\n\n" + preferences }
         let user = (try? JSONSerialization.data(withJSONObject: context, options: [.sortedKeys, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) } ?? ""
@@ -741,6 +743,11 @@ enum NativeDocumentWorker {
             return .failed(checkpoint: try checkpoint.encoded(), reason: "binding_missing")
         }
         let policy = Policy(binding)
+        if let rules = identity.rules, !NativeRulePrompt.fits([NativeTaskGenerationMessage(role: "system", content: rules),
+                                                               NativeTaskGenerationMessage(role: "user", content: payload.query)],
+                                                              contextTokens: binding.contextTokens, outputTokens: binding.outputTokens) {
+            throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+        }
         guard checkpoint.drafts.count <= checkpoint.outline.count, checkpoint.revisions.count <= checkpoint.drafts.count else {
             return try fail(&checkpoint, code: "request_conflict", message: "The saved document work is out of sequence.")
         }
@@ -781,7 +788,9 @@ enum NativeDocumentWorker {
         }
         let attempt = checkpoint.attempt
         func call(_ phase: String, _ messages: [NativeTaskGenerationMessage]) async throws -> String {
-            try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)
+            try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard(binding)) {
+                try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)
+            }
         }
         let again = NativeTaskWorkerFailures.askingAgainNote
         switch checkpoint.phase {
@@ -906,7 +915,14 @@ enum NativeDocumentWorker {
                 return try progress(checkpoint)
             }
             let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
-            guard policy.fits(prompt) else { return try keepDraft(&checkpoint, legacy: policy.legacy) }
+            guard policy.fits(prompt) else {
+                var unruled = identity
+                unruled.rules = nil
+                if identity.rules != nil, policy.fits(fitted(payload: payload, checkpoint: checkpoint, identity: unruled, fits: policy.fits)) {
+                    throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+                }
+                return try keepDraft(&checkpoint, legacy: policy.legacy)
+            }
             let response = try await call("revise-\(index)", prompt)
             let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil)
             var reason = parsed.reason
