@@ -248,7 +248,7 @@ extension ChatStore {
             widened.scope = .everywhere
             if Self.movable(widened) {
                 guard let toolID = record.toolID, let tag = ruleServiceTags()[toolID], record.serviceTag == nil || record.serviceTag == tag,
-                      pluginsAllows(toolID: toolID) || writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { return false }
+                      writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { return false }
                 return revokeRuleRecord(id: id)
             }
         }

@@ -243,6 +243,15 @@ enum ServiceSettingSelftest {
                         && !permissions(manager, server).allows("move_update"),
                         "Apply everywhere on a limited or switched off rule keeps it a rule with its limits and never sets Plugins")
         }
+        try require(store.writeServiceSetting(NativeServiceSetting(tag: server.ruleTag, toolID: nil, allowed: true)), "The whole service turns on")
+        let underWhole = try allow("move_update", server: server, scope: chatOnly, target: tag)
+        guard let wholeRow = store.ruleRows().first(where: { $0.id == underWhole.id }), let wholeConfirm = wholeRow.confirm else {
+            throw NativeTaskFixture.Failure.assertion("The chat rule can be widened while the whole service is on")
+        }
+        try require(store.widenRule(wholeRow, confirmed: wholeConfirm.confirmed) && status(underWhole) == .revoked
+                    && permissions(manager, server).tools.contains("move_update"), "Apply everywhere saves the tool itself even while the whole service is on")
+        try require(store.writeServiceSetting(NativeServiceSetting(tag: server.ruleTag, toolID: nil, allowed: false))
+                    && permissions(manager, server).allows("move_update"), "Turning the whole service off keeps the tool that was applied everywhere")
     }
 
     static func order() async throws {

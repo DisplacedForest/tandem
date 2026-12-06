@@ -156,7 +156,7 @@ extension ChatStore {
                 guard let toolID = subject.toolID, let tag else { show(.closed); return }
                 let kept = pluginsAllows(toolID: toolID)
                 guard kept || held != nil || ruleOfferStillAsks(subject, conversationID: conversationID) else { settle(.closed); return }
-                guard kept || writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { show(.waiting, failed: true); return }
+                guard writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { show(.waiting, failed: true); return }
                 guard withdrawn() else { return }
                 settle(.allowedEverywhere)
                 return
