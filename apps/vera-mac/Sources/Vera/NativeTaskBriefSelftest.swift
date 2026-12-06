@@ -194,6 +194,11 @@ enum NativeTaskBriefSelftest {
                     "an early declined step has rotated out of the short history, but the run remembers something was left undone")
         try require(try outcomeStatus(try NativeCompanionWorker.report(long, assignment: "Update every item", text: "Updated them.", reference: reference)) == "partial",
                     "work that left something undone early in a long run is still partly finished, not finished")
+        var early = checkpoint
+        early.dsh = nil
+        early.finishing = true
+        try require(try outcomeStatus(try NativeCompanionWorker.report(early, assignment: "Plan the seed swap", text: "I ran out of room.", reference: reference)) == "partial",
+                    "older work that stopped early because it ran out of room is partly finished")
         try require(try outcomeStatus(try NativeDSHWorker.unfinished(finished)) == "partial", "work that ran out of room is partly finished")
         try require(try outcomeStatus(try NativeCompanionPromise.undone(finished)) == "failed", "work that only promised is failed")
         let shapes: [(NativeTaskState, NativeTaskOutcome.Status)] = [(.needsDecision, .waiting), (.blocked, .waiting), (.canceled, .canceled),

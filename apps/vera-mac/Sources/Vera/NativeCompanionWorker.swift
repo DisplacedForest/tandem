@@ -723,7 +723,7 @@ enum NativeCompanionWorker {
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
             if let reference {
-                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), stopped: stop != nil || checkpoint.leftUndone == true,
+                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), stopped: stop != nil || checkpoint.leftUndone == true || checkpoint.finishing == true,
                                                       notices: !notices.isEmpty)
                 result["outcome"] = NativeTaskOutcome(status: status, summary: summary, task: reference.task, artifact: keep == true ? reference.task : nil,
                                                       sources: checkpoint.cited(body).count, receipts: lean ? [] : reference.receipts,
