@@ -162,6 +162,10 @@ enum CompanionClaimSelftest {
         let shown = try harness({ _, _ in Talk.say(noFolder) }, verdicts: { _ in "{\"kind\": \"noFolder\"}" })
         defer { shown.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(shown, file, typed: true)
+        let spaced = try harness({ _, _ in Talk.say(noFolder + "\n\n\n") }, verdicts: { _ in "{\"kind\": \"noFolder\"}" })
+        defer { spaced.store.conversationTurnLoop?.cancel() }
+        let tidy = try await CompanionAskedWorkFixture.send(spaced, file, typed: true)
+        try require(tidy.text == noFolder + "\n\n" + route, "The route sits one blank line under the reply: \(tidy.text.debugDescription)")
         try require(answer.text.hasPrefix(noFolder) && answer.text.hasSuffix(route),
                     "With no folder shared, a reply saying it can't reach the file gets the route under it: \(answer.text)")
 
