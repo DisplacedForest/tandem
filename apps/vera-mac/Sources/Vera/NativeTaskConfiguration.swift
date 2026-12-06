@@ -86,10 +86,15 @@ final class NativeTaskConfiguration {
         matches(binding) ? "credential_unavailable" : "profile_changed"
     }
 
+    func state(_ binding: NativeTaskProfileBinding) async -> NativeTaskProfileState {
+        guard matches(binding) else { return .unavailable }
+        guard binding.requiresCredential else { return .available }
+        guard let read = await key(binding.profileID) else { return .unresolved }
+        return read.value?.isEmpty == false ? .available : .unavailable
+    }
+
     func isAvailable(_ binding: NativeTaskProfileBinding) async -> Bool {
-        guard matches(binding) else { return false }
-        guard binding.requiresCredential else { return true }
-        return await key(binding.profileID)?.value?.isEmpty == false
+        await state(binding) == .available
     }
 
     func load(_ binding: NativeTaskProfileBinding) async throws -> NativeChatConfig {
@@ -107,6 +112,10 @@ final class NativeTaskConfiguration {
     }
 }
 
+enum NativeTaskProfileState: Sendable {
+    case available, unavailable, unresolved
+}
+
 struct NativeCredentialRead: Sendable {
     let value: String?
 }
@@ -115,86 +124,95 @@ struct NativeCredentialCall: @unchecked Sendable {
     let call: (String) -> String?
 }
 
-final class NativeCredentialReads: @unchecked Sendable {
-    private struct Waiter {
-        let resume: CheckedContinuation<NativeCredentialRead?, Never>
-        var timer: Task<Void, Never>?
+final class NativeCredentialWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resume: CheckedContinuation<NativeCredentialRead?, Never>?
+    private var timer: Task<Void, Never>?
+    private var finished = false
+
+    var isFinished: Bool { lock.withLock { finished } }
+
+    func install(_ continuation: CheckedContinuation<NativeCredentialRead?, Never>) -> Bool {
+        lock.withLock {
+            guard !finished else { return false }
+            resume = continuation
+            return true
+        }
     }
 
-    private let lock = NSLock()
-    private var waiting: [String: [UUID: Waiter]] = [:]
-    private var reading: Set<String> = []
-    private var canceled: [String: Set<UUID>] = [:]
+    func keep(_ task: Task<Void, Never>) {
+        let late: Bool = lock.withLock {
+            guard !finished else { return true }
+            timer = task
+            return false
+        }
+        if late { task.cancel() }
+    }
 
-    func isReading(_ id: String) -> Bool { lock.withLock { reading.contains(id) } }
+    func finish(_ value: NativeCredentialRead?) {
+        let (continuation, task): (CheckedContinuation<NativeCredentialRead?, Never>?, Task<Void, Never>?) = lock.withLock {
+            guard !finished else { return (nil, nil) }
+            finished = true
+            defer { resume = nil; timer = nil }
+            return (resume, timer)
+        }
+        task?.cancel()
+        continuation?.resume(returning: value)
+    }
+}
+
+final class NativeCredentialReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [String: [ObjectIdentifier: NativeCredentialWaiter]] = [:]
+    private var reading: Set<String> = []
 
     var outstanding: Int { lock.withLock { reading.count } }
     var waiters: Int { lock.withLock { waiting.values.reduce(0) { $0 + $1.count } } }
 
     func value(_ id: String, seconds: Double, read: NativeCredentialCall) async -> NativeCredentialRead? {
-        let token = UUID()
+        let waiter = NativeCredentialWaiter()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (resume: CheckedContinuation<NativeCredentialRead?, Never>) in
-                let joined: Bool? = lock.withLock {
-                    if canceled[id]?.remove(token) != nil { return nil }
-                    waiting[id, default: [:]][token] = Waiter(resume: resume, timer: nil)
-                    return reading.insert(id).inserted
-                }
-                guard let starts = joined else {
+                guard waiter.install(resume) else {
                     resume.resume(returning: nil)
                     return
                 }
+                let starts: Bool? = lock.withLock {
+                    guard !waiter.isFinished else { return nil }
+                    waiting[id, default: [:]][ObjectIdentifier(waiter)] = waiter
+                    return reading.insert(id).inserted
+                }
+                guard let starts else { return }
                 if starts {
                     DispatchQueue.global(qos: .utility).async { [self] in
                         deliver(id, NativeCredentialRead(value: read.call(id)))
                     }
                 }
-                let timer = Task.detached { [weak self] in
+                waiter.keep(Task.detached { [weak self] in
                     try? await Task.sleep(for: .seconds(max(0, seconds)))
-                    self?.expire(id, token)
-                }
-                let kept: Bool = lock.withLock {
-                    guard waiting[id]?[token] != nil else { return false }
-                    waiting[id]?[token]?.timer = timer
-                    return true
-                }
-                if !kept { timer.cancel() }
+                    self?.drop(id, waiter)
+                    waiter.finish(nil)
+                })
             }
         } onCancel: {
-            cancel(id, token)
+            waiter.finish(nil)
+            drop(id, waiter)
         }
     }
 
     private func deliver(_ id: String, _ value: NativeCredentialRead) {
-        let done: [Waiter] = lock.withLock {
+        let done: [NativeCredentialWaiter] = lock.withLock {
             reading.remove(id)
-            canceled[id] = nil
-            let all = waiting.removeValue(forKey: id).map { Array($0.values) } ?? []
-            return all
+            return waiting.removeValue(forKey: id).map { Array($0.values) } ?? []
         }
-        for waiter in done {
-            waiter.timer?.cancel()
-            waiter.resume.resume(returning: value)
-        }
+        for waiter in done { waiter.finish(value) }
     }
 
-    private func cancel(_ id: String, _ token: UUID) {
-        let present: Bool = lock.withLock {
-            if waiting[id]?[token] != nil { return true }
-            canceled[id, default: []].insert(token)
-            return false
-        }
-        if present { expire(id, token) }
-    }
-
-    private func expire(_ id: String, _ token: UUID) {
-        let gone: Waiter? = lock.withLock {
-            let waiter = waiting[id]?.removeValue(forKey: token)
+    private func drop(_ id: String, _ waiter: NativeCredentialWaiter) {
+        lock.withLock {
+            waiting[id]?.removeValue(forKey: ObjectIdentifier(waiter))
             if waiting[id]?.isEmpty == true { waiting[id] = nil }
-            return waiter
         }
-        gone?.timer?.cancel()
-        gone?.resume.resume(returning: nil)
     }
 }
 

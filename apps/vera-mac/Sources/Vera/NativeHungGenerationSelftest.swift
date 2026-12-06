@@ -55,7 +55,7 @@ extension SelfTest {
         let counter = NativeTaskEngineCounter()
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter,
             isProfileAvailable: { _ in await configuration.isAvailable(binding) },
-            profileUnresolved: { _ in await configuration.reads.isReading(binding.profileID) }) { job in
+            profileState: { _ in await configuration.state(binding) }) { job in
             _ = try await configuration.load(binding)
             if job.phase == "outline" {
                 return .text("{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Describe the bench layout\"},{\"heading\":\"Tools\",\"instructions\":\"List the tools\"}]}")
@@ -117,6 +117,20 @@ extension SelfTest {
         let racingValue = await racing.value
         try require(racingValue == nil && nativeTaskSeconds(cancelAt.duration(to: .now)) < 0.5 && reads.waiters == 0,
                     "Canceling a check during a hung read lets go at once and leaves nothing waiting")
+        let holder = Task { await reads.value("shared", seconds: 5, read: call) }
+        try await Task.sleep(for: .milliseconds(100))
+        let readsBefore = slow.total
+        let joining = Task { () -> NativeCredentialRead? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await reads.value("shared", seconds: 5, read: call)
+        }
+        let joinAt = ContinuousClock.now
+        let joinValue = await joining.value
+        try require(joinValue == nil && nativeTaskSeconds(joinAt.duration(to: .now)) < 0.5 && slow.total == readsBefore && reads.waiters == 1,
+                    "A canceled check beside a read already running gives up at once, starts nothing and leaves only the first waiting")
+        let held = await holder.value
+        try require(held?.value == "synthetic-binding-key" && reads.waiters == 0 && reads.outstanding == 0,
+                    "The first check still gets its answer, and nothing is left behind")
     }
 
     static func runHungGeneration() async throws {

@@ -51,7 +51,7 @@ struct NativeTaskEngineHarness {
                           profileContextTokens: Int? = nil,
                           brokerRepository: (any NativeTaskGenerationRepository)? = nil,
                           isProfileAvailable: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool = { _ in true },
-                          profileUnresolved: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool = { _ in false },
+                          profileState: (@Sendable (NativeTaskProfileBinding) async -> NativeTaskProfileState)? = nil,
                           complete: @escaping @Sendable (NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) throws -> NativeTaskEngineHarness {
         let arbiter = NativeInferenceArbiter(cooldown: 0)
         let search = customSearch ?? NativeResearchSearch { query, _ in
@@ -79,7 +79,7 @@ struct NativeTaskEngineHarness {
             outputLimit: profileOutputLimit, contextTokens: profileContextTokens)
         let presses = NativeTaskStopPresses()
         let broker = NativeTaskGenerationBroker(repository: brokerRepository ?? repository, client: engine.client, configuredBase: base,
-            isProfileAvailable: isProfileAvailable, profileUnresolved: profileUnresolved, stopPressed: { presses.contains($0) }, complete: { _, job in
+            isProfileAvailable: isProfileAvailable, profileState: profileState, stopPressed: { presses.contains($0) }, complete: { _, job in
                 await counter.bump("generate:\(job.phase)")
                 if let index = NativeRequestShape.lateSystemIndex(job.messages) {
                     await counter.bump("late-system")

@@ -80,7 +80,7 @@ actor NativeTaskGenerationBroker {
     let configuredBase: @Sendable () -> URL?
     let isProfileAvailable: @Sendable (NativeTaskProfileBinding) async -> Bool
     let unavailableCode: @Sendable (NativeTaskProfileBinding) async -> String
-    let profileUnresolved: @Sendable (NativeTaskProfileBinding) async -> Bool
+    let profileState: @Sendable (NativeTaskProfileBinding) async -> NativeTaskProfileState
     let generate: @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion
     let stopPressed: @Sendable (UUID) -> Bool
     private var active: Set<UUID> = []
@@ -90,7 +90,7 @@ actor NativeTaskGenerationBroker {
          configuredBase: @escaping @Sendable () -> URL?,
          isProfileAvailable: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool,
          unavailableCode: @escaping @Sendable (NativeTaskProfileBinding) async -> String = { _ in "credential_unavailable" },
-         profileUnresolved: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool = { _ in false },
+         profileState: (@Sendable (NativeTaskProfileBinding) async -> NativeTaskProfileState)? = nil,
          stopPressed: @escaping @Sendable (UUID) -> Bool = { _ in false },
          complete: @escaping @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) {
         self.stopPressed = stopPressed
@@ -99,7 +99,7 @@ actor NativeTaskGenerationBroker {
         self.configuredBase = configuredBase
         self.isProfileAvailable = isProfileAvailable
         self.unavailableCode = unavailableCode
-        self.profileUnresolved = profileUnresolved
+        self.profileState = profileState ?? { await isProfileAvailable($0) ? .available : .unavailable }
         self.generate = complete
     }
 
@@ -130,9 +130,12 @@ actor NativeTaskGenerationBroker {
                   reference.snapshot?.state.isTerminal != true, reference.snapshot?.state != .paused, reference.deliveryState == .accepted,
                   !active.contains(reference.id), let profile = reference.profile,
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == reference.engine else { continue }
-            guard await isProfileAvailable(profile) else {
-                if await profileUnresolved(profile) { await settleUnresolved(reference) }
+            switch await profileState(profile) {
+            case .available: break
+            case .unresolved:
+                await settleUnresolved(reference)
                 continue
+            case .unavailable: continue
             }
             active.insert(reference.id)
             await process(reference, profile: profile)
@@ -197,7 +200,7 @@ actor NativeTaskGenerationBroker {
             guard !Task.isCancelled,
                   let current = try repository.taskReference(id: reference.id), !current.cancelRequested,
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return }
-            guard await isProfileAvailable(profile) else {
+            guard await profileState(profile) == .available else {
                 try? await client.returnGeneration(current, job: delivered, response: nil, failure: await unavailableCode(profile))
                 return
             }
