@@ -24,11 +24,13 @@ enum NativeRulePrompt {
         statement.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 
-    static func statements(_ records: [NativeRuleRecord], context: NativeRuleContext?, now: Date) -> [String] {
+    static func applicable(_ records: [NativeRuleRecord], context: NativeRuleContext?, now: Date) -> [NativeRuleRecord] {
         records.filter { $0.isLive(at: now) && $0.remainingUses == nil && $0.scope.applies(in: context) }
             .sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id < $1.id }
-            .map { line($0.statement) }
-            .filter { !$0.isEmpty }
+    }
+
+    static func statements(_ records: [NativeRuleRecord], context: NativeRuleContext?, now: Date) -> [String] {
+        applicable(records, context: context, now: now).map { line($0.statement) }.filter { !$0.isEmpty }
     }
 
     static func section(_ statements: [String]) -> String? {

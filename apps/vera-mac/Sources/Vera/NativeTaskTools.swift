@@ -32,11 +32,24 @@ enum NativeTaskTools {
         return base.union([toolID])
     }
 
+    static func briefed(_ request: NativeResearchTaskRequest, _ brief: NativeTaskBrief) -> NativeResearchTaskRequest {
+        let room = NativeTaskStore.maximumJSONBytes - NativeResourcePolicy.jobFrameBytes
+        func fits(_ candidate: NativeResearchTaskRequest) -> Bool {
+            ((try? NativeTaskStore.canonical(nativeTaskEncoded(NativeResearchTaskPayload(request: candidate)), limit: .max))?.count ?? .max) <= room
+        }
+        if let whole = try? request.briefed(brief), fits(whole) { return whole }
+        let lean = NativeTaskBrief(outcome: brief.outcome, words: nil, exclusions: brief.exclusions, origin: brief.origin,
+                                   services: brief.services, rules: brief.rules, checks: brief.checks, format: brief.format, prior: brief.prior)
+        if let shorter = try? request.briefed(lean), fits(shorter) { return shorter }
+        return request
+    }
+
     static func definition(service: NativeTaskHandoffService, origin: NativeTaskOrigin,
                            profile: NativeTaskProfileBinding?,
                            searchAvailable: @escaping @Sendable () -> Bool = { NativeWebSearch.resolvedBase() != nil },
                            allowedWorkerTypes: @escaping @Sendable () -> Set<String> = { NativeResearchTaskRequest.chatWorkerTypes },
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
+                           brief: (@Sendable (_ request: NativeResearchTaskRequest, _ checks: [String]) async throws -> NativeTaskBrief?)? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let kinds: [NativeJSONValue] = [.string("research"), .string("document")] + (general == nil ? [] : [.string(generalWorkerType)])
         var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
@@ -64,8 +77,15 @@ enum NativeTaskTools {
                       case .string(let objective) = arguments["objective"] else {
                     throw NativeToolError.invalidArguments(missingArguments)
                 }
-                let request: NativeResearchTaskRequest
+                var request: NativeResearchTaskRequest
+                var checks: [String] = []
                 if workerType == generalWorkerType, let general {
+                    if case .array(let given)? = arguments["deliverables"] {
+                        checks = given.compactMap { value -> String? in
+                            guard case .string(let text) = value else { return nil }
+                            return text
+                        }
+                    }
                     guard NativeToolCallContext.otherToolRan == false else {
                         return .object(["message": .string(laterRound), "started": .bool(false)])
                     }
@@ -104,6 +124,9 @@ enum NativeTaskTools {
                         throw NativeToolError.failed(searchUnavailable)
                     }
                     request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables, workerType: workerType, title: title)
+                }
+                if let brief, let made = try await brief(request, checks) {
+                    request = briefed(request, made)
                 }
                 var placed = origin
                 if general != nil, let position, position > 0 { placed.index = position }

@@ -83,6 +83,27 @@ extension ChatStore {
         }
     }
 
+    func handOffBrief(origin: NativeTaskOrigin, said typed: String, restrictions: NativeRestrictionCheck?,
+                      companion: Bool) -> @Sendable (NativeResearchTaskRequest, [String]) async throws -> NativeTaskBrief? {
+        let rules = nativeRuleSource
+        return { request, checks in
+            var exclusions: NativeCarriedRefusals?
+            if !companion, let restrictions {
+                var list = restrictions.known
+                if list == nil { list = try await restrictions.within(NativeRestrictionCheck.handOffDeadline).refusals() }
+                try Task.checkCancellation()
+                exclusions = NativeCarriedRefusals.carrying(list)
+            }
+            let resolver = rules.resolver(for: origin.conversationID, requestText: "")
+            let applying = NativeRulePrompt.applicable(resolver.records, context: resolver.context, now: resolver.now).map(\.id)
+            let words = companion ? nil : typed
+            return NativeTaskBrief(outcome: request.objective, words: words, exclusions: exclusions,
+                                   origin: .init(conversationID: origin.conversationID, messageID: origin.userMessageID.uuidString,
+                                                 mode: "manual", scheduleID: nil),
+                                   rules: applying, checks: checks, format: request.workerType == "document" ? "document" : "report")
+        }
+    }
+
     func typedMessageText(conversationID: String, messageID: UUID) -> String? {
         guard (try? turnRepository?.typedMessageIDs(conversationID: conversationID))?.contains(messageID) == true else { return nil }
         return (try? repository?.messages(conversationID: conversationID))?.first { $0.id == messageID && $0.role == .user }?.text

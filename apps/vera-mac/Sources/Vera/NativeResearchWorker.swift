@@ -322,7 +322,7 @@ enum NativeResearchWorker {
 
     static func synthesisUser(_ payload: NativeResearchTaskPayload, checkpoint: NativeResearchCheckpoint, notes: [String]?,
                               policy: NativeResourcePolicy) -> String {
-        let heading = notesHeading(payload, checkpoint: checkpoint)
+        let heading = notesHeading(payload, checkpoint: checkpoint) + (payload.brief?.section(nil) ?? "")
         if let notes {
             let list = checkpoint.sources.map { "[\($0.n)] \($0.title) (\($0.url))" }.joined(separator: "\n")
             return heading + "\n\nSources:\n" + list + "\n\nNotes from all the sources, with their numbers:\n" + notes.joined(separator: "\n\n")
@@ -530,7 +530,7 @@ enum NativeResearchWorker {
             let cap = max(1, payload.subquestions)
             let response = try await call([
                 NativeTaskGenerationMessage(role: "system", content: planPrompt(identity: identity)),
-                NativeTaskGenerationMessage(role: "user", content: checkpoint.question ?? payload.query),
+                NativeTaskGenerationMessage(role: "user", content: (checkpoint.question ?? payload.query) + (payload.brief?.section(nil) ?? "")),
             ])
             if let questions = parsePlan(response, cap: cap) {
                 checkpoint.subquestions = questions
@@ -646,10 +646,14 @@ enum NativeResearchWorker {
             guard cited.valid, !cited.numbers.isEmpty, cited.numbers.isSubset(of: Set(checkpoint.sources.map(\.n))) else {
                 return try pause(&checkpoint, uncitedReportMessage)
             }
-            let fields: [String: Any] = [
+            var fields: [String: Any] = [
                 "kind": "research_report", "query": payload.query, "report": report, "subquestions": checkpoint.subquestions,
                 "sources": checkpoint.sources.map { ["n": $0.n, "title": $0.title, "url": $0.url] }, "errors": checkpoint.errors,
             ]
+            if let brief = payload.brief {
+                fields["outcome"] = NativeTaskOutcome(status: .finished, summary: NativeTaskOutcome.lead(report), task: task.id,
+                                                      sources: checkpoint.sources.count, checks: brief.required(payload.deliverables)).object
+            }
             guard let result = try? NativeTaskStore.canonical(fields) else {
                 let allowed = NativeDocumentWorker.roomForReport(fields)
                 checkpoint.failureReason = "result_too_large"

@@ -692,9 +692,15 @@ enum NativeCompanionWorker {
         return body
     }
 
+    struct OutcomeReference: Sendable {
+        let task: String
+        let receipts: [String]
+        let checks: [String]
+    }
+
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
-                       notices: [String] = []) throws -> NativeTaskStepResult {
+                       notices: [String] = [], reference: OutcomeReference? = nil) throws -> NativeTaskStepResult {
         let title = cut(assignment.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", scalars: NativeResourcePolicy.headingCharacters)
         var done = checkpoint
         done.pending = nil
@@ -713,6 +719,12 @@ enum NativeCompanionWorker {
             var result: [String: Any] = ["kind": "companion_report", "query": assignment, "title": title, "report": body,
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
+            if let reference {
+                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), stopped: stop != nil, notices: !notices.isEmpty)
+                result["outcome"] = NativeTaskOutcome(status: status, summary: summary, task: reference.task, artifact: keep == true ? reference.task : nil,
+                                                      sources: checkpoint.cited(body).count, receipts: lean ? [] : reference.receipts,
+                                                      checks: lean ? [] : reference.checks).object
+            }
             if let keep { result["shape"] = NativeCompanionShape.decide(keep: keep, text: body); result["keep"] = keep }
             if let why, !lean { result["why"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(why)) }
             if let stop {
@@ -809,6 +821,12 @@ struct NativeCompanionResultRoom: Equatable, Sendable {
 
 struct NativeCompanionRun {
     let task: NativeTaskRecord
+    var brief: NativeTaskBrief? { (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.brief }
+
+    func outcomeReference() -> NativeCompanionWorker.OutcomeReference {
+        let receipts = ((try? environment.ledger.records(taskID: task.id)) ?? []).filter { $0.state == .completed }.map(\.digest)
+        return NativeCompanionWorker.OutcomeReference(task: task.id, receipts: receipts, checks: brief?.checks ?? [])
+    }
     let dot: NativeCompanionTaskPayload
     let context: NativeCompanionWorkerContext
     let environment: NativeCompanionWorkerEnvironment
@@ -997,6 +1015,7 @@ struct NativeCompanionRun {
         lines.append("When you used web results, cite them with the bracket numbers shown on the results, like [1], right after the sentence they support. Do not list web addresses at the end; the app adds the list of sources.")
         if let preferences = NativePreferencePrompt.section(environment.preferences()) { lines.append(preferences) }
         if let rules { lines.append(rules) }
+        if let request = brief?.section(dot), !request.isEmpty { lines.append(request.trimmingCharacters(in: .newlines)) }
         if let searchNote = context.searchNote { lines.append(searchNote) }
         lines.append(contentsOf: context.localAccessNotes)
         lines.append(NativeFolderTools.workFolderNote(context.sharedFolders))
@@ -1153,7 +1172,8 @@ struct NativeCompanionRun {
         }
         let notices = [NativeReadOnlyRun.undone(checkpoint.effects.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
                        NativeCompanionWorker.notRunLine(checkpoint.effects)].compactMap { $0 }
-        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices)
+        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices,
+                                                reference: outcomeReference())
     }
 
     func classify(_ checkpoint: NativeCompanionCheckpoint) async throws -> Bool {
@@ -1316,7 +1336,8 @@ struct NativeCompanionRun {
                                                                                   companion: nil) + effects)
         let stop = stopped(NativeTaskStop.left, call: call, record: nil, title: title, checkpoint)
         return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text,
-                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop)
+                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop,
+                                                reference: outcomeReference())
     }
 
     func answerOutstanding(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {

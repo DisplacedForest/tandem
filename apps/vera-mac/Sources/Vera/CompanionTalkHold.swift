@@ -333,8 +333,15 @@ extension ChatStore {
                 reloadNativeTaskReferences()
                 continue
             }
+            let resolver = nativeRuleSource.resolver(for: change.origin.conversationID, requestText: "")
+            let earlier = old.request.brief
+            let linked = NativeTaskTools.briefed(request, NativeTaskBrief(
+                outcome: request.objective, words: nil, exclusions: nil,
+                origin: .init(conversationID: change.origin.conversationID, messageID: change.origin.userMessageID.uuidString, mode: "manual", scheduleID: nil),
+                rules: NativeRulePrompt.applicable(resolver.records, context: resolver.context, now: resolver.now).map(\.id),
+                checks: earlier?.checks ?? [], format: earlier?.format ?? "report", prior: old.id.uuidString))
             changesStarting.insert(old.id)
-            _ = try? await service.submitChange(id: old.id, change: change, request: request, profile: profile)
+            _ = try? await service.submitChange(id: old.id, change: change, request: linked, profile: profile)
             changesStarting.remove(old.id)
             reloadNativeTaskReferences()
         }

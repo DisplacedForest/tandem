@@ -99,17 +99,25 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     let title: String?
     let dot: NativeCompanionTaskPayload?
     let scheduleID: String?
+    let brief: NativeTaskBrief?
 
     init(objective: String, deliverables: [String], workerType: String = "research", title: String? = nil,
-         scheduleID: String? = nil) throws {
+         scheduleID: String? = nil, brief: NativeTaskBrief? = nil) throws {
         let dot = workerType == "companion"
             ? try NativeCompanionTaskPayload(assignment: objective, mode: scheduleID == nil ? "manual" : "scheduled", scheduleID: scheduleID)
             : nil
-        try self.init(validating: objective, deliverables: deliverables, workerType: workerType, title: title, dot: dot, scheduleID: scheduleID)
+        try self.init(validating: objective, deliverables: deliverables, workerType: workerType, title: title, dot: dot, scheduleID: scheduleID,
+                      brief: brief)
     }
 
-    init(dot: NativeCompanionTaskPayload, title: String? = nil) throws {
-        try self.init(validating: dot.assignment, deliverables: [], workerType: "companion", title: title, dot: dot, scheduleID: dot.scheduleID)
+    init(dot: NativeCompanionTaskPayload, title: String? = nil, brief: NativeTaskBrief? = nil) throws {
+        try self.init(validating: dot.assignment, deliverables: [], workerType: "companion", title: title, dot: dot, scheduleID: dot.scheduleID,
+                      brief: brief)
+    }
+
+    func briefed(_ brief: NativeTaskBrief?) throws -> NativeResearchTaskRequest {
+        try NativeResearchTaskRequest(validating: objective, deliverables: deliverables, workerType: workerType, title: title, dot: dot,
+                                      scheduleID: scheduleID, brief: brief)
     }
 
     static func sizeRefusal(objective: String, deliverables: [String], workerType: String) -> String? {
@@ -129,7 +137,8 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     }
 
     private init(validating objective: String, deliverables: [String], workerType: String, title: String?,
-                 dot: NativeCompanionTaskPayload?, scheduleID: String?, admitting: Bool = true) throws {
+                 dot: NativeCompanionTaskPayload?, scheduleID: String?, brief: NativeTaskBrief? = nil, admitting: Bool = true) throws {
+        guard brief?.valid != false else { throw NativeTaskError.invalidRequest("The brief for this work isn't valid.") }
         let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
         guard NativeRunOrigin.validSchedule(scheduleID), dot.map({ $0.scheduleID == scheduleID }) ?? true else {
             throw NativeTaskError.invalidRequest("The schedule for this work isn't valid.")
@@ -165,12 +174,13 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         self.workerType = workerType
         self.dot = dot
         self.scheduleID = scheduleID
+        self.brief = brief
     }
 
     var displayTitle: String { title ?? Self.shortTitle(objective) ?? objective }
 
     private enum CodingKeys: String, CodingKey {
-        case objective, deliverables, title, dot
+        case objective, deliverables, title, dot, brief
         case workerType = "worker_type"
         case scheduleID = "schedule_id"
     }
@@ -183,7 +193,8 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
                       workerType: container.decodeIfPresent(String.self, forKey: .workerType) ?? "research",
                       title: container.decodeIfPresent(String.self, forKey: .title),
                       dot: dot,
-                      scheduleID: dot == nil ? container.decodeIfPresent(String.self, forKey: .scheduleID) : dot?.scheduleID, admitting: false)
+                      scheduleID: dot == nil ? container.decodeIfPresent(String.self, forKey: .scheduleID) : dot?.scheduleID,
+                      brief: container.decodeIfPresent(NativeTaskBrief.self, forKey: .brief), admitting: false)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -194,6 +205,7 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(title, forKey: .title)
         try container.encodeIfPresent(dot, forKey: .dot)
         if dot == nil { try container.encodeIfPresent(scheduleID, forKey: .scheduleID) }
+        try container.encodeIfPresent(brief, forKey: .brief)
     }
 }
 
@@ -239,7 +251,7 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
 
 struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     static let modes: Set<String> = ["manual", "scheduled", "proactive"]
-    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals"]
+    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals", "brief"]
     static var assignmentBytes: Int { NativeResourcePolicy.requestBytes }
     static let emptyAssignment = "The assignment is empty. Nothing was started."
 
@@ -376,11 +388,13 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
     let nativeBinding: NativeTaskAdmissionBinding?
     let dot: NativeCompanionTaskPayload?
     let scheduleID: String?
+    let brief: NativeTaskBrief?
 
     init(request: NativeResearchTaskRequest, nativeBinding: NativeTaskAdmissionBinding? = nil,
          options: NativeTaskResearchOptions = .standard) {
         self.nativeBinding = nativeBinding
         scheduleID = request.scheduleID
+        brief = request.brief
         if let dot = request.dot {
             query = dot.assignment
             deliverables = []
@@ -406,11 +420,13 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         case useRAG = "use_rag"
         case nativeBinding = "native_binding"
         case scheduleID = "schedule_id"
+        case brief
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         nativeBinding = try container.decodeIfPresent(NativeTaskAdmissionBinding.self, forKey: .nativeBinding)
+        brief = try container.decodeIfPresent(NativeTaskBrief.self, forKey: .brief)
         let probe = try decoder.container(keyedBy: NativeCompanionTaskPayload.CodingKeys.self)
         if !container.contains(.query), probe.contains(.assignment) {
             let dot = try NativeCompanionTaskPayload(from: decoder)
@@ -442,6 +458,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
             try dot.encode(to: encoder)
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encodeIfPresent(nativeBinding, forKey: .nativeBinding)
+            try container.encodeIfPresent(brief, forKey: .brief)
             return
         }
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -453,6 +470,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encode(pagesPerQuestion, forKey: .pagesPerQuestion)
         try container.encodeIfPresent(nativeBinding, forKey: .nativeBinding)
         try container.encodeIfPresent(scheduleID, forKey: .scheduleID)
+        try container.encodeIfPresent(brief, forKey: .brief)
     }
 }
 
@@ -695,6 +713,7 @@ struct NativeResearchTaskResult: Codable, Equatable, Hashable, Sendable {
     var stop: NativeTaskStop? = nil
     var keep: Bool? = nil
     var weatherResult: String? = nil
+    var outcome: NativeTaskOutcome? = nil
 }
 
 struct NativeTaskStop: Codable, Equatable, Hashable, Sendable {
