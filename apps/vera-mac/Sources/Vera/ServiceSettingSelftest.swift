@@ -32,6 +32,7 @@ enum ServiceSettingSelftest {
 
     static func run() async throws {
         try merging()
+        try await unicodePermissions()
         try await narrowWrite()
         try await rowsAndRemoval()
         try await moves()
@@ -81,6 +82,67 @@ enum ServiceSettingSelftest {
 
     static func permissions(_ manager: NativeMCPManager, _ server: NativeMCPServerConfiguration) -> NativeMCPStandingPermission {
         manager.servers.first { $0.id == server.id }?.configuration.permissions ?? NativeMCPStandingPermission()
+    }
+
+    static func unicodePermissions() async throws {
+        let composed = "caf\u{e9}"
+        let decomposed = "cafe\u{301}"
+        for (first, second) in [(composed, decomposed), (decomposed, composed)] {
+            let one = NativeMCPStandingPermission().setting(first, allowed: true)
+            let other = NativeMCPStandingPermission().setting(second, allowed: true)
+            try require(one.allows(first) && !one.allows(second) && other.allows(second) && !other.allows(first) && one != other,
+                        "Byte-distinct names have independent permissions and compare differently")
+            let both = one.setting(second, allowed: true)
+            try require(both.tools.count == 2 && both.allows(first) && both.allows(second)
+                        && both == other.setting(first, allowed: true) && both.setting(first, allowed: true).tools.count == 2,
+                        "Both spellings stay allowed regardless of insertion order, without duplicates")
+            try require(both.setting(first, allowed: false) == other && both.setting(second, allowed: false) == one
+                        && both.setting(first, allowed: false).setting(second, allowed: false).isEmpty,
+                        "Removing either spelling leaves only the other spelling allowed")
+            try require(NativeMCPStandingPermission.carrying(from: NativeMCPStandingPermission(), to: other, onto: one) == both
+                        && NativeMCPStandingPermission.carrying(from: both, to: other, onto: both) == other
+                        && NativeMCPStandingPermission.carrying(from: one, to: other, onto: one) == other,
+                        "Merging adds, removes and replaces only the exact spelling that changed")
+            let server = try NativeMCPServerConfiguration(id: UUID().uuidString, name: "Synthetic Unicode fixture", endpoint: endpoint,
+                                                          readTools: [], permissions: one)
+            let connection = NativeMCPChangesConnection([NativeMCPChangesSelftest.tool(second)])
+            let manager = NativeMCPManager(servers: [server], enabled: [], factory: { _ in connection })
+            await manager.connect(server.id)
+            try require(manager.servers.first?.connected == true && server.toolID(first) != server.toolID(second),
+                        "The fixture reports the new spelling with a distinct tool ID")
+            let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try LocalChatRepository(inMemory: true), nativeMCP: manager)
+            store.prepareRuleRecords()
+            let (config, disk) = wire(store, manager, server)
+            func savedPermissions(_ contents: [String: Any]) throws -> NativeMCPStandingPermission {
+                let rows = contents["native_mcp_servers"] as? [[String: Any]]
+                return try NativeMCPStandingPermission.load(rows?.first?["permissions"], id: server.id, endpoint: endpoint)
+            }
+            try require(config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: server.toolID(second), allowed: true))
+                        && permissions(manager, server) == both && permissions(manager, server).allows(first) && permissions(manager, server).allows(second),
+                        "A reported spelling can be allowed beside a saved canonically equivalent spelling")
+            let data = try JSONSerialization.data(withJSONObject: disk.contents)
+            let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let savedRows = saved["native_mcp_servers"] as? [[String: Any]]
+            let savedPermission = savedRows?.first?["permissions"] as? [String: Any]
+            let savedNames = savedPermission?["tools"] as? [String] ?? []
+            try require(savedNames.count == 2 && savedNames.contains { $0.utf8.elementsEqual(first.utf8) }
+                        && savedNames.contains { $0.utf8.elementsEqual(second.utf8) }
+                        && savedPermissions(saved) == both,
+                        "Saved JSON keeps both exact spellings in a list of strings and reloads both permissions")
+            let loaded = try NativeMCPStandingPermission.load(["binding": NativeMCPStandingPermission.binding(id: server.id, endpoint: endpoint),
+                                                              "all": false, "tools": [first, second, first]], id: server.id, endpoint: endpoint)
+            try require(loaded.tools.count == 2 && loaded == both, "Loading removes only byte-identical duplicates")
+            try require(config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: server.toolID(first), allowed: false))
+                        && !permissions(manager, server).allows(first) && permissions(manager, server).allows(second)
+                        && savedPermissions(disk.contents) == other,
+                        "Removing the saved spelling preserves the reported spelling in memory and on disk")
+            try require(config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: server.toolID(second), allowed: false))
+                        && !permissions(manager, server).allows(first) && !permissions(manager, server).allows(second)
+                        && savedPermissions(disk.contents).isEmpty,
+                        "Removing the remaining spelling clears only its permission in memory and on disk")
+            await config.settleNativeMCP()
+            await manager.disconnect(server.id)
+        }
     }
 
     static func narrowWrite() async throws {
@@ -171,7 +233,7 @@ enum ServiceSettingSelftest {
         let elsewhere = try allow("shelve_item", server: reporting)
         func status(_ record: NativeRuleRecord) -> NativeRuleStatus? { store.ruleRecords.first { $0.id == record.id }?.status }
         let (_, disk) = wire(store, manager, [server, reporting])
-        try require(permissions(manager, server).tools == ["post_update", "close_update"] && status(tagged) == .revoked && status(untagged) == .revoked,
+        try require(permissions(manager, server) == NativeMCPStandingPermission(tools: ["post_update", "close_update"]) && status(tagged) == .revoked && status(untagged) == .revoked,
                     "Saved whole tool allows move into the service's settings at launch, tagged or not")
         try require(status(off) == .disabled && status(limited) == .active && status(chat) == .active && status(never) == .active && status(elsewhere) == .active,
                     "A switched off, limited, chat-scoped or never rule, and one for a service that hasn't reported its tools, are left alone")

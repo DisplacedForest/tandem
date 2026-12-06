@@ -27,8 +27,7 @@ struct NativeMCPToolPermissionPicker: View {
         }, set: { choice in
             if choice == "off" { off.insert(offer.name) } else { off.remove(offer.name) }
             if !permission.all {
-                if choice == "allow" { permission.tools.insert(offer.name) }
-                else { permission.tools.remove(offer.name) }
+                permission = permission.setting(offer.name, allowed: choice == "allow")
             }
         })
     }

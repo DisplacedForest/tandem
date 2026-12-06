@@ -2,7 +2,17 @@ import Foundation
 
 struct NativeMCPStandingPermission: Equatable, Sendable {
     var all = false
-    var tools: Set<String> = []
+    var tools: [String] = []
+
+    init(all: Bool = false, tools: [String] = []) {
+        self.all = all
+        var seen = Set<Data>()
+        self.tools = tools.filter { seen.insert(Data($0.utf8)).inserted }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.all == rhs.all && Set(lhs.tools.map { Data($0.utf8) }) == Set(rhs.tools.map { Data($0.utf8) })
+    }
 
     var isEmpty: Bool { !all && tools.isEmpty }
 
@@ -22,7 +32,7 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
             return next
         }
         next.tools = next.tools.filter { !$0.utf8.elementsEqual(name.utf8) }
-        if allowed { next.tools.insert(name) }
+        if allowed { next.tools.append(name) }
         return next
     }
 
@@ -32,7 +42,7 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
         let removed = opened.tools.filter { name in !edited.tools.contains { $0.utf8.elementsEqual(name.utf8) } }
         let added = edited.tools.filter { name in !opened.tools.contains { $0.utf8.elementsEqual(name.utf8) } }
         next.tools = next.tools.filter { name in !removed.contains { $0.utf8.elementsEqual(name.utf8) } }
-        for name in added where !next.tools.contains(where: { $0.utf8.elementsEqual(name.utf8) }) { next.tools.insert(name) }
+        for name in added where !next.tools.contains(where: { $0.utf8.elementsEqual(name.utf8) }) { next.tools.append(name) }
         return next
     }
 
@@ -53,7 +63,7 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
             throw NativeToolError.failed("The saved service permissions could not be read.")
         }
         guard bound == binding(id: id, endpoint: endpoint) else { return Self() }
-        return Self(all: all, tools: Set(tools))
+        return Self(all: all, tools: tools)
     }
 
     func applying(to existing: [String: Any]) -> [String: Any] {
@@ -63,7 +73,7 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
             row.removeValue(forKey: "permissions")
             return row
         }
-        row["permissions"] = ["binding": Self.binding(id: id, endpoint: endpoint), "all": all, "tools": tools.sorted()]
+        row["permissions"] = ["binding": Self.binding(id: id, endpoint: endpoint), "all": all, "tools": tools.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }]
         return row
     }
 }
