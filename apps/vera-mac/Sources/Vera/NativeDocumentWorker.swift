@@ -430,7 +430,7 @@ enum NativeDocumentWorker {
     static let emptyReason = "Your last reply could not be used because the text was empty."
     static let emptyHeadingReason = "Your last reply could not be used because a heading in it had nothing under it. Write the body of this section only, with text under every heading."
     static let charactersReason = "Your last reply could not be used because it contained control characters. Use only ordinary text, line breaks and tabs."
-    static let otherSectionReason = "Your last reply could not be used because it also wrote other sections of the document. Write the body of this section only."
+    static let otherSectionReason = "Your last reply could not be used because it also wrote other sections of the document, so write the body of this section only."
     static let oneSectionReason = "Your last reply could not be used because it did not replace the section with two or more sections."
     static let longNotesReason = "Your last reply could not be used because it was longer than asked."
     static let listCutOffReason = "Your last reply was cut off before it finished. Write the list again more briefly."

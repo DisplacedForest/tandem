@@ -60,11 +60,16 @@ enum DocumentBody {
         guard let root = cmark_parser_finish(parser) else { return [] }
         defer { cmark_node_free(root) }
         var found: [String] = []
-        var node = cmark_node_first_child(root)
-        while let current = node {
-            if kind(current) == "heading", Int(cmark_node_get_heading_level(current)) <= level { found.append(text(current)) }
-            node = cmark_node_next(current)
+        func visit(_ parent: UnsafeMutablePointer<cmark_node>) {
+            var node = cmark_node_first_child(parent)
+            while let current = node {
+                let shape = kind(current)
+                if shape == "heading", Int(cmark_node_get_heading_level(current)) <= level { found.append(text(current)) }
+                if ["list", "item", "block_quote"].contains(shape) { visit(current) }
+                node = cmark_node_next(current)
+            }
         }
+        visit(root)
         return found
     }
 

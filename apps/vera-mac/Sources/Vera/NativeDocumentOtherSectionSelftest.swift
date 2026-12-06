@@ -84,6 +84,12 @@ enum NativeDocumentOtherSectionSelftest {
         let release = NativeDocumentWorker.parseSectionText("## 2.0 release\n\nThe second release added sync.", heading: "1.0 release",
                                                             others: ["2.0 release", "Roadmap"])
         try require(release.reason == "other_section", "version numbers in a title keep sections apart")
+        let listed = NativeDocumentWorker.parseSectionText("1. ## January\n\n   " + body("January") + "\n\n2. ## March\n\n   " + body("March"),
+                                                           heading: "February", others: others("February"))
+        try require(listed.reason == "other_section", "other sections written as headings inside a list are refused too")
+        let quoted = NativeDocumentWorker.parseSectionText("> ## January\n>\n> " + body("January"), heading: "February", others: others("February"))
+        try require(quoted.reason == "other_section", "another section's heading inside a quote is refused too")
+        try require(NativeDocumentWorker.otherSectionReason.filter { $0 == "." }.count == 1, "the re-ask adds one sentence")
         let own = NativeDocumentWorker.parseSectionText("## February\n\n" + body("February"), heading: "February", others: others("February"))
         try require(own.value == body("February"), "this section's own heading is still taken off")
         let reworded = NativeDocumentWorker.parseSectionText("## 2. February: getting ready\n\n" + body("February"), heading: "February", others: others("February"))
