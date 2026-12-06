@@ -17,7 +17,7 @@ final class CompanionTalkTransport: NativeChatTransport, @unchecked Sendable {
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.noRestrictions) }
-        if messages.first?.content == NativeCompanionPromise.judgePrompt { return NativeRequestAuthorizer.answered("{\"finished\": true}") }
+        if NativeCompanionClaim.isJudge(messages.first?.content) { return NativeRequestAuthorizer.answered("{\"finished\": true}") }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
         let reply = self.reply

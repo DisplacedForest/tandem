@@ -2644,7 +2644,10 @@ final class ChatStore: ObservableObject {
         let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
             .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
         guard !started else { return nil }
-        return NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        let resolver = ruleResolver(for: turn.conversationID, requestText: said)
+        check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
+        return check
     }
 
     var previewAuthorizer: NativeRequestAuthorizer? {

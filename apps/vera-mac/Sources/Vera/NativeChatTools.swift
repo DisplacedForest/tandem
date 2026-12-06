@@ -860,6 +860,7 @@ struct NativeToolLoop: Sendable {
                     var neverRan = NativeToolNeverRan()
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
+                    var startedForThem = false
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
@@ -928,27 +929,59 @@ struct NativeToolLoop: Sendable {
                         }
                         try Task.checkCancellation()
                         content = Self.join(content, last.content)
-                        guard !last.toolCalls.isEmpty else {
+                        if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
+                            var startForThem = false
                             if !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
-                                if verdict == .promise, !carriedOn, round < Self.maximumRounds,
-                                   definitions.values.contains(where: { $0.id == NativeTaskTools.toolID }) {
+                                let canStart = definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
+                                    && round < Self.maximumRounds && !startedForThem
+                                    && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                switch verdict {
+                                case .promise where !carriedOn && canStart:
                                     carriedOn = true
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
                                     continue
+                                case .promise, .work:
+                                    var clear = false
+                                    if canStart, let restrictionCheck {
+                                        clear = (try? await NativeInferenceDeadline.run(seconds: nativeTaskSeconds(NativeRestrictionCheck.handOffDeadline)) {
+                                            try await restrictionCheck.refusals()
+                                        })?.refusesNothing == true
+                                        try Task.checkCancellation()
+                                    }
+                                    if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
+                                case .change(let rule):
+                                    content = promise.unchanged(rule)
+                                case .unknown:
+                                    content = NativeCompanionPromiseCheck.noted(content)
+                                case .finished:
+                                    break
                                 }
-                                if verdict == .promise { content = NativeCompanionPromise.nothingDone }
-                                if verdict == .unknown { content = NativeCompanionPromiseCheck.noted(content) }
                             }
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
-                            continuation.finish()
-                            return
+                            if startForThem, let promise {
+                                startedForThem = true
+                                let arguments = (try? JSONSerialization.data(withJSONObject: ["worker_type": NativeTaskTools.generalWorkerType,
+                                                                                               "objective": promise.assignment], options: [.sortedKeys]))
+                                    .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                                content = ""
+                                let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)
+                                let definition = definitions[call.name]
+                                activities.append(NativeToolActivity(id: call.id, toolID: definition?.id ?? call.name, name: call.name,
+                                                                     title: definition?.title ?? call.name, round: round, request: call.arguments,
+                                                                     result: nil, state: .pending, confirmationRequired: definition?.confirmation == .required))
+                                last = NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")
+                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                            } else {
+                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
+                                continuation.finish()
+                                return
+                            }
                         }
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {

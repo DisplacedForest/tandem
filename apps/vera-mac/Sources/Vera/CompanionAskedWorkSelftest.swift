@@ -34,7 +34,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         if NativeRequestAuthorizer.asksRefusalCheck(messages) {
             return NativeRequestAuthorizer.answered(lock.withLock { refusalCheckAnswer })
         }
-        if messages.first?.content == NativeCompanionPromise.judgePrompt, !lock.withLock({ judgeScripted }) {
+        if NativeCompanionClaim.isJudge(messages.first?.content), !lock.withLock({ judgeScripted }) {
             return NativeRequestAuthorizer.answered("{\"finished\": true}")
         }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""

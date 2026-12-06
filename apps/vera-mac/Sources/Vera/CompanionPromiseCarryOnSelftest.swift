@@ -47,7 +47,7 @@ enum CompanionPromiseCarryOnFixture {
     }
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
-        messages.first?.content == NativeCompanionPromise.judgePrompt
+        NativeCompanionClaim.isJudge(messages.first?.content)
     }
 
     nonisolated static func carried(_ messages: [NativeChatMessage]) -> Bool {
@@ -56,7 +56,7 @@ enum CompanionPromiseCarryOnFixture {
 
     nonisolated static func verdict(_ messages: [NativeChatMessage], promises: [String]) -> NativeChatStreamSnapshot {
         let asked = messages.last?.content ?? ""
-        let promised = promises.contains { asked.hasSuffix("Reply:\n" + $0) }
+        let promised = promises.contains { asked.hasSuffix("The reply:\n<<<\n" + $0 + "\n>>>") }
         return CompanionAskedWorkTransport.say(promised ? notFinished : finishedReply)
     }
 
@@ -114,13 +114,17 @@ enum CompanionPromiseCarryOnFixture {
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
-        try require(answer.text == NativeCompanionPromise.nothingDone,
-                    "Two promises with no call end in a plain line that nothing started: \(answer.text)")
-        try require(try references(harness).isEmpty && answer.toolActivities.isEmpty, "Nothing is started")
-        try require(turns(harness).count == 2 && judgeCount(harness) == 2, "Exactly one extra turn: \(turns(harness).count)")
+        let saved = try references(harness)
+        try require(saved.count == 1 && saved[0].request.dot?.assignment == research
+                    && answer.toolActivities.contains { $0.toolID == NativeTaskTools.toolID },
+                    "Two promises with no call: the app starts the work from the person's own message, once: \(saved.count) \(answer.toolActivities.map { ($0.state, $0.result ?? "") }) \(answer.text)")
+        try require(!answer.text.contains(NativeCompanionPromise.nothingDone), "It no longer says nothing started: \(answer.text)")
+        try require(turns(harness).count == 3 && judgeCount(harness) == 2,
+                    "One extra turn, then the app's start, then the reply about it: \(turns(harness).count) \(judgeCount(harness))")
+        let before = turns(harness).count
         let next = try await CompanionAskedWorkFixture.send(harness, "What is 7 plus 8?")
-        try require(next.text == "15" && turns(harness).count == 3 && !carried(turns(harness).last?.messages ?? []),
-                    "The next message gets a fresh reply with no carry-on: \(next.text)")
+        try require(next.text == "15" && turns(harness).count <= before + 1 && !carried(turns(harness).last?.messages ?? []) && (try references(harness)).count == 1,
+                    "The next message gets a fresh reply and starts nothing more: \(next.text)")
     }
 
     static func carriedOnThenDeclines() async throws {
@@ -234,7 +238,7 @@ enum CompanionPromiseCarryOnFixture {
         let harness = try scripted { _, messages, _ in
             if judged(messages) {
                 let asked = messages.last?.content ?? ""
-                return CompanionAskedWorkTransport.say(asked.hasSuffix("Reply:\n" + promise) ? notFinished : "not json")
+                return CompanionAskedWorkTransport.say(asked.hasSuffix("The reply:\n<<<\n" + promise + "\n>>>") ? notFinished : "not json")
             }
             return CompanionAskedWorkTransport.say(carried(messages) ? again : promise)
         }

@@ -355,7 +355,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
         return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
-            || lead == NativeRequestAuthorizer.refusalCheckPrompt || lead == NativeCompanionPromise.judgePrompt
+            || lead == NativeRequestAuthorizer.refusalCheckPrompt || NativeCompanionClaim.isJudge(lead)
     }
 
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
