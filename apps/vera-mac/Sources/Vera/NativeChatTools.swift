@@ -863,10 +863,10 @@ struct NativeToolLoop: Sendable {
                     var startedForThem = false
                     var changeRetried = false
                     var claimedRule: NativeActionClass? = nil
+                    var profileChanged = false
                     var quietRounds = 0
                     func unsettledChange() -> String? {
-                        guard changeRetried, let promise,
-                              !activities.contains(where: { $0.toolID == NativeCompanionProfileTools.toolID && $0.state == .succeeded }) else { return nil }
+                        guard changeRetried, !profileChanged, let promise else { return nil }
                         return promise.unchanged(claimedRule)
                     }
                     for round in 1...Self.maximumRounds {
@@ -925,14 +925,13 @@ struct NativeToolLoop: Sendable {
                                 Self.failPending(in: &activities, message: error.localizedDescription)
                                 if hasResults {
                                     try Task.checkCancellation()
-                                    let settled = unsettledChange()
                                     continuation.yield(NativeToolTurnSnapshot(
-                                        content: settled ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
-                                        activities: activities, isPartial: settled == nil))
+                                        content: unsettledChange() ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
+                                        activities: activities, isPartial: true))
                                     continuation.finish()
                                     return
                                 }
-                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                continuation.yield(NativeToolTurnSnapshot(content: unsettledChange() ?? content, activities: activities))
                                 throw error
                             }
                         }
@@ -1305,6 +1304,9 @@ struct NativeToolLoop: Sendable {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
+                                }
+                                if state == .succeeded, definition.id == NativeCompanionProfileTools.toolID, NativeToolTurnRecord.madeChange(definition, value) {
+                                    profileChanged = true
                                 }
                                 if isSearch && webSearchCount >= maximumWebSearchCalls { stopped = true }
                             } catch is CancellationError {

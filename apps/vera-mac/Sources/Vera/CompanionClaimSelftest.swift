@@ -51,6 +51,8 @@ enum CompanionClaimSelftest {
         try await changeRefusedOnRetry()
         try await changeDroppedOnRetry()
         try await changeUnmatchedOnRetry()
+        try await changeCutOffOnRetry()
+        try await changeNoOpOnRetry()
         try await repeatedStart()
         try await twicePromised()
         try await knowledgeAnswer()
@@ -126,6 +128,47 @@ enum CompanionClaimSelftest {
         let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
         try require(answer.text == unchangedLine && harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .ask,
                     "When the extra turn's calls can't be run, the line still replaces any success claim: \(answer.text)")
+    }
+
+    static func changeCutOffOnRetry() async throws {
+        let harness = try harness({ _, messages in
+            retried(messages) ? Talk.say("Trash is now Not allowed.") : Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        harness.transport.failAfterStreaming { retried($0) }
+        try require(harness.store.sendText(trash, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        var shown = ""
+        try await NativeSessionFixture.eventually("The cut-off reply settles") {
+            let saved = (try? harness.repository.messages(conversationID: harness.threadID)) ?? []
+            guard let last = saved.last, last.role == .assistant, last.state != .streaming else { return false }
+            shown = last.text
+            return true
+        }
+        try require(shown.contains(unchangedLine) && !shown.contains("Trash is now Not allowed"),
+                    "A retry that streams a success claim and then fails still shows the unchanged line: \(shown)")
+    }
+
+    static func changeNoOpOnRetry() async throws {
+        let base = try harness({ _, _ in Talk.say("Okay.") }, verdicts: { _ in "{\"kind\": \"outcome\"}" })
+        base.store.conversationTurnLoop?.cancel()
+        guard let service = base.store.dotServiceOptions().first else { throw NativeTaskFixture.Failure.assertion("A service is offered") }
+        let action = base.store.dotSelectedServices(base.store.dotServiceOptions()).contains(service.id) ? "connect" : "disconnect"
+        let said = (action == "connect" ? "Use " : "Stop using ") + service.name + " here."
+        let told = "I " + (action == "connect" ? "connected " : "disconnected ") + service.name + "."
+        let harness = try harness({ _, messages in
+            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"authorized\"}") }
+            if Talk.answered(messages) { return Talk.say(told) }
+            if retried(messages) {
+                return Talk.hand([Talk.call(NativeCompanionProfileTools.name, ["action": .string(action), "value": .string(service.name)])])
+            }
+            return Talk.say(told)
+        }, verdicts: { text in text == told ? "{\"kind\": \"change\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, said, typed: true)
+        try require(answer.toolActivities.contains { $0.toolID == NativeCompanionProfileTools.toolID && $0.state == .succeeded },
+                    "The extra turn's call ran and changed nothing: \(answer.toolActivities.map { $0.result ?? "" })")
+        try require(answer.text == NativeCompanionClaim.unchanged(nil, choice: nil),
+                    "A call that ran but changed nothing still ends with the unchanged line: \(answer.text)")
     }
 
     static func changeDroppedOnRetry() async throws {

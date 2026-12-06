@@ -10,6 +10,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
     private var restrictionAnswer: @Sendable (String) -> String = { _ in NativeRequestAuthorizer.noRestrictions }
     private var refusalCheckAnswer = NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
     private var judgeScripted = false
+    private var failing: @Sendable ([NativeChatMessage]) -> Bool = { _ in false }
 
     var holding: Bool { lock.withLock { held } }
     let reply: Reply
@@ -23,6 +24,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
     func answerRefusalChecks(_ answer: String) { lock.withLock { refusalCheckAnswer = answer } }
 
     func scriptJudge() { lock.withLock { judgeScripted = true } }
+
+    func failAfterStreaming(when predicate: @escaping @Sendable ([NativeChatMessage]) -> Bool) { lock.withLock { failing = predicate } }
 
     func discoverModels() async throws -> [String] { ["local-model"] }
 
@@ -49,9 +52,10 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
                 continuation.onTermination = { _ in task.cancel() }
             }
         }
+        let fails = lock.withLock { failing }(messages)
         return AsyncThrowingStream { continuation in
             continuation.yield(snapshot)
-            continuation.finish()
+            if fails { continuation.finish(throwing: URLError(.networkConnectionLost)) } else { continuation.finish() }
         }
     }
 
