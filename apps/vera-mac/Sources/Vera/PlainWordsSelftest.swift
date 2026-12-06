@@ -122,6 +122,16 @@ extension SelfTest {
         let removedNote = RuleRows.row(removedNested, places: setUp, now: Date(), calendar: .current).note?.plain(name: nil) ?? ""
         try require(setUp.serviceNames(for: removedNested).isEmpty && !removedNote.contains("Studio is no longer here") && removedNote.hasPrefix("Its service is no longer here"),
                     "A removed service is never reported as one that is still set up: \(removedNote)")
+        var never = taggedNested
+        never.effect = .forbid
+        never.scope = .conversation("plain-words-chat")
+        var neverPlaces = RulePlaces()
+        neverPlaces.chats["plain-words-chat"] = "Evening lights"
+        neverPlaces.serviceNames = ["0a1b2c3d-0000-4000-8000-0000000000aa": "Tools in Studio"]
+        neverPlaces.serviceIDs = ["0a1b2c3d-0000-4000-8000-0000000000aa"]
+        let neverRow = RuleRows.row(never, places: neverPlaces, now: Date(), calendar: .current)
+        try require(neverRow.widenQuestion == "Never allow \u{201C}set widget\u{201D} in Tools in Studio, everywhere?",
+                    "Apply everywhere asks with the same service name as the row: \(String(describing: neverRow.widenQuestion))")
         try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
                     "A set-up service whose name holds the word in is matched whole: \(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]))")
         let quotedTool = NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: "tool-quoted", target: nil, effect: .allow,

@@ -410,9 +410,9 @@ enum RuleRows {
         return record.effect == .forbid || !wholeServiceTool(record) || confirm(record, places: places) != nil
     }
 
-    static func widenQuestion(_ record: NativeRuleRecord, tools: [String: String] = [:]) -> String? {
+    static func widenQuestion(_ record: NativeRuleRecord, tools: [String: String] = [:], services: [String] = []) -> String? {
         guard widens(record), record.effect == .forbid else { return nil }
-        return "\(sentence(record, tools: tools)), everywhere?"
+        return "\(sentence(record, tools: tools, services: services)), everywhere?"
     }
 
     static func row(_ record: NativeRuleRecord, places: RulePlaces, now: Date, calendar: Calendar) -> RuleRow {
@@ -432,7 +432,7 @@ enum RuleRows {
         return RuleRow(id: record.id, source: .saved(record.id), sentence: sentence(record, tools: places.tools, services: places.serviceNames(for: record)),
                        place: place(record.scope, places: places),
                        note: notes.isEmpty ? nil : .parts(notes), off: record.status == .disabled,
-                       widens: widens(record, places: places), widenQuestion: widenQuestion(record, tools: places.tools),
+                       widens: widens(record, places: places), widenQuestion: widenQuestion(record, tools: places.tools, services: places.serviceNames(for: record)),
                        confirm: widens(record, places: places) ? confirm(record, places: places) : nil)
     }
 
