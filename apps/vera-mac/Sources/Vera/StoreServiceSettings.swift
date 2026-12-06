@@ -92,6 +92,8 @@ extension ChatStore {
             } else {
                 var kept = record
                 kept.id = UUID().uuidString.lowercased()
+                kept.originMessageID = nil
+                kept.originToolCallID = nil
                 _ = try? store.add(kept)
             }
         }

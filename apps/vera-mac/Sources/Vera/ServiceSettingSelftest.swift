@@ -195,7 +195,11 @@ enum ServiceSettingSelftest {
         try require(store.moveWholeToolRules(manager.servers) == 1 && status(second) == .revoked, "The interrupted move finishes")
 
         disk.failing = { _ in true }
-        _ = try allow("tag_update", server: server)
+        guard store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: server.toolID("tag_update"), target: tag, effect: .allow,
+                                                   statement: "Always allow: tag_update", origin: .confirmCard, originConversationID: "c",
+                                                   originMessageID: UUID().uuidString.lowercased(), originToolCallID: "call-1")) != nil else {
+            throw NativeTaskFixture.Failure.assertion("The card-shaped rule saves")
+        }
         func kept() -> [NativeRuleRecord] {
             store.ruleRecords.filter { $0.toolID == server.toolID("tag_update") && $0.scope == .everywhere && $0.status == .active && $0.remainingUses == nil }
         }
