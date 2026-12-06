@@ -102,6 +102,20 @@ extension SelfTest {
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
+        try require(RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub", titled: true) == "\u{201C}Set_Widget\u{201D} in Hub"
+                    && RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub") == "\u{201C}Set Widget\u{201D} in Hub",
+                    "A title the service sent is quoted exactly, and only a bare raw name is made readable")
+        let nested = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-nested", target: nil, effect: .allow,
+                                      statement: "Always allow: set_widget in Tools in Studio", origin: .confirmCard, originConversationID: nil,
+                                      remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+                    "A set-up service whose name holds the word in is matched whole: \(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]))")
+        let quotedTool = NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: "tool-quoted", target: nil, effect: .allow,
+                                          statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard, originConversationID: nil,
+                                          remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        try require(RuleRows.sentence(quotedTool, tools: ["tool-quoted": "\u{201C}Call HA-MCP Tool\u{201D}"]) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}"
+                    && RuleRows.sentence(quotedTool, tools: [:]) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}",
+                    "A quoted tool name follows the lead with no colon, live or saved")
         try require(RuleRows.doesWhat("API key check. Second sentence.") == "API key check", "An acronym at the start keeps its case")
 
         let now = Date()
@@ -130,9 +144,9 @@ extension SelfTest {
         try require(RuleRows.row(savedWithService, places: removed, now: now, calendar: .current).note.map { !$0.plain(name: nil).contains("no longer here") } ?? true,
                     "A configured service that isn't connected right now is not called gone")
         var unlisted = RulePlaces()
-        unlisted.servicesUnlisted = true
+        unlisted.serviceIDs = ["0a1b2c3d-0000-4000-8000-000000000001"]
         try require(RuleRows.row(savedWithService, places: unlisted, now: now, calendar: .current).note.map { !$0.plain(name: nil).contains("no longer here") } ?? true,
-                    "An untagged rule isn't called gone while a configured service hasn't listed its tools")
+                    "An untagged rule isn't called gone while any service is set up, even one that no longer lists its tool")
         var tagged = savedWithService
         tagged.target = NativeRuleTarget.make(.service, "9d2e4f61-3b8a-4f0c-b7d2-6a1c5e8f0b93:binding")
         try require(RuleRows.row(tagged, places: unlisted, now: now, calendar: .current).note?.plain(name: nil).hasPrefix("Home Assistant is no longer here") == true,
