@@ -87,6 +87,10 @@ extension SelfTest {
         }
         let hashtag = NativeDocumentWorker.parseSectionText("#garden tips\n---\nWater weekly.", heading: "Watering")
         try require(hashtag == .accepted("Water weekly."), "An underlined heading that starts with a hash is taken whole: \(hashtag)")
+        let tightDefinition = NativeDocumentWorker.parseSectionText("[guide]: https://example.com/guide\nWatering advice\n---\nRead [guide].", heading: "Watering")
+        try require(tightDefinition == .accepted("[guide]: https://example.com/guide\nRead [guide]."), "A link definition right above an underlined heading is kept: \(tightDefinition)")
+        let boldFirst = NativeDocumentWorker.parseSectionText("**Watering**\nYour plants\n---\nWater weekly.", heading: "Watering")
+        try require(boldFirst == .accepted("Water weekly."), "An underlined heading whose first line restates the heading in bold is taken whole: \(boldFirst)")
         let twice = NativeDocumentWorker.parseSectionText("## Watering\n\n## Winter\n\nWater less.", heading: "Watering")
         try require(twice == .rejected("empty_heading"), "Only one opening heading is taken as the restated one: \(twice)")
         let referenced = NativeDocumentWorker.parseSectionText("[guide]: https://example.com/guide\n\n## Watering advice\n\nRead [guide].", heading: "Watering")

@@ -44,14 +44,12 @@ enum DocumentBody {
         let lines = markdown.components(separatedBy: "\n")
         let start = Int(cmark_node_get_start_line(first)) - 1
         guard start >= 0, start < lines.count else { return markdown }
-        let end: Int
         if lines[start].range(of: "^ {0,3}#{1,6}([ \t]|$)", options: .regularExpression) != nil {
-            end = start
-        } else {
-            guard let underline = lines.indices.dropFirst(start + 1).first(where: { setextUnderline(lines[$0]) }) else { return markdown }
-            end = underline
+            return (lines[..<start] + lines[(start + 1)...]).joined(separator: "\n")
         }
-        return (lines[..<start] + lines[(end + 1)...]).joined(separator: "\n")
+        guard let underline = lines.indices.dropFirst(start + 1).first(where: { setextUnderline(lines[$0]) }) else { return markdown }
+        let definitions = lines[start..<underline].prefix { $0.range(of: "^ {0,3}\\[[^\\]]+\\]:[ \t]*\\S", options: .regularExpression) != nil }
+        return (lines[..<start] + definitions + lines[(underline + 1)...]).joined(separator: "\n")
     }
 
     private static func setextUnderline(_ line: String) -> Bool {
