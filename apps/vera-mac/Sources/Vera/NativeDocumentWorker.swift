@@ -697,15 +697,10 @@ enum NativeDocumentWorker {
         let strangers = others.filter { !DocumentBody.names($0, among: heading.map { [$0] } ?? []) }
         if !strangers.isEmpty {
             let own = heading ?? ""
-            let peers = DocumentBody.headings(text, deepest: 2).filter { shown in
-                if DocumentBody.names(shown, among: strangers) { return !DocumentBody.names(shown, among: [own]) }
-                return !DocumentBody.claims(shown, own) && strangers.contains { DocumentBody.claims(shown, $0) }
-            }
-            let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
-            if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 {
+            if holdsOtherSections(text, own: own, strangers: strangers) {
                 guard let kept = DocumentBody.part(text, own: own, others: strangers).map(SectionReply.blankLinesTrimmed), !kept.isEmpty,
                       !DocumentBody.sectionEmpty(heading: own, body: kept),
-                      parseSectionText(kept, heading: nil, others: strangers).reason == nil else { return .rejected("other_section") }
+                      !holdsOtherSections(kept, own: own, strangers: strangers) else { return .rejected("other_section") }
                 text = kept
                 guard printable(text, allowNewlines: true) else { return .rejected("characters") }
                 if DocumentBody.sectionEmpty(heading: own, body: text) { return .rejected("empty_heading") }
@@ -720,6 +715,15 @@ enum NativeDocumentWorker {
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
         if let heading, DocumentBody.sectionEmpty(heading: heading, body: text) { return .rejected("empty_heading") }
         return .accepted(text)
+    }
+
+    private static func holdsOtherSections(_ text: String, own: String, strangers: [String]) -> Bool {
+        let peers = DocumentBody.headings(text, deepest: 2).filter { shown in
+            if DocumentBody.names(shown, among: strangers) { return !DocumentBody.names(shown, among: [own]) }
+            return !DocumentBody.claims(shown, own) && strangers.contains { DocumentBody.claims(shown, $0) }
+        }
+        let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
+        return !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2
     }
 
     static func otherHeadings(_ checkpoint: NativeDocumentCheckpoint, _ index: Int) -> [String] {

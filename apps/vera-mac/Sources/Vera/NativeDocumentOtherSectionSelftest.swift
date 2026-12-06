@@ -72,6 +72,9 @@ enum NativeDocumentOtherSectionSelftest {
         let stillMixed = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\nFebruary text.\n\n### January\n\nMore.\n\n### March\n\nMore.",
                                                                heading: "February", others: others("February"))
         try require(stillMixed.reason == "other_section", "a kept part that still holds other sections is refused")
+        let template = NativeDocumentWorker.parseSectionText("## Introduction\n\nThis guide explains the document format.\n\n## Template\n\n```markdown\n## Usage\n\nDescribe how to use your package here.\n```\n\n## Usage\n\nCopy the template into your README.",
+                                                             heading: "Template", others: ["Introduction", "Usage"])
+        try require(template.value == "```markdown\n## Usage\n\nDescribe how to use your package here.\n```", "a kept fenced Markdown example preserves its fence and outline heading")
         let untouched = ["## February\n\n" + body("February"), body("February"), "**February**\n\n" + body("February"),
                          body("February") + "\n\n### January leftovers\n\nFinish what January left.", "{\"text\":\"## February\\n\\nShort.\"}"]
         for reply in untouched {
