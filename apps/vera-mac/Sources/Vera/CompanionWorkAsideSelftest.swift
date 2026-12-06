@@ -258,7 +258,7 @@ enum CompanionWorkAsideFixture {
         let watered = CompanionTalkBox<[String]>([])
         let tools = [waterTool(entered, gate, watered)]
         let thread = harness.thread
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         let fixed = harness
         let id = try fixed.create("Water the north and south beds")
         let running = Task { try await fixed.step() }
@@ -549,7 +549,7 @@ enum CompanionWorkAsideFixture {
         let gate = NativeSessionGate()
         let tools = NativeCompanionHarness.tools(harness.service, reconcile: false)
         let thread = harness.thread
-        harness.environment.context = { _, _ in
+        harness.environment.context = { _ in
             if armed.value {
                 armed.value = false
                 entered.value = true
@@ -716,7 +716,7 @@ enum CompanionWorkAsideFixture {
             let grants = NativeFolderGrantSource()
             let tools = NativeCompanionHarness.tools(NativeCompanionFakeService(), reconcile: false)
             let environment = NativeCompanionWorkerEnvironment(
-                context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+                context: { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
                 authority: { conversation, request in
                     NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
                 },
@@ -1362,7 +1362,7 @@ enum CompanionWorkAsideFixture {
     }
 
     static func changeRequest(_ work: String) throws -> NativeResearchTaskRequest {
-        try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "Change it.")
+        try ChatStore.companionRequest(work, said: "Change it.")
     }
 
     static func changeIsOneStep() async throws {
@@ -1483,7 +1483,7 @@ enum CompanionWorkAsideFixture {
         let harness = try await asideHarness(released: released, workers: { exchange in
             let ledger = NativeEffectLedgerStore(database: exchange.store.database)
             let environment = NativeCompanionWorkerEnvironment(
-                context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+                context: { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
                 authority: { conversation, request in
                     NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
                 },
@@ -1762,7 +1762,7 @@ enum CompanionWorkAsideFixture {
         let old = try await Talk.start(harness, Talk.libraries)
         try await Talk.settle(harness, old, .going)
         try await Talk.eventually("The work is running") { (try? Talk.engineRecord(harness, old))??.state == .running }
-        harness.store.dotProfile.connectedToolIDs = ["notes\u{0007}"]
+        harness.store.dotProfileReady = false
         let count = try harness.repository.taskReferences(conversationID: nil).count
         let reply = try await Talk.send(harness, ask)
         let result = Talk.results(reply).first ?? ""
@@ -1895,7 +1895,7 @@ enum CompanionWorkAsideFixture {
         try harness.repository.saveMessage(user, conversationID: harness.threadID, ordinal: 9000)
         try harness.repository.saveMessage(assistant, conversationID: harness.threadID, ordinal: 9001)
         let later = try await service.submit(origin: NativeTaskOrigin(conversationID: harness.threadID, userMessageID: user.id, assistantMessageID: assistant.id),
-                                             request: try ChatStore.companionRequest(Talk.seeds, connectedToolIDs: nil, said: ""))
+                                             request: try ChatStore.companionRequest(Talk.seeds, said: ""))
         harness.store.reloadNativeTaskReferences()
         try await Talk.settle(harness, later, .going)
         open.value = true

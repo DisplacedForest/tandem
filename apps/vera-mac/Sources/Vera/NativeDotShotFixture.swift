@@ -19,17 +19,4 @@ enum NativeDotShotFixture {
         store.dotProfile = NativeDotProfile(state: paused ? .paused : .active, setupCompleted: setupCompleted)
         store.openVeraThread()
     }
-
-    static var options: [NativeDotServiceOption] {
-        let catalog = NativeChatToolCatalog.tools(veraAPIConfigured: false, imageConfigured: true, searchConfigured: true)
-            .filter(\.available)
-            .prefix(3)
-            .map { NativeDotServiceOption(id: $0.id, name: $0.name, detail: $0.summary, toolIDs: [$0.id]) }
-        return catalog + [NativeDotServiceOption(id: "service:garden", name: "Garden sensors", detail: "4 tools from this service",
-                                                 toolIDs: ["garden-a", "garden-b", "garden-c", "garden-d"])]
-    }
-
-    static var selected: Set<String> {
-        Set(options.dropFirst().map(\.id))
-    }
 }

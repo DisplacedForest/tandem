@@ -5,7 +5,7 @@ import SwiftUI
 enum NameStylingShot {
     static let views: Set<String> = ["name-dot-settings-reset-failed", "name-dot-settings", "name-surfaces", "name-surfaces-chat", "name-appearance-draft",
                                      "name-not-connected", "name-not-connected-chat", "name-artifacts-filter", "name-scheduled-paused",
-                                     "name-thread-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
+                                     "name-thread-error", "name-thread-load-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
                                      "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
 
     static func render(to path: String, view: String, appearance: String) {
@@ -87,6 +87,12 @@ enum NameStylingShot {
             store.section = .vera
             store.openVeraThread()
             store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            root = AnyView(ChatPane())
+        case "name-thread-load-error":
+            size = NSSize(width: 900, height: 620)
+            store.section = .vera
+            store.openVeraThread()
+            store.reportCompanionConfigurationError(CompanionErrorCopy.loadLead, description: "The saved settings are damaged.", tail: CompanionErrorCopy.loadTail)
             root = AnyView(ChatPane())
         case "name-surfaces-chat":
             size = NSSize(width: 720, height: 360)

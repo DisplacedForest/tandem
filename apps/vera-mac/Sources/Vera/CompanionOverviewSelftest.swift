@@ -75,7 +75,6 @@ enum CompanionOverviewFixture {
         return CompanionOverviewModel.build(
             name: name,
             profile: NativeDotProfile(state: .active, setupCompleted: true),
-            services: "Can reach Web search, Documents and 1 more.",
             rules: "",
             activity: CompanionOverviewModel.activity(tasks: extraTasks + tasks() + extra, runs: [run], schedules: profileSchedules()),
             results: [
@@ -93,7 +92,6 @@ enum CompanionOverviewFixture {
         return CompanionOverviewModel.build(
             name: name,
             profile: NativeDotProfile(state: paused ? .paused : .active, setupCompleted: true),
-            services: "Can reach Web search, Documents and 1 more.",
             rules: "Ask first: commands and Trash. Not allowed: sending.",
             activity: CompanionOverviewModel.activity(tasks: tasks(), runs: runs(), schedules: schedules()),
             results: [
@@ -143,20 +141,7 @@ extension SelfTest {
                     && CompanionOverviewModel.pauseTitle(name: "Ada", paused: true) == "Resume Ada"
                     && CompanionOverviewModel.stopTitle == "Stop", "Global pause and per-task stop name different targets")
 
-        let options = [
-            NativeDotServiceOption(id: "a", name: "Web search", detail: "", toolIDs: ["a"]),
-            NativeDotServiceOption(id: "b", name: "Documents", detail: "", toolIDs: ["b"]),
-            NativeDotServiceOption(id: "c", name: "Images", detail: "", toolIDs: ["c"]),
-            NativeDotServiceOption(id: "d", name: "Calendar", detail: "", toolIDs: ["d"]),
-        ]
-        try require(CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b", "c", "d"]) == "Can reach every service that is turned on."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b"]) == "Can reach Web search, Documents."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b", "c", "d"].dropLast().reduce(into: Set<String>()) { $0.insert($1) }) == "Can reach Web search, Documents, Images."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: []) == "No services connected."
-                    && CompanionOverviewModel.servicesLine(options: [], selected: []) == "No services turned on yet.",
-                    "The services line says what the companion can reach in plain words")
-
-        let emptyModel = CompanionOverviewModel.build(name: "Ada", profile: NativeDotProfile(), services: "No services turned on yet.",
+        let emptyModel = CompanionOverviewModel.build(name: "Ada", profile: NativeDotProfile(),
                                                       rules: "", activity: [], results: [])
         try require(emptyModel.activity.isEmpty && emptyModel.outputs.isEmpty && !emptyModel.paused,
                     "An unset companion has empty sections")
@@ -315,7 +300,7 @@ extension SelfTest {
         try require(CompanionProfileCopy.toggleTitle(name: "Ada", open: false) == "Open Ada's profile"
                     && CompanionProfileCopy.toggleTitle(name: "Ada", open: true) == "Close Ada's profile",
                     "The profile toggle names the companion")
-        let unnamed = CompanionOverviewModel.build(name: CompanionSubject(nil).leading, profile: NativeDotProfile(), services: "",
+        let unnamed = CompanionOverviewModel.build(name: CompanionSubject(nil).leading, profile: NativeDotProfile(),
                                                    rules: "", activity: [], results: [])
         try require(CompanionProfileCopy.toggleTitle(name: unnamed.mention, open: false) == "Open your companion's profile"
                     && CompanionProfileCopy.toggleTitle(name: unnamed.mention, open: true) == "Close your companion's profile",

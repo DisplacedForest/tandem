@@ -800,7 +800,6 @@ struct IntegrationsInstallSheet: View {
         .padding(24).frame(width: 480)
         .onChange(of: draft.step) { _, step in
             guard step == .installed else { return }
-            store.connectAddedService(draft.id, scopes: draft.scopes)
             onInstalled(draft.id)
             dismiss()
         }

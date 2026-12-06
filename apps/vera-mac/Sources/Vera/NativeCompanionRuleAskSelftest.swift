@@ -15,7 +15,7 @@ final class RuleAskCheck: @unchecked Sendable {
 
     var calls: [[NativeChatMessage]] { lock.withLock { asked } }
 
-    nonisolated static let markers = ["Change a permission rule in this conversation", "the connected service"]
+    nonisolated static let markers = ["Change a permission rule in this conversation"]
 
     static func about(_ content: String) -> Bool {
         markers.contains { content.contains($0) }
@@ -184,13 +184,6 @@ enum NativeCompanionRuleAskFixture {
 
     static func savedRules(_ harness: Harness) throws -> NativeConversationRules? {
         try harness.repository.listConversations().first { $0.id == harness.threadID }?.rules
-    }
-
-    static func connected(_ harness: Harness) -> Bool {
-        let options = harness.store.dotServiceOptions()
-        let ids: [String] = options.filter { $0.name == reminders }.map(\.id)
-        guard let id = ids.first else { return false }
-        return harness.store.dotSelectedServices(options).contains(id)
     }
 
     static func expectedAsk(_ arguments: [String: NativeJSONValue]) throws -> String {
@@ -410,9 +403,9 @@ enum NativeCompanionRuleAskFixture {
         let other = await refused { _ = try await tool.execute(rule(.commands, .handOff)) }
         try require(other == NativeCompanionProfileTools.notAsked, "A pass for one rule never covers another: \(other ?? "none")")
         let drop = await refused { _ = try await tool.execute(service("disconnect")) }
-        try require(drop == NativeCompanionProfileTools.notAsked, "A pass for a rule never covers a disconnect: \(drop ?? "none")")
+        try require(drop != nil, "A pass for a rule never covers a retired disconnect: \(drop ?? "none")")
         let sameRules: Bool = try savedRules(harness) == rulesBefore
-        try require(sameRules && choice(harness, .commands) == nil && connected(harness) && harness.store.dotProfile == profileBefore,
+        try require(sameRules && choice(harness, .commands) == nil && harness.store.dotProfile == profileBefore,
                     "Nothing was saved for the changes that were not asked")
         let ran = try await tool.execute(asked)
         let ranText: String = (try? NativeToolLoop.serializedResult(ran)) ?? ""
@@ -448,7 +441,7 @@ enum NativeCompanionRuleAskFixture {
             let start: Int = messages.lastIndex(where: { $0.role == "user" }) ?? 0
             let answers: Int = messages[start...].filter { $0.role == "tool" }.count
             switch answers {
-            case 0: return Talk.hand([profile(service("disconnect"))])
+            case 0: return Talk.hand([profile(rule(.fileEdits, .handOff))])
             case 1: return Talk.hand([Talk.general("Count the seed trays in the shed")])
             default: return Talk.say("Okay.")
             }
@@ -458,10 +451,10 @@ enum NativeCompanionRuleAskFixture {
         let reply: Message = try await send(harness, ask)
         let found: [NativeToolActivity] = activities(reply)
         let sentence: String? = refusal(found.first)
-        try require(found.count == 1 && found.first?.round == 1, "The service change came in the first round: \(found.map(\.round))")
-        try require(sentence == NativeCompanionProfileTools.notAsked, "The service change is refused as not asked: \(sentence ?? "none")")
+        try require(found.count == 1 && found.first?.round == 1, "The rule change came in the first round: \(found.map(\.round))")
+        try require(sentence == NativeCompanionProfileTools.notAsked, "The rule change is refused as not asked: \(sentence ?? "none")")
         try require(harness.check.calls.count == 1, "The check was asked once: \(harness.check.calls.count)")
-        try require(connected(harness) && harness.store.dotProfile == profileBefore, "The service stays connected and the profile is unchanged")
+        try require(choice(harness, .fileEdits) == nil && harness.store.dotProfile == profileBefore, "The rule and the profile are unchanged")
         let handed: [NativeToolActivity] = reply.toolActivities.filter { $0.name == NativeTaskTools.toolName }
         let round: Int? = handed.first?.round
         try require(handed.count == 1 && round == 2, "The hand-off came in the second round: \(String(describing: round))")
@@ -542,44 +535,18 @@ enum NativeCompanionRuleAskFixture {
         let drop = "Stop using Apple Reminders here."
         let add = "Use Apple Reminders here again."
         let harness = try harness(reply: scripted([drop: [profile(service("disconnect"))], add: [profile(service("connect"))]]))
-        let offered: Bool = harness.store.dotServiceOptions().contains { $0.name == reminders }
-        try require(offered && connected(harness), "The service is offered and connected to start with")
-        harness.check.mode = .no
+        harness.check.mode = .yes
         let profileBefore: NativeDotProfile = harness.store.dotProfile
-        let first = activities(try await send(harness, drop)).first
-        try require(refusal(first) == NativeCompanionProfileTools.notAsked && connected(harness) && harness.store.dotProfile == profileBefore,
-                    "An unasked disconnect is refused: \(first?.result ?? "none")")
-        harness.check.mode = .yes
-        let second = activities(try await send(harness, drop)).first
-        try require(outcome(second) == "Profile updated." && !connected(harness), "An asked disconnect works: \(second?.result ?? "none")")
-        let offBefore = harness.store.dotProfile
-        let again = activities(try await send(harness, drop)).first
-        let offCarded: Bool = again?.confirmationRequired ?? true
-        try require(outcome(again) == NativeCompanionProfileTools.alreadyOff && !offCarded && harness.store.dotProfile == offBefore,
-                    "Disconnecting a service that's already off leaves the profile as it was, shows no card and says so: \(again?.result ?? "none")")
-        harness.check.mode = .no
-        let third = activities(try await send(harness, add)).first
-        let thirdCarded: Bool = third?.confirmationRequired ?? true
-        try require(refusal(third) == NativeCompanionProfileTools.notAsked && !thirdCarded && !connected(harness),
-                    "An unasked connect is refused with no card: \(third?.result ?? "none")")
-        harness.check.mode = .yes
-        let accepted: Bool = harness.store.sendText(add, conversationID: harness.threadID, fromComposer: true)
-        try require(accepted, "The connect request is accepted")
-        try await CompanionTalkControlFixture.eventually("An asked connect shows its card") { !harness.store.turnConfirmations.isEmpty }
-        guard let (reply, request) = harness.store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("The card exists") }
-        try require(NativeCompanionProfileTools.prompt(request) == "Allow this companion to use Apple Reminders?", "The card names the service")
-        try require(!connected(harness), "Nothing connects while the card is up")
-        harness.store.resolveTurnConfirmation(reply, approved: true, requestID: request.id)
-        try await CompanionTalkControlFixture.eventually("The connect settles") {
-            !harness.store.conversationTurns.contains { $0.state == .pending || $0.state == .running }
+        for said in [drop, add] {
+            let activity = activities(try await send(harness, said)).first
+            let carded: Bool = activity?.confirmationRequired ?? true
+            try require(refusal(activity) != nil && outcome(activity) == nil && !carded && harness.store.turnConfirmations.isEmpty,
+                        "A retired service change is refused with no card: \(activity?.result ?? "none")")
         }
-        try require(connected(harness), "Allow on the card connects the service")
-        let onBefore = harness.store.dotProfile
-        let repeated = activities(try await send(harness, add)).first
-        let onCarded: Bool = repeated?.confirmationRequired ?? true
-        try require(outcome(repeated) == NativeCompanionProfileTools.alreadyConnected && !onCarded && harness.store.dotProfile == onBefore,
-                    "Connecting a service that's already on leaves the profile as it was, shows no card and says so: \(repeated?.result ?? "none")")
-        let told: NativeJSONValue = .object(["result": .string(NativeCompanionProfileTools.alreadyConnected), "changed": .bool(false)])
+        try require(harness.check.calls.isEmpty && harness.store.dotProfile == profileBefore, "The check is never asked and the profile is unchanged")
+        try require(NativeCompanionProfileTools.asks(("connect", reminders, nil)) == nil && NativeCompanionProfileTools.asks(("disconnect", reminders, nil)) == nil,
+                    "Retired service changes have no check sentence")
+        let told: NativeJSONValue = .object(["result": .string("Nothing was changed."), "changed": .bool(false)])
         var tool = NativeToolDefinition(id: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name, title: "Update companion profile",
                                         description: "Fixture", parameters: .object(["type": .string("object")]), confirmation: .none,
                                         isAvailable: { true }, execute: { _ in told })
@@ -587,14 +554,6 @@ enum NativeCompanionRuleAskFixture {
         let counted: Bool = NativeToolTurnRecord.madeChange(tool, told)
         let plain: Bool = NativeToolTurnRecord.madeChange(tool, .object(["result": .string("Profile updated.")]))
         try require(!counted && plain, "A result that says nothing changed isn't counted as a change, and one that doesn't say so still is")
-        let connectAsk: String = NativeCompanionProfileTools.asks(("connect", reminders, nil)) ?? ""
-        let disconnectAsk: String = NativeCompanionProfileTools.asks(("disconnect", reminders, nil)) ?? ""
-        try require(connectAsk == "Change the assistant's saved settings so it can use the connected service \"Apple Reminders\" from now on. "
-                    + "Answer authorized only if the message clearly asks to connect or start using this service.",
-                    "Connecting is put to the check as a settings change: \(connectAsk)")
-        try require(disconnectAsk == "Change the assistant's saved settings so it stops using the connected service \"Apple Reminders\" from now on. "
-                    + "Answer authorized only if the message clearly asks to disconnect or stop using this service.",
-                    "Disconnecting is put to the check as a settings change: \(disconnectAsk)")
     }
 
     static func unguarded() async throws {
@@ -655,12 +614,13 @@ enum NativeCompanionRuleAskFixture {
         guard let tool = harness.store.companionProfileTool(for: typedTurn, gate: gateValue) else {
             throw NativeTaskFixture.Failure.assertion("The profile tool is offered")
         }
-        let changes: [[String: NativeJSONValue]] = [rule(.fileEdits, .handOff), service("disconnect"), service("connect")]
-        for change in changes {
-            let sentence = await refused { _ = try await tool.execute(change) }
-            try require(sentence == NativeCompanionProfileTools.notAsked, "A guarded change run without the admission step is refused: \(sentence ?? "none")")
+        let sentence = await refused { _ = try await tool.execute(rule(.fileEdits, .handOff)) }
+        try require(sentence == NativeCompanionProfileTools.notAsked, "A guarded change run without the admission step is refused: \(sentence ?? "none")")
+        for retired in [service("disconnect"), service("connect")] {
+            let refusedRetired = await refused { _ = try await tool.execute(retired) }
+            try require(refusedRetired != nil, "A retired service change is refused when run directly")
         }
-        try require(choice(harness, .fileEdits) == nil && connected(harness) && harness.check.calls.isEmpty,
+        try require(choice(harness, .fileEdits) == nil && harness.check.calls.isEmpty,
                     "Nothing changed and the check was not asked")
     }
 

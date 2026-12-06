@@ -13,16 +13,16 @@ extension SelfTest {
             (NativeScheduleControls.title(.resumeAssistant), "Resume Ada", "Resume your companion"),
             (DotProfileCopy.startOver, "Removes the conversation, what Ada remembered from it and its schedules. Your Library is kept.",
              "Removes the conversation, what your companion remembered from it and its schedules. Your Library is kept."),
-            (DotProfileCopy.subtitle, "Choose what Ada can reach and set what asks first. You can change all of this later from the header.",
-             "Choose what your companion can reach and set what asks first. You can change all of this later from the header."),
+            (DotProfileCopy.subtitle, "Set Ada's name and what asks first. You can change all of this later from the header.",
+             "Set your companion's name and what asks first. You can change all of this later from the header."),
             (ArtifactLibrarySelection.companionFilterTitle, "From Ada", "From your companion"),
             ("Ask anything. It goes to {name}'s thread.", "Ask anything. It goes to Ada's thread.", "Ask anything. It goes to your companion's thread."),
             (CompanionErrorCopy.saveLead + "disk full", "Ada's settings couldn't be saved: disk full", "Your companion's settings couldn't be saved: disk full"),
             (CompanionErrorCopy.clearLead + "disk full", "Ada's settings couldn't be cleared: disk full", "Your companion's settings couldn't be cleared: disk full"),
             (CompanionErrorCopy.threadLead + "disk full", "Ada's thread couldn't be created: disk full", "Your companion's thread couldn't be created: disk full"),
             (CompanionErrorCopy.loadLead + "disk full" + CompanionErrorCopy.loadTail,
-             "Ada's settings couldn't load: disk full Scheduled work is paused and no services are connected until the settings are saved again.",
-             "Your companion's settings couldn't load: disk full Scheduled work is paused and no services are connected until the settings are saved again."),
+             "Ada's settings couldn't load: disk full Nothing is started or run on a schedule until you save these settings again.",
+             "Your companion's settings couldn't load: disk full Nothing is started or run on a schedule until you save these settings again."),
         ]
         for (template, named, unnamed) in cases {
             try require(template.contains(placeholder), "The template names the companion: \(template)")

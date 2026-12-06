@@ -160,11 +160,12 @@ extension SelfTest {
         }
 
         let profile = try request(id: "pr1", toolID: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name,
-                                  title: "Update companion profile", arguments: ["action": "connect", "value": joined], subject: nil)
+                                  title: "Update companion profile", arguments: ["action": "rule", "category": NativeActionClass.fileEdits.rawValue, "value": NativeRuleChoice.ask.rawValue], subject: nil)
         let profilePrompt = NativeToolConfirmationBar.prompt(for: profile)
-        try require(profilePrompt == "Allow this companion to use \(joined)?", "A profile tool card asks about the exact value")
+        let expectedProfile = NativeCompanionProfileTools.cardPrompt(.fileEdits, .ask)
+        try require(profilePrompt == expectedProfile, "A profile tool card asks about the exact change")
         let profileLine = NativeToolConfirmationBar.sentenceLine(for: profile, prompt: profilePrompt, actor: placeholder)
-        try require(nameParts(profileLine) == 0 && profileLine == .literal("Allow this companion to use \(joined)?"),
+        try require(nameParts(profileLine) == 0 && profileLine == .literal(expectedProfile),
                     "A profile tool card is all literal")
         for name in names {
             try require(profileLine.plain(name: name) == profilePrompt, "A profile tool card reads unchanged for \(name ?? "no name")")
