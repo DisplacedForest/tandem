@@ -76,6 +76,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             guard let store = self?.lock.withLock({ self?.store }) else { return false }
             return await MainActor.run { store.writeServiceSetting(setting) }
         }
+        environment.settingAllows = { [weak self] setting in
+            guard let store = self?.lock.withLock({ self?.store }), let toolID = setting.toolID else { return false }
+            return await MainActor.run { store.pluginsAllows(toolID: toolID) }
+        }
         environment.recordsChanged = { [weak self] in
             guard let rules = self?.lock.withLock({ self?.rules }) else { return }
             ChatStore.reloadRules(rules, from: NativeRuleRecordStore(database: database))

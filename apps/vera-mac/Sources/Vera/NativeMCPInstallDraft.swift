@@ -148,7 +148,7 @@ final class NativeMCPInstallDraft: ObservableObject {
         self.config = config
         var row = catalogue.configurationRow(for: entry, name: name, endpoint: endpoint, authentication: authentication,
                                              scopes: IntegrationsText.scopeKeys.filter { scopes.contains($0) }, id: id)
-        let current = config.nativeMCPServerRows.first { ($0["id"] as? String)?.lowercased() == id }
+        let current = config.nativeMCPServerRows.first { ($0["id"] as? String)?.lowercased() == self.id }
         let merged = stored && current != nil
         let saved = merged ? NativeMCPServerConfiguration.load(["native_mcp_servers": [current ?? [:]]]).0.first?.permissions ?? NativeMCPStandingPermission() : permissions
         let permitted = merged ? NativeMCPStandingPermission.carrying(from: writtenPermissions, to: permissions, onto: saved) : permissions

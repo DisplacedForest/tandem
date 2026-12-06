@@ -221,7 +221,14 @@ extension ChatStore {
         switch row.source {
         case .saved(let id): revokeRuleRecord(id: id)
         case .service(let setting):
-            if !writeServiceSetting(setting) { rulesNotice = NativeCardChoices.notSaved }
+            let held = ruleRecords.filter { record in
+                guard Self.movable(record), let toolID = setting.toolID else { return false }
+                return record.toolID == toolID && (record.serviceTag == nil || record.serviceTag == setting.tag)
+            }
+            guard held.allSatisfy({ revokeRuleRecord(id: $0.id) }), writeServiceSetting(setting) else {
+                rulesNotice = NativeCardChoices.notSaved
+                return
+            }
         case .chat(let conversationID, let action): clearConversationRule(for: action, conversationID: conversationID)
         }
     }
@@ -236,10 +243,14 @@ extension ChatStore {
         guard case .saved(let id) = row.source, row.widens,
               let record = try? nativeRuleRecordStore?.record(id: id), RuleRows.widens(record) else { return false }
         if record.effect == .allow, RuleRows.wholeServiceTool(record) {
-            guard let needed = RuleRows.confirm(record, places: rulePlaces(for: [record])), needed.accepts(confirmed),
-                  let toolID = record.toolID, let tag = ruleServiceTags()[toolID], record.serviceTag == nil || record.serviceTag == tag,
-                  pluginsAllows(toolID: toolID) || writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { return false }
-            return revokeRuleRecord(id: id)
+            guard let needed = RuleRows.confirm(record, places: rulePlaces(for: [record])), needed.accepts(confirmed) else { return false }
+            var widened = record
+            widened.scope = .everywhere
+            if Self.movable(widened) {
+                guard let toolID = record.toolID, let tag = ruleServiceTags()[toolID], record.serviceTag == nil || record.serviceTag == tag,
+                      pluginsAllows(toolID: toolID) || writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { return false }
+                return revokeRuleRecord(id: id)
+            }
         }
         return updateRuleRecord(id: id) { $0.scope = .everywhere } != nil
     }

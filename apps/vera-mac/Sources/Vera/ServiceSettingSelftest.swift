@@ -182,7 +182,17 @@ enum ServiceSettingSelftest {
         let interrupted = try allow("post_update", server: server, target: tag)
         try require(store.ruleRows().filter { $0.sentence.contains("post update") && $0.place.plain(name: nil) == RuleRows.everywhere }.count == 1,
                     "A move interrupted between the settings write and the removal still shows one row")
-        try require(store.moveWholeToolRules(manager.servers) == 1 && status(interrupted) == .revoked, "The interrupted move finishes")
+        guard let shownRow = store.ruleRows().first(where: { $0.source == .service(NativeServiceSetting(tag: server.ruleTag, toolID: server.toolID("post_update"), allowed: false)) }) else {
+            throw NativeTaskFixture.Failure.assertion("The tool row is listed")
+        }
+        store.movingServiceRules = true
+        store.removeRule(shownRow)
+        store.movingServiceRules = false
+        try require(status(interrupted) == .revoked && !permissions(manager, server).allows("post_update") && store.moveWholeToolRules(manager.servers) == 0
+                    && !permissions(manager, server).allows("post_update"), "Removing the row after an interrupted move takes back the hidden rule too, so nothing comes back")
+        try require(store.writeServiceSetting(NativeServiceSetting(tag: server.ruleTag, toolID: server.toolID("post_update"), allowed: true)), "The tool is allowed again")
+        let second = try allow("post_update", server: server, target: tag)
+        try require(store.moveWholeToolRules(manager.servers) == 1 && status(second) == .revoked, "The interrupted move finishes")
 
         disk.failing = { _ in true }
         let pending = try allow("tag_update", server: server)
@@ -196,6 +206,29 @@ enum ServiceSettingSelftest {
         for _ in 0..<200 where status(elsewhere) != .revoked { try await Task.sleep(for: .milliseconds(10)) }
         try require(status(elsewhere) == .revoked && permissions(manager, reporting).tools == ["shelve_item"],
                     "A rule for a service that reports its tools moves the first time it connects")
+        await manager.disconnect(reporting.id)
+        guard let shelfRow = store.ruleRows().first(where: { $0.source == .service(NativeServiceSetting(tag: reporting.ruleTag, toolID: reporting.toolID("shelve_item"), allowed: false)) }) else {
+            throw NativeTaskFixture.Failure.assertion("The reporting service's row is listed while it is disconnected")
+        }
+        store.removeRule(shelfRow)
+        try require(permissions(manager, reporting).isEmpty && store.rulesNotice == nil, "A tool's row can be removed while its service is disconnected")
+
+        store.newConversation()
+        guard let chatID = store.selectedID else { throw NativeTaskFixture.Failure.assertion("A chat opens") }
+        let chatOnly = NativeRuleScope.conversation(chatID)
+        let limitedChat = try allow("move_update", server: server, scope: chatOnly, target: tag, uses: 1)
+        let offChat = try allow("move_update", server: server, scope: chatOnly, target: tag)
+        _ = store.disableRuleRecord(id: offChat.id)
+        for saved in [limitedChat, offChat] {
+            guard let record = store.ruleRecords.first(where: { $0.id == saved.id }), let row = store.ruleRows().first(where: { $0.id == record.id }), let confirm = row.confirm else {
+                throw NativeTaskFixture.Failure.assertion("The chat rule can be widened")
+            }
+            _ = store.widenRule(row, confirmed: confirm.confirmed)
+            let after = store.ruleRecords.first { $0.id == record.id }
+            try require(after?.scope == .everywhere && after?.status == record.status && after?.remainingUses == record.remainingUses
+                        && !permissions(manager, server).allows("move_update"),
+                        "Apply everywhere on a limited or switched off rule keeps it a rule with its limits and never sets Plugins")
+        }
     }
 
     static func order() async throws {

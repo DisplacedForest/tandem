@@ -174,6 +174,18 @@ enum ServiceAllowSelftest {
                     && written.all == [NativeServiceSetting(tag: binding, toolID: id, allowed: true)],
                     "The confirmed answer sets the tool in the service's settings, saves no rule and runs it: \(saving.all) \(written.all)")
 
+        let late = ServiceSettingsWritten()
+        var (expiring, lateConnection, _, _) = try await harness()
+        expiring.environment.writeSetting = { late.write($0) }
+        _ = try expiring.create("Post the update")
+        let lateCard = try await expiring.runUntilSettled()
+        let lateDecision = try expiring.decision(lateCard)
+        let lateShown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: lateDecision["service"] ?? [:]))
+        expiring.clock.advance(NativeEffectProposal.lifetime + 60)
+        try expiring.reply(lateCard, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(lateShown).confirmed), digest: lateDecision["digest"] as? String)
+        _ = try await expiring.runUntilSettled()
+        try require(lateConnection.count("post_update") == 0 && late.all.isEmpty, "An approval that expired saves nothing and runs nothing: \(late.all)")
+
         let earlier = ServiceAllowSaved()
         var (waiting, held, _, heldBinding) = try await harness()
         waiting.environment.saveRules = { drafts in earlier.add(drafts); return true }

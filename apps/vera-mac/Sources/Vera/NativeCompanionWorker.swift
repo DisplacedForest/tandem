@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var recordsChanged: @Sendable () -> Void = {}
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var writeSetting: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
+    var settingAllows: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
     var checkRecorded: NativeRequestAuthorizer.Recorder? = nil
@@ -1770,9 +1771,20 @@ struct NativeCompanionRun {
                     return nil
                 }
             }
+            var added: NativeServiceSetting?
             if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
-                let written: Bool
-                if let setting = NativeCardChoices.setting(chosen, subject: shown) { written = await environment.writeSetting(setting) } else { written = false }
+                guard environment.now() <= record.proposal.expiresAt || record.proposal.turnID != nil else {
+                    if record.state == .proposed { try? environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
+                    checkpoint.note(title, "not done")
+                    checkpoint.answer(call, NativeCompanionWorker.message("Not run: this approval expired, so nothing was saved."))
+                    return nil
+                }
+                var written = false
+                if let setting = NativeCardChoices.setting(chosen, subject: shown) {
+                    let already = await environment.settingAllows(setting)
+                    written = await environment.writeSetting(setting)
+                    if written, !already { added = setting }
+                }
                 guard written else {
                     var again = pending
                     again.coverage = NativeCardChoices.signature(shown)
@@ -1790,6 +1802,9 @@ struct NativeCompanionRun {
                                                          grantsRevision: authority.grantsRevision, decision: .ask,
                                                          decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply,
                                                          live: liveRevisions, rulesDurable: authority.resolver.durable)
+            if let added, case .refused = admission {
+                _ = await environment.writeSetting(NativeServiceSetting(tag: added.tag, toolID: added.toolID, allowed: false))
+            }
             if chosen.saves, case .admitted = admission, let shown {
                 let drafts = NativeCardChoices.records(chosen, subject: shown, place: cardPlace(authority), originMessageID: nil)
                 if !drafts.isEmpty { _ = environment.saveRules(drafts) }

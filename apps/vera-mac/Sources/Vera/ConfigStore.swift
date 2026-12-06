@@ -265,7 +265,8 @@ final class ConfigStore: ObservableObject {
               let server = servers[index], !NativeMCPAddressBook.unresolved(rows[index]) else { return false }
         var name: String?
         if let toolID = setting.toolID {
-            let known = server.readTools.union(server.actTools).union(nativeMCP.servers.filter { $0.id == server.id }.flatMap { $0.tools.map(\.remoteName) })
+            let known = server.readTools.union(server.actTools).union(server.permissions.tools)
+                .union(nativeMCP.servers.filter { $0.id == server.id }.flatMap { $0.tools.map(\.remoteName) })
             guard let found = known.sorted().first(where: { server.toolID($0) == toolID }) else { return false }
             name = found
         }
