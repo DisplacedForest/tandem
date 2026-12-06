@@ -37,6 +37,58 @@ extension SelfTest {
             messagesDigest: NativeTaskGenerationJob.digest(messages), deadlineSeconds: deadline, generation: 1)
     }
 
+    private static func hungCredentialThroughTheQueue() async throws {
+        let require = NativeTaskFixture.require
+        let endpoint = NativeEndpointProfile(id: "fixture-profile", name: "Fixture", baseURL: "https://provider.test/v1",
+            discoveredModels: ["fixture-model"], selectedModel: "fixture-model", selectionBasis: .user, lastDiscoveryAt: nil)
+        var settings = NativeChatSettings.fresh
+        settings.profiles = [endpoint]
+        settings.activeProfileID = endpoint.id
+        let frozen = settings
+        let credential = NativeHungCredential(blocking: 4)
+        let configuration = NativeTaskConfiguration(settings: { frozen }, credentialSeconds: 0.3, credential: { credential.read($0) })
+        let binding = NativeTaskProfileBinding(id: UUID().uuidString, profileID: endpoint.id,
+            provider: try NativeTaskEngineIdentity(URL(string: endpoint.baseURL)!), savedModel: endpoint.selectedModel,
+            executionModel: endpoint.selectedModel, limits: try NativeTaskGenerationLimits(), requiresCredential: true)
+        let repository = try LocalChatRepository(inMemory: true)
+        let counter = NativeTaskEngineCounter()
+        let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: counter) { job in
+            _ = try await configuration.load(binding)
+            if job.phase == "outline" {
+                return .text("{\"sections\":[{\"heading\":\"Layout\",\"instructions\":\"Describe the bench layout\"},{\"heading\":\"Tools\",\"instructions\":\"List the tools\"}]}")
+            }
+            return job.phase.hasPrefix("draft") ? .text("{\"text\":\"Draft for \(job.phase).\"}") : .text("{\"text\":\"Revised \(job.phase).\"}")
+        }
+        try await harness.start()
+        let first = ContinuousClock.now
+        let one = try await harness.submitDocument(title: "Bench plan", brief: "Workshop notes for the bench", inputs: ["Bench along the wall"])
+        try require(try await harness.wait(seconds: 10) { try harness.state(one) == .needsDecision },
+                    "Work whose credential read hangs stops and asks within seconds, not at the step limit")
+        let settled = nativeTaskSeconds(first.duration(to: .now))
+        let snapshot = try repository.taskProjection(id: one.id)!.snapshot!
+        let card = try NativeTaskProjection.display(reference: try repository.taskReference(id: one.id)!, snapshot: snapshot).card
+        try require(card.canRetry && card.milestone == NativeTaskWorkerFailures.credentialUnreadableMessage,
+                    "It says plainly that the credential couldn't be read and offers Retry: \(card.milestone)")
+        let second = ContinuousClock.now
+        let two = try await harness.submitDocument(title: "Shelf plan", brief: "Workshop notes for the shelf", inputs: ["Shelf above the bench"])
+        try require(try await harness.wait(seconds: 10) { try harness.state(two) == .needsDecision },
+                    "With the first read still hung, the next piece of work gets its turn and settles too")
+        let next = nativeTaskSeconds(second.duration(to: .now))
+        try require(settled < 8 && next < 8 && credential.most <= 1 && configuration.reads.outstanding <= 1,
+                    "Both settled long before any request limit, with one read outstanding: \(settled) s, \(next) s, \(credential.most)")
+        credential.unblock()
+        let ended = ContinuousClock.now
+        while configuration.reads.outstanding > 0, nativeTaskSeconds(ended.duration(to: .now)) < 10 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try require(configuration.reads.outstanding == 0, "The hung read ends and nothing else is left reading")
+        await harness.tracker.retry(one.id)
+        try require(try await harness.wait(seconds: 30) { try harness.state(one) == .completed }, "Retry finishes once the credential answers")
+        let outlines = await counter.count("generate:outline")
+        try require(outlines >= 2, "The retried work asked again rather than reusing the failed attempt: \(outlines)")
+        await harness.stop()
+    }
+
     static func runHungGeneration() async throws {
         let require = NativeTaskFixture.require
         let repository = try LocalChatRepository(inMemory: true)
@@ -68,6 +120,7 @@ extension SelfTest {
             if url.lastPathComponent == "result" {
                 let answer = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 if answer?["response"] is String { delivered.mark() }
+                if let failure = answer?["failure"] as? String { delivered.fail(failure) }
                 return (Data("{}".utf8), 200)
             }
             throw NativeTaskHTTPError.unavailable
@@ -93,7 +146,10 @@ extension SelfTest {
         try require(held < deadline + 0.7, "A credential read that hangs can't hold the broker past the request's own deadline: held \(held) s")
 
         for _ in 0..<5 { await broker.poll() }
-        try require(credential.most <= 1, "Repeated polls while the credential hangs keep at most one read outstanding: \(credential.most)")
+        try require(credential.most <= 1 && adapter.reads.outstanding <= 1,
+                    "Repeated polls while the credential hangs keep at most one read outstanding: \(credential.most)")
+        try await Task.sleep(for: .milliseconds(300))
+        try require(adapter.reads.waiters == 0, "Every check that gave up has let go, so nothing is left waiting on the hung read: \(adapter.reads.waiters)")
 
         try await Task.sleep(for: .milliseconds(1_600))
         credential.unblock()
@@ -107,7 +163,18 @@ extension SelfTest {
         }
         let took = nativeTaskSeconds(recovered.duration(to: .now))
         try require(returned && took < 1.5, "Once the credential answers again, the next generation goes through within a poll or two: \(took) s")
-        print("  hung generation OK (credential hang bounded by the request deadline, one read outstanding, recovery)")
+        let checks = NativeHungCounter()
+        current.set(hungJob(binding, remote: remote, attempt: "hung-2", deadline: 5))
+        let lapsing = NativeTaskGenerationBroker(repository: repository, client: client, configuredBase: { engine.base },
+            isProfileAvailable: { _ in checks.next() == 1 },
+            unavailableCode: { _ in "credential_unavailable" },
+            complete: { _, _ in .text("Unreachable") })
+        await lapsing.poll()
+        try require(delivered.failed == ["credential_unavailable"],
+                    "When the credential lapses after a request was handed over, the request is answered with that failure instead of left waiting: \(delivered.failed)")
+
+        try await hungCredentialThroughTheQueue()
+        print("  hung generation OK (credential hang bounded by the request deadline, one read outstanding, no waiters left, work settles and the queue frees, recovery)")
     }
 }
 
@@ -116,9 +183,21 @@ final class NativeHungWire: @unchecked Sendable {
     private var data: Data?
     private var marked = false
 
+    private var failures: [String] = []
+
     var wire: Data? { lock.withLock { data } }
     var seen: Bool { lock.withLock { marked } }
+    var failed: [String] { lock.withLock { failures } }
+
+    func fail(_ code: String) { lock.withLock { failures.append(code) } }
 
     func set(_ job: NativeTaskGenerationJob) { lock.withLock { data = try? nativeTaskEncoded(job) } }
     func mark() { lock.withLock { marked = true } }
+}
+
+final class NativeHungCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int { lock.withLock { count += 1; return count } }
 }

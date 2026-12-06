@@ -79,6 +79,7 @@ actor NativeTaskGenerationBroker {
     let client: NativeTaskClient
     let configuredBase: @Sendable () -> URL?
     let isProfileAvailable: @Sendable (NativeTaskProfileBinding) async -> Bool
+    let unavailableCode: @Sendable (NativeTaskProfileBinding) async -> String
     let generate: @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion
     let stopPressed: @Sendable (UUID) -> Bool
     private var active: Set<UUID> = []
@@ -87,6 +88,7 @@ actor NativeTaskGenerationBroker {
     init(repository: any NativeTaskGenerationRepository, client: NativeTaskClient = .live,
          configuredBase: @escaping @Sendable () -> URL?,
          isProfileAvailable: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool,
+         unavailableCode: @escaping @Sendable (NativeTaskProfileBinding) async -> String = { _ in "credential_unavailable" },
          stopPressed: @escaping @Sendable (UUID) -> Bool = { _ in false },
          complete: @escaping @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) {
         self.stopPressed = stopPressed
@@ -94,6 +96,7 @@ actor NativeTaskGenerationBroker {
         self.client = client
         self.configuredBase = configuredBase
         self.isProfileAvailable = isProfileAvailable
+        self.unavailableCode = unavailableCode
         self.generate = complete
     }
 
@@ -182,8 +185,11 @@ actor NativeTaskGenerationBroker {
             let deliveryFinished = ContinuousClock.now
             guard !Task.isCancelled,
                   let current = try repository.taskReference(id: reference.id), !current.cancelRequested,
-                  let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine,
-                  await isProfileAvailable(profile) else { return }
+                  let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return }
+            guard await isProfileAvailable(profile) else {
+                try? await client.returnGeneration(current, job: delivered, response: nil, failure: await unavailableCode(profile))
+                return
+            }
             let job = try delivered.reducingDeadline(by: nativeTaskSeconds(deliveryFinished.duration(to: .now)))
             let started = ContinuousClock.now
             do { try job.validate(reference: current) }

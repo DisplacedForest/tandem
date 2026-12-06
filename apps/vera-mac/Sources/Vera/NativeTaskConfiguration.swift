@@ -7,7 +7,7 @@ final class NativeTaskConfiguration {
     let credential: (String) -> String?
     let generationOptions: NativeChatRequestOptions?
     let credentialSeconds: Double
-    private let reads = NativeCredentialReads()
+    let reads = NativeCredentialReads()
 
     init(settings: @escaping () -> NativeChatSettings,
          savedTemplate: @escaping () -> String? = { nil },
@@ -82,6 +82,10 @@ final class NativeTaskConfiguration {
         await reads.value(profileID, seconds: credentialSeconds, read: NativeCredentialCall(call: credential))
     }
 
+    func unavailableCode(_ binding: NativeTaskProfileBinding) -> String {
+        matches(binding) ? "credential_unavailable" : "profile_changed"
+    }
+
     func isAvailable(_ binding: NativeTaskProfileBinding) async -> Bool {
         guard matches(binding) else { return false }
         guard binding.requiresCredential else { return true }
@@ -92,7 +96,8 @@ final class NativeTaskConfiguration {
         guard matches(binding) else { throw NativeTaskGenerationFailure(code: "profile_changed") }
         let read = await key(binding.profileID)
         guard matches(binding) else { throw NativeTaskGenerationFailure(code: "profile_changed") }
-        let key = read?.value
+        guard let read else { throw NativeTaskGenerationFailure(code: "credential_unavailable") }
+        let key = read.value
         guard !binding.requiresCredential || key?.isEmpty == false else {
             throw NativeTaskGenerationFailure(code: "credential_unavailable")
         }
@@ -111,25 +116,67 @@ struct NativeCredentialCall: @unchecked Sendable {
 }
 
 final class NativeCredentialReads: @unchecked Sendable {
-    private let lock = NSLock()
-    private var running: [String: Task<NativeCredentialRead, Never>] = [:]
-
-    func value(_ id: String, seconds: Double, read: NativeCredentialCall) async -> NativeCredentialRead? {
-        let task: Task<NativeCredentialRead, Never> = lock.withLock {
-            if let current = running[id] { return current }
-            let started = Task.detached { NativeCredentialRead(value: read.call(id)) }
-            running[id] = started
-            return started
-        }
-        Task.detached { [weak self] in
-            _ = await task.value
-            self?.finish(id, task)
-        }
-        return try? await NativeInferenceDeadline.run(seconds: seconds) { await task.value }
+    private struct Waiter {
+        let resume: CheckedContinuation<NativeCredentialRead?, Never>
+        var timer: Task<Void, Never>?
     }
 
-    private func finish(_ id: String, _ task: Task<NativeCredentialRead, Never>) {
-        lock.withLock { if running[id] == task { running[id] = nil } }
+    private let lock = NSLock()
+    private var waiting: [String: [UUID: Waiter]] = [:]
+    private var reading: Set<String> = []
+
+    var outstanding: Int { lock.withLock { reading.count } }
+    var waiters: Int { lock.withLock { waiting.values.reduce(0) { $0 + $1.count } } }
+
+    func value(_ id: String, seconds: Double, read: NativeCredentialCall) async -> NativeCredentialRead? {
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (resume: CheckedContinuation<NativeCredentialRead?, Never>) in
+                let starts: Bool = lock.withLock {
+                    waiting[id, default: [:]][token] = Waiter(resume: resume, timer: nil)
+                    return reading.insert(id).inserted
+                }
+                if starts {
+                    DispatchQueue.global(qos: .utility).async { [self] in
+                        deliver(id, NativeCredentialRead(value: read.call(id)))
+                    }
+                }
+                let timer = Task.detached { [weak self] in
+                    try? await Task.sleep(for: .seconds(max(0, seconds)))
+                    self?.expire(id, token)
+                }
+                let kept: Bool = lock.withLock {
+                    guard waiting[id]?[token] != nil else { return false }
+                    waiting[id]?[token]?.timer = timer
+                    return true
+                }
+                if !kept { timer.cancel() }
+            }
+        } onCancel: {
+            expire(id, token)
+        }
+    }
+
+    private func deliver(_ id: String, _ value: NativeCredentialRead) {
+        let done: [Waiter] = lock.withLock {
+            reading.remove(id)
+            let all = waiting.removeValue(forKey: id).map { Array($0.values) } ?? []
+            return all
+        }
+        for waiter in done {
+            waiter.timer?.cancel()
+            waiter.resume.resume(returning: value)
+        }
+    }
+
+    private func expire(_ id: String, _ token: UUID) {
+        let gone: Waiter? = lock.withLock {
+            let waiter = waiting[id]?.removeValue(forKey: token)
+            if waiting[id]?.isEmpty == true { waiting[id] = nil }
+            return waiter
+        }
+        gone?.timer?.cancel()
+        gone?.resume.resume(returning: nil)
     }
 }
 
