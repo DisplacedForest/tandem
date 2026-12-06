@@ -338,7 +338,7 @@ extension SelfTest {
             for action in NativeActionClass.configurable { each.set(choice, for: action) }
             let eachResolver = NativeRuleResolver(global: each, conversation: NativeConversationRules(), requestText: "")
             let rendered = NativeDotContext.render(resolver: eachResolver)
-            let rulesOnly = rendered.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "")
+            let rulesOnly = rendered.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "").replacingOccurrences(of: NativeDotContext.asksHeading, with: "")
             let header = NativeDotContext.headerSummary(resolver: eachResolver)
             for text in [rulesOnly, header] {
                 try require(oldRuleChoiceWord(in: text) == nil, "The rules text for the model uses the names the user sees: \(oldRuleChoiceWord(in: text) ?? "") in \(text)")

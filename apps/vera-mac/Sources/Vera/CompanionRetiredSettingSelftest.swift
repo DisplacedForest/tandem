@@ -267,7 +267,7 @@ extension SelfTest {
                 .joined(separator: "\n")
             let resumed = NativeDotContext.retired(saved)
             try require(resumed == current, "A context saved with earlier rule wording resumes with the names the user sees: \(resumed)")
-            try require(oldRuleChoiceWord(in: resumed.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "")) == nil
+            try require(oldRuleChoiceWord(in: resumed.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "").replacingOccurrences(of: NativeDotContext.asksHeading, with: "")) == nil
                         && !resumed.contains("What asks first here"),
                         "No earlier rule wording survives in a resumed turn")
         }

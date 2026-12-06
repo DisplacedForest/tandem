@@ -221,7 +221,7 @@ enum NativeDotContext {
         return sentence.prefix(1).uppercased() + sentence.dropFirst() + " \(verb) always handed to the user. " + clickLine
     }
     static let coordinatorNote = NativeCompanionRouting.instruction
-    static let asksHeading = "Each kind of action below is Allowed (it runs with no card), Ask first (Tandem shows the user a card when work you start gets there) or Not allowed (Tandem doesn't do it), the names the user sees in Rules. Don't ask the user for permission yourself, and don't tell the work to ask or confirm. Start work only for what the user asked for:"
+    static let asksHeading = "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:"
 
     static func wording(_ choice: NativeRuleChoice) -> String { choice.title }
 
