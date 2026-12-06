@@ -56,6 +56,7 @@ struct NativeCompanionPromiseCheck: Sendable {
     let judge: NativeRequestAuthorizer.Transport
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
     var folderShared = true
+    var settle: @Sendable (String?) async -> Void = { _ in }
 
     func unchanged(_ rule: NativeActionClass?) -> String {
         NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] })

@@ -204,6 +204,7 @@ extension ChatStore {
             try companionNameWriter(change.value)
             let effective = companionNameResolver.map { $0() } ?? change.value
             adoptAssistantName(effective)
+            settleCompanionChange(nil, turn: turn)
             guard CompanionSubject(effective).name == CompanionSubject(change.value).name else {
                 return .object(["result": .string("The name was saved, but a setting outside Tandem fixes the name, so it stays \(CompanionSubject(effective).inline). Tell the user that plainly.")])
             }
@@ -224,6 +225,7 @@ extension ChatStore {
             try repository.saveConversation(conversation)
             conversations[index] = conversation
             syncRuleSource()
+            settleCompanionChange(nil, turn: turn)
             return .object(["result": .string("Rule updated.")])
         case "connect", "disconnect":
             let matches = services.filter { $0.name == change.value }
@@ -252,6 +254,7 @@ extension ChatStore {
             NativeToolCallContext.effectStarts()
             try memoryRepository.saveProposal(proposal)
             reloadNativeMemory()
+            settleCompanionChange(nil, turn: turn)
             return .object(["result": .string("Preference saved as a memory suggestion for review.")])
         default: throw NativeToolError.invalidArguments("Unsupported profile change.")
         }
@@ -259,6 +262,7 @@ extension ChatStore {
         NativeToolCallContext.effectStarts()
         try profileStore.save(profile)
         dotProfile = profile
+        settleCompanionChange(nil, turn: turn)
         return .object(["result": .string("Profile updated.")])
     }
 }

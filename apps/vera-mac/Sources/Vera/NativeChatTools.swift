@@ -582,7 +582,6 @@ struct NativeToolTurnSnapshot: Equatable, Sendable {
     let content: String
     let activities: [NativeToolActivity]
     var isPartial = false
-    var settlesTo: String? = nil
 }
 
 enum NativeChatHistoryBuilder {
@@ -871,8 +870,7 @@ struct NativeToolLoop: Sendable {
                         return promise.unchanged(claimedRule)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
-                        guard let settled = unsettledChange() else { return NativeToolTurnSnapshot(content: text, activities: shown) }
-                        return NativeToolTurnSnapshot(content: "", activities: shown, settlesTo: settled)
+                        NativeToolTurnSnapshot(content: unsettledChange() == nil ? text : "", activities: shown)
                     }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
@@ -978,6 +976,7 @@ struct NativeToolLoop: Sendable {
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)
                                     content = ""
+                                    await promise.settle(promise.unchanged(rule))
                                     continuation.yield(working(content, activities))
                                     continue
                                 case .change(let rule):
@@ -1231,15 +1230,14 @@ struct NativeToolLoop: Sendable {
                                         throw NativeToolError.failed("The tool call could not be matched to its request")
                                     }
                                     let progressActivities = activities
-                                    let progressSettles = unsettledChange()
-                                    let progressContent = progressSettles == nil ? content : ""
+                                    let progressContent = unsettledChange() == nil ? content : ""
                                     let gate = NativeToolProgressGate()
                                     let report: @Sendable (NativeToolProgress) -> Void = { progress in
                                         gate.deliver {
                                             var patched = progressActivities
                                             guard let index = patched.firstIndex(where: { $0.id == call.id }) else { return }
                                             patched[index].progress = progress
-                                            continuation.yield(NativeToolTurnSnapshot(content: progressContent, activities: patched, settlesTo: progressSettles))
+                                            continuation.yield(NativeToolTurnSnapshot(content: progressContent, activities: patched))
                                         }
                                     }
                                     defer { gate.close() }

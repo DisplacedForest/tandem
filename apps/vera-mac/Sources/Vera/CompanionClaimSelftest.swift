@@ -55,6 +55,10 @@ enum CompanionClaimSelftest {
         try await changeNoOpOnRetry()
         try await changeStoppedOnRetry(reason: "Stopped.", "Stopped by the person")
         try await changeStoppedOnRetry(reason: tooLong, "Stopped at the time limit")
+        try await changeStoppedAtSettlement(afterWrite: false, reason: "Stopped.")
+        try await changeStoppedAtSettlement(afterWrite: false, reason: tooLong)
+        try await changeStoppedAtSettlement(afterWrite: true, reason: "Stopped.")
+        try await changeStoppedAtSettlement(afterWrite: true, reason: tooLong)
         try await changeFailsAtRetryStart()
         try await repeatedStart()
         try await twicePromised()
@@ -196,6 +200,64 @@ enum CompanionClaimSelftest {
         let ended: Bool = saved?.state == MessageState.interrupted
         try require(saved?.text == unchangedLine && shown?.text == unchangedLine && ended,
                     "\(label): the turn ends with the line saved and shown: \(saved?.text ?? "none")")
+    }
+
+    static func changeStoppedAtSettlement(afterWrite: Bool, reason: String) async throws {
+        let harness = try harness({ _, messages in
+            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"authorized\"}") }
+            if Talk.answered(messages) { return Talk.say("Trash is now Not allowed.") }
+            if retried(messages) {
+                return Talk.hand([Talk.call(NativeCompanionProfileTools.name, ["action": .string("rule"), "category": .string("trash"), "value": .string("Not allowed")])])
+            }
+            return Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer {
+            harness.store.companionChangeSettled = nil
+            harness.store.conversationTurnLoop?.cancel()
+        }
+        var stopped: UUID?
+        var before: Message?
+        var checkpoint: String?
+        var settling: String?
+        var retriedBeforeStop = false
+        var running: Task<Void, Never>?
+        harness.store.companionChangeSettled = { turn, line in
+            guard (line == nil) == afterWrite, stopped == nil else { return }
+            before = harness.store.conversations.first(where: { $0.id == harness.threadID })?.messages.last
+            checkpoint = harness.store.turnExecutions[turn.id]?.pendingCheckpoint?.message.text
+            settling = harness.store.turnExecutions[turn.id]?.settlesTo
+            retriedBeforeStop = harness.transport.records.contains { retried($0.messages) }
+            running = harness.store.turnExecutions[turn.id]?.task
+            harness.store.stopAnswer(turn.assistantMessageID, reason: reason)
+            stopped = turn.assistantMessageID
+        }
+        try require(harness.store.sendText(trash, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        try await NativeSessionFixture.eventually("The reply stops at the settlement boundary") { stopped != nil }
+        await running?.value
+        let saved = try harness.repository.messages(conversationID: harness.threadID).last
+        let shown = harness.store.conversations.first(where: { $0.id == harness.threadID })?.messages.last
+        try require(before?.text.isEmpty == true && saved?.id == stopped && shown?.id == stopped,
+                    "The claim is hidden at the boundary and the same reply is saved and shown")
+        try require(saved?.state == .interrupted && shown?.state == .interrupted && saved?.failure == shown?.failure
+                    && saved?.failure?.hasPrefix(reason) == true,
+                    "The reply stops with the requested reason: \(reason)")
+        let storedRules = try harness.repository.listConversations().first(where: { $0.id == harness.threadID })?.rules
+        let choice = harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash)
+        if afterWrite {
+            try require(retriedBeforeStop && settling == nil && checkpoint == before?.text,
+                        "The committed write clears settlement and replaces the queued checkpoint")
+            try require(before?.toolActivities.contains(where: { $0.result != nil || $0.state == .succeeded }) == false,
+                        "Stop runs before the successful result is consumed")
+            try require(saved?.text == before?.text && shown?.text == before?.text && saved?.text.contains("Nothing was changed") == false,
+                        "A committed change keeps the displayed reply instead of the unchanged line")
+            try require(choice == .handOff && storedRules?.choices[.trash] == .handOff,
+                        "The rule changed on screen and in storage before Stop")
+        } else {
+            try require(!retriedBeforeStop && settling == unchangedLine && checkpoint == unchangedLine,
+                        "Settlement hides the claim and queues the line before the retry can stream")
+            try require(saved?.text == unchangedLine && shown?.text == unchangedLine && choice == .ask,
+                        "Stop before any retry snapshot saves and shows the unchanged line")
+        }
     }
 
     static func changeFailsAtRetryStart() async throws {
