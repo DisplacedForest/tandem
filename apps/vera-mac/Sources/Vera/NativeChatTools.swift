@@ -861,6 +861,8 @@ struct NativeToolLoop: Sendable {
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
                     var startedForThem = false
+                    var changeRetried = false
+                    var quietRounds = 0
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
@@ -943,6 +945,7 @@ struct NativeToolLoop: Sendable {
                                 switch verdict {
                                 case .promise where !carriedOn && canStart:
                                     carriedOn = true
+                                    quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
@@ -956,6 +959,14 @@ struct NativeToolLoop: Sendable {
                                         try Task.checkCancellation()
                                     }
                                     if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
+                                case .change where !changeRetried && round < Self.maximumRounds
+                                    && definitions[NativeCompanionProfileTools.name] != nil:
+                                    changeRetried = true
+                                    quietRounds += 1
+                                    history = NativeRequestShape.withOpeningInstruction(
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)
+                                    content = ""
+                                    continue
                                 case .change(let rule):
                                     content = promise.unchanged(rule)
                                 case .noFolder:
@@ -1071,7 +1082,7 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let admission = definition.admission {
                                         try await checkAuthorization()
-                                        do { try await admission(arguments, round) } catch {
+                                        do { try await admission(arguments, round - quietRounds) } catch {
                                             if !(error is CancellationError) { usesStart = false }
                                             throw error
                                         }

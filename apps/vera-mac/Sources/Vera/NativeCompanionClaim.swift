@@ -55,10 +55,14 @@ enum NativeCompanionClaim {
 
     static let unchangedLead = "Nothing was changed."
 
+    static let byHand = "You can change it in Settings, Rules."
+
     static func unchanged(_ rule: NativeActionClass?, choice: NativeRuleChoice?) -> String {
-        guard let rule, let choice else { return unchangedLead + " Your rules are as shown in Settings, Rules." }
-        return unchangedLead + " " + rule.title + " is still set to " + choice.title + "."
+        guard let rule, let choice else { return unchangedLead + " You can change your rules in Settings, Rules." }
+        return unchangedLead + " " + rule.title + " is still set to " + choice.title + ". " + byHand
     }
+
+    static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
 
     static let folderRoute = "To share a folder, use Work in a folder in the attachment menu."
 }

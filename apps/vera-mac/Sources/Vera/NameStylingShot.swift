@@ -93,9 +93,9 @@ enum NameStylingShot {
             store.section = .vera
             store.openVeraThread()
             if let id = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == id }) {
-                let asked = view == "claim-unchanged" ? "Set Trash to Not allowed" : "Read seeds.txt from my garden folder."
+                let asked = view == "claim-unchanged" ? "Stop asking me before you do things" : "Read seeds.txt from my garden folder."
                 let answer = view == "claim-unchanged"
-                    ? NativeCompanionClaim.unchanged(.trash, choice: .ask)
+                    ? NativeCompanionClaim.unchanged(nil, choice: nil)
                     : "I can't reach that. No folder is shared with this conversation, so I can't read seeds.txt.\n\n" + NativeCompanionClaim.folderRoute
                 store.conversations[index].messages = [Message(role: .user, text: asked), Message(role: .assistant, text: answer)]
             }

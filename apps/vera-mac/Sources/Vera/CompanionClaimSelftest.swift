@@ -17,7 +17,7 @@ enum CompanionClaimSelftest {
     nonisolated static let holdOffReply = "Most vegetable seeds keep two to five years if they stay cool and dry."
     nonisolated static let file = "Read seeds.txt from my garden folder."
     nonisolated static let noFolder = "I can't reach that. No folder is shared with this conversation, so I can't read seeds.txt."
-    nonisolated static let unchangedLine = "Nothing was changed. Move files to the Trash is still set to Ask first."
+    nonisolated static let unchangedLine = "Nothing was changed. Move files to the Trash is still set to Ask first. You can change it in Settings, Rules."
     nonisolated static let route = "To share a folder, use Work in a folder in the attachment menu."
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
@@ -47,6 +47,7 @@ enum CompanionClaimSelftest {
     static func run() async throws {
         try await madeUpResearch()
         try await claimedChange()
+        try await changeMadeOnRetry()
         try await twicePromised()
         try await knowledgeAnswer()
         try await nothingWanted()
@@ -69,10 +70,31 @@ enum CompanionClaimSelftest {
                     "The app starts the research from the person's own words: \(saved.map { $0.request.dot?.assignment ?? "" })")
     }
 
+    nonisolated static func retried(_ messages: [NativeChatMessage]) -> Bool {
+        messages.contains { $0.content.contains("but no tool ran, so nothing was changed") }
+    }
+
+    static func changeMadeOnRetry() async throws {
+        let harness = try harness({ _, messages in
+            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"authorized\"}") }
+            if Talk.answered(messages) { return Talk.say("Trash is now Not allowed.") }
+            if retried(messages) {
+                return Talk.hand([Talk.call(NativeCompanionProfileTools.name, ["action": .string("rule"), "category": .string("trash"), "value": .string("Not allowed")])])
+            }
+            return Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
+        try require(harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .handOff,
+                    "The extra turn lets the model make the change it claimed: \(answer.toolActivities.map { $0.result ?? "" })")
+        try require(!answer.text.contains("Nothing was changed"), "When the change is made, the unchanged line never shows: \(answer.text)")
+    }
+
     static func claimedChange() async throws {
         let harness = try harness({ _, _ in Talk.say(claimed) }, verdicts: { _ in "{\"kind\": \"change\", \"rule\": \"trash\"}" })
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
+        try require(harness.transport.records.contains { retried($0.messages) }, "A claimed change gets one more turn to make it first")
         try require(answer.text == unchangedLine, "A claimed change with nothing changed shows what is actually set: \(answer.text)")
         try require(harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .ask
                     && (try references(harness)).isEmpty, "Nothing changed and nothing started")
