@@ -67,7 +67,7 @@ extension ChatStore {
         records.filter(movable).compactMap { record in
             guard let toolID = record.toolID else { return nil }
             let server = servers.first { server in
-                !server.configuration.locked && toolIDs(of: server).contains(toolID)
+                !server.configuration.locked && server.connected && server.tools.contains { $0.id == toolID }
                     && (record.serviceTag == nil || record.serviceTag == server.configuration.ruleTag)
             }
             guard let server else { return nil }
@@ -83,10 +83,19 @@ extension ChatStore {
         movingServiceRules = true
         defer { movingServiceRules = false }
         var moved = 0
-        for move in moves where serviceSettingWriter(move.setting) {
-            if (try? store.revoke(id: move.recordID)) == true { moved += 1 }
+        var changed = false
+        for move in moves {
+            guard let record = records.first(where: { $0.id == move.recordID }), (try? store.revoke(id: move.recordID)) == true else { continue }
+            changed = true
+            if serviceSettingWriter(move.setting) {
+                moved += 1
+            } else {
+                var kept = record
+                kept.id = UUID().uuidString.lowercased()
+                _ = try? store.add(kept)
+            }
         }
-        guard moved > 0 else { return 0 }
+        guard changed else { return 0 }
         reloadRuleRecords()
         announceRuleChange()
         return moved

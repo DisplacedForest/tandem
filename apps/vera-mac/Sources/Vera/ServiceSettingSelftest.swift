@@ -195,12 +195,22 @@ enum ServiceSettingSelftest {
         try require(store.moveWholeToolRules(manager.servers) == 1 && status(second) == .revoked, "The interrupted move finishes")
 
         disk.failing = { _ in true }
-        let pending = try allow("tag_update", server: server)
-        try require(store.moveWholeToolRules(manager.servers) == 0 && status(pending) == .active && !permissions(manager, server).allows("tag_update"),
-                    "A failed settings write leaves the rule as it was")
+        _ = try allow("tag_update", server: server)
+        func kept() -> [NativeRuleRecord] {
+            store.ruleRecords.filter { $0.toolID == server.toolID("tag_update") && $0.scope == .everywhere && $0.status == .active && $0.remainingUses == nil }
+        }
+        try require(store.moveWholeToolRules(manager.servers) == 0 && kept().count == 1 && !permissions(manager, server).allows("tag_update"),
+                    "A failed settings write keeps the rule working as before")
         disk.failing = nil
-        try require(store.moveWholeToolRules(manager.servers) == 1 && status(pending) == .revoked && permissions(manager, server).allows("tag_update"),
+        try require(store.moveWholeToolRules(manager.servers) == 1 && kept().isEmpty && permissions(manager, server).allows("tag_update"),
                     "It moves on the next try")
+
+        await manager.disconnect(server.id)
+        let offline = try allow("move_update", server: server, target: tag)
+        try require(store.moveWholeToolRules(manager.servers) == 0 && status(offline) == .active && !permissions(manager, server).allows("move_update"),
+                    "A rule for a disconnected service stays a rule, even when the service declares its tools")
+        _ = store.revokeRuleRecord(id: offline.id)
+        await manager.connect(server.id)
 
         await manager.connect(reporting.id)
         for _ in 0..<200 where status(elsewhere) != .revoked { try await Task.sleep(for: .milliseconds(10)) }

@@ -652,9 +652,15 @@ extension ChatStore {
               let continuation = execution.continuation else { return }
         if let subject = turnConfirmations[messageID]?.subject, let needed = NativeCardChoices.confirmation(decision, subject: subject),
            !needed.accepts(confirmed) { return }
+        var chosen = decision
+        if let waiting = turnConfirmations[messageID], let subject = waiting.subject, NativeCardChoices.writesSetting(decision, subject: subject),
+           Self.toolDecision(nativeRuleSource, store: nativeRuleRecordStore, conversationID: turn.conversationID, requestText: "",
+                             toolID: subject.toolID, action: subject.action, subjects: [subject.targets]).decision == .handOff {
+            chosen = .allowOnce
+        }
         if let waiting = turnConfirmations[messageID], let subject = waiting.subject, turnOwned(execution.record),
-           NativeCardChoices.writesSetting(decision, subject: subject), waiting.choices.contains(where: { $0.kind == decision }) {
-            guard let setting = NativeCardChoices.setting(decision, subject: subject), writeServiceSetting(setting) else {
+           NativeCardChoices.writesSetting(chosen, subject: subject), waiting.choices.contains(where: { $0.kind == chosen }) {
+            guard let setting = NativeCardChoices.setting(chosen, subject: subject), writeServiceSetting(setting) else {
                 turnConfirmations[messageID]?.notice = NativeCardChoices.notSaved
                 if pendingToolConfirmation?.id == waiting.id { pendingToolConfirmation = turnConfirmations[messageID] }
                 return
@@ -665,7 +671,7 @@ extension ChatStore {
         let request = turnConfirmations.removeValue(forKey: messageID)
         if pendingToolConfirmation?.id == request?.id { pendingToolConfirmation = nil }
         let owned = turnOwned(execution.record)
-        var decision = decision
+        var decision = chosen
         if decision.saves {
             let offered = request?.choices.contains(where: { $0.kind == decision }) ?? false
             if !offered { decision = decision.approves ? .allowOnce : .decline }

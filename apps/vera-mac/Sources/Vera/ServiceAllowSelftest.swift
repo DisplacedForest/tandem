@@ -186,6 +186,20 @@ enum ServiceAllowSelftest {
         _ = try await expiring.runUntilSettled()
         try require(lateConnection.count("post_update") == 0 && late.all.isEmpty, "An approval that expired saves nothing and runs nothing: \(late.all)")
 
+        let stopped = ServiceSettingsWritten()
+        var (refusing, stoppedConnection, _, _) = try await harness()
+        refusing.environment.writeSetting = { stopped.write($0) }
+        _ = try refusing.create("Post the update")
+        let stopCard = try await refusing.runUntilSettled()
+        let stopDecision = try refusing.decision(stopCard)
+        let stopShown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: stopDecision["service"] ?? [:]))
+        var notAllowed = NativeRules.defaults
+        notAllowed.set(.handOff, for: .serviceChanges)
+        refusing.rules.setGlobal(notAllowed)
+        try refusing.reply(stopCard, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(stopShown).confirmed), digest: stopDecision["digest"] as? String)
+        _ = try await refusing.runUntilSettled()
+        try require(stoppedConnection.count("post_update") == 0 && stopped.all.isEmpty, "With service changes not allowed, the wide answer saves nothing and runs nothing: \(stopped.all)")
+
         let earlier = ServiceAllowSaved()
         var (waiting, held, _, heldBinding) = try await harness()
         waiting.environment.saveRules = { drafts in earlier.add(drafts); return true }
@@ -295,6 +309,21 @@ enum ServiceAllowSelftest {
         try require(shown(off).first?.1.state == .closed && (try offerStore.turnedOff(key)) && !(try offerStore.turnedOff(RuleOfferSubject.toolName + ":other")), "Don't offer again stops that tool")
         try offerStore.turnOff(.serviceChanges)
         try require(try offerStore.turnedOff(RuleOfferSubject.toolName + ":other"), "An earlier don't offer again for services covers every tool")
+
+        _ = try chat()
+        try require(store.sendText("Please use (post_update) now"), "The message sends")
+        for _ in 0..<1000 where store.turnConfirmations.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        guard let (stopMessage, stopCard) = store.turnConfirmations.first.map({ ($0.key, $0.value) }), let stopService = stopCard.subject?.service else {
+            throw NativeTaskFixture.Failure.assertion("The card waits")
+        }
+        var notAllowed = NativeRules.defaults
+        notAllowed.set(.handOff, for: .serviceChanges)
+        store.nativeRuleSource.setGlobal(notAllowed)
+        store.resolveTurnConfirmation(stopMessage, decision: .allowAlways, requestID: stopCard.id, token: store.turnConfirmationTokens[stopMessage],
+                                      confirmed: ServiceAllowConfirm.tool(stopService).confirmed)
+        for _ in 0..<1000 where !store.turnExecutions.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        store.nativeRuleSource.setGlobal(store.nativeRules)
+        try require(!allowed("post_update"), "With service changes not allowed, the wide answer on a chat card saves nothing")
 
         _ = try chat()
         try require(store.sendText("Please use (move_update) now"), "The message sends")
