@@ -215,7 +215,7 @@ enum NativeTaskFixture {
             model: first.selectedModel, chatTemplateKwargs: nil)
         let binding = try adapter.enroll(config: config)
         settings.activeProfileID = second.id
-        let captured = try adapter.load(binding)
+        let captured = try await adapter.load(binding)
         try require(captured.model == first.selectedModel && captured.baseURL.absoluteString == first.baseURL,
                     "Active profile changes cannot retarget research")
         let reference = try repository.prepareTaskReference(origin: origin(repository), engine: engine, request: request, profile: binding)
@@ -238,7 +238,8 @@ enum NativeTaskFixture {
             if failure == "deleted" { settings.profiles.removeFirst() }
             if failure == "endpoint" { settings.profiles[0].baseURL = second.baseURL }
             if failure == "model" { settings.profiles[0].selectedModel = second.selectedModel }
-            try require(!adapter.isAvailable(binding), "Unavailable profile must block readiness")
+            let available = await adapter.isAvailable(binding)
+            try require(!available, "Unavailable profile must block readiness")
             await broker.poll()
         }
         let after = try await repository.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_generations") }

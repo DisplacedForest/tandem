@@ -6,14 +6,18 @@ final class NativeTaskConfiguration {
     let savedTemplate: () -> String?
     let credential: (String) -> String?
     let generationOptions: NativeChatRequestOptions?
+    let credentialSeconds: Double
+    private let reads = NativeCredentialReads()
 
     init(settings: @escaping () -> NativeChatSettings,
          savedTemplate: @escaping () -> String? = { nil },
          generationOptions: NativeChatRequestOptions? = nil,
+         credentialSeconds: Double = NativeTaskTransportLimits.configured.connectAndSend,
          credential: @escaping (String) -> String? = {
              AppLocations.credentialStore(allowsInteraction: false).value(for: $0)
          }) {
         self.generationOptions = generationOptions
+        self.credentialSeconds = credentialSeconds
         self.settings = settings
         self.savedTemplate = savedTemplate
         self.credential = credential
@@ -74,20 +78,58 @@ final class NativeTaskConfiguration {
         return profile.selectedModel == binding.savedModel
     }
 
-    func isAvailable(_ binding: NativeTaskProfileBinding) -> Bool {
-        guard matches(binding) else { return false }
-        return !binding.requiresCredential || credential(binding.profileID)?.isEmpty == false
+    private func key(_ profileID: String) async -> NativeCredentialRead? {
+        await reads.value(profileID, seconds: credentialSeconds, read: NativeCredentialCall(call: credential))
     }
 
-    func load(_ binding: NativeTaskProfileBinding) throws -> NativeChatConfig {
+    func isAvailable(_ binding: NativeTaskProfileBinding) async -> Bool {
+        guard matches(binding) else { return false }
+        guard binding.requiresCredential else { return true }
+        return await key(binding.profileID)?.value?.isEmpty == false
+    }
+
+    func load(_ binding: NativeTaskProfileBinding) async throws -> NativeChatConfig {
         guard matches(binding) else { throw NativeTaskGenerationFailure(code: "profile_changed") }
-        let key = credential(binding.profileID)
+        let read = await key(binding.profileID)
+        guard matches(binding) else { throw NativeTaskGenerationFailure(code: "profile_changed") }
+        let key = read?.value
         guard !binding.requiresCredential || key?.isEmpty == false else {
             throw NativeTaskGenerationFailure(code: "credential_unavailable")
         }
         let resolved = options(profileID: binding.profileID, model: binding.executionModel)
         return NativeChatConfig(baseURL: binding.provider.base, apiKey: key,
             model: binding.executionModel, chatTemplateKwargs: savedTemplate(), streaming: false, options: resolved)
+    }
+}
+
+struct NativeCredentialRead: Sendable {
+    let value: String?
+}
+
+struct NativeCredentialCall: @unchecked Sendable {
+    let call: (String) -> String?
+}
+
+final class NativeCredentialReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running: [String: Task<NativeCredentialRead, Never>] = [:]
+
+    func value(_ id: String, seconds: Double, read: NativeCredentialCall) async -> NativeCredentialRead? {
+        let task: Task<NativeCredentialRead, Never> = lock.withLock {
+            if let current = running[id] { return current }
+            let started = Task.detached { NativeCredentialRead(value: read.call(id)) }
+            running[id] = started
+            return started
+        }
+        Task.detached { [weak self] in
+            _ = await task.value
+            self?.finish(id, task)
+        }
+        return try? await NativeInferenceDeadline.run(seconds: seconds) { await task.value }
+    }
+
+    private func finish(_ id: String, _ task: Task<NativeCredentialRead, Never>) {
+        lock.withLock { if running[id] == task { running[id] = nil } }
     }
 }
 
