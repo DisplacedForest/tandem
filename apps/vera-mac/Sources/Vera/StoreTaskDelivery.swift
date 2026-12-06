@@ -42,6 +42,11 @@ extension ChatStore {
         }
     }
 
+    func showUnloadedConversation(_ id: String) {
+        guard selectedID == id, conversations.contains(where: { $0.id == id && $0.isPersisted && $0.messages.isEmpty }) else { return }
+        loadMessagesIfNeeded(id)
+    }
+
     @discardableResult
     func reconcileDeliveredMessages() -> Bool {
         guard let local = repository as? LocalChatRepository else { return false }

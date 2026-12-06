@@ -35,6 +35,7 @@ enum ConversationLoadSelftest {
 
     static func run() async throws {
         try await deliveryIntoEmptySelection()
+        try await revealFromUnloaded()
         try await failedLoadShowsNextTime()
         try await returnSendsAfterTheKeyPress()
         print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, a failed load shows next time, Return sends after the key press)")
@@ -64,13 +65,25 @@ enum ConversationLoadSelftest {
                     "A delivery into a selected conversation with an empty list shows every stored message: \(shown().count) of \(stored.count)")
         store.select(id)
         try require(shown().map(\.id) == stored.map(\.id), "Selecting it again keeps every stored message")
-        store.refreshNativeTaskDeliveries()
-        guard let delivered = store.deliveredMessageID(for: work.reference.id) else { throw NativeTaskFixture.Failure.assertion("The result was delivered") }
+    }
+
+    static func revealFromUnloaded() async throws {
+        let repository = try NativeTaskDeliverySelftest.memoryRepository()
+        let work = try NativeTaskDeliverySelftest.work(repository)
+        _ = try NativeTaskDeliverySelftest.save(repository, work, try NativeTaskDeliverySelftest.research(work))
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        let store = await store(repository)
+        let id = work.conversationID
+        func shown() -> [Message] { store.conversations.first { $0.id == id }?.messages ?? [] }
         store.selectedID = nil
+        store.refreshNativeTaskDeliveries()
+        try require(shown().isEmpty, "The conversation with the finished result starts unloaded")
+        guard let delivered = store.deliveredMessageID(for: work.reference.id) else { throw NativeTaskFixture.Failure.assertion("The result was delivered") }
         store.revealOngoingWork(work.reference)
+        let stored = try repository.messages(conversationID: id)
         try require(store.selectedID == id && store.pendingHighlightMessageID == delivered && shown().contains { $0.id == delivered }
                     && shown().map(\.id) == stored.map(\.id),
-                    "The finished entry reveals its result in a fully loaded transcript")
+                    "Clicking the finished entry loads the whole transcript and points at its result: \(shown().count) of \(stored.count)")
     }
 
     static func failedLoadShowsNextTime() async throws {
@@ -83,8 +96,10 @@ enum ConversationLoadSelftest {
         func shown() -> Int { store.conversations.first { $0.id == id }?.messages.count ?? -1 }
         store.select(id)
         try require(shown() == 0, "The first load fails and leaves the list empty")
-        store.loadMessagesIfNeeded(id)
-        try require(shown() == (try base.messages(conversationID: id).count) && shown() > 0, "Showing the conversation again loads its messages")
+        store.showUnloadedConversation("not-this-one")
+        try require(shown() == 0, "Showing another conversation leaves this one alone")
+        store.showUnloadedConversation(id)
+        try require(shown() == (try base.messages(conversationID: id).count) && shown() > 0, "The empty view that's showing loads its messages again")
     }
 
     static func returnSendsAfterTheKeyPress() async throws {
@@ -93,5 +108,14 @@ enum ConversationLoadSelftest {
         try require(sent == 0, "Return sends nothing during the key press itself")
         for _ in 0..<50 where sent == 0 { await Task.yield(); try await Task.sleep(for: .milliseconds(5)) }
         try require(sent == 1, "Return sends once, right after the key press")
+        var selected: String? = "first"
+        var held = 0
+        ComposerReturn.send(to: "first", current: { selected }) { held += 1 }
+        selected = "second"
+        for _ in 0..<20 { await Task.yield(); try await Task.sleep(for: .milliseconds(5)) }
+        try require(held == 0, "A send for a conversation that's no longer selected doesn't go into another one")
+        ComposerReturn.send(to: "second", current: { selected }) { held += 1 }
+        for _ in 0..<50 where held == 0 { await Task.yield(); try await Task.sleep(for: .milliseconds(5)) }
+        try require(held == 1, "A send for the selected conversation goes through")
     }
 }
