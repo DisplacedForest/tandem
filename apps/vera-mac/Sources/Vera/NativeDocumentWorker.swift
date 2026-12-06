@@ -173,7 +173,7 @@ enum NativeDocumentWorker {
         let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
         var checkpoint = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
         do {
-            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: identity), task: task)
+            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task)
         } catch is NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
@@ -583,6 +583,7 @@ enum NativeDocumentWorker {
         if let reason = reaskSentence(payload: payload, checkpoint: checkpoint, identity: identity) { instruction += " " + reason }
         if checkpoint.phase == NativeDocumentPhase.outline.rawValue { instruction += " " + NativeTaskDelivery.notePrompt }
         if let preferences = NativePreferencePrompt.section(identity.preferences) { instruction += "\n\n" + preferences }
+        if let rules = identity.rules { instruction += "\n\n" + rules }
         let user = (try? JSONSerialization.data(withJSONObject: context, options: [.sortedKeys, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) } ?? ""
         return [NativeTaskGenerationMessage(role: "system", content: instruction),
@@ -741,6 +742,10 @@ enum NativeDocumentWorker {
             return .failed(checkpoint: try checkpoint.encoded(), reason: "binding_missing")
         }
         let policy = Policy(binding)
+        if let rules = identity.rules, !policy.fits([NativeTaskGenerationMessage(role: "system", content: rules),
+                                                     NativeTaskGenerationMessage(role: "user", content: payload.query)]) {
+            throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+        }
         guard checkpoint.drafts.count <= checkpoint.outline.count, checkpoint.revisions.count <= checkpoint.drafts.count else {
             return try fail(&checkpoint, code: "request_conflict", message: "The saved document work is out of sequence.")
         }

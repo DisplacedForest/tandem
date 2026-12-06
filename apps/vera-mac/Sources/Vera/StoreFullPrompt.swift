@@ -49,7 +49,8 @@ extension ChatStore {
                 + systemAccessNotes(registry, enabledIDs: enabledToolIDs)
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companion),
             assistantProfile: dotContext(for: conversationID, requestText: ""),
-            companionReach: companion ? companionReach(said: "Show my reminders.") : nil))
+            companionReach: companion ? companionReach(said: "Show my reminders.") : nil,
+            rules: try? NativeRulePrompt.section(nativeRuleSource, conversationID: conversationID)))
         let companionInstruction = companionProfileInstruction(conversationID: conversationID)
         let grantNote = NativeFolderTools.turnGrantNote(enabledIDs: enabledToolIDs, grants: turnGrants)
         let parts = NativeSystemPrompt.parts(assembled: assembled, companionInstruction: companionInstruction,
