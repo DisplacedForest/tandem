@@ -419,6 +419,7 @@ enum NativeDocumentWorker {
     static let emptyReason = "Your last reply could not be used because the text was empty."
     static let emptyHeadingReason = "Your last reply could not be used because a heading in it had nothing under it. Write the body of this section only, with text under every heading."
     static let charactersReason = "Your last reply could not be used because it contained control characters. Use only ordinary text, line breaks and tabs."
+    static let otherSectionReason = "Your last reply could not be used because it also wrote other sections of the document. Write the body of this section only."
     static let oneSectionReason = "Your last reply could not be used because it did not replace the section with two or more sections."
     static let longNotesReason = "Your last reply could not be used because it was longer than asked."
     static let listCutOffReason = "Your last reply was cut off before it finished. Write the list again more briefly."
@@ -468,6 +469,7 @@ enum NativeDocumentWorker {
         case "empty_heading": return emptyHeadingReason
         case "characters": return charactersReason
         case "one_section": return oneSectionReason
+        case "other_section": return otherSectionReason
         case "reply_tools": return toolsReason
         case "reply_finish": return finishReason
         case "reply_unreadable": return unreadableReason
@@ -672,7 +674,7 @@ enum NativeDocumentWorker {
         return .accepted(text)
     }
 
-    static func parseSectionText(_ response: String, heading: String? = nil) -> NativeDocumentParsed<String> {
+    static func parseSectionText(_ response: String, heading: String? = nil, others: [String] = []) -> NativeDocumentParsed<String> {
         let normalized = response.replacingOccurrences(of: "\r\n", with: "\n")
         let trimmed = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = SectionReply.unwrapped(trimmed)
@@ -680,6 +682,10 @@ enum NativeDocumentWorker {
         if SectionReply.opensObject(body) {
             guard let inner = SectionReply.text(in: body) else { return .rejected("not_json") }
             text = SectionReply.blankLinesTrimmed(inner)
+        }
+        let strangers = others.filter { !DocumentBody.names($0, among: heading.map { [$0] } ?? []) }
+        if !strangers.isEmpty, DocumentBody.headings(text, deepest: 2).contains(where: { DocumentBody.names($0, among: strangers) }) {
+            return .rejected("other_section")
         }
         if let heading {
             let opening = SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))
@@ -689,6 +695,10 @@ enum NativeDocumentWorker {
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
         if let heading, DocumentBody.sectionEmpty(heading: heading, body: text) { return .rejected("empty_heading") }
         return .accepted(text)
+    }
+
+    static func otherHeadings(_ checkpoint: NativeDocumentCheckpoint, _ index: Int) -> [String] {
+        checkpoint.outline.enumerated().filter { $0.offset != index }.map(\.element.heading)
     }
 
     static func emptySections(_ checkpoint: NativeDocumentCheckpoint) -> [Int] {
@@ -875,7 +885,7 @@ enum NativeDocumentWorker {
                 return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
             }
             let response = try await call("draft-\(index)", prompt)
-            let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
+            let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading, others: otherHeadings(checkpoint, index))
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
             guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
@@ -896,7 +906,7 @@ enum NativeDocumentWorker {
                     return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
                 }
                 let response = try await call("revise-\(index)", prompt)
-                let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
+                let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading, others: otherHeadings(checkpoint, index))
                 var reason = parsed.reason
                 if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
                 guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
@@ -924,7 +934,8 @@ enum NativeDocumentWorker {
                 return try keepDraft(&checkpoint, legacy: policy.legacy)
             }
             let response = try await call("revise-\(index)", prompt)
-            let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil)
+            let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil,
+                                          others: otherHeadings(checkpoint, index))
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
             guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }

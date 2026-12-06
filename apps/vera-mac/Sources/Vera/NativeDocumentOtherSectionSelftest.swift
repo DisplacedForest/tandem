@@ -1,0 +1,139 @@
+import Foundation
+
+final class NativeDocumentOtherSectionLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [String: Int] = [:]
+    private var seen: [(String, [NativeTaskGenerationMessage])] = []
+    func next(_ phase: String, _ messages: [NativeTaskGenerationMessage]) -> Int {
+        lock.withLock {
+            seen.append((phase, messages))
+            calls[phase, default: 0] += 1
+            return calls[phase] ?? 1
+        }
+    }
+    func count(_ phase: String) -> Int { lock.withLock { calls[phase] ?? 0 } }
+    func requests(_ phase: String) -> [[NativeTaskGenerationMessage]] { lock.withLock { seen.filter { $0.0 == phase }.map(\.1) } }
+}
+
+enum NativeDocumentOtherSectionSelftest {
+    static func require(_ value: Bool, _ message: String) throws {
+        if !value { throw NativeTaskFixture.Failure.assertion("Section reply: " + message) }
+    }
+
+    static let months = ["January", "February", "March"]
+    static let outline = ["About this calendar"] + months + ["Closing notes"]
+
+    static func body(_ month: String) -> String {
+        "In \(month) the garden asks for \(month.lowercased()) work: check the beds, sow what the \(month) list says and keep notes."
+    }
+
+    static var wholeYear: String {
+        months.map { "## \($0)\n\n" + body($0) }.joined(separator: "\n\n")
+    }
+
+    static func others(_ heading: String) -> [String] { outline.filter { $0 != heading } }
+
+    static func run() async throws {
+        try parsing()
+        try await refusedAndAskedAgain()
+        try await stillWrongIsNotReady()
+    }
+
+    static func parsing() throws {
+        let accepted = NativeDocumentWorker.parseSectionText(wholeYear, heading: "February")
+        try require(accepted.value?.hasPrefix(body("January")) == true,
+                    "without the outline, a whole-calendar reply is filed as February with January's text first, as before")
+        let refused = NativeDocumentWorker.parseSectionText(wholeYear, heading: "February", others: others("February"))
+        try require(refused.value == nil && refused.reason == "other_section", "a reply that writes other sections of the outline is refused")
+        let openedWrong = NativeDocumentWorker.parseSectionText("## January\n\n" + body("January"), heading: "February", others: others("February"))
+        try require(openedWrong.reason == "other_section", "another section's heading at the top is a wrong reply, not a restated heading")
+        let underline = NativeDocumentWorker.parseSectionText("March\n-----\n\n" + body("March"), heading: "February", others: others("February"))
+        try require(underline.reason == "other_section", "an underlined heading for another section is refused too")
+        let own = NativeDocumentWorker.parseSectionText("## February\n\n" + body("February"), heading: "February", others: others("February"))
+        try require(own.value == body("February"), "this section's own heading is still taken off")
+        let reworded = NativeDocumentWorker.parseSectionText("## 2. February: getting ready\n\n" + body("February"), heading: "February", others: others("February"))
+        try require(reworded.value == body("February"), "a reworded heading for this section is still taken off")
+        let deeper = NativeDocumentWorker.parseSectionText(body("February") + "\n\n### January leftovers\n\nFinish what January left.", heading: "February",
+                                                           others: others("February"))
+        try require(deeper.value?.contains("### January leftovers") == true, "a deeper heading that mentions another month stays as part of the text")
+        let mention = NativeDocumentWorker.parseSectionText(body("February") + " Unlike January, the days get longer.", heading: "February",
+                                                            others: others("February"))
+        try require(mention.reason == nil, "naming another month in the text is fine")
+        try require(NativeDocumentWorker.reaskSentence(payload: payload(), checkpoint: asked("other_section"), identity: .init(assistantName: nil, ownerName: nil))
+                    == NativeDocumentWorker.otherSectionReason, "the re-ask says the last reply wrote other sections")
+    }
+
+    static func payload() throws -> NativeResearchTaskPayload {
+        NativeResearchTaskPayload(request: try NativeResearchTaskRequest(objective: "A garden calendar", deliverables: [], workerType: "document", title: "Calendar"))
+    }
+
+    static func asked(_ reason: String) throws -> NativeDocumentCheckpoint {
+        var checkpoint = NativeDocumentCheckpoint()
+        checkpoint.outline = outline.map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        checkpoint.phase = NativeDocumentPhase.draft.rawValue
+        checkpoint.drafts = [body("About this calendar")]
+        checkpoint.reaskReason = reason
+        checkpoint.shrinkStep = checkpoint.stepKey
+        return checkpoint
+    }
+
+    static func outlineReply() -> String {
+        let sections = outline.map { "{\"heading\":\"\($0)\",\"instructions\":\"Cover \($0)\"}" }.joined(separator: ",")
+        return "{\"sections\":[\(sections)]}"
+    }
+
+    static func reply(_ phase: String, attempt: Int, wrongForever: Bool) -> String {
+        if phase.hasPrefix("outline") { return outlineReply() }
+        let parts = phase.split(separator: "-")
+        guard parts.count == 2, let index = Int(parts[1]), outline.indices.contains(index) else { return "{}" }
+        let heading = outline[index]
+        if heading == "February", phase.hasPrefix("draft"), attempt == 1 || wrongForever { return wholeYear }
+        return body(heading)
+    }
+
+    @MainActor
+    static func document(wrongForever: Bool) async throws -> (NativeTaskEngineHarness, NativeTaskReference, NativeDocumentOtherSectionLog) {
+        let repository = try LocalChatRepository(inMemory: true)
+        let log = NativeDocumentOtherSectionLog()
+        let harness = try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter()) { job in
+            let attempt = log.next(job.phase, job.messages)
+            return reply(job.phase, attempt: attempt, wrongForever: wrongForever)
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Garden calendar", brief: "A month by month garden calendar", inputs: [])
+        return (harness, reference, log)
+    }
+
+    @MainActor
+    static func refusedAndAskedAgain() async throws {
+        let (harness, reference, log) = try await document(wrongForever: false)
+        let done = try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }
+        await harness.stop()
+        try require(done, "the document finishes after February is asked again")
+        try require(log.count("draft-2") == 2, "February was asked twice: \(log.count("draft-2"))")
+        let again = log.requests("draft-2").last?.first { $0.role == "system" }?.content ?? ""
+        try require(again.contains(NativeDocumentWorker.otherSectionReason), "the second request says why the first reply was refused")
+        let march = log.requests("draft-3").first?.last?.content ?? ""
+        try require(!march.contains(body("January") + " ") && !march.contains("March work"),
+                    "what March is told was covered never comes from the refused reply")
+        let snapshot = try harness.repository.taskProjection(id: reference.id)?.snapshot
+        let report = snapshot?.result?.report ?? ""
+        for month in months {
+            guard let range = report.range(of: "## \(month)\n\n") else { throw NativeTaskFixture.Failure.assertion("Section reply: \(month) has a heading") }
+            let after = report[range.upperBound...]
+            let next = after.range(of: "\n## ").map { after[..<$0.lowerBound] } ?? after
+            try require(String(next).trimmingCharacters(in: .whitespacesAndNewlines) == body(month), "\(month)'s own text is under \(month)")
+        }
+    }
+
+    @MainActor
+    static func stillWrongIsNotReady() async throws {
+        let (harness, reference, _) = try await document(wrongForever: true)
+        let paused = try await harness.wait(seconds: 60) { try harness.state(reference) == .needsDecision }
+        let snapshot = try harness.repository.taskProjection(id: reference.id)?.snapshot
+        await harness.stop()
+        try require(paused && snapshot?.state != .completed, "a section that keeps coming back wrong stops the document instead of calling it ready")
+        try require(snapshot?.decision?.prompt.contains(NativeTaskWorkerFailures.sectionUnusableAgainMessage) == true,
+                    "it says, in the existing words, that the section couldn't be written: \(snapshot?.decision?.prompt ?? "")")
+    }
+}

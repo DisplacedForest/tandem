@@ -52,6 +52,32 @@ enum DocumentBody {
         return (lines[..<start] + definitions + lines[(underline + 1)...]).joined(separator: "\n")
     }
 
+    static func headings(_ markdown: String, deepest level: Int) -> [String] {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return [] }
+        defer { cmark_parser_free(parser) }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let root = cmark_parser_finish(parser) else { return [] }
+        defer { cmark_node_free(root) }
+        var found: [String] = []
+        var node = cmark_node_first_child(root)
+        while let current = node {
+            if kind(current) == "heading", Int(cmark_node_get_heading_level(current)) <= level { found.append(text(current)) }
+            node = cmark_node_next(current)
+        }
+        return found
+    }
+
+    static func comparable(_ heading: String) -> String {
+        let words = heading.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(words).split(separator: " ").joined(separator: " ")
+    }
+
+    static func names(_ heading: String, among headings: [String]) -> Bool {
+        let shown = comparable(heading)
+        return !shown.isEmpty && headings.contains { comparable($0) == shown }
+    }
+
     private static func setextUnderline(_ line: String) -> Bool {
         line.range(of: "^ {0,3}(=+|-+)[ \t]*$", options: .regularExpression) != nil
     }
