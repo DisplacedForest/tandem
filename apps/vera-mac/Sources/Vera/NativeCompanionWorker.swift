@@ -87,9 +87,11 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dshRevision: String?
     var dsh: Bool?
     var dshOpening: String?
+    var leftUndone: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
+        case leftUndone = "left_undone"
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
         case refusals = "refusals_read"
@@ -211,6 +213,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     }
 
     mutating func note(_ title: String, _ outcome: String, reason: String? = nil) {
+        if !NativeTaskOutcome.finishedEffects.contains(outcome) { leftUndone = true }
         effects.append(NativeCompanionEffectNote(title: NativeCompanionWorker.cut(title, scalars: NativeCompanionWorker.noteScalars), outcome: outcome,
                                                  reason: reason.map { NativeCompanionWorker.cut($0, scalars: NativeCompanionWorker.noteScalars) }))
         if effects.count > NativeResourcePolicy.companionEffects { effects.removeFirst(effects.count - NativeResourcePolicy.companionEffects) }
@@ -720,7 +723,8 @@ enum NativeCompanionWorker {
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
             if let reference {
-                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), stopped: stop != nil, notices: !notices.isEmpty)
+                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), stopped: stop != nil || checkpoint.leftUndone == true,
+                                                      notices: !notices.isEmpty)
                 result["outcome"] = NativeTaskOutcome(status: status, summary: summary, task: reference.task, artifact: keep == true ? reference.task : nil,
                                                       sources: checkpoint.cited(body).count, receipts: lean ? [] : reference.receipts,
                                                       checks: lean ? [] : reference.checks).object
@@ -1015,7 +1019,7 @@ struct NativeCompanionRun {
         lines.append("When you used web results, cite them with the bracket numbers shown on the results, like [1], right after the sentence they support. Do not list web addresses at the end; the app adds the list of sources.")
         if let preferences = NativePreferencePrompt.section(environment.preferences()) { lines.append(preferences) }
         if let rules { lines.append(rules) }
-        if let request = brief?.section(dot), !request.isEmpty { lines.append(request.trimmingCharacters(in: .newlines)) }
+        if let request = brief?.section(dot, typed: typedRequest), !request.isEmpty { lines.append(request.trimmingCharacters(in: .newlines)) }
         if let searchNote = context.searchNote { lines.append(searchNote) }
         lines.append(contentsOf: context.localAccessNotes)
         lines.append(NativeFolderTools.workFolderNote(context.sharedFolders))

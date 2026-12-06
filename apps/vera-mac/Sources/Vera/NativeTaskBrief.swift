@@ -85,10 +85,13 @@ struct NativeTaskBrief: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(prior, forKey: .prior)
     }
 
-    func askedWords(_ dot: NativeCompanionTaskPayload?) -> String? {
+    func askedWords(_ dot: NativeCompanionTaskPayload?, typed: String? = nil) -> String? {
         if let words { return words }
-        let said = dot?.said?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return said?.isEmpty == false ? said : nil
+        for candidate in [typed, dot?.said] {
+            let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let text, !text.isEmpty { return text }
+        }
+        return nil
     }
 
     func ruledOut(_ dot: NativeCompanionTaskPayload?) -> [String] {
@@ -103,9 +106,9 @@ struct NativeTaskBrief: Codable, Equatable, Hashable, Sendable {
     static let ruledOutLead = "What they said not to do. None of this may happen in this work:"
     static let checksLead = "What they asked the result to include:"
 
-    func section(_ dot: NativeCompanionTaskPayload?, deliverables: [String] = []) -> String {
+    func section(_ dot: NativeCompanionTaskPayload?, deliverables: [String] = [], typed: String? = nil) -> String {
         var parts: [String] = []
-        if let asked = askedWords(dot) { parts.append(Self.wordsLead + "\n" + CompanionTalkTools.quoted(asked)) }
+        if let asked = askedWords(dot, typed: typed) { parts.append(Self.wordsLead + "\n" + CompanionTalkTools.quoted(asked)) }
         let excluded = ruledOut(dot)
         if !excluded.isEmpty { parts.append(Self.ruledOutLead + "\n" + excluded.map { "- " + CompanionTalkTools.quoted($0) }.joined(separator: "\n")) }
         let wanted = required(deliverables)

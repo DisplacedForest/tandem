@@ -240,6 +240,7 @@ enum NativeDSHWorker {
             let outputTokens = payload.nativeBinding?.outputTokens ?? defaultOutputTokens(contextTokens: contextTokens)
             guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
+            await run.readTyped()
             let startedAt = environment.now()
             let previous = checkpoint.dshOpening
             let stoppedOnRepairs = checkpoint.stoppedOnRepairs

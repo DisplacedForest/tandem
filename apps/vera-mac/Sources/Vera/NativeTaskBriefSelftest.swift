@@ -77,6 +77,10 @@ enum NativeTaskBriefSelftest {
         try require(read.payload.brief?.askedWords(read.payload.dot) == typed && read.payload.brief?.ruledOut(read.payload.dot) == ["email the garden club"],
                     "a companion brief points at the saved words and exclusions instead of copying them")
         try require(read.payload.brief?.checks == ["A table plan"], "the required result the model proposed for companion work survives")
+        let leftOut = try NativeCompanionTaskPayload(assignment: "Plan the seed swap", mode: "manual", said: "")
+        let fromStore = brief(words: nil, exclusions: nil).section(leftOut, typed: typed)
+        try require(fromStore.contains("don't email the garden club about it"),
+                    "when the typed words were too long to save with the request, the instructions read the message kept in the conversation")
         let forged = #"{"version":2,"outcome":"x","origin":{"conversation_id":"c","mode":"manual"},"format":"report"}"#
         try require((try? JSONDecoder().decode(NativeTaskBrief.self, from: Data(forged.utf8))) == nil, "a brief from an unknown version is refused")
     }
@@ -182,6 +186,14 @@ enum NativeTaskBriefSelftest {
         try require(try outcomeStatus(try NativeCompanionWorker.report(checkpoint, assignment: "Plan the seed swap", text: "Left to you.", stop: stop,
                                                                        reference: reference)) == "partial",
                     "work that handed a step back is partly finished")
+        var long = NativeCompanionCheckpoint()
+        long.dsh = true
+        long.note("Update item 1", "declined")
+        for index in 2...65 { long.note("Update item \(index)", "done") }
+        try require(long.effects.allSatisfy { $0.outcome == "done" } && long.leftUndone == true,
+                    "an early declined step has rotated out of the short history, but the run remembers something was left undone")
+        try require(try outcomeStatus(try NativeCompanionWorker.report(long, assignment: "Update every item", text: "Updated them.", reference: reference)) == "partial",
+                    "work that left something undone early in a long run is still partly finished, not finished")
         try require(try outcomeStatus(try NativeDSHWorker.unfinished(finished)) == "partial", "work that ran out of room is partly finished")
         try require(try outcomeStatus(try NativeCompanionPromise.undone(finished)) == "failed", "work that only promised is failed")
         let shapes: [(NativeTaskState, NativeTaskOutcome.Status)] = [(.needsDecision, .waiting), (.blocked, .waiting), (.canceled, .canceled),
