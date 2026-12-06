@@ -1028,6 +1028,13 @@ struct NativeCompanionRun {
             guard !fresh.contains(NativeRulePrompt.header) || run.fits(result, tools: tools, closing: finishing) else {
                 throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
             }
+            if fresh.contains(NativeRulePrompt.header), let binding = NativeTaskGenerationExchange.binding(of: run.task),
+               let contextTokens = binding.contextTokens, contextTokens > 0 {
+                let toolBytes = try tools.map { try JSONEncoder().encode($0).count } ?? 0
+                guard NativeRulePrompt.requestBytes(result) + toolBytes <= NativeToolResultBudget.promptRoom(contextTokens, binding.outputTokens) else {
+                    throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+                }
+            }
             return result
         }
     }

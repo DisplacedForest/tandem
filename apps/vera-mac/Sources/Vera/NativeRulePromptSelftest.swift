@@ -81,6 +81,7 @@ enum NativeRulePromptSelftest {
         try await workerChangeWhileWaiting()
         try await revisionTooLarge()
         try await companionWorkerWaiting()
+        try await companionRequestSize()
         try workerRequestSize()
     }
 
@@ -585,6 +586,39 @@ enum NativeRulePromptSelftest {
         _ = try await ruled.runUntilSettled()
         try require(!waits.requests.isEmpty && waits.requests.allSatisfy { $0.first { $0.role == "system" }?.content.contains("- Waited rule.") == true },
                     "work saved before the current runtime sends a rule changed while it waited for the model")
+    }
+
+    @MainActor
+    static func companionRequestSize() throws {
+        let tools = [NativeTaskGenerationTool(name: "garden_status", description: String(repeating: "Read the beds. ", count: 1_000),
+                                              parameters: .object(["type": .string("object")]))]
+        for contextTokens in [8_192, 131_072, nil] as [Int?] {
+            let harness = try NativeCompanionHarness(rules: [:]) { _ in .text("Done.") }
+            harness.rules.setRecords([record("Never email my landlord.")])
+            try NativeDSHSelftest.queue(harness, contextTokens: contextTokens, outputTokens: 4_096)
+            guard let queued = try harness.store.claim(workerTypes: ["companion"]),
+                  let dot = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: queued.payload).dot else {
+                throw NativeTaskFixture.Failure.assertion("The saved request is available")
+            }
+            let run = NativeCompanionRun(task: queued, dot: dot,
+                                         context: NativeCompanionWorkerContext(assistantName: nil, threadID: "thread", tools: []),
+                                         environment: harness.environment, model: { _, _, _, _, _, _ in .text("Done.") })
+            let messages = [NativeTaskGenerationMessage(role: "system", content: try run.systemPrompt(finishing: false, now: base)),
+                            NativeTaskGenerationMessage(role: "user", content: dot.assignment),
+                            NativeTaskGenerationMessage(role: "assistant", content: String(repeating: "Notes. ", count: 800))]
+            try require(messages[0].content.contains(NativeRulePrompt.header) && run.fits(messages, tools: tools),
+                        "the saved rules and request fit the storage allowance")
+            try require(NativeRulePrompt.fits(messages, contextTokens: 8_192, outputTokens: 4_096),
+                        "the messages fit the smaller context without the tool schemas")
+            let refresh = run.refreshing(messages, finishing: false, stoppedOnRepairs: false, now: base, tools: tools)
+            if contextTokens == 8_192 {
+                var code = ""
+                do { _ = try refresh(messages) } catch let failure as NativeTaskGenerationFailure { code = failure.code }
+                try require(code == NativeRulePrompt.tooLargeCode, "the complete request stops when the output allowance leaves too little room")
+            } else {
+                try require(try refresh(messages) == messages, "the same request stays unchanged with a large or unknown context")
+            }
+        }
     }
 
     static func workerRequestSize() throws {
