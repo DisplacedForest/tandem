@@ -40,6 +40,47 @@ enum NativeCompanionPromise {
     }
 }
 
+struct NativeCompanionPromiseCheck: Sendable {
+    enum Verdict: Equatable, Sendable {
+        case promise
+        case finished
+        case unknown
+    }
+
+    static let unjudgedLine = "Nothing was started."
+
+    let assignment: String
+    let judge: NativeRequestAuthorizer.Transport
+
+    static func noted(_ content: String) -> String {
+        let appended = content + "\n\n" + unjudgedLine
+        let shown = VeraAsk.parse(Artifact.parse(appended).clean).clean
+        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(unjudgedLine) else { return unjudgedLine + "\n\n" + content }
+        return appended
+    }
+
+    func verdict(_ reply: String) async throws -> Verdict {
+        let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
+            .map { NativeChatMessage(role: $0.role, content: $0.content) }
+        let judge = judge
+        do {
+            let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
+                try await judge(messages)
+            }
+            switch NativeCompanionPromise.parse(text) {
+            case false?: return .promise
+            case true?: return .finished
+            case nil: return .unknown
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return .unknown
+        }
+    }
+}
+
 extension NativeCompanionRun {
     func untouched(_ checkpoint: NativeCompanionCheckpoint) -> Bool {
         guard checkpoint.finishing != true, checkpoint.calls == 0, checkpoint.effects.isEmpty, checkpoint.repairs == nil else { return false }

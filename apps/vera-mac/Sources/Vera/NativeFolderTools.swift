@@ -32,7 +32,11 @@ enum NativeFolderTools {
         return (object["path"] ?? object["from"]) as? String
     }
 
-    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true) -> [String] {
+    static let noFolderChat = "No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+
+    static let noFolderCompanion = "No folder is shared with this conversation. Local files and commands need a shared folder. Ask the person to use Work in a folder in this conversation's attachment menu. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+
+    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false) -> [String] {
         var notes: [String] = []
         if !enabledIDs.contains(toolID) {
             notes.append("Tandem can read and edit local files. Files in shared folders is currently off in Settings, Tools. Ask the person to enable Files in shared folders and share the relevant folder when their request needs local files.")
@@ -41,7 +45,7 @@ enum NativeFolderTools {
             notes.append("Tandem can run local shell commands. Commands in shared folders is currently off in Settings, Tools. Ask the person to enable Commands in shared folders and share a working folder when their request needs a local command.")
         }
         if grants.isEmpty, namingNoFolder {
-            notes.append("No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program.")
+            notes.append(companionThread ? noFolderCompanion : noFolderChat)
         }
         return notes
     }
@@ -61,7 +65,7 @@ enum NativeFolderTools {
         }.joined(separator: "\n")
     }
 
-    static let workNoFolders = "No folders are shared for this work, so file paths can't be used."
+    static let workNoFolders = "No folders are shared for this work, so file paths can't be used. If the assignment needs local files, say that the person can share a folder with Work in a folder in the attachment menu of their conversation with you."
 
     static func workFolderNote(_ grants: [FolderGrant]) -> String {
         guard !grants.isEmpty else { return workNoFolders }

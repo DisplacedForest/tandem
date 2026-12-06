@@ -356,6 +356,14 @@ extension SelfTest {
                     && missingAccess.joined().contains("Commands in shared folders"), "Missing access names the actual setup controls")
         try require(NativeFolderTools.accessNotes(enabledIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID], grants: [grant]).isEmpty,
                     "An enabled shared folder adds no misleading unavailable note")
+        try require(NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true).last == NativeFolderTools.noFolderCompanion
+                    && NativeFolderTools.accessNotes(enabledIDs: [], grants: []).last == NativeFolderTools.noFolderChat
+                    && NativeFolderTools.noFolderChat.contains("or share a folder with its project")
+                    && !NativeFolderTools.accessNotes(enabledIDs: [], grants: [], namingNoFolder: false, companionThread: true).contains(NativeFolderTools.noFolderCompanion),
+                    "The no-folder note follows the conversation, and handed-off work leaves it out")
+        try require(NativeFolderTools.workNoFolders.contains("Work in a folder") && !NativeFolderTools.workNoFolders.localizedCaseInsensitiveContains("project")
+                    && NativeFolderTools.workFolderNote([]) == NativeFolderTools.workNoFolders,
+                    "Handed-off work with no folder names the one way to share one and no project")
         print("  native folder tools OK (grants, identity, bookmarks, path guard, symlink refusal, swapped root, list, bounded reads, binary, search caps, write, edit, CRLF, permissions, long names, move, mkdir, ledger, advertisement, scripted loop, revocation, persistence, diff)")
     }
 
