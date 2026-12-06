@@ -70,7 +70,9 @@ enum DocumentBody {
 
     static func comparable(_ heading: String) -> String {
         let words = heading.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
-        return String(words).split(separator: " ").joined(separator: " ")
+        let tokens = String(words).split(separator: " ")
+        let named = tokens.drop { $0.allSatisfy(\.isNumber) }
+        return (named.isEmpty ? tokens[...] : named).joined(separator: " ")
     }
 
     static func names(_ heading: String, among headings: [String]) -> Bool {

@@ -243,6 +243,10 @@ enum NativeDocumentWorker {
                 guard able else { return try exhausted(&checkpoint, reason: reason, message: unusable, cause: "section_unusable") }
                 return try askAgain(&checkpoint, reason: reason, note: NativeTaskWorkerFailures.splittingNote)
             }
+            if reason == "other_section", let heading = heading(checkpoint) {
+                guard able else { return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other") }
+                return try askAgain(&checkpoint, reason: reason, note: again)
+            }
             if ["empty", "empty_heading"].contains(reason), let heading = heading(checkpoint) {
                 guard able else { return try exhausted(&checkpoint, reason: reason, message: sectionMissingMessage(heading), cause: "section_empty") }
                 return try askAgain(&checkpoint, reason: reason, note: again)
@@ -252,6 +256,9 @@ enum NativeDocumentWorker {
             return try askAgain(&checkpoint, reason: reason, note: again)
         case NativeDocumentPhase.revise.rawValue:
             if checkpoint.rewriting != nil, !able { return try rewriteStuck(&checkpoint, reason: reason) }
+            if reason == "other_section", !able, let heading = heading(checkpoint) {
+                return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other")
+            }
             guard able else { return try keepDraft(&checkpoint, legacy: legacy) }
             return try askAgain(&checkpoint, reason: reason, note: again)
         default:
@@ -267,6 +274,10 @@ enum NativeDocumentWorker {
     private static func rewriteStuck(_ checkpoint: inout NativeDocumentCheckpoint, reason: String?) throws -> NativeTaskStepResult {
         let message = heading(checkpoint).map(sectionMissingMessage) ?? NativeTaskWorkerFailures.sectionUnusableAgainMessage
         return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_empty")
+    }
+
+    static func sectionWrongMessage(_ heading: String) -> String {
+        named([heading]) { names, _ in "The model's replies for \(names[0]) weren't in a form Tandem could use, even after asking again. The sections already written are kept." }
     }
 
     static func sectionMissingMessage(_ heading: String) -> String {
@@ -684,7 +695,7 @@ enum NativeDocumentWorker {
             text = SectionReply.blankLinesTrimmed(inner)
         }
         let strangers = others.filter { !DocumentBody.names($0, among: heading.map { [$0] } ?? []) }
-        if !strangers.isEmpty, DocumentBody.headings(text, deepest: 2).contains(where: { DocumentBody.names($0, among: strangers) }) {
+        if !strangers.isEmpty, DocumentBody.headings(text, deepest: 6).contains(where: { DocumentBody.names($0, among: strangers) }) {
             return .rejected("other_section")
         }
         if let heading {
