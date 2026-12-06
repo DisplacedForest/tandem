@@ -546,6 +546,7 @@ struct ChatPane: View {
                     .frame(maxWidth: ConversationMetrics.columnWidth)
             } else if let convo = conversation, convo.isPersisted, !store.isVeraThread(convo.id) {
                 ChatLoadingSkeleton()
+                    .task(id: convo.id) { store.showUnloadedConversation(convo.id) }
                 ComposerField().padding(.horizontal, 28).padding(.bottom, 18).padding(.top, 6)
                     .frame(maxWidth: ConversationMetrics.columnWidth)
             } else {
@@ -1639,7 +1640,8 @@ struct ComposerField: View {
                             pickMention(mentionRows[mentionIndex])
                             return .handled
                         }
-                        submit()
+                        let target = store.selectedID
+                        ComposerReturn.send(to: target, current: { store.selectedID }) { submit() }
                         return .handled
                     }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {

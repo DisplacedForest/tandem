@@ -12,3 +12,16 @@ enum ComposerEditing {
         return true
     }
 }
+
+enum ComposerReturn {
+    static func send(_ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { action() } }
+    }
+
+    static func send(to target: String?, current: @escaping @MainActor () -> String?, _ action: @escaping @MainActor () -> Void) {
+        send {
+            guard current() == target else { return }
+            action()
+        }
+    }
+}

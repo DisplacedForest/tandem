@@ -374,7 +374,7 @@ struct CompanionPanelView: View {
                     .onKeyPress(.return, phases: .down) { press in
                         if ComposerEditing.composing(ComposerEditing.editor) { return .ignored }
                         if press.modifiers.contains(.shift) { return .ignored }
-                        send()
+                        ComposerReturn.send { send() }
                         return .handled
                     }
             }
