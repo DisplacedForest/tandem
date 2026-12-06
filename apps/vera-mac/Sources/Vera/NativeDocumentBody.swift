@@ -69,7 +69,7 @@ enum DocumentBody {
     }
 
     static func comparable(_ heading: String) -> String {
-        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):]|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?)\\s*",
+        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
                                                        with: "", options: [.regularExpression, .caseInsensitive])
         let words = unnumbered.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
         return String(words).split(separator: " ").joined(separator: " ")
@@ -80,11 +80,17 @@ enum DocumentBody {
         return !shown.isEmpty && headings.contains { comparable($0) == shown }
     }
 
-    static func mentions(_ heading: String, _ other: String) -> Bool {
-        let shown = comparable(heading).split(separator: " ")
-        let wanted = comparable(other).split(separator: " ")
-        guard !wanted.isEmpty, wanted.count <= shown.count else { return false }
-        return (0...(shown.count - wanted.count)).contains { Array(shown[$0..<($0 + wanted.count)]) == wanted }
+    static func titled(_ heading: String) -> String {
+        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
+                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        let title = unnumbered.components(separatedBy: CharacterSet(charactersIn: ":\u{2013}\u{2014}")).first ?? unnumbered
+        return comparable(title.components(separatedBy: " - ").first ?? title)
+    }
+
+    static func claims(_ heading: String, _ other: String) -> Bool {
+        let shown = [comparable(heading), titled(heading)].filter { !$0.isEmpty }
+        let wanted = Set([comparable(other), titled(other)].filter { !$0.isEmpty })
+        return shown.contains { wanted.contains($0) }
     }
 
     private static func setextUnderline(_ line: String) -> Bool {

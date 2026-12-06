@@ -71,6 +71,19 @@ enum NativeDocumentOtherSectionSelftest {
         let year = NativeDocumentWorker.parseSectionText("## 2025 results\n\nLast year's yields were steady.", heading: "Historical context",
                                                          others: ["2026 results", "Next steps"])
         try require(year.reason == nil, "a heading for a different year isn't another section with the same name")
+        let plantOutline = ["Introduction", "Plant selection", "Notes"]
+        let plantReply = "## Choosing suitable plants\n\nPick plants for the light you have.\n\n## Site notes\n\nNote where the sun falls in the morning."
+        let plantParsed = NativeDocumentWorker.parseSectionText(plantReply, heading: "Plant selection", others: ["Introduction", "Notes"])
+        try require(plantParsed.reason == nil, "a heading that only shares a word with a short section name is kept: \(plantParsed.reason ?? "")")
+        let plantOpening = NativeDocumentWorker.parseSectionText("## Introduction to choosing plants\n\nPick plants for the light you have.",
+                                                                 heading: plantOutline[1], others: ["Introduction", "Notes"])
+        try require(plantOpening.reason == nil, "an opening heading that starts with a short section's word is still a restatement")
+        let winter = NativeDocumentWorker.parseSectionText("## Winter watering\n\nWater less while the plants rest.", heading: "Watering",
+                                                           others: ["Winter watering", "Pests"])
+        try require(winter.reason == "other_section", "naming another section exactly wins over containing this section's name")
+        let release = NativeDocumentWorker.parseSectionText("## 2.0 release\n\nThe second release added sync.", heading: "1.0 release",
+                                                            others: ["2.0 release", "Roadmap"])
+        try require(release.reason == "other_section", "version numbers in a title keep sections apart")
         let own = NativeDocumentWorker.parseSectionText("## February\n\n" + body("February"), heading: "February", others: others("February"))
         try require(own.value == body("February"), "this section's own heading is still taken off")
         let reworded = NativeDocumentWorker.parseSectionText("## 2. February: getting ready\n\n" + body("February"), heading: "February", others: others("February"))

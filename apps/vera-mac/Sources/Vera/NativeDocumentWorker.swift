@@ -698,7 +698,8 @@ enum NativeDocumentWorker {
         if !strangers.isEmpty {
             let own = heading ?? ""
             let peers = DocumentBody.headings(text, deepest: 2).filter { shown in
-                !DocumentBody.mentions(shown, own) && strangers.contains { DocumentBody.mentions(shown, $0) }
+                if DocumentBody.names(shown, among: strangers) { return !DocumentBody.names(shown, among: [own]) }
+                return !DocumentBody.claims(shown, own) && strangers.contains { DocumentBody.claims(shown, $0) }
             }
             let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
             if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 { return .rejected("other_section") }
