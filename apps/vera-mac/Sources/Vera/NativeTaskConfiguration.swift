@@ -124,6 +124,9 @@ final class NativeCredentialReads: @unchecked Sendable {
     private let lock = NSLock()
     private var waiting: [String: [UUID: Waiter]] = [:]
     private var reading: Set<String> = []
+    private var canceled: [String: Set<UUID>] = [:]
+
+    func isReading(_ id: String) -> Bool { lock.withLock { reading.contains(id) } }
 
     var outstanding: Int { lock.withLock { reading.count } }
     var waiters: Int { lock.withLock { waiting.values.reduce(0) { $0 + $1.count } } }
@@ -132,9 +135,14 @@ final class NativeCredentialReads: @unchecked Sendable {
         let token = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (resume: CheckedContinuation<NativeCredentialRead?, Never>) in
-                let starts: Bool = lock.withLock {
+                let joined: Bool? = lock.withLock {
+                    if canceled[id]?.remove(token) != nil { return nil }
                     waiting[id, default: [:]][token] = Waiter(resume: resume, timer: nil)
                     return reading.insert(id).inserted
+                }
+                guard let starts = joined else {
+                    resume.resume(returning: nil)
+                    return
                 }
                 if starts {
                     DispatchQueue.global(qos: .utility).async { [self] in
@@ -153,13 +161,14 @@ final class NativeCredentialReads: @unchecked Sendable {
                 if !kept { timer.cancel() }
             }
         } onCancel: {
-            expire(id, token)
+            cancel(id, token)
         }
     }
 
     private func deliver(_ id: String, _ value: NativeCredentialRead) {
         let done: [Waiter] = lock.withLock {
             reading.remove(id)
+            canceled[id] = nil
             let all = waiting.removeValue(forKey: id).map { Array($0.values) } ?? []
             return all
         }
@@ -167,6 +176,15 @@ final class NativeCredentialReads: @unchecked Sendable {
             waiter.timer?.cancel()
             waiter.resume.resume(returning: value)
         }
+    }
+
+    private func cancel(_ id: String, _ token: UUID) {
+        let present: Bool = lock.withLock {
+            if waiting[id]?[token] != nil { return true }
+            canceled[id, default: []].insert(token)
+            return false
+        }
+        if present { expire(id, token) }
     }
 
     private func expire(_ id: String, _ token: UUID) {

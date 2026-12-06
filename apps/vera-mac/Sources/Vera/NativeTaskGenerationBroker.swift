@@ -80,6 +80,7 @@ actor NativeTaskGenerationBroker {
     let configuredBase: @Sendable () -> URL?
     let isProfileAvailable: @Sendable (NativeTaskProfileBinding) async -> Bool
     let unavailableCode: @Sendable (NativeTaskProfileBinding) async -> String
+    let profileUnresolved: @Sendable (NativeTaskProfileBinding) async -> Bool
     let generate: @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion
     let stopPressed: @Sendable (UUID) -> Bool
     private var active: Set<UUID> = []
@@ -89,6 +90,7 @@ actor NativeTaskGenerationBroker {
          configuredBase: @escaping @Sendable () -> URL?,
          isProfileAvailable: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool,
          unavailableCode: @escaping @Sendable (NativeTaskProfileBinding) async -> String = { _ in "credential_unavailable" },
+         profileUnresolved: @escaping @Sendable (NativeTaskProfileBinding) async -> Bool = { _ in false },
          stopPressed: @escaping @Sendable (UUID) -> Bool = { _ in false },
          complete: @escaping @Sendable (NativeTaskProfileBinding, NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion) {
         self.stopPressed = stopPressed
@@ -97,6 +99,7 @@ actor NativeTaskGenerationBroker {
         self.configuredBase = configuredBase
         self.isProfileAvailable = isProfileAvailable
         self.unavailableCode = unavailableCode
+        self.profileUnresolved = profileUnresolved
         self.generate = complete
     }
 
@@ -126,8 +129,11 @@ actor NativeTaskGenerationBroker {
             guard reference.remoteTaskID != nil, !reference.cancelRequested, !stopPressed(reference.id),
                   reference.snapshot?.state.isTerminal != true, reference.snapshot?.state != .paused, reference.deliveryState == .accepted,
                   !active.contains(reference.id), let profile = reference.profile,
-                  let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == reference.engine,
-                  await isProfileAvailable(profile) else { continue }
+                  let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == reference.engine else { continue }
+            guard await isProfileAvailable(profile) else {
+                if await profileUnresolved(profile) { await settleUnresolved(reference) }
+                continue
+            }
             active.insert(reference.id)
             await process(reference, profile: profile)
             active.remove(reference.id)
@@ -177,6 +183,11 @@ actor NativeTaskGenerationBroker {
             operation.cancel()
             watcher.cancel()
         }
+    }
+
+    private func settleUnresolved(_ reference: NativeTaskReference) async {
+        guard let delivered = try? await client.nextGeneration(reference) else { return }
+        try? await client.returnGeneration(reference, job: delivered, response: nil, failure: "credential_unavailable")
     }
 
     private func process(_ reference: NativeTaskReference, profile: NativeTaskProfileBinding) async {

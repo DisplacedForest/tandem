@@ -352,6 +352,7 @@ final class ChatStore: ObservableObject {
                 configuredBase: { taskEngine.base },
                 isProfileAvailable: { await nativeTaskConfiguration.isAvailable($0) },
                 unavailableCode: { await nativeTaskConfiguration.unavailableCode($0) },
+                profileUnresolved: { await nativeTaskConfiguration.reads.isReading($0.profileID) },
                 stopPressed: { presses.contains($0) },
                 complete: { profile, job in
                     let config = try await nativeTaskConfiguration.load(profile)
