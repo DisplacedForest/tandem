@@ -16,8 +16,8 @@ enum CompanionPromiseCarryOnFixture {
     nonisolated static let storingAnswer = "Dry them fully and stack them somewhere dark."
     nonisolated static let question = "Which mixes do you want compared?"
     nonisolated static let declined = "I can't start research right now because search is turned off."
-    nonisolated static let notFinished = "{\"finished\": false}"
-    nonisolated static let finishedReply = "{\"finished\": true}"
+    nonisolated static let notFinished = "{\"kind\": \"promise\"}"
+    nonisolated static let finishedReply = "{\"kind\": \"outcome\"}"
 
     typealias Harness = CompanionAskedWorkFixture.Harness
 
@@ -35,6 +35,7 @@ enum CompanionPromiseCarryOnFixture {
         try await notFromComposer()
         try await noHandOffTool()
         for (verdictText, label) in [("not json", "an unreadable judgement"), ("{\"finished\": \"no\"}", "a judgement of the wrong shape"),
+                                     ("{\"finished\": true}", "a judgement in the old shape"),
                                      ("call", "a judgement that tries a tool")] {
             try await unreadableJudge(verdictText, label)
         }

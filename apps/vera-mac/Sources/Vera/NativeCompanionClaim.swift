@@ -33,7 +33,7 @@ enum NativeCompanionClaim {
     }
 
     static func isJudge(_ content: String?) -> Bool {
-        content == judgePrompt || content == NativeCompanionPromise.judgePrompt
+        content == judgePrompt
     }
 
     static func parse(_ reply: String) -> Verdict? {
@@ -42,9 +42,6 @@ enum NativeCompanionClaim {
             text = text.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")
         }
         guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if Set(object.keys) == ["finished"], let number = object["finished"] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
-            return Verdict(kind: number.boolValue ? .outcome : .promise)
-        }
         guard Set(object.keys).isSubset(of: ["kind", "rule"]), let raw = object["kind"] as? String, let kind = Kind(rawValue: raw) else { return nil }
         var verdict = Verdict(kind: kind)
         if kind == .change, let rule = object["rule"] as? String {

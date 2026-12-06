@@ -862,11 +862,12 @@ struct NativeToolLoop: Sendable {
                     var carriedOn = false
                     var startedForThem = false
                     var changeRetried = false
+                    var claimedRule: NativeActionClass? = nil
                     var quietRounds = 0
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
-                        let offered = NativeToolAdapter.carried(active, for: .chat).definitions
+                        let offered = NativeToolAdapter.carried(active, for: .chat).definitions.filter { !startedForThem || $0.id != NativeTaskTools.toolID }
                         let definitions = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                         let schemas = offered.map(NativeToolAdapter.schema)
                         let context = await contextTokens()
@@ -936,7 +937,10 @@ struct NativeToolLoop: Sendable {
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
                             var startForThem = false
-                            if !empty, !unfinished, activities.isEmpty, let promise {
+                            if changeRetried, let promise,
+                               !activities.contains(where: { $0.toolID == NativeCompanionProfileTools.toolID && $0.state == .succeeded }) {
+                                content = promise.unchanged(claimedRule)
+                            } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
                                 let canStart = definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
@@ -959,9 +963,9 @@ struct NativeToolLoop: Sendable {
                                         try Task.checkCancellation()
                                     }
                                     if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
-                                case .change where !changeRetried && round < Self.maximumRounds
-                                    && definitions[NativeCompanionProfileTools.name] != nil:
+                                case .change(let rule) where round < Self.maximumRounds && definitions[NativeCompanionProfileTools.name] != nil:
                                     changeRetried = true
+                                    claimedRule = rule
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)

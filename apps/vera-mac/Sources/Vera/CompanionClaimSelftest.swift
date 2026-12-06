@@ -22,7 +22,7 @@ enum CompanionClaimSelftest {
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
         let lead = messages.first?.content ?? ""
-        return lead.contains("While writing it, the assistant used no tools") || lead == NativeCompanionPromise.judgePrompt
+        return lead == NativeCompanionClaim.judgePrompt
     }
 
     nonisolated static func reply(_ messages: [NativeChatMessage]) -> String {
@@ -48,6 +48,9 @@ enum CompanionClaimSelftest {
         try await madeUpResearch()
         try await claimedChange()
         try await changeMadeOnRetry()
+        try await changeRefusedOnRetry()
+        try await changeDroppedOnRetry()
+        try await repeatedStart()
         try await twicePromised()
         try await knowledgeAnswer()
         try await nothingWanted()
@@ -90,6 +93,47 @@ enum CompanionClaimSelftest {
         try require(!answer.text.contains("Nothing was changed"), "When the change is made, the unchanged line never shows: \(answer.text)")
     }
 
+    static func changeRefusedOnRetry() async throws {
+        let harness = try harness({ _, messages in
+            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"not_authorized\"}") }
+            if Talk.answered(messages) { return Talk.say("Trash is now Not allowed.") }
+            if retried(messages) {
+                return Talk.hand([Talk.call(NativeCompanionProfileTools.name, ["action": .string("rule"), "category": .string("trash"), "value": .string("Not allowed")])])
+            }
+            return Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
+        try require(answer.toolActivities.contains { $0.toolID == NativeCompanionProfileTools.toolID && $0.state == .failed },
+                    "The extra turn tried the change and it was refused")
+        try require(answer.text == unchangedLine && harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .ask,
+                    "When the extra turn's change is refused, a later success claim is still replaced: \(answer.text)")
+    }
+
+    static func changeDroppedOnRetry() async throws {
+        let harness = try harness({ _, messages in
+            retried(messages) ? Talk.say("Okay.") : Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"promise\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
+        try require(answer.text == unchangedLine && (try references(harness)).isEmpty,
+                    "When the extra turn changes nothing, the line shows whatever that reply says: \(answer.text)")
+    }
+
+    static func repeatedStart() async throws {
+        let harness = try harness({ user, messages in
+            if messages.filter({ $0.role == "tool" }).count == 1 { return Talk.hand([Talk.general(research)]) }
+            if Talk.answered(messages) { return Talk.say("I've started looking into that.") }
+            return Talk.say(user == research ? madeUp : "Okay.")
+        }, verdicts: { text in text == madeUp ? "{\"kind\": \"work\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        _ = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
+        let later = harness.transport.records.filter { record in record.messages.contains { $0.role == "tool" } }
+        try require(!later.isEmpty && later.allSatisfy { !$0.tools.contains { $0.name == NativeTaskTools.toolName } },
+                    "Once the app has started the work, the start tool isn't offered again in that turn")
+        try require((try references(harness)).count == 1, "A repeated start after the app's start saves nothing more")
+    }
+
     static func claimedChange() async throws {
         let harness = try harness({ _, _ in Talk.say(claimed) }, verdicts: { _ in "{\"kind\": \"change\", \"rule\": \"trash\"}" })
         defer { harness.store.conversationTurnLoop?.cancel() }
@@ -107,7 +151,7 @@ enum CompanionClaimSelftest {
         let harness = try harness({ _, messages in
             if Talk.answered(messages) { return Talk.say("I've started the library comparison.") }
             return Talk.say(promised)
-        }, verdicts: { text in text == promised ? "{\"finished\": false}" : "{\"finished\": true}" })
+        }, verdicts: { text in text == promised ? "{\"kind\": \"promise\"}" : "{\"kind\": \"outcome\"}" })
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, quiet, typed: true)
         let saved = try references(harness)
