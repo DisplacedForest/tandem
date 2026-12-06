@@ -47,7 +47,6 @@ struct NativeCompanionPromiseCheck: Sendable {
         case unknown
         case work
         case change(NativeActionClass?)
-        case noFolder
     }
 
     static let unjudgedLine = "Nothing was started."
@@ -55,7 +54,6 @@ struct NativeCompanionPromiseCheck: Sendable {
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
-    var folderShared = true
     var settle: @Sendable (String?) async -> Void = { _ in }
 
     func unchanged(_ rule: NativeActionClass?) -> String {
@@ -81,7 +79,6 @@ struct NativeCompanionPromiseCheck: Sendable {
             case .promise?: return .promise
             case .work?: return .work
             case .change?: return .change(NativeCompanionClaim.parse(text)?.rule)
-            case .noFolder?: return folderShared ? .finished : .noFolder
             case nil: return .unknown
             }
         } catch is CancellationError {

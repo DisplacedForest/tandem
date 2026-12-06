@@ -2648,7 +2648,6 @@ final class ChatStore: ObservableObject {
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
-        check.folderShared = conversations.first(where: { $0.id == turn.conversationID })?.grants.isEmpty == false
         check.settle = { [weak self] line in
             await self?.settleCompanionChange(line, turn: turn)
         }
