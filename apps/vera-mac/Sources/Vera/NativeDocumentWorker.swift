@@ -680,8 +680,8 @@ enum NativeDocumentWorker {
             text = SectionReply.blankLinesTrimmed(inner)
         }
         if let heading {
-            text = SectionReply.withoutHeading(text, heading: heading)
-            text = SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))
+            let exact = SectionReply.withoutHeading(text, heading: heading)
+            text = exact != text ? exact : SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))
         }
         guard !text.isEmpty else { return .rejected("empty") }
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }

@@ -41,10 +41,21 @@ enum DocumentBody {
         defer { cmark_node_free(root) }
         guard let first = cmark_node_first_child(root), kind(first) == "heading",
               Int(cmark_node_get_heading_level(first)) <= level else { return markdown }
-        let last = Int(cmark_node_get_end_line(first))
         let lines = markdown.components(separatedBy: "\n")
-        guard last >= 1, last <= lines.count else { return markdown }
-        return lines.dropFirst(last).joined(separator: "\n")
+        let start = Int(cmark_node_get_start_line(first)) - 1
+        guard start >= 0, start < lines.count else { return markdown }
+        let end: Int
+        if lines[start].range(of: "^ {0,3}#{1,6}([ \t]|$)", options: .regularExpression) != nil {
+            end = start
+        } else {
+            guard let underline = lines.indices.dropFirst(start + 1).first(where: { setextUnderline(lines[$0]) }) else { return markdown }
+            end = underline
+        }
+        return (lines[..<start] + lines[(end + 1)...]).joined(separator: "\n")
+    }
+
+    private static func setextUnderline(_ line: String) -> Bool {
+        line.range(of: "^ {0,3}(=+|-+)[ \t]*$", options: .regularExpression) != nil
     }
 
     static func sectionEmpty(heading: String, body: String) -> Bool {

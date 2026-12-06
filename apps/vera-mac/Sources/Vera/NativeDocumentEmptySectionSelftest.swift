@@ -68,9 +68,9 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let restated: [(String, String, String)] = [
             ("3. Tools and the shed", "## Tools and the Shed", "Hang every tool back on its hook."),
-            ("Stage 3 \u{2014} Fermenting the Seed Pulp", "## Stage 3: Fermenting the Seed Pulp", "Scoop the pulp into a jar and leave it three days."),
+            ("Stage 3 - Fermenting the Seed Pulp", "## Stage 3: Fermenting the Seed Pulp", "Scoop the pulp into a jar and leave it three days."),
             ("Introduction & How to Use This Calendar", "## Introduction and How to Use This Calendar", "Find your last frost date first."),
-            ("Thursday \u{2014} Packing for the Sister's Move (Afternoon)", "## Thursday: Packing for the Sister's Move", "Bring the tape and the marker."),
+            ("Thursday - Packing for the Sister's Move (Afternoon)", "## Thursday: Packing for the Sister's Move", "Bring the tape and the marker."),
             ("Watering", "# Watering Your Plants", "Water when the top inch is dry."),
             ("Watering", "Watering your plants\n--------------------", "Water when the top inch is dry."),
         ]
@@ -81,6 +81,16 @@ extension SelfTest {
         try require(wrong.isEmpty, "A section that opens by restating its heading in other words keeps its text: \(wrong)")
         let nested = NativeDocumentWorker.parseSectionText("## Tools and the Shed\n\n### Hooks\n\nHang every tool back.", heading: "3. Tools and the shed")
         try require(nested == .accepted("### Hooks\n\nHang every tool back."), "A restated heading is dropped and the sub-headings under it stay: \(nested)")
+        for underline in ["---", "==="] {
+            let tight = NativeDocumentWorker.parseSectionText("Watering your plants\n\(underline)\nWater weekly.\nCheck the soil first.", heading: "Watering")
+            try require(tight == .accepted("Water weekly.\nCheck the soil first."), "An underlined restated heading keeps the line right under it: \(tight)")
+        }
+        let hashtag = NativeDocumentWorker.parseSectionText("#garden tips\n---\nWater weekly.", heading: "Watering")
+        try require(hashtag == .accepted("Water weekly."), "An underlined heading that starts with a hash is taken whole: \(hashtag)")
+        let twice = NativeDocumentWorker.parseSectionText("## Watering\n\n## Winter\n\nWater less.", heading: "Watering")
+        try require(twice == .rejected("empty_heading"), "Only one opening heading is taken as the restated one: \(twice)")
+        let referenced = NativeDocumentWorker.parseSectionText("[guide]: https://example.com/guide\n\n## Watering advice\n\nRead [guide].", heading: "Watering")
+        try require(referenced.value?.contains("[guide]: https://example.com/guide") == true, "A link definition before the heading is kept: \(referenced)")
         let bare = NativeDocumentWorker.parseSectionText("## Tools and the Shed", heading: "3. Tools and the shed")
         try require(bare != .accepted("## Tools and the Shed") && bare != .accepted(""), "A restated heading with nothing after it is still an empty section: \(bare)")
         let deeper = NativeDocumentWorker.parseSectionText("### Tools and the Shed\n\nHang every tool back.", heading: "3. Tools and the shed")
