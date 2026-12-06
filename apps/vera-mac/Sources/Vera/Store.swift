@@ -870,7 +870,7 @@ final class ChatStore: ObservableObject {
         if draft.isEmpty { drafts.removeValue(forKey: selectedID) } else { drafts[selectedID] = draft }
     }
 
-    private func loadMessagesIfNeeded(_ id: String) {
+    func loadMessagesIfNeeded(_ id: String) {
         if isVeraThread(id) { loadCompanionMarks() }
         guard let repository,
               let idx = conversations.firstIndex(where: { $0.id == id }),
