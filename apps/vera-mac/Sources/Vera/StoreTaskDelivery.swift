@@ -45,7 +45,10 @@ extension ChatStore {
     @discardableResult
     func reconcileDeliveredMessages() -> Bool {
         guard let local = repository as? LocalChatRepository else { return false }
-        let loaded = Set(conversations.filter { !$0.messages.isEmpty || $0.id == selectedID }.map(\.id))
+        if let selectedID, conversations.contains(where: { $0.id == selectedID && $0.isPersisted && $0.messages.isEmpty }) {
+            loadMessagesIfNeeded(selectedID)
+        }
+        let loaded = Set(conversations.filter { !$0.messages.isEmpty }.map(\.id))
         guard !loaded.isEmpty, let stored = try? local.deliveredMessages(conversationIDs: loaded) else { return false }
         var placed = false
         var ordinals: [String: [UUID: Int]] = [:]
