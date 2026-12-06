@@ -17,6 +17,7 @@ struct NativeDSHModelRequest: Decodable, Sendable {
     let messages: [NativeTaskGenerationMessage]
     let tools: [NativeToolSchema]?
     let toolChoice: String?
+    let purpose: String?
 }
 
 struct NativeDSHModelResult: Encodable, Sendable {
@@ -49,9 +50,11 @@ enum NativeDSHWorker {
     static let outputLimitMessage = "Max output tokens in Settings is larger than this model can hold, so this work didn't start. Lower it or clear it in the model's profile, then start the work again."
     static let notFinishedReason = "not_finished"
     static let failureReasons = ["unavailable": "execution_unavailable", "response_cut_short": "reply_cut_short",
-                                 "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large"]
+                                 "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large",
+                                 NativeRulePrompt.tooLargeCode: NativeRulePrompt.tooLargeCode]
     static let failureMessages = ["execution_unavailable": unavailableMessage, "execution_failed": stoppedMessage, "reply_cut_short": cutShortMessage,
-                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage]
+                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage,
+                                  NativeRulePrompt.tooLargeCode: NativeRulePrompt.tooLargeMessage]
     typealias Driver = @Sendable (Data, @escaping @Sendable (Data) async throws -> Data) async throws -> Data
 
     static func generationAttempt(_ attempt: String, nonce: String) -> String {
@@ -109,6 +112,26 @@ enum NativeDSHWorker {
             if let paused = try await run.execute(call, &checkpoint) { return paused }
         }
         return nil
+    }
+
+    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, tools: [NativeToolSchema]?,
+                        contextTokens: Int, outputTokens: Int) throws -> [NativeTaskGenerationMessage] {
+        guard let index = messages.firstIndex(where: { $0.role == "system" }),
+              let range = messages[index].content.range(of: opening) else { throw NativeDSHFailure(code: "protocol") }
+        var result = messages
+        if fresh != opening {
+            var content = messages[index].content
+            content.replaceSubrange(range, with: fresh)
+            result[index] = NativeTaskGenerationMessage(role: "system", content: content, toolCalls: messages[index].toolCalls, toolCallID: messages[index].toolCallID)
+        }
+        guard fresh.contains(NativeRulePrompt.header) else { return result }
+        let toolBytes = (try? nativeTaskEncoded(tools ?? []).count) ?? 0
+        let latest = result.last(where: { $0.role != "system" })?.content ?? ""
+        guard NativeRulePrompt.fits(system: result[index].content, latest: latest, toolBytes: toolBytes,
+                                    contextTokens: contextTokens, outputTokens: outputTokens) else {
+            throw NativeDSHFailure(code: NativeRulePrompt.tooLargeCode)
+        }
+        return result
     }
 
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
@@ -195,9 +218,12 @@ enum NativeDSHWorker {
             let outputTokens = payload.nativeBinding?.outputTokens ?? defaultOutputTokens(contextTokens: contextTokens)
             guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
+            let startedAt = environment.now()
+            let stoppedOnRepairs = checkpoint.stoppedOnRepairs
+            let opening = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
-                systemPrompt: run.systemPrompt(finishing: closing, stoppedOnRepairs: checkpoint.stoppedOnRepairs),
+                systemPrompt: opening,
                 prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
@@ -210,7 +236,10 @@ enum NativeDSHWorker {
                 if let tools {
                     guard tools == offered else { throw NativeDSHFailure(code: "tool_inventory") }
                 }
-                let result = try await wrappedModel("work-\(round)", attempt, ordinal.next(), request.messages,
+                let messages = request.purpose == "compaction" ? request.messages
+                    : try current(request.messages, opening: opening, fresh: try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt),
+                                  tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                let result = try await wrappedModel("work-\(round)", attempt, ordinal.next(), messages,
                     tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
                 guard result.finishReason != "length" else { throw NativeDSHFailure(code: "response_cut_short") }
                 guard ["stop", "tool_calls"].contains(result.finishReason) else { throw NativeDSHFailure(code: "incomplete") }

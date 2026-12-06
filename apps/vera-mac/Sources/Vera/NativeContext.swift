@@ -94,6 +94,7 @@ struct NativeContextInput: Sendable {
     var unavailableNotes: [String]
     var assistantProfile: String?
     var companionReach: NativeCompanionReach?
+    var rules: String?
 
     init(
         persona: String, userScope: String = "", preferences: [String] = [], conversationInstructions: String = "", projectName: String? = nil,
@@ -104,7 +105,8 @@ struct NativeContextInput: Sendable {
         contracts: Set<NativePresentationContract> = NativePresentationContract.chatDefaults,
         unavailableNotes: [String] = [],
         assistantProfile: String? = nil,
-        companionReach: NativeCompanionReach? = nil
+        companionReach: NativeCompanionReach? = nil,
+        rules: String? = nil
     ) {
         self.persona = persona
         self.userScope = userScope
@@ -125,6 +127,7 @@ struct NativeContextInput: Sendable {
         self.unavailableNotes = unavailableNotes
         self.assistantProfile = assistantProfile
         self.companionReach = companionReach
+        self.rules = rules
     }
 }
 
@@ -202,6 +205,7 @@ enum NativeContextAssembler {
         add("persona", input.persona, cap: Caps.persona)
         add("user", userSection(input.userScope), cap: Caps.user)
         add("preferences", NativePreferencePrompt.section(input.preferences) ?? "", cap: Caps.preferences)
+        if let rules = input.rules { sections.append(NativeContextSection(name: "rules", content: rules, truncated: false)) }
         if let name = input.projectName {
             let prefix = name.unicodeScalars.prefix(128)
             let label = String(prefix) + (prefix.endIndex == name.unicodeScalars.endIndex ? "" : "…")

@@ -746,6 +746,36 @@ struct NativeToolLoop: Sendable {
     let contextTokens: @Sendable () async -> Int?
     let outputTokens: Int?
     let promise: NativeCompanionPromiseCheck?
+    typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Bool)
+    var system: SystemRefresh?
+
+    func refreshing(_ system: @escaping SystemRefresh) -> NativeToolLoop {
+        var loop = self
+        loop.system = system
+        return loop
+    }
+
+    private func current(_ history: [NativeChatMessage], base: inout String?) async throws -> (history: [NativeChatMessage], rules: Bool) {
+        guard let system, let first = history.first, first.role == "system", let opening = base else { return (history, false) }
+        guard first.content.hasPrefix(opening) else { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
+        let fresh: (prompt: String, rules: Bool)
+        do { fresh = try await system() } catch is NativeRulePromptUnavailable {
+            throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage)
+        }
+        base = fresh.prompt
+        let content = fresh.prompt + first.content.dropFirst(opening.count)
+        let replaced = NativeChatMessage(role: "system", content: content, toolCallID: first.toolCallID, toolCalls: first.toolCalls, images: first.images)
+        return ([replaced] + history.dropFirst(), fresh.rules)
+    }
+
+    private func checkRoom(_ history: [NativeChatMessage], rules: Bool, toolBytes: Int, contextTokens: Int?) throws {
+        guard rules else { return }
+        let latest = history.dropFirst().last(where: { $0.role == "user" })?.content ?? ""
+        guard NativeRulePrompt.fits(system: history.first?.content ?? "", latest: latest, toolBytes: toolBytes,
+                                    contextTokens: contextTokens, outputTokens: outputTokens) else {
+            throw NativeChatClient.ClientError.server(NativeRulePrompt.tooLargeMessage)
+        }
+    }
 
     private static func schemaBytes(_ schemas: [NativeToolSchema]) -> Int {
         schemas.reduce(0) { $0 + $1.name.utf8.count + $1.description.utf8.count + ((try? $1.parameters.piData())?.count ?? 0) }
@@ -794,6 +824,7 @@ struct NativeToolLoop: Sendable {
             let task = Task {
                 do {
                     var history = messages
+                    var systemBase = messages.first.flatMap { $0.role == "system" ? $0.content : nil }
                     var content = ""
                     var activities: [NativeToolActivity] = []
                     var callCount = 0
@@ -820,7 +851,9 @@ struct NativeToolLoop: Sendable {
                         let definitions = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                         let schemas = offered.map(NativeToolAdapter.schema)
                         let context = await contextTokens()
-                        history = NativeToolResultBudget.fitted(history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
+                        let refreshed = try await current(history, base: &systemBase)
+                        history = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
+                        try checkRoom(history, rules: refreshed.rules, toolBytes: Self.schemaBytes(schemas), contextTokens: context)
                         var last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                         do {
                             for try await snapshot in transport.stream(messages: history, model: model, tools: schemas, validateRequest: {
@@ -894,7 +927,7 @@ struct NativeToolLoop: Sendable {
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
-                            let answer = try await synthesize(history: history, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
+                            let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
@@ -1227,7 +1260,7 @@ struct NativeToolLoop: Sendable {
                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                         }
                         if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
-                            let answer = try await synthesize(history: history, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
+                            let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
@@ -1388,11 +1421,15 @@ struct NativeToolLoop: Sendable {
         }
     }
 
-    private func synthesize(history: [NativeChatMessage], model: String, activities: [NativeToolActivity],
+    private func synthesize(history: [NativeChatMessage], base: String?, model: String, activities: [NativeToolActivity],
                             record: NativeToolTurnRecord, neverRan: String = "") async throws -> (text: String, isPartial: Bool) {
-        let fitted = NativeToolResultBudget.fitted(history, contextTokens: await contextTokens(), outputTokens: outputTokens)
-        let finalHistory = NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan)
+        let context = await contextTokens()
         do {
+            var opening = base
+            let refreshed = try await current(history, base: &opening)
+            let fitted = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens)
+            let finalHistory = NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan)
+            try checkRoom(finalHistory, rules: refreshed.rules, toolBytes: 0, contextTokens: context)
             let answer = try await Self.bounded(timeout: synthesisTimeout) {
                 try await checkAuthorization()
                 var final = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
