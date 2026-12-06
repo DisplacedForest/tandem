@@ -223,13 +223,7 @@ enum NativeDotContext {
     static let coordinatorNote = NativeCompanionRouting.instruction
     static let asksHeading = "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:"
 
-    static func wording(_ choice: NativeRuleChoice) -> String {
-        switch choice {
-        case .act: return "runs without asking"
-        case .ask: return "Tandem asks the user with a card"
-        case .handOff: return "Tandem leaves it to the user"
-        }
-    }
+    static func wording(_ choice: NativeRuleChoice) -> String { choice.title }
 
     static func headerNoun(_ action: NativeActionClass) -> String {
         switch action {
@@ -257,12 +251,10 @@ enum NativeDotContext {
         func nouns(_ choice: NativeRuleChoice) -> [String] {
             actions.filter { resolver.choice(for: $0) == choice }.map(headerNoun)
         }
-        var sentences: [String] = []
-        let asks = nouns(.ask)
-        if !asks.isEmpty { sentences.append("Asks first for \(list(asks)).") }
-        let handed = nouns(.handOff)
-        if !handed.isEmpty { sentences.append("Hands off \(list(handed)).") }
-        return sentences.isEmpty ? "Acts without asking" : sentences.joined(separator: " ")
+        return NativeRuleChoice.allCases.compactMap { choice -> String? in
+            let named = nouns(choice)
+            return named.isEmpty ? nil : "\(choice.title): \(list(named))."
+        }.joined(separator: " ")
     }
 
     static let opening = "You are the user's standing assistant."
@@ -272,7 +264,36 @@ enum NativeDotContext {
             .filter { !$0.hasPrefix("Your standing goal:") && $0 != "No standing goal has been set yet." }
             .map { $0.replacingOccurrences(of: "work on the goal is handed to", with: "longer work is handed to") }
             .map { $0.range(of: #"^You are .+, the user's standing assistant\.$"#, options: .regularExpression) == nil ? $0 : opening }
+            .map(currentRuleWording)
             .joined(separator: "\n")
+    }
+
+    static let earlierHeadings: Set<String> = [
+        "What asks first here:",
+        "When work you start gets to one of these, Tandem shows the user a card. Don't ask first, and don't tell the work to ask or confirm. Hand off only what the user asked for:",
+    ]
+
+    static let earlierWording: [String: NativeRuleChoice] = [
+        "act without asking": .act, "runs without asking": .act,
+        "act only when the request pre-approves it, otherwise ask first": .ask,
+        "ask the user before acting": .ask, "Tandem asks the user with a card": .ask,
+        "hand off to the user": .handOff, "Tandem leaves it to the user": .handOff,
+    ]
+
+    static let earlierTitles: [String: NativeActionClass] = [
+        "Edit files in granted folders": .fileEdits, "Run commands in granted folders": .commands,
+    ]
+
+    static func ruleAction(titled title: String) -> NativeActionClass? {
+        NativeActionClass.allCases.first { $0.title == title } ?? earlierTitles[title]
+    }
+
+    static func currentRuleWording(_ line: String) -> String {
+        if earlierHeadings.contains(line) { return asksHeading }
+        guard line.hasSuffix("."), let split = line.range(of: ": ") else { return line }
+        let words = String(line[split.upperBound...].dropLast())
+        guard let action = ruleAction(titled: String(line[..<split.lowerBound])), let choice = earlierWording[words] else { return line }
+        return "\(action.title): \(choice.title)."
     }
 
     static func render(resolver: NativeRuleResolver) -> String {
