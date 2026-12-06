@@ -50,11 +50,6 @@ enum NativeFolderTools {
         return notes
     }
 
-    static func ordered(_ folder: [String], others: [String]) -> [String] {
-        let shared = folder.filter { $0 == noFolderChat || $0 == noFolderCompanion }
-        return shared + others + folder.filter { !shared.contains($0) }
-    }
-
     static func turnGrantNote(enabledIDs: Set<String>, grants: [FolderGrant]) -> String? {
         enabledIDs.contains(toolID) || enabledIDs.contains(NativeCommandTools.toolID) ? grantNote(grants) : nil
     }

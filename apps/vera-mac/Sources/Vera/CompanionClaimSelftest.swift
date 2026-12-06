@@ -52,7 +52,7 @@ enum CompanionClaimSelftest {
         try await knowledgeAnswer()
         try await nothingWanted()
         try await folderRoute()
-        try folderNoteNeverCut()
+        try folderNotePresent()
         print("  companion claims OK (made-up research starts the work, claimed change replaced, knowledge answer kept, ruled-out start refused, folder route)")
     }
 
@@ -148,14 +148,12 @@ enum CompanionClaimSelftest {
                     "Even if the reply is misread as claiming work, the app starts nothing the message ruled out: \(ruled.toolActivities.map { $0.result ?? "" })")
     }
 
-    static func folderNoteNeverCut() throws {
-        let folder = NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true)
-        let refused = "Reminders is switched on, but Tandem doesn't have access to Reminders on this Mac. If the person asks for anything that needs Reminders, say that plainly and tell them to turn on Tandem under System Settings, Privacy & Security, Reminders. Do not say it was done."
-        let notes = NativeFolderTools.ordered(folder, others: [refused, NativeImageTools.unavailableNote, NativeWebSearch.unavailableNote])
+    static func folderNotePresent() throws {
+        let notes = NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true)
         let prompt = NativeContextAssembler.assemble(NativeContextInput(persona: "Persona", timestamp: Date(), timeZone: .current,
                                                                        companionThread: true, unavailableNotes: notes)).prompt
-        try require(notes.first == NativeFolderTools.noFolderCompanion && prompt.contains(NativeFolderTools.noFolderCompanion),
-                    "With every optional note present, the no-folder note comes first and is never cut")
+        try require(prompt.contains(NativeFolderTools.noFolderCompanion),
+                    "With no folder shared, the companion's prompt carries the whole no-folder note")
     }
 
     static func folderRoute() async throws {

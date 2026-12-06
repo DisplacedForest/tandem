@@ -2894,9 +2894,10 @@ final class ChatStore: ObservableObject {
                     knowledgeGrounding: groundingAssembly?.block ?? "",
                     capabilities: capabilityProfile, tools: activeTools,
                     contracts: contracts,
-                    unavailableNotes: NativeFolderTools.ordered(NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
-                        others: accessNotes + (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
-                            + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])),
+                    unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
+                        + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
+                        + accessNotes
+                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
