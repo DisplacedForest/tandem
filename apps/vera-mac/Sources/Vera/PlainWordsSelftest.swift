@@ -108,6 +108,20 @@ extension SelfTest {
         let nested = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-nested", target: nil, effect: .allow,
                                       statement: "Always allow: set_widget in Tools in Studio", origin: .confirmCard, originConversationID: nil,
                                       remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        var setUp = RulePlaces()
+        setUp.serviceNames = ["0a1b2c3d-0000-4000-8000-0000000000aa": "Tools in Studio", "0a1b2c3d-0000-4000-8000-0000000000bb": "Studio"]
+        var taggedNested = nested
+        taggedNested.target = NativeRuleTarget.make(.service, "0a1b2c3d-0000-4000-8000-0000000000aa:binding")
+        try require(setUp.serviceNames(for: taggedNested) == ["Tools in Studio"]
+                    && RuleRows.sentence(taggedNested, tools: [:], services: setUp.serviceNames(for: taggedNested)) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+                    "A tagged rule is matched only against its own set-up service")
+        var removedNested = nested
+        removedNested.target = NativeRuleTarget.make(.service, "0a1b2c3d-0000-4000-8000-0000000000cc:binding")
+        setUp.serviceNames.removeValue(forKey: "0a1b2c3d-0000-4000-8000-0000000000aa")
+        setUp.serviceIDs = ["0a1b2c3d-0000-4000-8000-0000000000bb"]
+        let removedNote = RuleRows.row(removedNested, places: setUp, now: Date(), calendar: .current).note?.plain(name: nil) ?? ""
+        try require(setUp.serviceNames(for: removedNested).isEmpty && !removedNote.contains("Studio is no longer here") && removedNote.hasPrefix("Its service is no longer here"),
+                    "A removed service is never reported as one that is still set up: \(removedNote)")
         try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
                     "A set-up service whose name holds the word in is matched whole: \(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]))")
         let quotedTool = NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: "tool-quoted", target: nil, effect: .allow,

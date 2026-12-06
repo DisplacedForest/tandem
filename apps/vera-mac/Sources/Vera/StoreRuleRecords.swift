@@ -181,19 +181,20 @@ extension ChatStore {
             let host = URL(string: declaration.endpoint)?.host ?? ""
             let spoken = declaration.name.replacingOccurrences(of: "_", with: " ")
             entries.removeAll { $0.id == declaration.id }
-            entries.append((id: declaration.id, title: RuleRows.plainTool(title: declaration.title, detail: declaration.summary ?? declaration.description, service: nil),
+            entries.append((id: declaration.id, title: RuleRows.plainTool(title: declaration.title, detail: declaration.summary ?? declaration.description, service: nil, titled: true),
                             hints: [host, spoken].filter { !$0.isEmpty }))
         }
         places.services = ruleServiceTools()
         if let authority = nativeMCP?.authority {
-            for record in authority.access.snapshot().flatMap(\.tools) where authority.shown(record) == NativeToolRepair.plain(record.remoteName) {
-                places.untitledTools.insert(record.id)
+            for record in authority.access.snapshot().flatMap(\.tools) {
+                let title = NativeToolRepair.plain(record.title ?? "")
+                if title.isEmpty || authority.shown(record) != title { places.untitledTools.insert(record.id) }
             }
         }
         for server in nativeMCP?.servers ?? [] {
             places.serviceIDs.insert(server.id)
             places.serviceToolIDs.formUnion(server.configuration.declaredToolIDs.union(server.tools.map(\.id)))
-            places.serviceNames.append(NativeToolRepair.plain(server.configuration.name))
+            places.serviceNames[server.id] = NativeToolRepair.plain(server.configuration.name)
         }
         for (id, service) in places.services {
             entries.removeAll { $0.id == id }

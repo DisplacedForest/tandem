@@ -90,13 +90,13 @@ enum RefusalCopy {
             guard why.handsOff || why.choice != nil else { return .literal(asksAnyway(why.trigger, full: full)) }
             return .literal(setTo(why) + triggered(why.trigger, full: full) + ".")
         case .outside:
-            let rule = why.rule.map { RuleRows.sentence($0.record, tools: places.tools) } ?? ""
+            let rule = why.rule.map { RuleRows.sentence($0.record, tools: places.tools, services: places.serviceNames(for: $0.record)) } ?? ""
             let fallback = why.rule?.target?.kind == .commandPrefix ? "this command" : "this"
             let subject = why.subject.map(clean).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
             return .literal("Your rule \(quoted(rule)) doesn't cover \(subject).")
         case .rule:
             guard let rule = why.rule else { return .literal(setTo(why) + ".") }
-            let sentence = RuleRows.sentence(rule.record, tools: places.tools)
+            let sentence = RuleRows.sentence(rule.record, tools: places.tools, services: places.serviceNames(for: rule.record))
             if rule.effect == .handOff {
                 return .parts([.text("Your rule " + quoted(sentence) + " applies ")] + RuleRows.place(rule.scope, places: places).parts + [.text(".")])
             }

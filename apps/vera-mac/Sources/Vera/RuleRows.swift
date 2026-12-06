@@ -10,8 +10,13 @@ struct RulePlaces: Equatable, Sendable {
     var services: [String: NativeServiceTool] = [:]
     var serviceToolIDs: Set<String> = []
     var serviceIDs: Set<String> = []
-    var serviceNames: [String] = []
+    var serviceNames: [String: String] = [:]
     var untitledTools: Set<String> = []
+
+    func serviceNames(for record: NativeRuleRecord) -> [String] {
+        guard let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) else { return Array(serviceNames.values) }
+        return serviceNames[id].map { [$0] } ?? []
+    }
 
     func contains(_ scope: NativeRuleScope) -> Bool {
         switch scope {
@@ -417,10 +422,14 @@ enum RuleRows {
             notes += parts
         }
         if record.status == .disabled { add([.text(offMark)]) }
-        if goneService(record, places: places) { add([.text(goneNote(record, services: places.serviceNames))]) }
+        if goneService(record, places: places) {
+            let note = goneNote(record, services: places.serviceNames(for: record))
+            let named = places.serviceNames.values.contains { !$0.isEmpty && note == "\($0) is no longer here" }
+            add([.text(named ? "Its service is no longer here" : note)])
+        }
         if let limit = limit(record, now: now, calendar: calendar) { add([.text(limit)]) }
         if let source = source(record, places: places, now: now, calendar: calendar) { add(source.parts) }
-        return RuleRow(id: record.id, source: .saved(record.id), sentence: sentence(record, tools: places.tools, services: places.serviceNames),
+        return RuleRow(id: record.id, source: .saved(record.id), sentence: sentence(record, tools: places.tools, services: places.serviceNames(for: record)),
                        place: place(record.scope, places: places),
                        note: notes.isEmpty ? nil : .parts(notes), off: record.status == .disabled,
                        widens: widens(record, places: places), widenQuestion: widenQuestion(record, tools: places.tools),
