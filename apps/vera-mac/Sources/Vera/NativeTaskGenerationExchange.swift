@@ -141,14 +141,25 @@ actor NativeTaskGenerationExchange {
         }
         guard hasPresence(task.id, binding: binding) else { throw NativeTaskExecutorUnavailable() }
         let admission = admission() ?? .local()
+        let prepare = NativeTaskRequestPreparation.prepare
+        let limits = budget
         issued[task.id] = nil
         defer { issued[task.id] = nil }
         do {
             let ceiling = NativeTaskTransportLimits.configured.request
             return try await admission.perform(endpoint: binding.admissionBase, priority: .background, requestedSeconds: ceiling,
                                                queueSeconds: ceiling) { budget in
-                try await self.operation(task: task, binding: binding, phase: phase, attempt: "\(attempt)-\(ordinal)",
-                                         messages: messages, tools: tools, toolChoice: toolChoice, seconds: min(budget.seconds, ceiling))
+                let sent = try prepare.map { try $0(messages) } ?? messages
+                if sent != messages {
+                    guard NativeTaskGenerationJob.validShape(sent, tools: tools, toolChoice: toolChoice, budget: limits) else {
+                        throw NativeTaskGenerationFailure(code: "provider_response")
+                    }
+                    guard try NativeTaskGenerationJob.wireBytes(sent, tools: tools) <= limits.maximumBytes else {
+                        throw NativeTaskGenerationFailure(code: "input_limit")
+                    }
+                }
+                return try await self.operation(task: task, binding: binding, phase: phase, attempt: "\(attempt)-\(ordinal)",
+                                                messages: sent, tools: tools, toolChoice: toolChoice, seconds: min(budget.seconds, ceiling))
             }
         } catch is NativeInferenceAdmission.AdmissionError {
             if issued[task.id]?.delivered == true { throw NativeTaskGenerationFailure(code: "request_timeout") }

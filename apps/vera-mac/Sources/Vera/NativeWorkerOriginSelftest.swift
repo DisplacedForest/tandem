@@ -166,6 +166,9 @@ extension SelfTest {
         let repository = try LocalChatRepository(inMemory: true)
         let source = NativeWorkerIdentitySource()
         source.update(assistantName: "Ada", ownerName: "Jordan")
+        let rules = NativeRuleSource()
+        rules.setRecords([NativeRuleRecord(action: nil, effect: .forbid, statement: "Never email my landlord.")])
+        source.attach(rules: rules)
         try NativePreferenceStore(database: repository.database).add(statement: "Keep every answer short.")
         let search = NativeResearchSearch { query, _ in
             await gate.pass()
@@ -184,6 +187,9 @@ extension SelfTest {
             let owned = messages.filter { $0.role == "system" && $0.content.contains("Jordan") }.map(\.content)
             try require(!owned.isEmpty, "\(label) still writes for the owner by name")
             try require(owned.allSatisfy { $0.contains("- Keep every answer short.") }, "\(label) still carries saved preferences")
+            let ruled = messages.filter { $0.role == "system" && $0.content.contains(NativeRulePrompt.header + "\n- Never email my landlord.") }
+            try require(ruled.count >= 2 && owned.allSatisfy { $0.contains("- Never email my landlord.") },
+                        "\(label) carries the saved rules in its planning and writing requests")
         }
 
         let ordinaryResearch = try await originFinish(harness, try await originSubmit(harness, companion: false, request: originResearch()), "Ordinary research", require)
@@ -300,6 +306,7 @@ extension SelfTest {
         func harness() throws -> NativeTaskEngineHarness {
             let repository = try LocalChatRepository(url: url)
             let source = NativeWorkerIdentitySource()
+            source.attach(rules: NativeRuleSource())
             source.update(assistantName: "Ada", ownerName: "Jordan")
             return try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter(), search: search,
                                                     identity: NativeWorkerOrigin.resolver(source, database: repository.database)) { job in
@@ -342,6 +349,7 @@ extension SelfTest {
         func harness() throws -> NativeTaskEngineHarness {
             let repository = try LocalChatRepository(url: url)
             let source = NativeWorkerIdentitySource()
+            source.attach(rules: NativeRuleSource())
             source.update(assistantName: "Ada", ownerName: "Jordan")
             return try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter(), search: search,
                                                     identity: NativeWorkerOrigin.resolver(source, database: repository.database)) { job in

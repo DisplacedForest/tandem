@@ -79,6 +79,8 @@ enum NativeUnfinishedReason: Equatable, Sendable {
     case serviceError
     case unreachable
     case contextChanged
+    case rulesUnavailable
+    case rulesTooLarge
     case unknown
 
     init(_ error: Error) {
@@ -89,6 +91,10 @@ enum NativeUnfinishedReason: Equatable, Sendable {
             self = .cutOff
         case NativeChatClient.ClientError.server(NativeToolLoop.contextChangedMessage):
             self = .contextChanged
+        case NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage):
+            self = .rulesUnavailable
+        case NativeChatClient.ClientError.server(NativeRulePrompt.tooLargeMessage):
+            self = .rulesTooLarge
         case NativeChatClient.ClientError.interrupted:
             self = .cutOff
         case is NativeChatClient.ClientError:
@@ -107,6 +113,8 @@ enum NativeUnfinishedReason: Equatable, Sendable {
         case .serviceError: return "The model returned an error."
         case .unreachable: return "I couldn't reach the model."
         case .contextChanged: return NativeToolLoop.contextChangedMessage
+        case .rulesUnavailable: return NativeRulePrompt.unavailableMessage
+        case .rulesTooLarge: return NativeRulePrompt.tooLargeMessage
         case .unknown: return nil
         }
     }
