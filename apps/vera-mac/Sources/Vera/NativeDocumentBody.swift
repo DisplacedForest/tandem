@@ -74,8 +74,7 @@ enum DocumentBody {
     }
 
     static func comparable(_ heading: String) -> String {
-        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
-                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        let unnumbered = strippingNumbering(heading)
         let words = unnumbered.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
         return String(words).split(separator: " ").joined(separator: " ")
     }
@@ -86,8 +85,7 @@ enum DocumentBody {
     }
 
     static func titled(_ heading: String) -> String {
-        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
-                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        let unnumbered = strippingNumbering(heading)
         let title = unnumbered.components(separatedBy: CharacterSet(charactersIn: ":\u{2013}\u{2014}")).first ?? unnumbered
         return comparable(title.components(separatedBy: " - ").first ?? title)
     }
@@ -96,6 +94,12 @@ enum DocumentBody {
         let shown = [comparable(heading), titled(heading)].filter { !$0.isEmpty }
         let wanted = Set([comparable(other), titled(other)].filter { !$0.isEmpty })
         return shown.contains { wanted.contains($0) }
+    }
+
+    private static func strippingNumbering(_ heading: String) -> String {
+        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
+                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        return unnumbered.rangeOfCharacter(from: .alphanumerics) == nil ? heading : unnumbered
     }
 
     private static func setextUnderline(_ line: String) -> Bool {

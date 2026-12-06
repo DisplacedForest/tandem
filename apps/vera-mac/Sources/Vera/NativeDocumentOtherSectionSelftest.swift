@@ -84,6 +84,11 @@ enum NativeDocumentOtherSectionSelftest {
         let release = NativeDocumentWorker.parseSectionText("## 2.0 release\n\nThe second release added sync.", heading: "1.0 release",
                                                             others: ["2.0 release", "Roadmap"])
         try require(release.reason == "other_section", "version numbers in a title keep sections apart")
+        let steps = NativeDocumentWorker.parseSectionText("## Step 1\n\nPrepare the beds.\n\n## Step 2\n\nSow the seeds.\n\n## Step 3\n\nWater the soil.",
+                                                          heading: "Step 2", others: ["Step 1", "Step 3"])
+        try require(steps.reason == "other_section", "headings made only of numbering keep sections apart")
+        let ownStep = NativeDocumentWorker.parseSectionText("## Step 2\n\nSow the seeds.", heading: "Step 2", others: ["Step 1", "Step 3"])
+        try require(ownStep.value == "Sow the seeds.", "this section's own numbered heading is still taken off")
         let listed = NativeDocumentWorker.parseSectionText("1. ## January\n\n   " + body("January") + "\n\n2. ## March\n\n   " + body("March"),
                                                            heading: "February", others: others("February"))
         try require(listed.reason == "other_section", "other sections written as headings inside a list are refused too")
