@@ -914,7 +914,14 @@ enum NativeDocumentWorker {
                 return try progress(checkpoint)
             }
             let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
-            guard policy.fits(prompt) else { return try keepDraft(&checkpoint, legacy: policy.legacy) }
+            guard policy.fits(prompt) else {
+                var unruled = identity
+                unruled.rules = nil
+                if identity.rules != nil, policy.fits(fitted(payload: payload, checkpoint: checkpoint, identity: unruled, fits: policy.fits)) {
+                    throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+                }
+                return try keepDraft(&checkpoint, legacy: policy.legacy)
+            }
             let response = try await call("revise-\(index)", prompt)
             let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil)
             var reason = parsed.reason

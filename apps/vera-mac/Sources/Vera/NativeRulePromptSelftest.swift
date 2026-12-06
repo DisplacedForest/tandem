@@ -79,6 +79,7 @@ enum NativeRulePromptSelftest {
         try workers()
         try await workerFailures()
         try await workerChangeWhileWaiting()
+        try await revisionTooLarge()
     }
 
     static func renderer() throws {
@@ -397,6 +398,17 @@ enum NativeRulePromptSelftest {
         } catch let failure as NativeTaskGenerationFailure { tooBig = failure.code == NativeRulePrompt.tooLargeCode }
         try require(tooBig && !NativeTaskWorkerFailures.retriesAutomatically(NativeRulePrompt.tooLargeCode),
                     "rules that can't fit in a callback stop it before inference and pause for Retry")
+        let history = (0..<40).map { NativeTaskGenerationMessage(role: $0 % 2 == 0 ? "user" : "assistant", content: String(repeating: "Earlier step. ", count: 60)) }
+        let ruled = "opening\n\n" + block(["Never email my landlord."])
+        var crowded = false
+        do {
+            _ = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: "opening")] + history,
+                                            opening: "opening", fresh: ruled, tools: nil, contextTokens: 9_000, outputTokens: 1_000)
+        } catch let failure as NativeTaskGenerationFailure { crowded = failure.code == NativeRulePrompt.tooLargeCode }
+        try require(crowded, "a refreshed request whose whole history no longer fits pauses instead of being sent")
+        let roomy = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: "opening")] + history,
+                                                opening: "opening", fresh: ruled, tools: nil, contextTokens: 32_768, outputTokens: 4_096)
+        try require(roomy.first?.content == ruled, "a refreshed request that fits whole is sent with the rules")
     }
 
     @MainActor
@@ -493,5 +505,46 @@ enum NativeRulePromptSelftest {
         let system = recorder.requests.first?.first { $0.role == "system" }?.content ?? ""
         try require(sent && system.contains("- New rule.") && !system.contains("Old rule.") && reads.calls >= 4,
                     "work whose rules changed while it waited for the model starts that step again with the current rules")
+    }
+
+    static func revisionTooLarge() async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let exchange = NativeTaskGenerationExchange(store: NativeTaskStore(database: repository.database), admission: { .local(NativeInferenceArbiter(cooldown: 0)) })
+        let request = try NativeResearchTaskRequest(objective: "Write the volunteer handbook", deliverables: [], workerType: "document", title: "Handbook")
+        var checkpoint = NativeDocumentCheckpoint()
+        checkpoint.phase = NativeDocumentPhase.revise.rawValue
+        checkpoint.outline = [NativeDocumentSection(heading: "Overview", instructions: "Cover the week")]
+        checkpoint.drafts = [String(repeating: "Draft text for the week. ", count: 400)]
+        let rules = block((0..<8).map { "Rule number \($0): " + String(repeating: "never mention the shed key. ", count: 9) })
+        var ruled = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        ruled.readRules = { rules }
+        let plain = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        func record(_ contextTokens: Int) throws -> NativeTaskRecord {
+            var binding = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+            binding.contextTokens = contextTokens
+            return NativeTaskRecord(id: "fixture", workerType: "document",
+                                    payload: try JSONEncoder().encode(NativeResearchTaskPayload(request: request, nativeBinding: binding)),
+                                    state: .running, checkpoint: try checkpoint.encoded(), result: nil, decision: nil, decisionReply: nil,
+                                    cancelRequested: false, generation: 1, createdAt: 0, updatedAt: 0)
+        }
+        func prompt(_ result: NativeTaskStepResult) -> String? { (try? NativeTaskStore.object(result.decision ?? Data()))?["prompt"] as? String }
+        var found = false
+        for contextTokens in stride(from: 200, through: 6_000, by: 25) {
+            let without = try await NativeDocumentWorker.step(try record(contextTokens), exchange: exchange, identity: plain)
+            guard without.state == .blocked else { continue }
+            var binding = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+            binding.contextTokens = contextTokens
+            try require(NativeResourcePolicy(binding).fits([NativeTaskGenerationMessage(role: "system", content: rules),
+                                                            NativeTaskGenerationMessage(role: "user", content: request.objective)]),
+                        "the rules alone fit, so the revision itself is what doesn't")
+            let paused = try await NativeDocumentWorker.step(try record(contextTokens), exchange: exchange, identity: ruled)
+            let kept = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: paused.checkpoint)
+            try require(prompt(paused) == NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.rulesTooLargeMessage)
+                        && kept.revisions.isEmpty && kept.unrevised.isEmpty,
+                        "a revision that only the rules push over the limit pauses for Retry instead of keeping the draft")
+            found = true
+            break
+        }
+        try require(found, "some context size fits the revision without the rules but not with them")
     }
 }

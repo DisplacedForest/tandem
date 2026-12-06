@@ -126,13 +126,20 @@ enum NativeDSHWorker {
             result[index] = NativeTaskGenerationMessage(role: "system", content: content, toolCalls: messages[index].toolCalls, toolCallID: messages[index].toolCallID)
         }
         guard fresh.contains(NativeRulePrompt.header) else { return result }
-        let toolBytes = (try? nativeTaskEncoded(tools ?? []).count) ?? 0
-        let latest = result.last(where: { $0.role != "system" })?.content ?? ""
-        guard NativeRulePrompt.fits(system: result[index].content, latest: latest, toolBytes: toolBytes,
-                                    contextTokens: contextTokens, outputTokens: outputTokens) else {
+        guard requestTokens(result, tools: tools) <= contextTokens - outputTokens else {
             throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
         }
         return result
+    }
+
+    static let runtimeCharactersPerToken = 4
+
+    static func requestTokens(_ messages: [NativeTaskGenerationMessage], tools: [NativeToolSchema]?) -> Int {
+        let text = messages.reduce(0) { total, message in
+            total + message.content.count + (message.toolCalls ?? []).reduce(0) { $0 + $1.name.count + $1.arguments.count }
+        }
+        let schema = (try? nativeTaskEncoded(tools ?? []).count) ?? 0
+        return (text + schema + runtimeCharactersPerToken - 1) / runtimeCharactersPerToken
     }
 
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
