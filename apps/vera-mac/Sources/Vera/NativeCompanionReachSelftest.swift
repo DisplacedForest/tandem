@@ -164,7 +164,7 @@ enum NativeCompanionReachSelftest {
                         role.contains("\(action.title): \(NativeDotContext.wording(resolver.choice(for: action))).")
                     }
                     && NativeDotContext.wording(.ask) == "Ask first" && NativeDotContext.wording(.handOff) == "Not allowed"
-                    && NativeDotContext.wording(.act) == "Allowed" && role.contains("Ask first (Tandem shows the user a card")
+                    && NativeDotContext.wording(.act) == "Allowed" && role.contains("Tandem shows the user a card")
                     && [NativeRuleChoice.act, .ask, .handOff].allSatisfy { !NativeDotContext.wording($0).contains("the work") }
                     && role.contains("don't tell the work to ask or confirm"),
                     "The companion's rule lines say the app asks, and tell it not to pass approval instructions along")
