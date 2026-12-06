@@ -910,6 +910,8 @@ struct IntegrationsInstallSheet: View {
 
 struct IntegrationsManageSheet: View {
     @EnvironmentObject var config: ConfigStore
+    @EnvironmentObject var store: ChatStore
+    @State private var rulesChanged = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.renderSafe) private var renderSafe
     let target: IntegrationsManageTarget
@@ -1014,6 +1016,12 @@ struct IntegrationsManageSheet: View {
             }
             NativeMCPPermissionControls(permission: $permissions).disabled(changingAddress)
             toolPermissions.disabled(changingAddress)
+            let savedRules = rulesChanged >= 0 ? store.serviceRuleRows(serviceID: target.id) : []
+            if !savedRules.isEmpty {
+                IntegrationsField(label: RuleRows.sectionTitle) {
+                    VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) }
+                }
+            }
             IntegrationsField(label: "Available in") {
                 IntegrationsScopeToggles(scopes: $scopes).tint(Theme.accent)
             }
@@ -1050,6 +1058,7 @@ struct IntegrationsManageSheet: View {
         }
         .padding(24).frame(width: 520)
         .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in rulesChanged &+= 1 }
         .confirmationDialog(IntegrationsText.removeQuestion(name),
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive, action: remove)

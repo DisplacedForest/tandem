@@ -60,14 +60,18 @@ extension SelfTest {
                     "An internal service title becomes the service and what it does: \(named)")
         try require(RuleRows.plainTool(title: "Turn on a light", detail: "Turns on a light.", service: "Home Assistant") == "Turn on a light in Home Assistant",
                     "A plain service title keeps the existing wording")
-        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == "Call HA MCP Tool in Home Assistant",
-                    "With no description the title is kept, made readable, with the service")
+        let quotedTitle = "\u{201C}Call HA-MCP Tool\u{201D} in Home Assistant"
+        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == quotedTitle,
+                    "With no description an internal-looking title is quoted as the service sent it, with the service")
+        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: nil, service: "Home Assistant") == quotedTitle,
+                    "With a missing description the title is quoted the same way")
         let leaky = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "Calls call_ha_mcp_tool.", service: "Home Assistant")
-        try require(leaky == "Call HA MCP Tool in Home Assistant" && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
+        try require(leaky == quotedTitle && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
         for detail in ["Calls callHaMcpTool.", "Calls get-state.", "Runs HA-MCP calls.", "Calls (call_ha_mcp_tool) by name."] {
             let shown = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: detail, service: "Home Assistant")
-            try require(shown == "Call HA MCP Tool in Home Assistant", "A description holding a selector anywhere isn't used: \(detail) -> \(shown)")
+            try require(shown == quotedTitle, "A description holding a selector anywhere isn't used: \(detail) -> \(shown)")
         }
+        try require(!quotedTitle.contains("HA MCP"), "The service's title is never respelled into words it didn't send")
         try require(RuleRows.readable("setWidget in Home Assistant") == "set widget in Home Assistant"
                     && RuleRows.readable("post_update in Synthetic tracker") == "post update in Synthetic tracker"
                     && RuleRows.readable("Search GitHub in Code") == "Search GitHub in Code"
@@ -92,12 +96,42 @@ extension SelfTest {
                                              statement: "Always allow: setWidget in Home Assistant", origin: .confirmCard, originConversationID: nil,
                                              remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
         let savedLine = RuleRows.sentence(savedSelector, tools: [:])
-        try require(!savedLine.contains("setWidget") && savedLine.contains("set widget in Home Assistant"), "A saved composite name loses its selector: \(savedLine)")
+        try require(!savedLine.contains("setWidget") && savedLine.contains("\u{201C}set widget\u{201D} in Home Assistant"), "A saved raw name is quoted in readable words: \(savedLine)")
         try require(RuleRows.plainTool(title: "OpenStreetMap", detail: "Looks up places.", service: "Maps") == "OpenStreetMap in Maps",
                     "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
-        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "call ha mcp tool", "With nothing else the name is made readable")
+        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
+        try require(RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub", titled: true) == "\u{201C}Set_Widget\u{201D} in Hub"
+                    && RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub") == "\u{201C}Set Widget\u{201D} in Hub",
+                    "A title the service sent is quoted exactly, and only a bare raw name is made readable")
+        let nested = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-nested", target: nil, effect: .allow,
+                                      statement: "Always allow: set_widget in Tools in Studio", origin: .confirmCard, originConversationID: nil,
+                                      remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        var setUp = RulePlaces()
+        setUp.serviceNames = ["0a1b2c3d-0000-4000-8000-0000000000aa": "Tools in Studio", "0a1b2c3d-0000-4000-8000-0000000000bb": "Studio"]
+        var taggedNested = nested
+        taggedNested.target = NativeRuleTarget.make(.service, "0a1b2c3d-0000-4000-8000-0000000000aa:binding")
+        try require(setUp.serviceNames(for: taggedNested) == ["Tools in Studio"]
+                    && RuleRows.sentence(taggedNested, tools: [:], services: setUp.serviceNames(for: taggedNested)) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+                    "A tagged rule is matched only against its own set-up service")
+        var never = taggedNested
+        never.effect = .forbid
+        never.scope = .conversation("plain-words-chat")
+        var neverPlaces = RulePlaces()
+        neverPlaces.chats["plain-words-chat"] = "Evening lights"
+        neverPlaces.serviceNames = ["0a1b2c3d-0000-4000-8000-0000000000aa": "Tools in Studio"]
+        let neverRow = RuleRows.row(never, places: neverPlaces, now: Date(), calendar: .current)
+        try require(neverRow.widenQuestion == "Never allow \u{201C}set widget\u{201D} in Tools in Studio, everywhere?",
+                    "Apply everywhere asks with the same service name as the row: \(String(describing: neverRow.widenQuestion))")
+        try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+                    "A set-up service whose name holds the word in is matched whole: \(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]))")
+        let quotedTool = NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: "tool-quoted", target: nil, effect: .allow,
+                                          statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard, originConversationID: nil,
+                                          remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
+        try require(RuleRows.sentence(quotedTool, tools: ["tool-quoted": "\u{201C}Call HA-MCP Tool\u{201D}"]) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}"
+                    && RuleRows.sentence(quotedTool, tools: [:]) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}",
+                    "A quoted tool name follows the lead with no colon, live or saved")
         try require(RuleRows.doesWhat("API key check. Second sentence.") == "API key check", "An acronym at the start keeps its case")
 
         let now = Date()
@@ -110,7 +144,24 @@ extension SelfTest {
         try require(live == "Always allow Home Assistant (calls a tool on the Home Assistant server by name)" && !live.contains("HA-MCP"),
                     "The rule row shows the service and a plain description, not the raw title: \(live)")
         let gone = RuleRows.sentence(record, tools: [:])
-        try require(gone == "Always allow Call HA MCP Tool" && !gone.contains("HA-MCP"), "Without the live tool the saved name is made readable: \(gone)")
+        try require(gone == "Always allow \u{201C}Call HA-MCP Tool\u{201D}", "Without the live tool the saved title is quoted as it was sent: \(gone)")
+        let savedWithService = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-ha-call", target: nil, effect: .allow,
+                                                statement: "Always allow: Call HA-MCP Tool in Home Assistant", origin: .confirmCard, originConversationID: nil,
+                                                remainingUses: nil, expiresAt: nil, status: .active, createdAt: now)
+        try require(RuleRows.sentence(savedWithService, tools: [:]) == "Always allow " + quotedTitle,
+                    "A saved rule keeps its quoted title and its service when the tool isn't live")
+        var inSheet = RulePlaces()
+        inSheet.toolLabels = ["mcp-ha-call": "Call HA-MCP Tool"]
+        let sheetRow = RuleRows.row(savedWithService, places: inSheet, now: now, calendar: .current, inService: true)
+        try require(sheetRow.line.plain(name: nil) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}, everywhere",
+                    "Inside a service's own sheet a row names only the tool, quoted as the service titled it: \(sheetRow.line.plain(name: nil))")
+        inSheet.untitledTools = ["mcp-ha-call"]
+        inSheet.toolLabels = ["mcp-ha-call": "set_widget"]
+        try require(RuleRows.row(savedWithService, places: inSheet, now: now, calendar: .current, inService: true).line.plain(name: nil)
+                    == "Always allow \u{201C}set widget\u{201D}, everywhere", "A tool with no title is quoted in readable words in the sheet")
+        let savedOnly = RuleRows.row(savedWithService, places: RulePlaces(), now: now, calendar: .current, inService: true)
+        try require(savedOnly.line.plain(name: nil) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}, everywhere" && !savedOnly.line.plain(name: nil).contains("Home Assistant"),
+                    "A disconnected tool's row in the sheet uses the saved name without the service: \(savedOnly.line.plain(name: nil))")
         var widen = record
         widen.scope = .conversation("plain-words-chat")
         var servicePlaces = RulePlaces()
