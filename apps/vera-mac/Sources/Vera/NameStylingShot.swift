@@ -5,7 +5,7 @@ import SwiftUI
 enum NameStylingShot {
     static let views: Set<String> = ["name-dot-settings-reset-failed", "name-dot-settings", "name-surfaces", "name-surfaces-chat", "name-appearance-draft",
                                      "name-not-connected", "name-not-connected-chat", "name-artifacts-filter", "name-scheduled-paused",
-                                     "name-thread-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
+                                     "name-thread-error", "claim-unchanged", "claim-folder", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
                                      "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
 
     static func render(to path: String, view: String, appearance: String) {
@@ -87,6 +87,18 @@ enum NameStylingShot {
             store.section = .vera
             store.openVeraThread()
             store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            root = AnyView(ChatPane())
+        case "claim-unchanged", "claim-folder":
+            size = NSSize(width: 900, height: 520)
+            store.section = .vera
+            store.openVeraThread()
+            if let id = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == id }) {
+                let asked = view == "claim-unchanged" ? "Set Trash to Not allowed" : "Read seeds.txt from my garden folder."
+                let answer = view == "claim-unchanged"
+                    ? NativeCompanionClaim.unchanged(.trash, choice: .ask)
+                    : "I can't reach that. No folder is shared with this conversation, so I can't read seeds.txt.\n\n" + NativeCompanionClaim.folderRoute
+                store.conversations[index].messages = [Message(role: .user, text: asked), Message(role: .assistant, text: answer)]
+            }
             root = AnyView(ChatPane())
         case "name-surfaces-chat":
             size = NSSize(width: 720, height: 360)
