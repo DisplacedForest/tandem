@@ -112,15 +112,15 @@ enum NativeDSHWorker {
         return nil
     }
 
-    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, passThrough: Bool = false,
+    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, previous: String? = nil, passThrough: Bool = false,
                         tools: [NativeToolSchema]?, contextTokens: Int, outputTokens: Int) throws -> [NativeTaskGenerationMessage] {
         guard let index = messages.firstIndex(where: { $0.role == "system" }),
-              let range = messages[index].content.range(of: opening) else {
+              let range = messages[index].content.range(of: opening) ?? previous.flatMap({ messages[index].content.range(of: $0) }) else {
             if passThrough { return messages }
             throw NativeDSHFailure(code: "protocol")
         }
         var result = messages
-        if fresh != opening {
+        if messages[index].content[range] != fresh {
             var content = messages[index].content
             content.replaceSubrange(range, with: fresh)
             result[index] = NativeTaskGenerationMessage(role: "system", content: content, toolCalls: messages[index].toolCalls, toolCallID: messages[index].toolCallID)
@@ -134,12 +134,25 @@ enum NativeDSHWorker {
 
     static let runtimeCharactersPerToken = 4
 
+    static let runtimeFramingTokens = 4
+
+    static func runtimeTokens(_ characters: Int) -> Int {
+        (characters + runtimeCharactersPerToken - 1) / runtimeCharactersPerToken
+    }
+
     static func requestTokens(_ messages: [NativeTaskGenerationMessage], tools: [NativeToolSchema]?) -> Int {
+        let framing = runtimeFramingTokens
         let text = messages.reduce(0) { total, message in
-            total + message.content.count + (message.toolCalls ?? []).reduce(0) { $0 + $1.name.count + $1.arguments.count }
+            if message.role == "system" {
+                return total + (message.content.isEmpty ? 0 : runtimeTokens(message.content.utf16.count) + framing)
+            }
+            let body = message.content.isEmpty ? 0 : runtimeTokens(message.content.utf16.count) + framing
+            let calls = (message.toolCalls ?? []).reduce(0) { $0 + runtimeTokens($1.name.utf16.count) + runtimeTokens($1.arguments.utf16.count) + framing }
+            return total + body + calls + framing
         }
-        let schema = (try? nativeTaskEncoded(tools ?? []).count) ?? 0
-        return (text + schema + runtimeCharactersPerToken - 1) / runtimeCharactersPerToken
+        guard let tools, !tools.isEmpty else { return text }
+        let schema = (try? nativeTaskEncoded(tools).count) ?? 0
+        return text + runtimeTokens(schema) + framing
     }
 
     static func defaultOutputTokens(contextTokens: Int?) -> Int {
@@ -227,6 +240,7 @@ enum NativeDSHWorker {
             guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
             let startedAt = environment.now()
+            let previous = checkpoint.dshOpening
             let stoppedOnRepairs = checkpoint.stoppedOnRepairs
             let opening = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
             let start = NativeDSHStart(snapshot: snapshot,
@@ -246,11 +260,11 @@ enum NativeDSHWorker {
                 }
                 let compaction = request.purpose == "compaction"
                 let fresh = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
-                let messages = try current(request.messages, opening: opening, fresh: fresh, passThrough: compaction,
+                let messages = try current(request.messages, opening: opening, fresh: fresh, previous: previous, passThrough: compaction,
                                            tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
                 let prepare: @Sendable ([NativeTaskGenerationMessage]) throws -> [NativeTaskGenerationMessage] = { waited in
                     try current(waited, opening: fresh, fresh: try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt),
-                                passThrough: true, tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                                previous: previous, passThrough: true, tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
                 }
                 let result = try await NativeTaskRequestPreparation.$prepare.withValue(prepare) {
                     try await wrappedModel("work-\(round)", attempt, ordinal.next(), messages,
@@ -276,6 +290,7 @@ enum NativeDSHWorker {
                 guard !containsUnexecutedCall(content) else { throw NativeDSHFailure(code: "incomplete") }
             } else { throw NativeDSHFailure(code: "protocol") }
             checkpoint.dshRevision = try states.save(nativeTaskEncoded(boundary.snapshot), task: task)
+            checkpoint.dshOpening = opening
             checkpoint.rounds += 1
             checkpoint.automaticRetryRound = nil
             checkpoint.transcript = calls.isEmpty ? [] : [.init(role: "assistant", content: "", toolCalls: calls)]

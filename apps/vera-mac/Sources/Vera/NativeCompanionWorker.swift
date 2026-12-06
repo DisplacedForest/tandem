@@ -86,9 +86,10 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dshAttempt: String?
     var dshRevision: String?
     var dsh: Bool?
+    var dshOpening: String?
 
     private enum CodingKeys: String, CodingKey {
-        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult
+        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
         case refusals = "refusals_read"

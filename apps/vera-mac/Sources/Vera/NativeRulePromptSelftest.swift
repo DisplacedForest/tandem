@@ -379,6 +379,16 @@ enum NativeRulePromptSelftest {
 
         try require(waits.requests.count == 4 && waits.requests.allSatisfy { $0.first { $0.role == "system" }?.content.contains("- Waited rule.") == true },
                     "a rule changed while a callback waited for the model is in the request that is sent")
+        let resumed = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: "pre old opening post"),
+                                                   NativeTaskGenerationMessage(role: "user", content: "hi")],
+                                                  opening: "new opening", fresh: "fresh opening", previous: "old opening", passThrough: true,
+                                                  tools: nil, contextTokens: 32768, outputTokens: 4096)
+        try require(resumed.first?.content == "pre fresh opening post",
+                    "a compaction that replays the instructions saved with the last snapshot gets the current ones instead")
+        let short = (0..<40).map { NativeTaskGenerationMessage(role: $0 % 2 == 0 ? "user" : "assistant", content: String(repeating: "x", count: 300)) }
+        let measured = NativeDSHWorker.requestTokens([NativeTaskGenerationMessage(role: "system", content: String(repeating: "y", count: 400))] + short, tools: nil)
+        try require(measured == (100 + 4) + 40 * (75 + 4 + 4), "the size check counts text and framing the way the runtime's meter does: \(measured)")
+        try require(NativeDSHWorker.requestTokens(short, tools: nil) > 3_072, "forty short messages of 12,000 characters measure over a 3,072 token limit")
         let unchanged = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: "pre opening post"),
                                                      NativeTaskGenerationMessage(role: "user", content: "hi")],
                                                     opening: "opening", fresh: "opening", tools: nil, contextTokens: 32768, outputTokens: 4096)
@@ -420,6 +430,8 @@ enum NativeRulePromptSelftest {
         harness.rules.setRecords([record("Reply in French.", offset: 5, id: "french")])
         for _ in 0..<20 where record1.state == .queued { record1 = try await NativeDSHSelftest.step(harness) }
         let systems = harness.model.allRequests.compactMap { $0.first { $0.role == "system" }?.content }
+        let saved = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try harness.store.get(record1.id).checkpoint)
+        try require(saved.dshOpening?.contains(NativeRulePrompt.header) == true, "each saved snapshot keeps the instructions it was taken with")
         try require(systems.count >= 2, "the bundled runtime makes more than one model request")
         try require(systems[0].contains(block(["Never email my landlord."])), "the bundled runtime's first request carries the rules")
         try require(systems.dropFirst().allSatisfy { $0.contains(block(["Reply in French."])) && !$0.contains("landlord") },
