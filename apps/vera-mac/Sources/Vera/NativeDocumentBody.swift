@@ -78,7 +78,16 @@ enum DocumentBody {
                 let end = max(from, Int(cmark_node_get_start_line(current)) - 1)
                 return lines[from..<min(end, lines.count)].joined(separator: "\n")
             }
-            if isOwn(shown) { start = min(lines.count, Int(cmark_node_get_end_line(current))) }
+            if isOwn(shown) {
+                let headingStart = Int(cmark_node_get_start_line(current)) - 1
+                guard headingStart >= 0, headingStart < lines.count else { return nil }
+                if lines[headingStart].range(of: "^ {0,3}#{1,6}([ \t]|$)", options: .regularExpression) != nil {
+                    start = headingStart + 1
+                } else {
+                    guard let underline = lines.indices.dropFirst(headingStart).first(where: { setextUnderline(lines[$0]) }) else { return nil }
+                    start = underline + 1
+                }
+            }
         }
         guard let from = start else { return nil }
         return lines[from...].joined(separator: "\n")

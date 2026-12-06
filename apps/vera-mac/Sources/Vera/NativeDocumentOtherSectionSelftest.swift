@@ -60,6 +60,15 @@ enum NativeDocumentOtherSectionSelftest {
         let emptyPart = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\n## March\n\nMarch text.", heading: "February",
                                                               others: others("February"))
         try require(emptyPart.reason == "other_section", "nothing under this section's own heading is still refused")
+        let setextPart = NativeDocumentWorker.parseSectionText("## January\n\nCheck stored seeds.\n\nFebruary\n--------\nSow peppers indoors.\nKeep seedlings warm.\n\n## March\n\nPrepare the beds.",
+                                                               heading: "February", others: others("February"))
+        try require(setextPart.value == "Sow peppers indoors.\nKeep seedlings warm.", "an underlined heading keeps every line of this section's own part")
+        let setextLine = NativeDocumentWorker.parseSectionText("## January\n\nCheck stored seeds.\n\nFebruary\n--------\nSow peppers indoors.\n\n## March\n\nPrepare the beds.",
+                                                               heading: "February", others: others("February"))
+        try require(setextLine.value == "Sow peppers indoors.", "an underlined heading keeps this section's one-line body")
+        let dividerPart = NativeDocumentWorker.parseSectionText("## January\n\nCheck stored seeds.\n\n## February\n\n---\n\n## March\n\nPrepare the beds.",
+                                                                heading: "February", others: others("February"))
+        try require(dividerPart.reason == "other_section", "a thematic break alone under this section's own heading is still refused")
         let stillMixed = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\nFebruary text.\n\n### January\n\nMore.\n\n### March\n\nMore.",
                                                                heading: "February", others: others("February"))
         try require(stillMixed.reason == "other_section", "a kept part that still holds other sections is refused")

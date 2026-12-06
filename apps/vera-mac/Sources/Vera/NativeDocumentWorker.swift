@@ -704,6 +704,7 @@ enum NativeDocumentWorker {
             let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
             if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 {
                 guard let kept = DocumentBody.part(text, own: own, others: strangers).map(SectionReply.blankLinesTrimmed), !kept.isEmpty,
+                      !DocumentBody.sectionEmpty(heading: own, body: kept),
                       parseSectionText(kept, heading: nil, others: strangers).reason == nil else { return .rejected("other_section") }
                 text = kept
                 guard printable(text, allowNewlines: true) else { return .rejected("characters") }
