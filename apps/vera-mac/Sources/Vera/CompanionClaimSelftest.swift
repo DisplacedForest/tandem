@@ -50,6 +50,7 @@ enum CompanionClaimSelftest {
         try await changeMadeOnRetry()
         try await changeRefusedOnRetry()
         try await changeDroppedOnRetry()
+        try await changeUnmatchedOnRetry()
         try await repeatedStart()
         try await twicePromised()
         try await knowledgeAnswer()
@@ -108,6 +109,23 @@ enum CompanionClaimSelftest {
                     "The extra turn tried the change and it was refused")
         try require(answer.text == unchangedLine && harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .ask,
                     "When the extra turn's change is refused, a later success claim is still replaced: \(answer.text)")
+    }
+
+    static func changeUnmatchedOnRetry() async throws {
+        let harness = try harness({ _, messages in
+            if Talk.answered(messages) { return Talk.say("Trash is now Not allowed.") }
+            if retried(messages) {
+                let arguments = (try? NativeToolLoop.serializedResult(.object(["action": .string("rule"), "category": .string("trash"), "value": .string("Not allowed")]))) ?? "{}"
+                let call = NativeChatToolCall(id: "same", name: NativeCompanionProfileTools.name, arguments: arguments)
+                return Talk.hand([call, call])
+            }
+            if messages.contains(where: { $0.content.contains("could not be safely matched") }) { return Talk.say("Trash is now Not allowed.") }
+            return Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(harness, trash, typed: true)
+        try require(answer.text == unchangedLine && harness.store.ruleResolver(for: harness.threadID, requestText: "").choice(for: .trash) == .ask,
+                    "When the extra turn's calls can't be run, the line still replaces any success claim: \(answer.text)")
     }
 
     static func changeDroppedOnRetry() async throws {
