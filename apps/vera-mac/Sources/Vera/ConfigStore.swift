@@ -271,8 +271,8 @@ final class ConfigStore: ObservableObject {
             name = found
         }
         let next = server.permissions.setting(name, allowed: setting.allowed)
-        guard next != server.permissions else { return true }
         guard NSDictionary(dictionary: readConfiguration()).isEqual(to: nativeMCPAddresses.stripped(raw)) else { return false }
+        guard next != server.permissions else { return true }
         rows[index] = next.applying(to: rows[index])
         do { try commitNativeMCPServers(rows, pruning: []); return true } catch { return false }
     }

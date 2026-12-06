@@ -169,6 +169,13 @@ enum ServiceSettingSelftest {
         try require(!config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)) && permissions(manager, server).isEmpty,
                     "A settings file changed by something else is never written over")
         disk.contents.removeValue(forKey: "unrelated")
+        try require(config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)), "The tool is allowed")
+        disk.contents["unrelated"] = true
+        try require(!config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)),
+                    "A write that changes nothing still refuses a settings file changed by something else, so no rule is withdrawn on its word")
+        disk.contents.removeValue(forKey: "unrelated")
+        try require(config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: false)) && permissions(manager, server).isEmpty,
+                    "The tool is set back to ask")
         disk.failing = { _ in true }
         try require(!config.setNativeMCPPermission(NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)) && permissions(manager, server).isEmpty,
                     "A failed write reports failure and changes nothing")
