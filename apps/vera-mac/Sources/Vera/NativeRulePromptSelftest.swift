@@ -80,6 +80,8 @@ enum NativeRulePromptSelftest {
         try await workerFailures()
         try await workerChangeWhileWaiting()
         try await revisionTooLarge()
+        try await companionWorkerWaiting()
+        try workerRequestSize()
     }
 
     static func renderer() throws {
@@ -558,5 +560,53 @@ enum NativeRulePromptSelftest {
             break
         }
         try require(found, "some context size fits the revision without the rules but not with them")
+    }
+
+    static func companionWorkerWaiting() async throws {
+        let waits = NativeRulePromptRecorder()
+        let source = NativeRuleSource()
+        source.setRecords([record("Never email my landlord.", id: "landlord")])
+        let harness = try NativeCompanionHarness(rules: [:]) { messages in
+            if let prepare = NativeTaskRequestPreparation.prepare {
+                let before = source.currentRecords
+                source.setRecords(before + [record("Waited rule.", offset: 9, id: "waited")])
+                if let prepared = try? prepare(messages) { waits.note(prepared) }
+                source.setRecords(before)
+            }
+            return NativeCompanionScriptedModel.text("Done.\n\nNothing else.")
+        }
+        var environment = harness.environment
+        environment.authority = { conversation, request in
+            NativeCompanionWorkerAuthority(resolver: source.resolver(for: conversation, requestText: request), grantsRevision: harness.grants.revision)
+        }
+        var ruled = harness
+        ruled.environment = environment
+        _ = try ruled.create("Check the garden")
+        _ = try await ruled.runUntilSettled()
+        try require(!waits.requests.isEmpty && waits.requests.allSatisfy { $0.first { $0.role == "system" }?.content.contains("- Waited rule.") == true },
+                    "work saved before the current runtime sends a rule changed while it waited for the model")
+    }
+
+    static func workerRequestSize() throws {
+        let rules = block(["Never email my landlord."])
+        var identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        identity.readRules = { rules }
+        let ruled = try identity.withCurrentRules()
+        var tight = NativeTaskAdmissionBinding(id: "fixture", admissionBase: URL(string: "http://127.0.0.1:9")!, enrollmentDigest: "fixture")
+        tight.contextTokens = 4_096
+        tight.outputTokens = 4_096
+        let messages = [NativeTaskGenerationMessage(role: "system", content: "Write it.\n\n" + rules), NativeTaskGenerationMessage(role: "user", content: "Notes")]
+        var code = ""
+        do { _ = try ruled.rulesGuard(tight)?(messages) } catch let failure as NativeTaskGenerationFailure { code = failure.code }
+        try require(code == NativeRulePrompt.tooLargeCode, "a work request whose output limit leaves no room for the rules stops before it is sent")
+        var roomy = tight
+        roomy.outputTokens = 1_000
+        try require((try ruled.rulesGuard(roomy)?(messages)) == messages, "a work request that fits is sent as it is")
+        var preferred = ruled
+        preferred.preferences = ["Keep it short."]
+        let synthesis = NativeResearchWorker.synthesisPrompt(identity: preferred)
+        try require(NativeResourcePolicy.promptSize([NativeTaskGenerationMessage(role: "system", content: synthesis)]) > synthesis.utf8.count / 2
+                    && synthesis.range(of: rules)!.lowerBound < synthesis.range(of: NativePreferencePrompt.header)!.lowerBound,
+                    "rules come before preferences, so the sizing that skips preferences still counts them")
     }
 }

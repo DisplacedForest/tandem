@@ -1016,8 +1016,24 @@ struct NativeCompanionRun {
         return lines.joined(separator: "\n\n")
     }
 
-    func messages(_ checkpoint: NativeCompanionCheckpoint, finishing: Bool) throws -> [NativeTaskGenerationMessage] {
-        NativeCompanionWorker.fitted([NativeTaskGenerationMessage(role: "system", content: try systemPrompt(finishing: finishing, stoppedOnRepairs: checkpoint.stoppedOnRepairs)),
+    func refreshing(_ sent: [NativeTaskGenerationMessage], finishing: Bool, stoppedOnRepairs: Bool, now: Date,
+                    tools: [NativeTaskGenerationTool]?) -> @Sendable ([NativeTaskGenerationMessage]) throws -> [NativeTaskGenerationMessage] {
+        let run = self
+        let used = sent.first { $0.role == "system" }?.content
+        return { waited in
+            guard let used, let index = waited.firstIndex(where: { $0.role == "system" }), waited[index].content == used else { return waited }
+            let fresh = try run.systemPrompt(finishing: finishing, stoppedOnRepairs: stoppedOnRepairs, now: now)
+            var result = waited
+            if fresh != used { result[index] = NativeTaskGenerationMessage(role: "system", content: fresh) }
+            guard !fresh.contains(NativeRulePrompt.header) || run.fits(result, tools: tools, closing: finishing) else {
+                throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
+            }
+            return result
+        }
+    }
+
+    func messages(_ checkpoint: NativeCompanionCheckpoint, finishing: Bool, now: Date? = nil) throws -> [NativeTaskGenerationMessage] {
+        NativeCompanionWorker.fitted([NativeTaskGenerationMessage(role: "system", content: try systemPrompt(finishing: finishing, stoppedOnRepairs: checkpoint.stoppedOnRepairs, now: now)),
          NativeTaskGenerationMessage(role: "user", content: "Assignment:\n\(dot.assignment)" + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint))] + checkpoint.transcript,
                                      room: resultRoom)
     }
@@ -1062,9 +1078,13 @@ struct NativeCompanionRun {
     func round(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult {
         let schemas = offered
         let tools: [NativeTaskGenerationTool]? = schemas.isEmpty ? nil : schemas
-        let prompt = try messages(checkpoint, finishing: false)
+        let now = environment.now()
+        let prompt = try messages(checkpoint, finishing: false, now: now)
         guard fits(prompt, tools: tools) else { return try ending(&checkpoint) }
-        let completion = try await model("work-\(checkpoint.rounds)", checkpoint.attempt, 0, prompt, tools, "auto")
+        let refresh = refreshing(prompt, finishing: false, stoppedOnRepairs: checkpoint.stoppedOnRepairs, now: now, tools: tools)
+        let completion = try await NativeTaskRequestPreparation.$prepare.withValue(refresh) {
+            try await model("work-\(checkpoint.rounds)", checkpoint.attempt, 0, prompt, tools, "auto")
+        }
         checkpoint.rounds += 1
         checkpoint.automaticRetryRound = nil
         if completion.toolCalls.isEmpty {
@@ -1096,11 +1116,15 @@ struct NativeCompanionRun {
         checkpoint.finishing = true
         let schemas = offered
         let tools: [NativeTaskGenerationTool]? = schemas.isEmpty ? nil : schemas
-        let prompt = try messages(checkpoint, finishing: true)
+        let now = environment.now()
+        let prompt = try messages(checkpoint, finishing: true, now: now)
         if fits(prompt, tools: tools, closing: true) {
             let completion: NativeTaskGenerationCompletion
+            let refresh = refreshing(prompt, finishing: true, stoppedOnRepairs: checkpoint.stoppedOnRepairs, now: now, tools: tools)
             do {
-                completion = try await model("work-\(checkpoint.rounds)", checkpoint.attempt + "-finish", 0, prompt, tools, "none")
+                completion = try await NativeTaskRequestPreparation.$prepare.withValue(refresh) {
+                    try await model("work-\(checkpoint.rounds)", checkpoint.attempt + "-finish", 0, prompt, tools, "none")
+                }
             } catch let failure as NativeTaskGenerationFailure where NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try await conclude(&checkpoint, text: NativeCompanionWorker.unfinishedReport(checkpoint))
             } catch let failure as NativeTaskGenerationFailure where NativeTaskWorkerFailures.unusableReplyCodes.contains(failure.code) {

@@ -583,8 +583,8 @@ enum NativeDocumentWorker {
         }
         if let reason = reaskSentence(payload: payload, checkpoint: checkpoint, identity: identity) { instruction += " " + reason }
         if checkpoint.phase == NativeDocumentPhase.outline.rawValue { instruction += " " + NativeTaskDelivery.notePrompt }
-        if let preferences = NativePreferencePrompt.section(identity.preferences) { instruction += "\n\n" + preferences }
         if let rules = identity.rules { instruction += "\n\n" + rules }
+        if let preferences = NativePreferencePrompt.section(identity.preferences) { instruction += "\n\n" + preferences }
         let user = (try? JSONSerialization.data(withJSONObject: context, options: [.sortedKeys, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) } ?? ""
         return [NativeTaskGenerationMessage(role: "system", content: instruction),
@@ -743,8 +743,9 @@ enum NativeDocumentWorker {
             return .failed(checkpoint: try checkpoint.encoded(), reason: "binding_missing")
         }
         let policy = Policy(binding)
-        if let rules = identity.rules, !policy.fits([NativeTaskGenerationMessage(role: "system", content: rules),
-                                                     NativeTaskGenerationMessage(role: "user", content: payload.query)]) {
+        if let rules = identity.rules, !NativeRulePrompt.fits([NativeTaskGenerationMessage(role: "system", content: rules),
+                                                               NativeTaskGenerationMessage(role: "user", content: payload.query)],
+                                                              contextTokens: binding.contextTokens, outputTokens: binding.outputTokens) {
             throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
         }
         guard checkpoint.drafts.count <= checkpoint.outline.count, checkpoint.revisions.count <= checkpoint.drafts.count else {
@@ -787,7 +788,7 @@ enum NativeDocumentWorker {
         }
         let attempt = checkpoint.attempt
         func call(_ phase: String, _ messages: [NativeTaskGenerationMessage]) async throws -> String {
-            try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard) {
+            try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard(binding)) {
                 try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)
             }
         }

@@ -47,6 +47,15 @@ enum NativeRulePrompt {
         try section(source.resolver(for: conversationID, requestText: "", taskID: taskID, scheduleID: scheduleID))
     }
 
+    static func requestBytes(_ messages: [NativeTaskGenerationMessage]) -> Int {
+        messages.reduce(0) { $0 + $1.role.utf8.count + $1.content.utf8.count + NativeResourcePolicy.messageOverheadBytes }
+    }
+
+    static func fits(_ messages: [NativeTaskGenerationMessage], contextTokens: Int?, outputTokens: Int?) -> Bool {
+        guard let contextTokens, contextTokens > 0 else { return true }
+        return requestBytes(messages) <= NativeToolResultBudget.promptRoom(contextTokens, outputTokens)
+    }
+
     static func fits(system: String, latest: String, toolBytes: Int, contextTokens: Int?, outputTokens: Int?) -> Bool {
         guard let contextTokens, contextTokens > 0 else { return true }
         let room = NativeToolResultBudget.promptRoom(contextTokens, outputTokens)
