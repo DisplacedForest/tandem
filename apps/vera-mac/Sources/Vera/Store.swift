@@ -2563,10 +2563,19 @@ final class ChatStore: ObservableObject {
             if nativeTaskConfiguration == nil || profile != nil {
                 if prepareTasks, nativeTaskConfiguration != nil, let nativeConfig, let nativeTransport { Task { await NativeModelContext.shared.prepare(nativeConfig, transport: nativeTransport) } }
                 let workerTypes = turnToolAuthority(for: turn).0.allowedWorkerTypes
+                let startable: @Sendable () async -> Bool
+                if companion {
+                    startable = { [weak self] () async -> Bool in
+                        await MainActor.run { () -> Bool in self?.dotProfileReady ?? false }
+                    }
+                } else {
+                    startable = { true }
+                }
                 turnRegistry = NativeToolRegistry(definitions: sharedDefinitions + [
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
                         general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
+                        startable: startable,
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }

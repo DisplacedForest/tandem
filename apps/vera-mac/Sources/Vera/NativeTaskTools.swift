@@ -37,6 +37,7 @@ enum NativeTaskTools {
                            searchAvailable: @escaping @Sendable () -> Bool = { NativeWebSearch.resolvedBase() != nil },
                            allowedWorkerTypes: @escaping @Sendable () -> Set<String> = { NativeResearchTaskRequest.chatWorkerTypes },
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
+                           startable: @escaping @Sendable () async -> Bool = { true },
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let kinds: [NativeJSONValue] = [.string("research"), .string("document")] + (general == nil ? [] : [.string(generalWorkerType)])
         var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
@@ -58,6 +59,7 @@ enum NativeTaskTools {
             ]), confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { arguments in
                 let position = NativeToolCallContext.sameToolOrdinal
                 if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
+                guard await startable() else { throw NativeToolError.failed(notStarted) }
                 guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables"]),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),

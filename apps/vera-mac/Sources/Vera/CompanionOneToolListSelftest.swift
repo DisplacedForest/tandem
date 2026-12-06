@@ -25,6 +25,31 @@ extension SelfTest {
         return store
     }
 
+    private static func unreadyHandOffs() async throws {
+        let require = NativeTaskFixture.require
+        let harness = try CompanionAskedWorkFixture.harness { _, _, _ in CompanionAskedWorkTransport.say("Hello.") }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        harness.store.dotProfileReady = false
+        let turn = NativeConversationTurn(id: UUID(), conversationID: harness.threadID, userMessageID: UUID(), assistantMessageID: UUID(),
+            mode: .chat, profile: "", enabledToolIDs: [], persona: "", userScope: "", instructions: "", grounding: [],
+            memorySettings: harness.store.nativeMemorySettings, createdAt: Date(), history: [])
+        let registry = harness.store.turnToolRegistry(for: turn, typed: NativeTypedWords(typed: "Write it up."), grantsAvailable: false,
+                                                      includeTasks: true, prepareTasks: false).registry
+        guard let handOff = registry.definitions.first(where: { $0.id == NativeTaskTools.toolID }) else {
+            throw NativeTaskFixture.Failure.assertion("The companion turn has its hand-off tool")
+        }
+        for kind in ["research", "document", NativeTaskTools.generalWorkerType] {
+            var refused = false
+            do {
+                _ = try await CompanionAskedWorkFixture.asLoop(1) {
+                    try await handOff.execute(["worker_type": .string(kind), "objective": .string("Write up the greenhouse week")])
+                }
+            } catch { refused = true }
+            try require(refused, "An unreadable profile starts no \(kind) work")
+        }
+        try require(harness.posts.count == 0, "Nothing was sent to start")
+    }
+
     static func runCompanionOneToolList() async throws {
         let require = NativeTaskFixture.require
         let enabled: Set<String> = [NativeWebTools.searchToolID, NativeWeatherTools.toolID]
@@ -121,6 +146,8 @@ extension SelfTest {
         try require(resumed.assignment == "Check the seed trays", "Old work with any saved list still resumes")
         let reencoded = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(resumed)) as? [String: Any]) ?? [:]
         try require(reencoded[oldListKey] as? [String] == ["", ""], "Old work keeps its saved bytes so it still matches what was sent")
+
+        try await unreadyHandOffs()
 
         let summary = store.dotRemovalSummary().sentence
         try require(!summary.lowercased().contains("service"), "Start over no longer mentions service choices: \(summary)")
