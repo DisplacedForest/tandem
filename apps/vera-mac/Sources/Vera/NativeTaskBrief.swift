@@ -138,6 +138,11 @@ struct NativeTaskOutcome: Codable, Equatable, Hashable, Sendable {
 
     static let summaryCharacters = NativeResourcePolicy.summaryCharacters
 
+    private enum CodingKeys: String, CodingKey {
+        case status, summary, artifact, sources, receipts, checks
+        case task = "run"
+    }
+
     init(status: Status, summary: String, task: String, artifact: String? = nil, sources: Int = 0,
          receipts: [String] = [], checks: [String] = []) {
         self.status = status
@@ -150,7 +155,7 @@ struct NativeTaskOutcome: Codable, Equatable, Hashable, Sendable {
     }
 
     var object: [String: Any] {
-        var fields: [String: Any] = ["status": status.rawValue, "summary": summary, "task": task, "sources": sources,
+        var fields: [String: Any] = ["status": status.rawValue, "summary": summary, "run": task, "sources": sources,
                                      "receipts": receipts, "checks": checks.map { ["text": $0.text, "verified": $0.verified] }]
         if let artifact { fields["artifact"] = artifact }
         return fields
