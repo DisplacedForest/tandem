@@ -58,6 +58,9 @@ enum NativeDocumentOtherSectionSelftest {
         let deep = NativeDocumentWorker.parseSectionText(months.map { "### \($0)\n\n" + body($0) }.joined(separator: "\n\n"), heading: "February",
                                                          others: others("February"))
         try require(deep.reason == "other_section", "other sections written as deeper headings are refused too")
+        let oneShared = NativeDocumentWorker.parseSectionText(body("February") + "\n\n### March\n\nWhat to get ready for March.", heading: "February",
+                                                              others: others("February"))
+        try require(oneShared.reason == nil, "a single deeper subsection that shares another section's name stays part of the text")
         let own = NativeDocumentWorker.parseSectionText("## February\n\n" + body("February"), heading: "February", others: others("February"))
         try require(own.value == body("February"), "this section's own heading is still taken off")
         let reworded = NativeDocumentWorker.parseSectionText("## 2. February: getting ready\n\n" + body("February"), heading: "February", others: others("February"))
