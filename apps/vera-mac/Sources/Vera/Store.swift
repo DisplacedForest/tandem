@@ -2940,6 +2940,7 @@ final class ChatStore: ObservableObject {
                             let i = location.conversation
                             let replyIndex = location.reply
                             partialAnswer = snapshot.isPartial
+                            turnExecutions[turn.id]?.settlesTo = snapshot.settlesTo
                             let (afterArt, arts) = Artifact.parse(snapshot.content)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
@@ -2966,8 +2967,10 @@ final class ChatStore: ObservableObject {
                             }
                             setTurnStatus(snapshot.activities.last(where: { $0.state == .pending && $0.toolID != CompanionTalkTools.toolID })
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
-                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 {
-                                scheduleTurnCheckpoint(turn, message: conversations[i].messages[replyIndex], ordinal: replyIndex)
+                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 || snapshot.settlesTo != nil {
+                                var saved = conversations[i].messages[replyIndex]
+                                if let settled = snapshot.settlesTo { saved.text = settled }
+                                scheduleTurnCheckpoint(turn, message: saved, ordinal: replyIndex)
                                 recordCanvasArtifacts(arts, conversationID: id,
                                                       messageID: conversations[i].messages[replyIndex].id.uuidString,
                                                       sources: conversations[i].messages[replyIndex].sources,
@@ -3038,6 +3041,7 @@ final class ChatStore: ObservableObject {
                     let i = location.conversation
                     let replyIndex = location.reply
                     let userIndex = location.user
+                    if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
                         ? "This answer stopped before another step could run. Check its settings before retrying."

@@ -582,6 +582,7 @@ struct NativeToolTurnSnapshot: Equatable, Sendable {
     let content: String
     let activities: [NativeToolActivity]
     var isPartial = false
+    var settlesTo: String? = nil
 }
 
 enum NativeChatHistoryBuilder {
@@ -869,6 +870,10 @@ struct NativeToolLoop: Sendable {
                         guard changeRetried, !profileChanged, let promise else { return nil }
                         return promise.unchanged(claimedRule)
                     }
+                    func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
+                        guard let settled = unsettledChange() else { return NativeToolTurnSnapshot(content: text, activities: shown) }
+                        return NativeToolTurnSnapshot(content: "", activities: shown, settlesTo: settled)
+                    }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
@@ -910,8 +915,7 @@ struct NativeToolLoop: Sendable {
                                             activities.append(activity)
                                         }
                                     }
-                                    continuation.yield(NativeToolTurnSnapshot(
-                                        content: Self.join(content, snapshot.content), activities: activities))
+                                    continuation.yield(working(Self.join(content, snapshot.content), activities))
                                 }
                                 break
                             } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
@@ -931,7 +935,7 @@ struct NativeToolLoop: Sendable {
                                     continuation.finish()
                                     return
                                 }
-                                continuation.yield(NativeToolTurnSnapshot(content: unsettledChange() ?? content, activities: activities))
+                                continuation.yield(working(content, activities))
                                 throw error
                             }
                         }
@@ -974,6 +978,7 @@ struct NativeToolLoop: Sendable {
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)
                                     content = ""
+                                    continuation.yield(working(content, activities))
                                     continue
                                 case .change(let rule):
                                     content = promise.unchanged(rule)
@@ -1160,7 +1165,7 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let index = activities.firstIndex(where: { $0.id == call.id }), activities[index].confirmationRequired != needsConfirmation {
                                         activities[index].confirmationRequired = needsConfirmation
-                                        continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                        continuation.yield(working(content, activities))
                                     }
                                     var ticket: NativeChatEffectTicket?
                                     var handsOff = false
@@ -1226,14 +1231,15 @@ struct NativeToolLoop: Sendable {
                                         throw NativeToolError.failed("The tool call could not be matched to its request")
                                     }
                                     let progressActivities = activities
-                                    let progressContent = content
+                                    let progressSettles = unsettledChange()
+                                    let progressContent = progressSettles == nil ? content : ""
                                     let gate = NativeToolProgressGate()
                                     let report: @Sendable (NativeToolProgress) -> Void = { progress in
                                         gate.deliver {
                                             var patched = progressActivities
                                             guard let index = patched.firstIndex(where: { $0.id == call.id }) else { return }
                                             patched[index].progress = progress
-                                            continuation.yield(NativeToolTurnSnapshot(content: progressContent, activities: patched))
+                                            continuation.yield(NativeToolTurnSnapshot(content: progressContent, activities: patched, settlesTo: progressSettles))
                                         }
                                     }
                                     defer { gate.close() }
@@ -1345,7 +1351,7 @@ struct NativeToolLoop: Sendable {
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                            continuation.yield(working(content, activities))
                         }
                         if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
                             if let settled = unsettledChange() {

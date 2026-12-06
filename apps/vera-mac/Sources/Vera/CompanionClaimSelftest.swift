@@ -30,7 +30,7 @@ enum CompanionClaimSelftest {
         return String(asked[start.upperBound...]).replacingOccurrences(of: "\n>>>", with: "")
     }
 
-    static func harness(_ answers: @escaping @Sendable (String, [NativeChatMessage]) -> NativeChatStreamSnapshot,
+    static func harness(_ answers: @escaping @Sendable (String, [NativeChatMessage]) -> NativeChatStreamSnapshot?,
                         verdicts: @escaping @Sendable (String) -> String) throws -> Harness {
         let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
             if judged(messages) { return Talk.say(verdicts(reply(messages))) }
@@ -53,6 +53,9 @@ enum CompanionClaimSelftest {
         try await changeUnmatchedOnRetry()
         try await changeCutOffOnRetry()
         try await changeNoOpOnRetry()
+        try await changeStoppedOnRetry(reason: "Stopped.", "Stopped by the person")
+        try await changeStoppedOnRetry(reason: tooLong, "Stopped at the time limit")
+        try await changeFailsAtRetryStart()
         try await repeatedStart()
         try await twicePromised()
         try await knowledgeAnswer()
@@ -169,6 +172,47 @@ enum CompanionClaimSelftest {
                     "The extra turn's call ran and changed nothing: \(answer.toolActivities.map { $0.result ?? "" })")
         try require(answer.text == NativeCompanionClaim.unchanged(nil, choice: nil),
                     "A call that ran but changed nothing still ends with the unchanged line: \(answer.text)")
+    }
+
+    nonisolated static let tooLong = "This answer took too long and was stopped. You can ask a follow-up."
+
+    static func changeStoppedOnRetry(reason: String, _ label: String) async throws {
+        let harness = try harness({ _, messages in
+            retried(messages) ? nil : Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        try require(harness.store.sendText(trash, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        try await NativeSessionFixture.eventually("The extra turn is waiting on the model") { harness.transport.holding }
+        guard let reply = harness.store.conversations.first(where: { $0.id == harness.threadID })?.messages.last, reply.role == Message.Role.assistant else {
+            throw NativeTaskFixture.Failure.assertion("The reply is on screen")
+        }
+        try require(reply.text.isEmpty, "\(label): during the extra turn the screen shows neither the claim nor the line: \(reply.text)")
+        try await NativeSessionFixture.eventually("\(label): the claim is gone from storage") {
+            (try? harness.repository.messages(conversationID: harness.threadID))?.last?.text == unchangedLine
+        }
+        harness.store.stopAnswer(reply.id, reason: reason)
+        let saved = try harness.repository.messages(conversationID: harness.threadID).last
+        let shown = harness.store.conversations.first(where: { $0.id == harness.threadID })?.messages.last
+        let ended: Bool = saved?.state == MessageState.interrupted
+        try require(saved?.text == unchangedLine && shown?.text == unchangedLine && ended,
+                    "\(label): the turn ends with the line saved and shown: \(saved?.text ?? "none")")
+    }
+
+    static func changeFailsAtRetryStart() async throws {
+        let harness = try harness({ _, messages in
+            retried(messages) ? Talk.say("") : Talk.say(claimed)
+        }, verdicts: { text in text == claimed ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        harness.transport.failAfterStreaming { retried($0) }
+        try require(harness.store.sendText(trash, conversationID: harness.threadID, fromComposer: true), "The message is accepted")
+        var saved: Message?
+        try await NativeSessionFixture.eventually("The failed extra turn settles") {
+            let last = (try? harness.repository.messages(conversationID: harness.threadID))?.last
+            guard let last, last.role == Message.Role.assistant, last.state == MessageState.interrupted else { return false }
+            saved = last
+            return true
+        }
+        try require(saved?.text == unchangedLine, "A failure as the extra turn starts ends with the line saved: \(saved?.text ?? "none")")
     }
 
     static func changeDroppedOnRetry() async throws {
