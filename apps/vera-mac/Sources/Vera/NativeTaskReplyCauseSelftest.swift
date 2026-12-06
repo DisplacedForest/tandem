@@ -177,24 +177,30 @@ extension SelfTest {
         let binding = NativeTaskProfileBinding(id: UUID().uuidString, profileID: saved.id,
             provider: try NativeTaskEngineIdentity(URL(string: saved.baseURL)!), savedModel: saved.selectedModel,
             executionModel: saved.selectedModel, limits: try NativeTaskGenerationLimits(), requiresCredential: true)
-        func loadCode() -> String? {
-            do { _ = try configuration.load(binding); return nil }
+        func loadCode() async -> String? {
+            do { _ = try await configuration.load(binding); return nil }
             catch let failure as NativeTaskGenerationFailure { return failure.code }
             catch { return "other" }
         }
-        try require(loadCode() == "credential_unavailable" && !configuration.isAvailable(binding) && configuration.matches(binding),
+        var code = await loadCode()
+        var available = await configuration.isAvailable(binding)
+        try require(code == "credential_unavailable" && !available && configuration.matches(binding),
                     "An unreadable credential with the same model is a credential problem, not a model change")
         box.set("synthetic-key")
-        try require(loadCode() == nil && configuration.isAvailable(binding), "The credential coming back makes the profile usable again")
+        code = await loadCode()
+        available = await configuration.isAvailable(binding)
+        try require(code == nil && available, "The credential coming back makes the profile usable again")
         settings.profiles[0].selectedModel = "another-model"
-        try require(loadCode() == "profile_changed" && !configuration.isAvailable(binding), "A different model is a model change")
+        code = await loadCode()
+        available = await configuration.isAvailable(binding)
+        try require(code == "profile_changed" && !available, "A different model is a model change")
         settings.profiles[0].selectedModel = saved.selectedModel
         box.set(nil)
 
         let repository = try LocalChatRepository(inMemory: true)
         let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter()) { job in
             if job.phase == "outline" { return sectionOutline() }
-            try await MainActor.run { _ = try configuration.load(binding) }
+            _ = try await configuration.load(binding)
             return job.phase.hasPrefix("draft") ? .text("{\"text\":\"Draft for \(job.phase).\"}") : revisedReply(job)
         }
         try await harness.start()

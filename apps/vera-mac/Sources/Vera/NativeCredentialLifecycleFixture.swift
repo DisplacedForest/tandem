@@ -11,42 +11,87 @@ final class NativeCredentialFixtureContext: LAContext {
     }
 }
 
-final class NativeCredentialFixtureStore: NativeCredentialStore {
-    var values: [String: String] = [:]
-    var denied: Set<String> = []
-    var failWrites = false
-    var refused: Set<String> = []
-    var refusesAfter = 0
-    var writes: [String] = []
-    var reads: [String] = []
-    var startupReads: [String] = []
+final class NativeCredentialFixtureStore: NativeCredentialStore, @unchecked Sendable {
+    private struct State {
+        var values: [String: String] = [:]
+        var denied: Set<String> = []
+        var failWrites = false
+        var refused: Set<String> = []
+        var refusesAfter = 0
+        var writes: [String] = []
+        var reads: [String] = []
+        var startupReads: [String] = []
+    }
+
+    private let lock = NSLock()
+    private var state = State()
+
+    var values: [String: String] {
+        get { lock.withLock { state.values } }
+        set { lock.withLock { state.values = newValue } }
+    }
+    var denied: Set<String> {
+        get { lock.withLock { state.denied } }
+        set { lock.withLock { state.denied = newValue } }
+    }
+    var failWrites: Bool {
+        get { lock.withLock { state.failWrites } }
+        set { lock.withLock { state.failWrites = newValue } }
+    }
+    var refused: Set<String> {
+        get { lock.withLock { state.refused } }
+        set { lock.withLock { state.refused = newValue } }
+    }
+    var refusesAfter: Int {
+        get { lock.withLock { state.refusesAfter } }
+        set { lock.withLock { state.refusesAfter = newValue } }
+    }
+    var writes: [String] {
+        get { lock.withLock { state.writes } }
+        set { lock.withLock { state.writes = newValue } }
+    }
+    var reads: [String] {
+        get { lock.withLock { state.reads } }
+        set { lock.withLock { state.reads = newValue } }
+    }
+    var startupReads: [String] {
+        get { lock.withLock { state.startupReads } }
+        set { lock.withLock { state.startupReads = newValue } }
+    }
 
     func read(for profileID: String) throws -> String? {
-        reads.append(profileID)
-        if denied.contains(profileID) { throw NativeCredentialError.read }
-        return values[profileID]
+        let outcome: (denied: Bool, value: String?) = lock.withLock {
+            state.reads.append(profileID)
+            return (state.denied.contains(profileID), state.values[profileID])
+        }
+        if outcome.denied { throw NativeCredentialError.read }
+        return outcome.value
     }
 
     @MainActor func readForStartup(for profileID: String) throws -> String? {
-        startupReads.append(profileID)
+        lock.withLock { state.startupReads.append(profileID) }
         return try read(for: profileID)
     }
 
     func set(_ value: String?, for profileID: String) throws {
-        if failWrites { throw NativeCredentialError.write }
-        if refused.contains(profileID) {
-            if refusesAfter <= 0 { throw NativeCredentialError.write }
-            refusesAfter -= 1
+        try lock.withLock {
+            if state.failWrites { throw NativeCredentialError.write }
+            if state.refused.contains(profileID) {
+                if state.refusesAfter <= 0 { throw NativeCredentialError.write }
+                state.refusesAfter -= 1
+            }
+            state.writes.append(value == nil ? "remove" : "update")
+            state.values[profileID] = value
         }
-        writes.append(value == nil ? "remove" : "update")
-        values[profileID] = value
     }
 
     func addIfAbsent(_ value: String, for profileID: String) throws {
-        if failWrites { throw NativeCredentialError.write }
-        if values[profileID] != nil { throw NativeCredentialError.migrationConflict }
-        writes.append("add")
-        values[profileID] = value
+        try lock.withLock {
+            if state.failWrites { throw NativeCredentialError.write }
+            if state.values[profileID] != nil { throw NativeCredentialError.migrationConflict }
+            state.writes.append("add")
+            state.values[profileID] = value
+        }
     }
 }
 

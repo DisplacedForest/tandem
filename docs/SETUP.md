@@ -185,7 +185,7 @@ Research, document and companion work in the app asks the model for a streamed r
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VERA_BACKGROUND_CONNECT_SECONDS` | `10` | Connecting and sending the request. |
+| `VERA_BACKGROUND_CONNECT_SECONDS` | `10` | Connecting and sending the request. Reading the endpoint's key from the Keychain gets the same limit. If the read hangs, the request waits for the next check instead of holding the app, and only one read per endpoint is ever outstanding. |
 | `VERA_BACKGROUND_FIRST_REPLY_SECONDS` | `180` | From the request being sent to the first reply text, reasoning, tool call or finish. Response headers and empty opening events don't count, so a long prompt can be read in this window. |
 | `VERA_BACKGROUND_REPLY_IDLE_SECONDS` | `45` | Longest silence between response bytes once the reply has started. |
 | `VERA_BACKGROUND_REQUEST_SECONDS` | `600` | Ceiling for one whole request, and the longest it waits in line. |

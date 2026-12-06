@@ -351,6 +351,8 @@ final class ChatStore: ObservableObject {
             nativeTaskBroker = NativeTaskGenerationBroker(repository: taskRepository, client: nativeTaskClient,
                 configuredBase: { taskEngine.base },
                 isProfileAvailable: { await nativeTaskConfiguration.isAvailable($0) },
+                unavailableCode: { await nativeTaskConfiguration.unavailableCode($0) },
+                profileState: { await nativeTaskConfiguration.state($0) },
                 stopPressed: { presses.contains($0) },
                 complete: { profile, job in
                     let config = try await nativeTaskConfiguration.load(profile)
