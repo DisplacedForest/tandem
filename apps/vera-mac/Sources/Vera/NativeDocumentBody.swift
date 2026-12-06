@@ -52,6 +52,38 @@ enum DocumentBody {
         return (lines[..<start] + definitions + lines[(underline + 1)...]).joined(separator: "\n")
     }
 
+    static func part(_ markdown: String, own: String, others: [String]) -> String? {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
+        defer { cmark_parser_free(parser) }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let root = cmark_parser_finish(parser) else { return nil }
+        defer { cmark_node_free(root) }
+        let outline = others + [own]
+        func isOwn(_ shown: String) -> Bool {
+            names(shown, among: [own]) || (claims(shown, own) && !names(shown, among: others))
+        }
+        func isOutline(_ shown: String) -> Bool {
+            names(shown, among: outline) || outline.contains { claims(shown, $0) }
+        }
+        let lines = markdown.components(separatedBy: "\n")
+        var start: Int?
+        var node = cmark_node_first_child(root)
+        while let current = node {
+            defer { node = cmark_node_next(current) }
+            guard kind(current) == "heading", Int(cmark_node_get_heading_level(current)) <= 2 else { continue }
+            let shown = text(current)
+            if let from = start {
+                guard isOutline(shown) else { continue }
+                let end = max(from, Int(cmark_node_get_start_line(current)) - 1)
+                return lines[from..<min(end, lines.count)].joined(separator: "\n")
+            }
+            if isOwn(shown) { start = min(lines.count, Int(cmark_node_get_end_line(current))) }
+        }
+        guard let from = start else { return nil }
+        return lines[from...].joined(separator: "\n")
+    }
+
     static func headings(_ markdown: String, deepest level: Int) -> [String] {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return [] }

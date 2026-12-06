@@ -702,7 +702,14 @@ enum NativeDocumentWorker {
                 return !DocumentBody.claims(shown, own) && strangers.contains { DocumentBody.claims(shown, $0) }
             }
             let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
-            if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 { return .rejected("other_section") }
+            if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 {
+                guard let kept = DocumentBody.part(text, own: own, others: strangers).map(SectionReply.blankLinesTrimmed), !kept.isEmpty,
+                      parseSectionText(kept, heading: nil, others: strangers).reason == nil else { return .rejected("other_section") }
+                text = kept
+                guard printable(text, allowNewlines: true) else { return .rejected("characters") }
+                if DocumentBody.sectionEmpty(heading: own, body: text) { return .rejected("empty_heading") }
+                return .accepted(text)
+            }
         }
         if let heading {
             let opening = SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))

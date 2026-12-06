@@ -31,11 +31,16 @@ enum NativeDocumentOtherSectionSelftest {
         months.map { "## \($0)\n\n" + body($0) }.joined(separator: "\n\n")
     }
 
+    static var yearWithoutFebruary: String {
+        months.filter { $0 != "February" }.map { "## \($0)\n\n" + body($0) }.joined(separator: "\n\n")
+    }
+
     static func others(_ heading: String) -> [String] { outline.filter { $0 != heading } }
 
     static func run() async throws {
         try parsing()
         try await refusedAndAskedAgain()
+        try await wholeCalendarKeepsFebruary()
         try await stillWrongIsNotReady(revising: false)
         try await stillWrongIsNotReady(revising: true)
         try await stillWrongWhenRewritten()
@@ -45,8 +50,25 @@ enum NativeDocumentOtherSectionSelftest {
         let accepted = NativeDocumentWorker.parseSectionText(wholeYear, heading: "February")
         try require(accepted.value?.hasPrefix(body("January")) == true,
                     "without the outline, a whole-calendar reply is filed as February with January's text first, as before")
-        let refused = NativeDocumentWorker.parseSectionText(wholeYear, heading: "February", others: others("February"))
-        try require(refused.value == nil && refused.reason == "other_section", "a reply that writes other sections of the outline is refused")
+        let kept = NativeDocumentWorker.parseSectionText(wholeYear, heading: "February", others: others("February"))
+        try require(kept.value == body("February"), "a reply that writes the whole calendar keeps only February's own part: \(kept.value ?? kept.reason ?? "")")
+        let refused = NativeDocumentWorker.parseSectionText(yearWithoutFebruary, heading: "February", others: others("February"))
+        try require(refused.value == nil && refused.reason == "other_section", "a reply that writes other sections and not this one is refused")
+        let twice = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\nFirst February text.\n\n## February\n\nSecond February text.\n\n## March\n\nMarch text.",
+                                                          heading: "February", others: others("February"))
+        try require(twice.value == "First February text.", "when this section's heading appears twice, the first one's part is kept")
+        let emptyPart = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\n## March\n\nMarch text.", heading: "February",
+                                                              others: others("February"))
+        try require(emptyPart.reason == "other_section", "nothing under this section's own heading is still refused")
+        let stillMixed = NativeDocumentWorker.parseSectionText("## January\n\nJanuary text.\n\n## February\n\nFebruary text.\n\n### January\n\nMore.\n\n### March\n\nMore.",
+                                                               heading: "February", others: others("February"))
+        try require(stillMixed.reason == "other_section", "a kept part that still holds other sections is refused")
+        let untouched = ["## February\n\n" + body("February"), body("February"), "**February**\n\n" + body("February"),
+                         body("February") + "\n\n### January leftovers\n\nFinish what January left.", "{\"text\":\"## February\\n\\nShort.\"}"]
+        for reply in untouched {
+            try require(NativeDocumentWorker.parseSectionText(reply, heading: "February", others: others("February"))
+                         == NativeDocumentWorker.parseSectionText(reply, heading: "February"), "a reply that is only this section reads exactly as before: \(reply.prefix(40))")
+        }
         let openedWrong = NativeDocumentWorker.parseSectionText("## January\n\n" + body("January"), heading: "February", others: others("February"))
         try require(openedWrong.reason == "other_section", "another section's heading at the top is a wrong reply, not a restated heading")
         let underline = NativeDocumentWorker.parseSectionText("March\n-----\n\n" + body("March"), heading: "February", others: others("February"))
@@ -67,7 +89,7 @@ enum NativeDocumentOtherSectionSelftest {
         let plans = ["30-day plan", "60-day plan", "90-day plan"]
         let allPlans = plans.map { "## \($0)\n\nWhat the \($0) covers in practice." }.joined(separator: "\n\n")
         let plansRefused = NativeDocumentWorker.parseSectionText(allPlans, heading: "30-day plan", others: Array(plans.dropFirst()))
-        try require(plansRefused.reason == "other_section", "numbers that are part of a title keep sections apart")
+        try require(plansRefused.value == "What the 30-day plan covers in practice.", "numbers that are part of a title keep sections apart")
         let year = NativeDocumentWorker.parseSectionText("## 2025 results\n\nLast year's yields were steady.", heading: "Historical context",
                                                          others: ["2026 results", "Next steps"])
         try require(year.reason == nil, "a heading for a different year isn't another section with the same name")
@@ -86,7 +108,7 @@ enum NativeDocumentOtherSectionSelftest {
         try require(release.reason == "other_section", "version numbers in a title keep sections apart")
         let steps = NativeDocumentWorker.parseSectionText("## Step 1\n\nPrepare the beds.\n\n## Step 2\n\nSow the seeds.\n\n## Step 3\n\nWater the soil.",
                                                           heading: "Step 2", others: ["Step 1", "Step 3"])
-        try require(steps.reason == "other_section", "headings made only of numbering keep sections apart")
+        try require(steps.value == "Sow the seeds.", "headings made only of numbering keep sections apart")
         let ownStep = NativeDocumentWorker.parseSectionText("## Step 2\n\nSow the seeds.", heading: "Step 2", others: ["Step 1", "Step 3"])
         try require(ownStep.value == "Sow the seeds.", "this section's own numbered heading is still taken off")
         let listed = NativeDocumentWorker.parseSectionText("1. ## January\n\n   " + body("January") + "\n\n2. ## March\n\n   " + body("March"),
@@ -128,23 +150,23 @@ enum NativeDocumentOtherSectionSelftest {
         return "{\"sections\":[\(sections)]}"
     }
 
-    static func reply(_ phase: String, attempt: Int, wrongForever: Bool, revising: Bool = false) -> String {
+    static func reply(_ phase: String, attempt: Int, wrongForever: Bool, revising: Bool = false, keepsFebruary: Bool = false) -> String {
         if phase.hasPrefix("outline") { return outlineReply() }
         let parts = phase.split(separator: "-")
         guard parts.count == 2, let index = Int(parts[1]), outline.indices.contains(index) else { return "{}" }
         let heading = outline[index]
         let wrongPhase = revising ? phase.hasPrefix("revise") : phase.hasPrefix("draft")
-        if heading == "February", wrongPhase, attempt == 1 || wrongForever { return wholeYear }
+        if heading == "February", wrongPhase, attempt == 1 || wrongForever { return keepsFebruary ? wholeYear : yearWithoutFebruary }
         return body(heading)
     }
 
     @MainActor
-    static func document(wrongForever: Bool, revising: Bool = false) async throws -> (NativeTaskEngineHarness, NativeTaskReference, NativeDocumentOtherSectionLog) {
+    static func document(wrongForever: Bool, revising: Bool = false, keepsFebruary: Bool = false) async throws -> (NativeTaskEngineHarness, NativeTaskReference, NativeDocumentOtherSectionLog) {
         let repository = try LocalChatRepository(inMemory: true)
         let log = NativeDocumentOtherSectionLog()
         let harness = try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter()) { job in
             let attempt = log.next(job.phase, job.messages)
-            return reply(job.phase, attempt: attempt, wrongForever: wrongForever, revising: revising)
+            return reply(job.phase, attempt: attempt, wrongForever: wrongForever, revising: revising, keepsFebruary: keepsFebruary)
         }
         try await harness.start()
         let reference = try await harness.submitDocument(title: "Garden calendar", brief: "A month by month garden calendar", inputs: [])
@@ -170,6 +192,25 @@ enum NativeDocumentOtherSectionSelftest {
             let after = report[range.upperBound...]
             let next = after.range(of: "\n## ").map { after[..<$0.lowerBound] } ?? after
             try require(String(next).trimmingCharacters(in: .whitespacesAndNewlines) == body(month), "\(month)'s own text is under \(month)")
+        }
+    }
+
+    @MainActor
+    static func wholeCalendarKeepsFebruary() async throws {
+        let (harness, reference, log) = try await document(wrongForever: true, keepsFebruary: true)
+        let done = try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }
+        await harness.stop()
+        try require(done, "a document whose February replies always write the whole calendar still finishes")
+        try require(log.count("draft-2") == 1, "February's own part is kept without asking again: \(log.count("draft-2"))")
+        let march = log.requests("draft-3").first?.last?.content ?? ""
+        try require(!march.isEmpty && !march.contains(body("March")),
+                    "what March is told was covered comes only from February's own part")
+        let report = try harness.repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
+        for month in months {
+            guard let range = report.range(of: "## \(month)\n\n") else { throw NativeTaskFixture.Failure.assertion("Section reply: \(month) has a heading") }
+            let after = report[range.upperBound...]
+            let next = after.range(of: "\n## ").map { after[..<$0.lowerBound] } ?? after
+            try require(String(next).trimmingCharacters(in: .whitespacesAndNewlines) == body(month), "\(month)'s own text is under \(month), once")
         }
     }
 
