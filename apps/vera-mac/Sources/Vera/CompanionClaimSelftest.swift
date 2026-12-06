@@ -15,7 +15,10 @@ enum CompanionClaimSelftest {
     nonisolated static let knowledgeReply = "Green."
     nonisolated static let holdOff = "Don't start anything, just tell me what you know about how long seeds keep."
     nonisolated static let holdOffReply = "Most vegetable seeds keep two to five years if they stay cool and dry."
+    nonisolated static let file = "Read seeds.txt from my garden folder."
+    nonisolated static let noFolder = "I can't reach that. No folder is shared with this conversation, so I can't read seeds.txt."
     nonisolated static let unchangedLine = "Nothing was changed. Move files to the Trash is still set to Ask first."
+    nonisolated static let route = "To share a folder, use Work in a folder in the attachment menu."
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
         let lead = messages.first?.content ?? ""
@@ -47,7 +50,9 @@ enum CompanionClaimSelftest {
         try await twicePromised()
         try await knowledgeAnswer()
         try await nothingWanted()
-        print("  companion claims OK (made-up research starts the work, claimed change replaced, knowledge answer kept, ruled-out start refused)")
+        try await folderRoute()
+        try folderNoteNeverCut()
+        print("  companion claims OK (made-up research starts the work, claimed change replaced, knowledge answer kept, ruled-out start refused, folder route)")
     }
 
     static func madeUpResearch() async throws {
@@ -119,5 +124,45 @@ enum CompanionClaimSelftest {
         let ruled = try await CompanionAskedWorkFixture.send(misread, holdOff, typed: true)
         try require((try references(misread)).isEmpty,
                     "Even if the reply is misread as claiming work, the app starts nothing the message ruled out: \(ruled.toolActivities.map { $0.result ?? "" })")
+    }
+
+    static func folderNoteNeverCut() throws {
+        let folder = NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true)
+        let refused = "Reminders is switched on, but Tandem doesn't have access to Reminders on this Mac. If the person asks for anything that needs Reminders, say that plainly and tell them to turn on Tandem under System Settings, Privacy & Security, Reminders. Do not say it was done."
+        let notes = NativeFolderTools.ordered(folder, others: [refused, NativeImageTools.unavailableNote, NativeWebSearch.unavailableNote])
+        let prompt = NativeContextAssembler.assemble(NativeContextInput(persona: "Persona", timestamp: Date(), timeZone: .current,
+                                                                       companionThread: true, unavailableNotes: notes)).prompt
+        try require(notes.first == NativeFolderTools.noFolderCompanion && prompt.contains(NativeFolderTools.noFolderCompanion),
+                    "With every optional note present, the no-folder note comes first and is never cut")
+    }
+
+    static func folderRoute() async throws {
+        let shown = try harness({ _, _ in Talk.say(noFolder) }, verdicts: { _ in "{\"kind\": \"noFolder\"}" })
+        defer { shown.store.conversationTurnLoop?.cancel() }
+        let answer = try await CompanionAskedWorkFixture.send(shown, file, typed: true)
+        try require(answer.text.hasPrefix(noFolder) && answer.text.hasSuffix(route),
+                    "With no folder shared, a reply saying it can't reach the file gets the route under it: \(answer.text)")
+
+        let named = noFolder + " Use Work in a folder in the attachment menu."
+        let repeated = try harness({ _, _ in Talk.say(named) }, verdicts: { _ in "{\"kind\": \"noFolder\"}" })
+        defer { repeated.store.conversationTurnLoop?.cancel() }
+        let pinned = try await CompanionAskedWorkFixture.send(repeated, file, typed: true)
+        try require(pinned.text.hasSuffix(route), "A reply that already names the route still gets the line, so the line is always the same: \(pinned.text)")
+
+        let unrelated = try harness({ _, _ in Talk.say(knowledgeReply) }, verdicts: { _ in "{\"kind\": \"outcome\"}" })
+        defer { unrelated.store.conversationTurnLoop?.cancel() }
+        let plain = try await CompanionAskedWorkFixture.send(unrelated, knowledge, typed: true)
+        try require(!plain.text.contains(route), "A reply about anything else gets no folder line: \(plain.text)")
+
+        let granted = try harness({ _, _ in Talk.say(noFolder) }, verdicts: { _ in "{\"kind\": \"noFolder\"}" })
+        defer { granted.store.conversationTurnLoop?.cancel() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("claims-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        if let index = granted.store.conversations.firstIndex(where: { $0.id == granted.threadID }) {
+            granted.store.conversations[index].grants = [FolderGrant(path: folder.path, name: "Garden", readOnly: true)]
+        }
+        let shared = try await CompanionAskedWorkFixture.send(granted, file, typed: true)
+        try require(!shared.text.contains(route), "With a folder shared the line never shows: \(shared.text)")
     }
 }

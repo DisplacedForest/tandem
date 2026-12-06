@@ -44,10 +44,9 @@ extension ChatStore {
             timestamp: now, timeZone: timeZone,
             ownerName: promptOwnerName, assistantName: companion ? companionName : nil, companionThread: companion,
             capabilities: capabilityProfile, tools: activeTools, contracts: contracts,
-            unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
-                + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
-                + systemAccessNotes(registry, enabledIDs: enabledToolIDs)
-                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companion),
+            unavailableNotes: NativeFolderTools.ordered(NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companion),
+                others: systemAccessNotes(registry, enabledIDs: enabledToolIDs) + (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
+                    + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])),
             assistantProfile: dotContext(for: conversationID, requestText: ""),
             companionReach: companion ? companionReach(said: "Show my reminders.") : nil,
             rules: try? NativeRulePrompt.section(nativeRuleSource, conversationID: conversationID)))

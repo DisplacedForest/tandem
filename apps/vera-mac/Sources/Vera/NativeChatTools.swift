@@ -958,6 +958,8 @@ struct NativeToolLoop: Sendable {
                                     if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
                                 case .change(let rule):
                                     content = promise.unchanged(rule)
+                                case .noFolder:
+                                    content = Self.join(content, "\n\n" + NativeCompanionClaim.folderRoute)
                                 case .unknown:
                                     content = NativeCompanionPromiseCheck.noted(content)
                                 case .finished:

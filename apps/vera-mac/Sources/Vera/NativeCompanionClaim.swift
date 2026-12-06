@@ -2,7 +2,7 @@ import Foundation
 
 enum NativeCompanionClaim {
     enum Kind: String, Sendable {
-        case outcome, promise, work, change
+        case outcome, promise, work, change, noFolder
     }
 
     struct Verdict: Equatable, Sendable {
@@ -21,7 +21,8 @@ enum NativeCompanionClaim {
         work: it says or suggests that something was just looked up, searched, read, checked, researched, sent, created or done, \
         including presenting sources or links as things it found.
         change: it says a rule, permission, setting, name or preference was set or changed.
-        Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work or change. For \
+        noFolder: it says it can't reach a file or folder on this Mac because none is shared with it.
+        Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work, change or noFolder. For \
         change, also give "rule" as one of \(NativeActionClass.configurable.map(\.rawValue).joined(separator: ", ")) when the reply \
         names that kind of action, for example {"kind": "change", "rule": "trash"}.
         """
@@ -58,4 +59,6 @@ enum NativeCompanionClaim {
         guard let rule, let choice else { return unchangedLead + " Your rules are as shown in Settings, Rules." }
         return unchangedLead + " " + rule.title + " is still set to " + choice.title + "."
     }
+
+    static let folderRoute = "To share a folder, use Work in a folder in the attachment menu."
 }

@@ -2647,6 +2647,7 @@ final class ChatStore: ObservableObject {
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
+        check.folderShared = conversations.first(where: { $0.id == turn.conversationID })?.grants.isEmpty == false
         return check
     }
 
@@ -2893,10 +2894,9 @@ final class ChatStore: ObservableObject {
                     knowledgeGrounding: groundingAssembly?.block ?? "",
                     capabilities: capabilityProfile, tools: activeTools,
                     contracts: contracts,
-                    unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
-                        + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
-                        + accessNotes
-                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
+                    unavailableNotes: NativeFolderTools.ordered(NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
+                        others: accessNotes + (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
+                            + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
