@@ -255,10 +255,10 @@ enum NativeDocumentWorker {
             guard able else { return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_unusable") }
             return try askAgain(&checkpoint, reason: reason, note: again)
         case NativeDocumentPhase.revise.rawValue:
-            if checkpoint.rewriting != nil, !able { return try rewriteStuck(&checkpoint, reason: reason) }
             if reason == "other_section", !able, let heading = heading(checkpoint) {
                 return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other")
             }
+            if checkpoint.rewriting != nil, !able { return try rewriteStuck(&checkpoint, reason: reason) }
             guard able else { return try keepDraft(&checkpoint, legacy: legacy) }
             return try askAgain(&checkpoint, reason: reason, note: again)
         default:
@@ -696,7 +696,10 @@ enum NativeDocumentWorker {
         }
         let strangers = others.filter { !DocumentBody.names($0, among: heading.map { [$0] } ?? []) }
         if !strangers.isEmpty {
-            let peers = DocumentBody.headings(text, deepest: 2).filter { DocumentBody.names($0, among: strangers) }
+            let own = heading ?? ""
+            let peers = DocumentBody.headings(text, deepest: 2).filter { shown in
+                !DocumentBody.mentions(shown, own) && strangers.contains { DocumentBody.mentions(shown, $0) }
+            }
             let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
             if !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2 { return .rejected("other_section") }
         }

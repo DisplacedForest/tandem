@@ -69,15 +69,22 @@ enum DocumentBody {
     }
 
     static func comparable(_ heading: String) -> String {
-        let words = heading.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
-        let tokens = String(words).split(separator: " ")
-        let named = tokens.drop { $0.allSatisfy(\.isNumber) }
-        return (named.isEmpty ? tokens[...] : named).joined(separator: " ")
+        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):]|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?)\\s*",
+                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        let words = unnumbered.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(words).split(separator: " ").joined(separator: " ")
     }
 
     static func names(_ heading: String, among headings: [String]) -> Bool {
         let shown = comparable(heading)
         return !shown.isEmpty && headings.contains { comparable($0) == shown }
+    }
+
+    static func mentions(_ heading: String, _ other: String) -> Bool {
+        let shown = comparable(heading).split(separator: " ")
+        let wanted = comparable(other).split(separator: " ")
+        guard !wanted.isEmpty, wanted.count <= shown.count else { return false }
+        return (0...(shown.count - wanted.count)).contains { Array(shown[$0..<($0 + wanted.count)]) == wanted }
     }
 
     private static func setextUnderline(_ line: String) -> Bool {

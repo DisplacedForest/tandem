@@ -38,6 +38,7 @@ enum NativeDocumentOtherSectionSelftest {
         try await refusedAndAskedAgain()
         try await stillWrongIsNotReady(revising: false)
         try await stillWrongIsNotReady(revising: true)
+        try await stillWrongWhenRewritten()
     }
 
     static func parsing() throws {
@@ -61,6 +62,15 @@ enum NativeDocumentOtherSectionSelftest {
         let oneShared = NativeDocumentWorker.parseSectionText(body("February") + "\n\n### March\n\nWhat to get ready for March.", heading: "February",
                                                               others: others("February"))
         try require(oneShared.reason == nil, "a single deeper subsection that shares another section's name stays part of the text")
+        let rewordedOther = NativeDocumentWorker.parseSectionText("## January: getting ready\n\n" + body("January"), heading: "February", others: others("February"))
+        try require(rewordedOther.reason == "other_section", "a reworded heading for another section is refused, not stripped")
+        let plans = ["30-day plan", "60-day plan", "90-day plan"]
+        let allPlans = plans.map { "## \($0)\n\nWhat the \($0) covers in practice." }.joined(separator: "\n\n")
+        let plansRefused = NativeDocumentWorker.parseSectionText(allPlans, heading: "30-day plan", others: Array(plans.dropFirst()))
+        try require(plansRefused.reason == "other_section", "numbers that are part of a title keep sections apart")
+        let year = NativeDocumentWorker.parseSectionText("## 2025 results\n\nLast year's yields were steady.", heading: "Historical context",
+                                                         others: ["2026 results", "Next steps"])
+        try require(year.reason == nil, "a heading for a different year isn't another section with the same name")
         let own = NativeDocumentWorker.parseSectionText("## February\n\n" + body("February"), heading: "February", others: others("February"))
         try require(own.value == body("February"), "this section's own heading is still taken off")
         let reworded = NativeDocumentWorker.parseSectionText("## 2. February: getting ready\n\n" + body("February"), heading: "February", others: others("February"))
@@ -137,6 +147,49 @@ enum NativeDocumentOtherSectionSelftest {
             let next = after.range(of: "\n## ").map { after[..<$0.lowerBound] } ?? after
             try require(String(next).trimmingCharacters(in: .whitespacesAndNewlines) == body(month), "\(month)'s own text is under \(month)")
         }
+    }
+
+    @MainActor
+    static func stillWrongWhenRewritten() async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let sections = ["Watering", "Seasons", "Pests"]
+        let harness = try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter(),
+                                                            identity: { _ in NativeWorkerIdentity(assistantName: nil, ownerName: nil) }) { job in
+            if job.phase == "outline" { return SectionTextFixture.plan(sections) }
+            if job.phase == "draft-1" { return .text(" ") }
+            if job.phase == "revise-1" { return .text("## Watering\n\nWater when the top inch is dry.\n\n## Pests\n\nCheck under the leaves.") }
+            return .text("Water when the top inch is dry.")
+        }
+        try await harness.start()
+        let reference = try await harness.submitDocument(title: "Handbook", brief: SectionTextFixture.brief, inputs: SectionTextFixture.inputs)
+        try require(try await harness.wait(seconds: 120) { try harness.state(reference) == .needsDecision }, "the document pauses on its empty draft")
+        guard let engineID = try repository.taskReference(id: reference.id)?.remoteTaskID else {
+            throw NativeTaskFixture.Failure.assertion("Section reply: the paused document has a saved id")
+        }
+        var saved = NativeDocumentCheckpoint()
+        saved.phase = NativeDocumentPhase.assemble.rawValue
+        saved.outline = sections.map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+        saved.drafts = ["", "", ""]
+        saved.revisions = ["Water when the top inch is dry.", "### Spring\n\n### Winter", "Check under the leaves."]
+        saved.retry = true
+        let encoded = String(decoding: try saved.encoded(), as: UTF8.self)
+        try await repository.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ? WHERE id = ?", arguments: [encoded, engineID])
+        }
+        await harness.tracker.retry(reference.id)
+        try require(try await harness.wait(seconds: 120) {
+            try harness.state(reference) == .needsDecision
+                && repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt
+                    == NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionsMissingMessage(["Seasons"]))
+        }, "saved work with an empty section stops at the card naming it")
+        await harness.tracker.retry(reference.id)
+        let named = try await harness.wait(seconds: 120) {
+            try harness.state(reference) == .needsDecision
+                && repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt.contains(NativeDocumentWorker.sectionWrongMessage("Seasons")) == true
+        }
+        let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt ?? ""
+        await harness.stop()
+        try require(named, "a rewrite that keeps writing other sections names the section it couldn't write: \(prompt)")
     }
 
     @MainActor
