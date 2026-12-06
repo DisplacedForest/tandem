@@ -79,7 +79,7 @@ extension SelfTest {
         let named = retiredTurn(store, conversationID: threadID, event: NativeCompanionEvent(kind: .introduction, key: "opening"))
         store.conversationTurns.append(named)
         let namedInstruction = store.companionProfileInstruction(for: retiredTurn(store, conversationID: threadID))
-        try require(namedInstruction.contains("name, then what may run without asking"), "Setup asks for the name, then the permissions: \(namedInstruction)")
+        try require(namedInstruction.contains("name, then which kinds of action are Allowed, Ask first or Not allowed"), "Setup asks for the name, then the permissions: \(namedInstruction)")
         store.conversationTurns.removeAll { $0.id == named.id }
         var declinedEvent = NativeCompanionEvent(kind: .introduction, key: "opening")
         declinedEvent.observation = NativeCompanionEvent.nameDeclined
@@ -88,7 +88,7 @@ extension SelfTest {
         store.adoptAssistantName(nil)
         store.conversationTurns.append(declined)
         let declinedInstruction = store.companionProfileInstruction(for: retiredTurn(store, conversationID: threadID))
-        try require(declinedInstruction.contains("ask one question at a time: what may run without asking. The user chose not to name you yet"),
+        try require(declinedInstruction.contains("ask one question at a time: which kinds of action are Allowed, Ask first or Not allowed. The user chose not to name you yet"),
                     "Without a name, setup asks only about permissions: \(declinedInstruction)")
         store.conversationTurns.removeAll { $0.id == declined.id }
         store.adoptAssistantName(previousName)
@@ -104,6 +104,11 @@ extension SelfTest {
             throw NativeTaskFixture.Failure.assertion("The companion thread offers the profile tool")
         }
         try requireRetiredFree([tool.name, tool.title, tool.description, String(describing: tool.parameters)], "The profile tool")
+        let toolText = tool.description + " " + String(describing: tool.parameters)
+        try require(oldRuleChoiceWord(in: toolText) == nil, "The profile tool describes rule choices with the names the user sees: \(oldRuleChoiceWord(in: toolText) ?? "")")
+        try require(["act for Allowed", "ask for Ask first", "hand_off for Not allowed"].allSatisfy { tool.description.contains($0) && String(describing: tool.parameters).contains($0) },
+                    "The profile tool maps each visible choice to its unchanged value")
+        try require(NativeRuleChoice.allCases.map(\.rawValue) == ["act", "ask", "hand_off"], "The stored and wire values don't change")
         var refused = false
         do { _ = try NativeCompanionProfileTools.change(["action": .string(retiredWord), "value": .string("Grow tomatoes")]) } catch { refused = true }
         try require(refused, "The profile tool refuses the retired action like an unknown one")
@@ -250,8 +255,41 @@ extension SelfTest {
             let kept = old.components(separatedBy: "\n").filter { !$0.lowercased().contains(retiredWord) && !$0.hasSuffix("the user's standing assistant.") }
             try require(kept.allSatisfy { cleaned.components(separatedBy: "\n").contains($0) }, "Every other stored line survives unchanged")
         }
-        try require(NativeDotContext.retired("Stored block\nRun commands in shared folders: hand off to the user.")
-                    == "Stored block\nRun commands in shared folders: hand off to the user.", "A current stored block is returned unchanged")
+        try require(NativeDotContext.retired("Stored block\nRun commands in shared folders: Not allowed.")
+                    == "Stored block\nRun commands in shared folders: Not allowed.", "A current stored block is returned unchanged")
+        let earlierWords: [[NativeRuleChoice: String]] = [
+            [.act: "act without asking", .ask: "ask the user before acting", .handOff: "hand off to the user"],
+            [.act: "runs without asking", .ask: "Tandem asks the user with a card", .handOff: "Tandem leaves it to the user"],
+        ]
+        for (heading, words) in zip(NativeDotContext.earlierHeadings.sorted(), earlierWords) {
+            let lines = NativeActionClass.configurable.map { "\($0.title): \(words[resolver.choice(for: $0)] ?? "")." }
+            let saved = ([NativeDotContext.opening, NativeDotContext.coordinatorNote, heading] + lines + [NativeDotContext.floorLine(resolver.global)])
+                .joined(separator: "\n")
+            let resumed = NativeDotContext.retired(saved)
+            try require(resumed == current, "A context saved with earlier rule wording resumes with the names the user sees: \(resumed)")
+            try require(oldRuleChoiceWord(in: resumed.replacingOccurrences(of: NativeDotContext.coordinatorNote, with: "").replacingOccurrences(of: NativeDotContext.asksHeading, with: "")) == nil
+                        && !resumed.contains("What asks first here"),
+                        "No earlier rule wording survives in a resumed turn")
+        }
+        let literal = [
+            "Edit files in granted folders: act without asking.",
+            "Run commands in granted folders: act only when the request pre-approves it, otherwise ask first.",
+            "Move files to the Trash: ask the user before acting.",
+            "Run risky commands: hand off to the user.",
+            "Send on your behalf: Tandem asks the user with a card.",
+            "Change your reminders: runs without asking.",
+            "Make other changes: Tandem leaves it to the user.",
+        ]
+        let translated = literal.map(NativeDotContext.currentRuleWording)
+        try require(translated == [
+            "Edit files in shared folders: Allowed.", "Run commands in shared folders: Ask first.", "Move files to the Trash: Ask first.",
+            "Run risky commands: Not allowed.", "Send on your behalf: Ask first.", "Change your reminders: Allowed.", "Make other changes: Not allowed.",
+        ], "Every earlier saved rule line, under earlier titles too, reads with the names the user sees: \(translated)")
+        let unrelated = NativeDotContext.earlierWording.keys.sorted().map { "Unrelated note: \($0)." }
+            + ["Edit files in shared folders: act without asking, mostly.", "Run commands in shared folders: Allowed."]
+        try require(unrelated.map(NativeDotContext.currentRuleWording) == unrelated
+                    && NativeDotContext.retired(unrelated.joined(separator: "\n")) == unrelated.joined(separator: "\n"),
+                    "A line that only ends like an earlier rule is kept byte for byte")
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("companion-retired-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -287,7 +325,7 @@ extension SelfTest {
             throw NativeTaskFixture.Failure.assertion("The saved turn sends a system prompt")
         }
         let standing = system.components(separatedBy: "\n\n").filter { $0.hasPrefix("Your standing role") }.joined()
-        try require(standing.contains("Run commands in shared folders: Tandem leaves it to the user.") && standing.contains("You are the user's standing assistant."),
+        try require(standing.contains("Run commands in shared folders: Not allowed.") && standing.contains("You are the user's standing assistant."),
                     "The saved turn keeps its own rules")
         try requireRetiredFree([standing], "The saved turn's standing context")
         try require(!system.contains("Grow tomatoes on the balcony"), "The saved text never reaches the model")

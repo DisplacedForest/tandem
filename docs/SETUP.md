@@ -393,7 +393,7 @@ While a chat has at least one shared folder and the model supports tool calling,
 - Create a folder.
 - Move a file or folder to the Trash. The shared folder itself and symlinks are refused, and the card shows where it went with a Show in Trash button.
 
-There is no delete tool. Whether writes, edits and Trash moves ask first is set by your [rules](#rules-and-commands); by default edits act and the Trash asks. Removing a shared folder mid-conversation makes the next call into that folder fail, and when no shared folders remain the tools are no longer offered.
+There is no delete tool. Whether writes, edits and Trash moves ask first is set by your [rules](#rules-and-commands); by default edits are Allowed and the Trash is Ask first. Removing a shared folder mid-conversation makes the next call into that folder fail, and when no shared folders remain the tools are no longer offered.
 
 If a shared folder is moved to another drive, deleted, put in the Trash, or sits on a drive that isn't connected, it stays shared. A folder that's renamed or moved on the same drive is followed and keeps working. Its chip shows a warning, its row in Settings, Rules says what's wrong, and the file tools name the folder instead of saying nothing is shared. Reconnecting the drive or putting the folder back is enough. Otherwise use **Choose again** on that row to point the share at the folder's new place, or **Stop sharing**. Tandem never recreates the folder or picks another one for you. A folder that can be read but not changed still works for reading, and a write says so. Under a shared folder, the file tools refuse a path that goes through an existing Trash folder.
 

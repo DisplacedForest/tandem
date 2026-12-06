@@ -259,6 +259,12 @@ extension SelfTest {
         let grantsBox = NativeFolderGrantSource()
         grantsBox.set([grant], for: "conversation")
         let definitions = NativeFolderTools.definitions(grants: { grantsBox.grants(for: "conversation") }, ledger: ledger)
+        let commandDefinitions = NativeCommandTools.definitions(grants: { [] }, decision: .ask, reason: { _ in nil }, record: { _ in })
+        let ruleSentences = (definitions + commandDefinitions).map(\.description).filter { $0.contains("rules decide") }
+        try require(ruleSentences.count == 6 && ruleSentences.allSatisfy {
+                        $0.contains("Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run")
+                            && SelfTest.oldRuleChoiceWord(in: $0) == nil && !$0.contains("or is handed to the person") && !$0.contains("left for the person")
+                    }, "File and command tools describe the rule choices with the names the person sees")
         try require(definitions.first(where: { $0.name == NativeFolderTools.readName })?.resultByteBudget == NativeFolderTools.readResultBudget, "Reads keep their own result budget")
         try require(Set(definitions.map(\.name)) == NativeFolderTools.toolNames && definitions.allSatisfy { $0.id == NativeFolderTools.toolID }
                     && definitions.filter { $0.name != NativeFolderTools.trashName }.allSatisfy { $0.confirmation == .none }

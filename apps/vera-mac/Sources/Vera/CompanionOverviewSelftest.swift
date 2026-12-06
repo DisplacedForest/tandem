@@ -94,7 +94,7 @@ enum CompanionOverviewFixture {
             name: name,
             profile: NativeDotProfile(state: paused ? .paused : .active, setupCompleted: true),
             services: "Can reach Web search, Documents and 1 more.",
-            rules: "Asks first for commands and Trash. Hands off sending.",
+            rules: "Ask first: commands and Trash. Not allowed: sending.",
             activity: CompanionOverviewModel.activity(tasks: tasks(), runs: runs(), schedules: schedules()),
             results: [
                 CompanionOverviewResult(id: "art-2", title: "Weekly meal plan", kind: .document, updatedAt: now.addingTimeInterval(-7200)),
