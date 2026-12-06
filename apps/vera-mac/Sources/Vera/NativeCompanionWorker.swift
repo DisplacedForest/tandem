@@ -38,6 +38,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var budget: NativeCompanionWorkerBudget = .standard
     var defaultToolSeconds: Double = 20
     var preferences: @Sendable () -> [String] = { [] }
+    var outputRules: @Sendable () -> NativeOutputRules = { NativeOutputRules() }
     var recordsChanged: @Sendable () -> Void = {}
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
@@ -87,6 +88,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dshRevision: String?
     var dsh: Bool?
     var dshOpening: String?
+    var outputRewrites: Int?
 
     private enum CodingKeys: String, CodingKey {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
@@ -96,6 +98,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         case nativeUnavailable = "native_unavailable"
         case threadID = "thread_id"
         case automaticRetryRound = "automatic_retry_round"
+        case outputRewrites = "output_rewrites"
     }
 
     static func freshAttempt() -> String {
@@ -1147,12 +1150,38 @@ struct NativeCompanionRun {
         return try await conclude(&checkpoint, text: fallback)
     }
 
-    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil) async throws -> NativeTaskStepResult {
+    func styled(_ checkpoint: inout NativeCompanionCheckpoint, _ text: String) async throws -> NativeOutputOutcome {
+        let rules = environment.outputRules
+        guard !rules().isEmpty else { return NativeOutputOutcome(text: text) }
+        let base = checkpoint.attempt
+        let phase = "work-\(checkpoint.rounds)"
+        let model = model
+        let stopped = stopProbe
+        let lines = (NativePreferencePrompt.section(environment.preferences()).map { [NativeTaskGenerationMessage(role: "system", content: $0)] } ?? [])
+            + [NativeTaskGenerationMessage(role: "user", content: dot.assignment)]
+        let judge = NativeOutputCheck.judge(transport: NativeRequestAuthorizer.handedOff(model: model, phase: phase, attempt: base + "-style-check",
+                                                                                          seconds: NativeOutputCheck.judgeSeconds, stopped: stopped))
+        let counter = NativeOutputRewriteCounter(checkpoint.outputRewrites ?? 0)
+        let outcome = await NativeOutputCheck.enforce(text, rules: { rules() }, judge: judge, rewrite: { draft, instruction in
+            let asked = lines + [NativeTaskGenerationMessage(role: "assistant", content: draft), NativeTaskGenerationMessage(role: "user", content: instruction)]
+            let completion = try await NativeCompanionWorker.withDeadline(NativeCompanionShape.classifierSeconds, stopped: stopped) {
+                try await model(phase, base + "-style-\(counter.value)", 0, asked, nil, "none")
+            }
+            guard completion.toolCalls.isEmpty else { throw NativeToolError.failed(NativeToolLoop.unusableAnswerMessage) }
+            return completion.content
+        }, spent: checkpoint.outputRewrites ?? 0, onRewrite: { counter.set($0) })
+        try Task.checkCancellation()
+        if counter.value > 0 { checkpoint.outputRewrites = counter.value }
+        return outcome
+    }
+
+    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil,
+                  outputNote: String? = nil) async throws -> NativeTaskStepResult {
         if checkpoint.keep == nil {
             checkpoint.keep = try await classify(checkpoint)
         }
         let notices = [NativeReadOnlyRun.undone(checkpoint.effects.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
-                       NativeCompanionWorker.notRunLine(checkpoint.effects)].compactMap { $0 }
+                       NativeCompanionWorker.notRunLine(checkpoint.effects), outputNote].compactMap { $0 }
         return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices)
     }
 

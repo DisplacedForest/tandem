@@ -1078,6 +1078,8 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
                let raw: String = row["metadata_json"],
                let saved = try? JSONDecoder().decode(SavedAsk.self, from: Data(raw.utf8)) {
                 message.ask = saved.ask
+                message.outputNote = saved.outputNote
+                message.outputRewrites = saved.outputRewrites ?? 0
             }
             return message
         }
@@ -1092,12 +1094,15 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
             return PulseCardSnapshot(card: card, capturedAt: message.createdAt).encodedJSON()
         }
         guard message.role == .assistant, message.contentType == .text,
-              let ask = message.ask else { return nil }
-        return try? encode(SavedAsk(ask: ask))
+              message.ask != nil || message.outputNote != nil || message.outputRewrites > 0 else { return nil }
+        return try? encode(SavedAsk(ask: message.ask, outputNote: message.outputNote,
+                                    outputRewrites: message.outputRewrites > 0 ? message.outputRewrites : nil))
     }
 
     private struct SavedAsk: Codable {
-        let ask: VeraAsk
+        let ask: VeraAsk?
+        var outputNote: String? = nil
+        var outputRewrites: Int? = nil
     }
 
     private static func attachmentsJSON(for message: Message) -> String? {

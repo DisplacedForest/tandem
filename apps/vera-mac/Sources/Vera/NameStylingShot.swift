@@ -5,7 +5,7 @@ import SwiftUI
 enum NameStylingShot {
     static let views: Set<String> = ["name-dot-settings-reset-failed", "name-dot-settings", "name-surfaces", "name-surfaces-chat", "name-appearance-draft",
                                      "name-not-connected", "name-not-connected-chat", "name-artifacts-filter", "name-scheduled-paused",
-                                     "name-thread-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
+                                     "name-thread-error", "output-note", "output-held", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
                                      "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
 
     static func render(to path: String, view: String, appearance: String) {
@@ -14,6 +14,9 @@ enum NameStylingShot {
         let name = CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)
         let library: Set<String> = ["name-artifacts-filter", "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
         let store = library.contains(view) ? ArtifactShotFixture.store(variant: "artifacts").store
+            : view.hasPrefix("output-") ? ChatStore(nativeConfig: NativeSessionFixture.config,
+                                                    nativeTransport: NativeOutputStubTransport(answer: "", rewrite: "", verdict: ""),
+                                                    repository: try? LocalChatRepository(inMemory: true))
             : ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try? LocalChatRepository(inMemory: true))
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(),
                                  readConfiguration: { name.map { ["assistant_name": $0] } ?? [:] },
@@ -87,6 +90,29 @@ enum NameStylingShot {
             store.section = .vera
             store.openVeraThread()
             store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            root = AnyView(ChatPane())
+        case "output-note", "output-held":
+            size = NSSize(width: 900, height: 520)
+            store.section = .chat
+            store.newConversation()
+            if let index = store.conversations.firstIndex(where: { $0.id == store.selectedID }) {
+                let user = Message(role: .user, text: "Write a short project update for my garden club.")
+                var reply = Message(role: .assistant, text: "", state: .streaming)
+                if view == "output-note" {
+                    reply.text = "The spring beds are dug and the seed order is in. We plant the first tomatoes next Saturday, and anyone with a spare trowel is welcome."
+                    reply.state = .complete
+                    reply.outputNote = NativeOutputCopy.unmet("Use plain words, no corporate filler")
+                }
+                store.conversations[index].messages = [user, reply]
+                if view == "output-held" {
+                    var turn = NativeConversationTurn(id: UUID(), conversationID: store.conversations[index].id, userMessageID: user.id,
+                        assistantMessageID: reply.id, mode: .chat, profile: "", enabledToolIDs: [], persona: "", userScope: "", instructions: "",
+                        grounding: [], memorySettings: store.nativeMemorySettings, createdAt: Date(), history: [NativeTurnHistoryMessage(user)])
+                    turn.state = .running
+                    store.conversationTurns.append(turn)
+                    store.turnStatuses[reply.id] = ChatStore.checkingStatus
+                }
+            }
             root = AnyView(ChatPane())
         case "name-surfaces-chat":
             size = NSSize(width: 720, height: 360)

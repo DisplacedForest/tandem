@@ -128,6 +128,7 @@ struct NativeWorkerIdentity: Sendable {
     var opening: String { assistantName.map { "You are \($0)" } ?? "You are the user's assistant" }
     var ownerName: String?
     var preferences: [String] = []
+    var outputRules = NativeOutputRules()
     var rules: String?
     var readRules: (@Sendable () throws -> String?)?
 
@@ -638,7 +639,11 @@ enum NativeResearchWorker {
                 }
                 user = synthesisUser(payload, checkpoint: checkpoint, notes: checkpoint.notes, policy: policy)
             }
-            let report = try await call([system, NativeTaskGenerationMessage(role: "user", content: user)]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let drafted = try await call([system, NativeTaskGenerationMessage(role: "user", content: user)]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let styled = await NativeOutputCheck.handedOff(drafted, identity: identity, exchange: exchange, task: task, binding: binding,
+                                                           phase: phase, attempt: attempt, context: [system, NativeTaskGenerationMessage(role: "user", content: user)])
+            try Task.checkCancellation()
+            let report = NativeOutputCheck.appending(styled.note, to: styled.text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !report.isEmpty, (policy.legacy ? report.count : report.unicodeScalars.count) <= policy.researchReportCharacters else {
                 return try pause(&checkpoint, unusableReportMessage)
             }

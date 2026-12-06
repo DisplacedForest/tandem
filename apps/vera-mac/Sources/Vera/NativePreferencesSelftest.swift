@@ -54,6 +54,8 @@ final class NativePreferenceStubTransport: NativeChatTransport, @unchecked Senda
                 checkBodies.append(body)
                 return checkReply
             }
+        } else if system == NativeOutputCheck.judgePrompt {
+            content = #"{"broken": []}"#
         } else if system.contains(NativePreferenceClassifier.marker) {
             let body = messages.last?.content ?? ""
             content = lock.withLock {

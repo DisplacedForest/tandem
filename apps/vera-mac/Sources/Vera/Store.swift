@@ -250,6 +250,8 @@ final class ChatStore: ObservableObject {
     var nativeScheduleStore: NativeScheduleStore?
     @Published var dotProfile = NativeDotProfile()
     @Published var dotProfileLoaded = false
+    @Published var outputRewriting: Set<UUID> = []
+    var outputChecksEnabled = true
     var dotResetGeneration = 0
     var companionNameWriter: ((String) throws -> Void)?
     var companionNameResolver: (() -> String?)?
@@ -286,6 +288,7 @@ final class ChatStore: ObservableObject {
     var isPulseConfigured: Bool { client != nil }
     var mediaBase: String? { client?.base.absoluteString }
     var currentNativeConfig: NativeChatConfig? { nativeConfig }
+    var currentNativeTransport: (any NativeChatTransport)? { nativeTransport }
     var hasChatTransport: Bool { nativeTransport != nil }
 
     init(veraAPI: VeraAPIClient? = nil,
@@ -2914,10 +2917,18 @@ final class ChatStore: ObservableObject {
                 let openingRules: String?
                 do { openingRules = try readRules() } catch { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
                 let systemPrompt = composeSystem(openingRules)
+                let preferenceStore = nativePreferenceStore
+                let outputRules = outputChecksEnabled ? NativeOutputRules((try? preferenceStore?.active()) ?? []) : NativeOutputRules()
+                let spentRewrites = turnLocation(turn).map { conversations[$0.conversation].messages[$0.reply].outputRewrites } ?? 0
+                let outputGate: NativeOutputGate? = outputRules.isEmpty ? nil : NativeOutputGate(initial: outputRules,
+                    rules: { NativeOutputRules((try? preferenceStore?.active()) ?? []) },
+                    judge: NativeOutputCheck.judge(transport: NativeRequestAuthorizer.chat(transport: nativeTransport, model: nativeConfig.model)),
+                    spent: spentRewrites)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
                     return (composeSystem(rules), rules != nil)
-                }
+                }.checking(outputGate)
+                var lastContent = ""
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
@@ -2936,13 +2947,18 @@ final class ChatStore: ObservableObject {
                             let i = location.conversation
                             let replyIndex = location.reply
                             partialAnswer = snapshot.isPartial
-                            let (afterArt, arts) = Artifact.parse(snapshot.content)
+                            lastContent = snapshot.content
+                            let shownContent = outputRules.isEmpty ? snapshot.content
+                                : NativeOutputCheck.deterministic(snapshot.content, rules: outputRules, final: false).text
+                            let (afterArt, arts) = Artifact.parse(shownContent)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
                             conversations[i].messages[replyIndex].ask = ask
                             markAnsweredAsk(conversation: i, reply: replyIndex)
                             conversations[i].messages[replyIndex].artifacts = arts
                             conversations[i].messages[replyIndex].toolActivities = snapshot.activities
+                            conversations[i].messages[replyIndex].outputNote = snapshot.outputNote
+                            conversations[i].messages[replyIndex].outputRewrites = max(conversations[i].messages[replyIndex].outputRewrites, snapshot.outputRewrites)
                             for activity in snapshot.activities {
                                 guard let image = NativeImageTools.attachment(from: activity),
                                       !conversations[i].messages[replyIndex].attachments.contains(where: { $0.fileName == image.fileName }) else { continue }
@@ -2960,7 +2976,7 @@ final class ChatStore: ObservableObject {
                                latest.id != activeArtifact?.id || latest.content != activeArtifact?.content {
                                 openArtifact(latest)
                             }
-                            setTurnStatus(snapshot.activities.last(where: { $0.state == .pending && $0.toolID != CompanionTalkTools.toolID })
+                            setTurnStatus(snapshot.checking ? Self.checkingStatus : snapshot.activities.last(where: { $0.state == .pending && $0.toolID != CompanionTalkTools.toolID })
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
                             if Date().timeIntervalSince(lastCheckpoint) >= 0.25 {
                                 scheduleTurnCheckpoint(turn, message: conversations[i].messages[replyIndex], ordinal: replyIndex)
@@ -2986,6 +3002,14 @@ final class ChatStore: ObservableObject {
                 try await ensureTurnCurrent(turn)
                 setTurnStatus(nil, turn: turn)
                 if let location = turnLocation(turn) {
+                    if !outputRules.isEmpty {
+                        let settledText = NativeOutputCheck.deterministic(lastContent, rules: outputRules).text
+                        let (afterArt, arts) = Artifact.parse(settledText)
+                        let (clean, ask) = VeraAsk.parse(afterArt)
+                        conversations[location.conversation].messages[location.reply].text = clean
+                        conversations[location.conversation].messages[location.reply].ask = ask
+                        conversations[location.conversation].messages[location.reply].artifacts = arts
+                    }
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
                     conversations[location.conversation].messages[location.reply].failure = partialAnswer
                         ? "This answer is unfinished. You can ask a follow-up or retry the answer." : nil

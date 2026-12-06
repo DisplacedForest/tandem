@@ -31,6 +31,8 @@ struct Message: Identifiable, Hashable {
     var spokenText: String? = nil
     var displayBlocks: [NativeDisplayBlock] = []
     var delivery: NativeDeliveredMessage? = nil
+    var outputNote: String? = nil
+    var outputRewrites = 0
 
     var nativeEnvelope: NativeMessageEnvelope {
         NativeMessageEnvelope(spokenText: spokenText ?? text, displayBlocks: displayBlocks)

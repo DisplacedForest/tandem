@@ -1736,6 +1736,9 @@ enum NativeToolEval {
         if arguments.contains(NativeToolEvalQuestions.flag) {
             return await NativeToolEvalQuestions.live(driver: driver, arguments: arguments, out: out)
         }
+        if arguments.contains(NativeOutputEval.flag) {
+            return await NativeOutputEval.live(driver: driver, arguments: arguments, out: out, runs: runs, revision: revision, note: note)
+        }
         if arguments.contains("--chat-wait") {
             let samples = value("--samples", in: arguments).flatMap { Int($0) } ?? 10
             guard samples >= 1 else {

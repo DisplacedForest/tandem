@@ -56,6 +56,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
     var reaskReason: String?
     var splitting: Bool?
     var rewrite: [Int]?
+    var outputNote: String?
 
     private enum CodingKeys: String, CodingKey {
         case phase, outline, drafts, revisions, retry, attempt, errors, note, shrinks, condensed, unrevised, oversize
@@ -77,6 +78,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         case condenseStuck = "condense_stuck"
         case reaskReason = "reask_reason"
         case splitting, rewrite
+        case outputNote = "output_note"
     }
 
     var stepKey: String {
@@ -136,6 +138,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         reaskReason = try container.decodeIfPresent(String.self, forKey: .reaskReason)
         splitting = try container.decodeIfPresent(Bool.self, forKey: .splitting)
         rewrite = try container.decodeIfPresent([Int].self, forKey: .rewrite)
+        outputNote = try container.decodeIfPresent(String.self, forKey: .outputNote)
     }
 
     func encoded() throws -> Data {
@@ -899,7 +902,12 @@ enum NativeDocumentWorker {
                 let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
                 var reason = parsed.reason
                 if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
-                guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
+                guard let drafted = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
+                let styled = await NativeOutputCheck.handedOff(drafted, identity: identity, exchange: exchange, task: task, binding: binding,
+                                                               phase: "revise-\(index)", attempt: attempt, context: prompt)
+                try Task.checkCancellation()
+                let text = styled.text
+                if checkpoint.outputNote == nil { checkpoint.outputNote = styled.note }
                 checkpoint.revisions[index] = text
                 checkpoint.rewrite?.removeFirst()
                 if checkpoint.rewrite?.isEmpty == true {
@@ -927,7 +935,12 @@ enum NativeDocumentWorker {
             let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil)
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
-            guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
+            guard let drafted = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
+            let styled = await NativeOutputCheck.handedOff(drafted, identity: identity, exchange: exchange, task: task, binding: binding,
+                                                           phase: "revise-\(index)", attempt: attempt, context: prompt)
+            try Task.checkCancellation()
+            let text = styled.text
+            if checkpoint.outputNote == nil { checkpoint.outputNote = styled.note }
             checkpoint.revisions.append(text)
             if !policy.legacy { checkpoint.drafts[index] = "" }
             checkpoint.reaskReason = nil
@@ -955,6 +968,7 @@ enum NativeDocumentWorker {
             let markdown = assemble(title: documentTitle, checkpoint: checkpoint)
             var fields: [String: Any] = ["kind": "document_report", "query": payload.query, "title": documentTitle, "report": markdown, "sources": []]
             if !checkpoint.unrevised.isEmpty { fields["unrevised_sections"] = checkpoint.unrevised.count }
+            if let note = checkpoint.outputNote { fields["summary"] = note }
             guard let result = try? NativeTaskStore.canonical(fields, limit: NativeTaskStore.maximumResultBytes) else {
                 let length = markdown.unicodeScalars.count
                 let room = savedRoom(fields, characters: length)

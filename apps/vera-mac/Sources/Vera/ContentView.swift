@@ -919,6 +919,10 @@ struct MessageRow: View {
                         Button("Retry answer") { store.retryAnswer(message.id) }
                             .buttonStyle(ConversationButtonStyle(kind: .secondary))
                     }
+                    if nativeActions, message.state == .complete, let note = message.outputNote {
+                        OutputNoteRow(note: note, status: store.outputRewriteStatus(message.id), canRetry: store.canRewriteAnswer(message.id),
+                                      retry: { store.rewriteAnswer(message.id) })
+                    }
                     AssistantBody(message: message, section: .actions, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                 }
                 Spacer(minLength: 0)
@@ -1781,5 +1785,24 @@ struct ComposerField: View {
     private func removePasteMonitor() {
         if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
         pasteMonitor = nil
+    }
+}
+
+struct OutputNoteRow: View {
+    let note: String
+    let status: String?
+    let canRetry: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(status ?? note)
+                .font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if status == nil, canRetry {
+                Button(NativeOutputCopy.retry, action: retry).buttonStyle(ConversationButtonStyle(kind: .secondary))
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
