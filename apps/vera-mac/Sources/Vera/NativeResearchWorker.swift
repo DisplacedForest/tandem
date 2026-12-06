@@ -129,6 +129,7 @@ struct NativeWorkerIdentity: Sendable {
     var ownerName: String?
     var preferences: [String] = []
     var outputRules = NativeOutputRules()
+    var readOutputRules: (@Sendable () -> NativeOutputRules)?
     var rules: String?
     var readRules: (@Sendable () throws -> String?)?
 

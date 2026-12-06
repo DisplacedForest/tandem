@@ -25,9 +25,11 @@ struct NativeOutputRules: Equatable, Sendable {
     }
 
     var isEmpty: Bool { characters.isEmpty && phrases.isEmpty && emoji == nil && limit == nil && judged.isEmpty }
-    var streamable: Bool { phrases.isEmpty && limit == nil && judged.isEmpty }
+    var streamable: Bool {
+        phrases.isEmpty && limit == nil && judged.isEmpty && characters.keys.allSatisfy { NativeOutputCheck.fixable.contains($0) }
+    }
 
-    static let maximumJudged = 12
+    static let maximumJudged = 40
 
     init() {}
 
@@ -98,7 +100,12 @@ enum NativeOutputCheck {
         var ranges = NativeTaskDelivery.protectedRanges(ns)
         let whole = NSRange(location: 0, length: ns.length)
         let patterns = [
-            "(?m)^:::vera-artifact[\\s\\S]*?(?:\\n:::[ \\t]*$|\\z)",
+            "(?m)^:::vera-artifact[^\\n]*$",
+            "(?m)^:::[ \\t]*$",
+            "(?m)^[ \\t]*>.*$",
+            "(?m)^(?: {4}|\\t)(?![ \\t]*[-*+] |[ \\t]*\\d+[.)] ).*$",
+            "\u{2018}[^\u{2019}\\n]*\u{2019}",
+            "(?<![\\p{L}\\p{N}])'[^'\\n]+'(?![\\p{L}\\p{N}])",
             "(?i)\\b(?:https?|ftp|file|mailto):[^\\s<>\\]\\)]+",
             "\\b[\\w.+-]+@[\\w-]+\\.[\\w.-]+\\b",
             "\\[\\d+(?:\\s*[,\u{2013}-]\\s*\\d+)*\\]",
@@ -131,6 +138,19 @@ enum NativeOutputCheck {
     static func protectedText(_ text: String) -> [String] {
         let ns = text as NSString
         return protectedRanges(text).map { ns.substring(with: $0) }
+    }
+
+    static let fixable: Set<String> = [NativePreferenceRecognizer.emDash, NativePreferenceRecognizer.enDash, "!"]
+
+    static func openTail(_ tail: String) -> String.Index? {
+        var cuts: [String.Index] = []
+        let ticks = tail.indices.filter { tail[$0] == "`" }
+        if ticks.count % 2 == 1, let last = ticks.last { cuts.append(last) }
+        let straight = tail.indices.filter { tail[$0] == "\"" }
+        if straight.count % 2 == 1, let last = straight.last { cuts.append(last) }
+        if let open = tail.lastIndex(of: "\u{201C}"), !tail[open...].contains("\u{201D}") { cuts.append(open) }
+        if let open = tail.lastIndex(of: "\u{2018}"), !tail[open...].contains("\u{2019}") { cuts.append(open) }
+        return cuts.min()
     }
 
     static func isEmoji(_ character: Character) -> Bool {
@@ -222,7 +242,9 @@ enum NativeOutputCheck {
             output += literal
             cursor = range.location + range.length
         }
-        let tail = fixProse(ns.substring(from: cursor), rules: rules, final: final)
+        var rest = ns.substring(from: cursor)
+        if !final, let open = openTail(rest) { rest = String(rest[..<open]) }
+        let tail = fixProse(rest, rules: rules, final: final)
         output += tail.text
         findings += tail.left
         if final { findings += reported(output, rules: rules) }
@@ -310,8 +332,32 @@ enum NativeOutputCheck {
             + "request or the preferences. Reply with only the rewritten answer.\nWhat to fix:\n" + reasons.joined(separator: "\n")
     }
 
+    static func occurrences(_ part: String, in text: String) -> Int {
+        guard !part.isEmpty else { return 0 }
+        return text.components(separatedBy: part).count - 1
+    }
+
+    static func numbers(_ text: String) -> [String: Int] {
+        guard let expression = try? NSRegularExpression(pattern: "\\d+(?:[.,:/]\\d+)*") else { return [:] }
+        let ns = text as NSString
+        var counts: [String: Int] = [:]
+        for match in expression.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            counts[ns.substring(with: match.range), default: 0] += 1
+        }
+        return counts
+    }
+
     static func keeps(_ protected: [String], in candidate: String) -> Bool {
-        protected.allSatisfy { candidate.contains($0) }
+        var needed: [String: Int] = [:]
+        for part in protected { needed[part, default: 0] += 1 }
+        return needed.allSatisfy { occurrences($0.key, in: candidate) >= $0.value }
+    }
+
+    static func preserves(_ draft: String, _ candidate: String) -> Bool {
+        guard keeps(protectedText(draft), in: candidate) else { return false }
+        let before = numbers(draft)
+        let after = numbers(candidate)
+        return before.allSatisfy { (after[$0.key] ?? 0) >= $0.value } && after.keys.allSatisfy { before[$0] != nil }
     }
 
     static func evaluate(_ draft: String, rules: NativeOutputRules, judge: Judge?) async -> (text: String, findings: [NativeOutputFinding], unchecked: Bool) {
@@ -334,28 +380,38 @@ enum NativeOutputCheck {
     }
 
     static func enforce(_ draft: String, rules current: @Sendable () async -> NativeOutputRules,
-                        judge: Judge?, rewrite: Rewrite?, spent: Int = 0,
+                        judge: Judge?, rewrite: Rewrite?, spent: Int = 0, retry: Bool = false,
                         onRewrite: @Sendable (Int) async -> Void = { _ in }) async -> NativeOutputOutcome {
-        var rules = await current()
-        guard !rules.isEmpty else { return NativeOutputOutcome(text: draft) }
-        let protected = protectedText(draft)
-        var best = await evaluate(draft, rules: rules, judge: judge)
+        let first = await current()
+        guard !first.isEmpty else { return NativeOutputOutcome(text: draft) }
+        var best = await evaluate(draft, rules: first, judge: judge)
+        var bestRules = first
         var rewrites = 0
         var budget = max(0, maximumRewrites - spent)
-        while budget > 0, let rewrite, !best.findings.filter({ $0.kind != .literal }).isEmpty, !Task.isCancelled {
+        func reasons() -> [NativeOutputFinding] {
+            let open = best.findings.filter { $0.kind != .literal }
+            guard open.isEmpty, retry, best.unchecked else { return open }
+            return bestRules.judged.map { NativeOutputFinding(kind: .judged, statement: $0, detail: "") }
+        }
+        while budget > 0, let rewrite, !reasons().isEmpty, !Task.isCancelled {
+            let asked = reasons()
             budget -= 1
             rewrites += 1
             await onRewrite(spent + rewrites)
-            guard let candidate = try? await rewrite(best.text, instruction(best.findings.filter { $0.kind != .literal })),
-                  !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, keeps(protected, in: candidate) else { continue }
-            rules = await current()
+            guard let candidate = try? await rewrite(best.text, instruction(asked)),
+                  !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, preserves(draft, candidate) else { continue }
+            let rules = await current()
+            if rules != bestRules {
+                best = await evaluate(best.text, rules: rules, judge: judge)
+                bestRules = rules
+            }
             let checked = await evaluate(candidate, rules: rules, judge: judge)
             let mended = checked.findings.filter { $0.kind != .literal }.count
             let standing = best.findings.filter { $0.kind != .literal }.count
-            if mended < standing || (mended == standing && !checked.unchecked && best.unchecked) { best = checked }
+            if mended < standing || (mended == standing && best.unchecked && (!checked.unchecked || retry)) { best = checked }
         }
         let latest = await current()
-        if latest != rules { best = await evaluate(best.text, rules: latest, judge: judge) }
+        if latest != bestRules { best = await evaluate(best.text, rules: latest, judge: judge) }
         return NativeOutputOutcome(text: best.text, unmet: best.findings, unchecked: best.unchecked, rewrites: rewrites, checked: true)
     }
 }
@@ -374,8 +430,10 @@ extension NativeOutputCheck {
     static func handedOff(_ draft: String, identity: NativeWorkerIdentity, exchange: NativeTaskGenerationExchange, task: NativeTaskRecord,
                           binding: NativeTaskAdmissionBinding, phase: String, attempt: String,
                           context: [NativeTaskGenerationMessage]) async -> NativeOutputOutcome {
-        let rules = identity.outputRules
-        guard !rules.isEmpty else { return NativeOutputOutcome(text: draft) }
+        let fixed = identity.outputRules
+        let read = identity.readOutputRules
+        let rules: @Sendable () -> NativeOutputRules = { read?() ?? fixed }
+        guard !rules().isEmpty else { return NativeOutputOutcome(text: draft) }
         let prepare = identity.rulesGuard(binding)
         let send: @Sendable (String, [NativeTaskGenerationMessage]) async throws -> String = { suffix, messages in
             try await NativeTaskRequestPreparation.$prepare.withValue(prepare) {
@@ -398,7 +456,7 @@ extension NativeOutputCheck {
             return try await send("-style-\(round)", context + [NativeTaskGenerationMessage(role: "assistant", content: text),
                                                               NativeTaskGenerationMessage(role: "user", content: instruction)])
         }
-        return await enforce(draft, rules: { rules }, judge: judge, rewrite: rewrite)
+        return await enforce(draft, rules: { rules() }, judge: judge, rewrite: rewrite)
     }
 
     static func appending(_ note: String?, to text: String) -> String {

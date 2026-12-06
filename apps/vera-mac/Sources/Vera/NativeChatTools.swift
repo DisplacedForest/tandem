@@ -591,13 +591,18 @@ struct NativeOutputGate: Sendable {
     let rules: @Sendable () async -> NativeOutputRules
     let judge: NativeOutputCheck.Judge?
     let holds: Bool
+    let partialNote: String?
     var spent = 0
+    var persist: @Sendable (Int) async -> Void = { _ in }
 
-    init(initial: NativeOutputRules, rules: @escaping @Sendable () async -> NativeOutputRules, judge: NativeOutputCheck.Judge?, spent: Int = 0) {
+    init(initial: NativeOutputRules, rules: @escaping @Sendable () async -> NativeOutputRules, judge: NativeOutputCheck.Judge?, spent: Int = 0,
+         persist: @escaping @Sendable (Int) async -> Void = { _ in }) {
         self.rules = rules
         self.judge = judge
         self.spent = spent
+        self.persist = persist
         holds = !initial.isEmpty && !initial.streamable && NativeOutputDelivery.judged == .hold
+        partialNote = initial.isEmpty || initial.streamable ? nil : NativeOutputCopy.unchecked
     }
 }
 
@@ -789,11 +794,26 @@ struct NativeToolLoop: Sendable {
         }
     }
 
-    private func checked(_ text: String, history: [NativeChatMessage], model: String,
-                         onRewrite: @escaping @Sendable (Int) async -> Void) async -> NativeOutputOutcome {
-        guard let output else { return NativeOutputOutcome(text: text) }
-        return await NativeOutputCheck.enforce(text, rules: output.rules, judge: output.judge,
-                                               rewrite: rewritten(history, model: model), spent: output.spent, onRewrite: onRewrite)
+    private func visible(_ content: String) -> String { output?.holds == true ? "" : content }
+
+    private func settled(_ text: String, partial: Bool, checkable: Bool, history: [NativeChatMessage], model: String,
+                         activities: [NativeToolActivity],
+                         continuation: AsyncThrowingStream<NativeToolTurnSnapshot, Error>.Continuation) async -> NativeToolTurnSnapshot {
+        guard let output else { return NativeToolTurnSnapshot(content: text, activities: activities, isPartial: partial) }
+        guard !partial, checkable else {
+            return NativeToolTurnSnapshot(content: text, activities: activities, isPartial: partial,
+                                          outputNote: partial && checkable ? output.partialNote : nil, outputRewrites: output.spent)
+        }
+        let shown = visible(text)
+        continuation.yield(NativeToolTurnSnapshot(content: shown, activities: activities, checking: true, outputRewrites: output.spent))
+        let persist = output.persist
+        let outcome = await NativeOutputCheck.enforce(text, rules: output.rules, judge: output.judge,
+                                                      rewrite: rewritten(history, model: model), spent: output.spent) { spent in
+            await persist(spent)
+            continuation.yield(NativeToolTurnSnapshot(content: shown, activities: activities, checking: true, outputRewrites: spent))
+        }
+        return NativeToolTurnSnapshot(content: outcome.text, activities: activities, outputNote: outcome.note,
+                                      outputRewrites: output.spent + outcome.rewrites)
     }
 
     func refreshing(_ system: @escaping SystemRefresh) -> NativeToolLoop {
@@ -949,7 +969,7 @@ struct NativeToolLoop: Sendable {
                                         }
                                     }
                                     continuation.yield(NativeToolTurnSnapshot(
-                                        content: output?.holds == true ? content : Self.join(content, snapshot.content), activities: activities))
+                                        content: visible(Self.join(content, snapshot.content)), activities: activities))
                                 }
                                 break
                             } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
@@ -963,13 +983,12 @@ struct NativeToolLoop: Sendable {
                                 Self.failPending(in: &activities, message: error.localizedDescription)
                                 if hasResults {
                                     try Task.checkCancellation()
-                                    continuation.yield(NativeToolTurnSnapshot(
-                                        content: Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
-                                        activities: activities, isPartial: true))
+                                    continuation.yield(await settled(Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
+                                        partial: true, checkable: true, history: history, model: model, activities: activities, continuation: continuation))
                                     continuation.finish()
                                     return
                                 }
-                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                continuation.yield(NativeToolTurnSnapshot(content: visible(content), activities: activities))
                                 throw error
                             }
                         }
@@ -994,19 +1013,8 @@ struct NativeToolLoop: Sendable {
                                 if verdict == .promise { content = NativeCompanionPromise.nothingDone }
                                 if verdict == .unknown { content = NativeCompanionPromiseCheck.noted(content) }
                             }
-                            var outcome = NativeOutputOutcome(text: last.content)
-                            if output != nil, !unfinished, content == Self.join(earlier, last.content) {
-                                continuation.yield(NativeToolTurnSnapshot(content: output?.holds == true ? earlier : content, activities: activities, checking: true))
-                                let held = output?.holds == true ? earlier : content
-                                let shown = activities
-                                outcome = await checked(last.content, history: history, model: model) { spent in
-                                    continuation.yield(NativeToolTurnSnapshot(content: held, activities: shown, checking: true, outputRewrites: spent))
-                                }
-                                try Task.checkCancellation()
-                                content = Self.join(earlier, outcome.text)
-                            }
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished,
-                                                                      outputNote: outcome.note, outputRewrites: (output?.spent ?? 0) + outcome.rewrites))
+                            continuation.yield(await settled(content, partial: unfinished, checkable: content == Self.join(earlier, last.content),
+                                                             history: history, model: model, activities: activities, continuation: continuation))
                             continuation.finish()
                             return
                         }
@@ -1015,18 +1023,8 @@ struct NativeToolLoop: Sendable {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
-                            var outcome = NativeOutputOutcome(text: answer.text)
-                            if output != nil, !answer.isPartial {
-                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, checking: true))
-                                let held = content
-                                let shown = activities
-                                outcome = await checked(answer.text, history: history, model: model) { spent in
-                                    continuation.yield(NativeToolTurnSnapshot(content: held, activities: shown, checking: true, outputRewrites: spent))
-                                }
-                                try Task.checkCancellation()
-                            }
-                            continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, outcome.text), activities: activities, isPartial: answer.isPartial,
-                                                                      outputNote: outcome.note, outputRewrites: (output?.spent ?? 0) + outcome.rewrites))
+                            continuation.yield(await settled(Self.join(content, answer.text), partial: answer.isPartial, checkable: true,
+                                                             history: history, model: model, activities: activities, continuation: continuation))
                             continuation.finish()
                             return
                         }
@@ -1172,7 +1170,7 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let index = activities.firstIndex(where: { $0.id == call.id }), activities[index].confirmationRequired != needsConfirmation {
                                         activities[index].confirmationRequired = needsConfirmation
-                                        continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                        continuation.yield(NativeToolTurnSnapshot(content: visible(content), activities: activities))
                                     }
                                     var ticket: NativeChatEffectTicket?
                                     var handsOff = false
@@ -1245,7 +1243,7 @@ struct NativeToolLoop: Sendable {
                                             var patched = progressActivities
                                             guard let index = patched.firstIndex(where: { $0.id == call.id }) else { return }
                                             patched[index].progress = progress
-                                            continuation.yield(NativeToolTurnSnapshot(content: progressContent, activities: patched))
+                                            continuation.yield(NativeToolTurnSnapshot(content: visible(progressContent), activities: patched))
                                         }
                                     }
                                     defer { gate.close() }
@@ -1354,23 +1352,13 @@ struct NativeToolLoop: Sendable {
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                            continuation.yield(NativeToolTurnSnapshot(content: visible(content), activities: activities))
                         }
                         if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
-                            var outcome = NativeOutputOutcome(text: answer.text)
-                            if output != nil, !answer.isPartial {
-                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, checking: true))
-                                let held = content
-                                let shown = activities
-                                outcome = await checked(answer.text, history: history, model: model) { spent in
-                                    continuation.yield(NativeToolTurnSnapshot(content: held, activities: shown, checking: true, outputRewrites: spent))
-                                }
-                                try Task.checkCancellation()
-                            }
-                            continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, outcome.text), activities: activities, isPartial: answer.isPartial,
-                                                                      outputNote: outcome.note, outputRewrites: (output?.spent ?? 0) + outcome.rewrites))
+                            continuation.yield(await settled(Self.join(content, answer.text), partial: answer.isPartial, checkable: true,
+                                                             history: history, model: model, activities: activities, continuation: continuation))
                             continuation.finish()
                             return
                         }

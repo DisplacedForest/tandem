@@ -2920,10 +2920,12 @@ final class ChatStore: ObservableObject {
                 let preferenceStore = nativePreferenceStore
                 let outputRules = outputChecksEnabled ? NativeOutputRules((try? preferenceStore?.active()) ?? []) : NativeOutputRules()
                 let spentRewrites = turnLocation(turn).map { conversations[$0.conversation].messages[$0.reply].outputRewrites } ?? 0
-                let outputGate: NativeOutputGate? = outputRules.isEmpty ? nil : NativeOutputGate(initial: outputRules,
+                let replyID = turn.assistantMessageID
+                let outputGate: NativeOutputGate? = !outputChecksEnabled ? nil : NativeOutputGate(initial: outputRules,
                     rules: { NativeOutputRules((try? preferenceStore?.active()) ?? []) },
                     judge: NativeOutputCheck.judge(transport: NativeRequestAuthorizer.chat(transport: nativeTransport, model: nativeConfig.model)),
-                    spent: spentRewrites)
+                    spent: spentRewrites,
+                    persist: { [weak self] spent in await MainActor.run { self?.recordOutputRewrites(replyID, spent) } })
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
                     return (composeSystem(rules), rules != nil)

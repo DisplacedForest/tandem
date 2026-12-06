@@ -6,6 +6,7 @@ extension NativePreferenceStore {
         var identity = base
         identity.preferences = NativePreferenceStore(database: database).activeStatements()
         identity.outputRules = NativeOutputRules((try? NativePreferenceStore(database: database).active()) ?? [])
+        identity.readOutputRules = { NativeOutputRules((try? NativePreferenceStore(database: database).active()) ?? []) }
         return identity
     }
 

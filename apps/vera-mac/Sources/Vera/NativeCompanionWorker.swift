@@ -1143,7 +1143,8 @@ struct NativeCompanionRun {
             checkpoint.rounds += 1
             if completion.toolCalls.isEmpty, !completion.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let lead = checkpoint.stoppedOnRepairs ? "" : NativeCompanionWorker.outOfRoomLead + "\n\n"
-                return try await conclude(&checkpoint, text: lead + completion.content)
+                let outcome = try await styled(&checkpoint, completion.content)
+                return try await conclude(&checkpoint, text: lead + outcome.text, outputNote: outcome.note)
             }
         }
         let fallback = NativeCompanionWorker.fallbackReport(checkpoint)
@@ -1159,8 +1160,14 @@ struct NativeCompanionRun {
         let stopped = stopProbe
         let lines = (NativePreferencePrompt.section(environment.preferences()).map { [NativeTaskGenerationMessage(role: "system", content: $0)] } ?? [])
             + [NativeTaskGenerationMessage(role: "user", content: dot.assignment)]
-        let judge = NativeOutputCheck.judge(transport: NativeRequestAuthorizer.handedOff(model: model, phase: phase, attempt: base + "-style-check",
-                                                                                          seconds: NativeOutputCheck.judgeSeconds, stopped: stopped))
+        let checks = NativeOutputRewriteCounter(0)
+        let judge: NativeOutputCheck.Judge = { statements, draft in
+            let round = checks.value + 1
+            checks.set(round)
+            let transport = NativeRequestAuthorizer.handedOff(model: model, phase: phase, attempt: base + "-style-check-\(round)",
+                                                              seconds: NativeOutputCheck.judgeSeconds, stopped: stopped)
+            return try await NativeOutputCheck.judge(transport: transport)(statements, draft)
+        }
         let counter = NativeOutputRewriteCounter(checkpoint.outputRewrites ?? 0)
         let outcome = await NativeOutputCheck.enforce(text, rules: { rules() }, judge: judge, rewrite: { draft, instruction in
             let asked = lines + [NativeTaskGenerationMessage(role: "assistant", content: draft), NativeTaskGenerationMessage(role: "user", content: instruction)]

@@ -964,6 +964,13 @@ enum NativeDocumentWorker {
                 checkpoint.reaskReason = nil
                 return try pause(&checkpoint, sectionsMissingMessage(empty.map { checkpoint.outline[$0].heading }), cause: "section_empty")
             }
+            for index in checkpoint.unrevised where index < checkpoint.revisions.count {
+                let styled = await NativeOutputCheck.handedOff(checkpoint.revisions[index], identity: identity, exchange: exchange, task: task,
+                                                               binding: binding, phase: "assemble-\(index)", attempt: attempt, context: [])
+                try Task.checkCancellation()
+                checkpoint.revisions[index] = styled.text
+                if checkpoint.outputNote == nil { checkpoint.outputNote = styled.note }
+            }
             let documentTitle = title(for: payload)
             let markdown = assemble(title: documentTitle, checkpoint: checkpoint)
             var fields: [String: Any] = ["kind": "document_report", "query": payload.query, "title": documentTitle, "report": markdown, "sources": []]

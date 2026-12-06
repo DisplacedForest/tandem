@@ -42,6 +42,7 @@ enum NativeOutputCheckSelftest {
         try await enforcement()
         try await chatRuns()
         try await heldStream()
+        try await heldToolRound()
         print("  output check OK (prose fixes, protected text kept, emoji, streaming boundaries, phrases and length, judge replies, rewrites)")
     }
 
@@ -73,7 +74,10 @@ enum NativeOutputCheckSelftest {
             "\"straight quote! kept\"",
             "| a \(dash) b | c! |",
             "{\"title\": \"A \(dash) B!\"}",
-            ":::vera-artifact title=\"Plan\"\nStep one \(dash) go!\n:::",
+            "> Stop \(dash) right there!",
+            "\u{2018}single \(dash) quoted!\u{2019}",
+            "'plain single quote! kept'",
+            "\n    indented \(dash) code!\n",
             "[the link!](https://example.test/x)",
             "someone@example.test",
         ]
@@ -87,6 +91,12 @@ enum NativeOutputCheckSelftest {
         try require(inCode.findings.contains { $0.kind == .literal && $0.detail == dash }, "A forbidden character kept inside protected text is reported")
         let compare = NativeOutputCheck.deterministic("Use x != y here.", rules: rules).text
         try require(compare == "Use x != y here.", "An inequality is not punctuation: \(compare)")
+        let artifact = NativeOutputCheck.deterministic(":::vera-artifact title=\"Plan\"\nStep one \(dash) go!\n```\nraw \(dash) code!\n```\n:::", rules: rules).text
+        try require(artifact == ":::vera-artifact title=\"Plan\"\nStep one, go.\n```\nraw \(dash) code!\n```\n:::",
+                    "A document's prose is checked while its markers and code are kept: \(artifact)")
+        let semicolons = NativeOutputRules([preference("No semicolons", check: NativePreferenceCheck(forbidChars: [";"]))])
+        try require(!semicolons.streamable && NativeOutputCheck.deterministic("First; second", rules: semicolons).findings.contains { $0.kind == .character },
+                    "A character with no safe replacement is held and sent back for a rewrite instead of streaming")
     }
 
     static func emoji() throws {
@@ -125,6 +135,10 @@ enum NativeOutputCheckSelftest {
         }
         try require(finalText.contains("code \(dash) here!") && finalText.hasPrefix("First, second.") && finalText.hasSuffix("Third, fourth. Done."),
                     "The finished text matches the checked version: \(finalText)")
+        let open = NativeOutputCheck.deterministic("He said \u{201C}wait \(dash) no", rules: rules, final: false).text
+        try require(open == "He said ", "An unfinished quotation is held back until it closes, never changed: \(open)")
+        let tick = NativeOutputCheck.deterministic("Run `a \(dash) b", rules: rules, final: false).text
+        try require(tick == "Run ", "Unfinished inline code is held back too: \(tick)")
     }
 
     static func reports() throws {
@@ -163,7 +177,7 @@ enum NativeOutputCheckSelftest {
         let rewritten = NativeOutputCallCounter()
         let stubborn = await NativeOutputCheck.enforce("We leverage synergies.", rules: { style },
             judge: { _, _ in _ = judged.bump(); return [1] },
-            rewrite: { _, _ in "We leverage synergies, take \(rewritten.bump())." })
+            rewrite: { _, _ in _ = rewritten.bump(); return "We leverage synergies again." })
         try require(stubborn.rewrites == 2 && rewritten.value == 2 && judged.value == 3 && stubborn.unmet.contains { $0.kind == .judged },
                     "A judged preference that keeps failing gets two rewrites and no more: \(stubborn.rewrites)")
         try require(stubborn.note == NativeOutputCopy.unmet("Plain words, no corporate filler"), "It is shown with one plain sentence: \(stubborn.note ?? "")")
@@ -180,6 +194,15 @@ enum NativeOutputCheckSelftest {
         try require(broken.text == "We leverage synergies." && broken.unchecked && broken.note == NativeOutputCopy.unchecked && broken.rewrites == 0,
                     "A judge that fails keeps the answer and says it couldn't be checked")
 
+        let fee = await NativeOutputCheck.enforce("The fee is $20 [1]. We leverage synergies.", rules: { style },
+            judge: { _, draft in draft.contains("synergies") ? [1] : [] }, rewrite: { _, _ in "The fee is $200 [1]. We work together." })
+        try require(fee.text.contains("$20 ") && fee.unmet.contains { $0.kind == .judged }, "A rewrite that changes a number is thrown away: \(fee.text)")
+        let flaky = NativeOutputCallCounter()
+        let forced = await NativeOutputCheck.enforce("We leverage synergies.", rules: { style },
+            judge: { _, _ in throw NativeOutputJudgeUnreadable() }, rewrite: { _, _ in _ = flaky.bump(); return "We work together." }, retry: true)
+        try require(flaky.value >= 1 && forced.text == "We work together.", "Try again still rewrites when the check couldn't run: \(forced.text)")
+        let many = NativeOutputRules((1...30).map { preference("Style rule \($0)", check: nil) })
+        try require(many.judged.count == 30, "Every saved style preference is checked, not just the first few")
         let cited = "See [1] and `run --now` at https://example.test/a."
         let lossy = await NativeOutputCheck.enforce(cited, rules: { style },
             judge: { _, draft in draft == cited ? [1] : [] }, rewrite: { _, _ in "See the source." })
@@ -319,5 +342,61 @@ extension NativeOutputCheckSelftest {
             try require(seen.dropLast().allSatisfy { !$0.content.contains("synergies") } && seen.contains { $0.checking },
                         "While held, no unchecked words show, and the checking line does: \(seen.map(\.content))")
         }
+    }
+}
+
+final class NativeOutputToolStub: NativeChatTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var round = 0
+    private var judged = 0
+    var judges: Int { lock.withLock { judged } }
+
+    func discoverModels() async throws -> [String] { ["local-model"] }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let system = messages.first(where: { $0.role == "system" })?.content ?? ""
+        let snapshot: NativeChatStreamSnapshot
+        if system == NativeOutputCheck.judgePrompt {
+            lock.withLock { judged += 1 }
+            let draft = messages.last?.content ?? ""
+            snapshot = NativeChatStreamSnapshot(content: draft.contains("synergies") ? "{\"broken\": [1]}" : "{\"broken\": []}", toolCalls: [], finishReason: "stop")
+        } else if messages.contains(where: { $0.content.contains("Rewrite your last answer so it follows") }) {
+            snapshot = NativeChatStreamSnapshot(content: "Let me check the shed. There are 14 trays.", toolCalls: [], finishReason: "stop")
+        } else {
+            let current = lock.withLock { () -> Int in round += 1; return round }
+            if current == 1 {
+                snapshot = NativeChatStreamSnapshot(content: "Let me leverage synergies and check the shed.",
+                    toolCalls: [NativeChatToolCall(id: "call-1", name: "shed_count", arguments: "{}")], finishReason: "tool_calls")
+            } else {
+                snapshot = NativeChatStreamSnapshot(content: " There are 14 trays.", toolCalls: [], finishReason: "stop")
+            }
+        }
+        return AsyncThrowingStream { continuation in
+            continuation.yield(snapshot)
+            continuation.finish()
+        }
+    }
+}
+
+@MainActor
+extension NativeOutputCheckSelftest {
+    static func heldToolRound() async throws {
+        guard NativeOutputDelivery.judged == .hold else { return }
+        let transport = NativeOutputToolStub()
+        let style = NativeOutputRules([preference("Plain words, no corporate filler", check: nil)])
+        let gate = NativeOutputGate(initial: style, rules: { style },
+                                    judge: NativeOutputCheck.judge(transport: NativeRequestAuthorizer.chat(transport: transport, model: "local-model")))
+        let tool = NativeToolDefinition(id: "shed.count", name: "shed_count", title: "Count the shed", description: "Counts trays",
+            parameters: .object(["type": .string("object"), "properties": .object([:]), "additionalProperties": .bool(false)]),
+            confirmation: .none, isAvailable: { true }, execute: { _ in .object(["trays": .number(14)]) })
+        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [tool])).checking(gate)
+        var seen: [NativeToolTurnSnapshot] = []
+        for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "system", content: "Be helpful."), NativeChatMessage(role: "user", content: "How many trays?")],
+                                              model: "local-model", enabledToolIDs: ["shed.count"]) {
+            seen.append(snapshot)
+        }
+        try require(seen.dropLast().allSatisfy { !$0.content.contains("synergies") }, "Words written before a tool call stay hidden while the reply is held: \(seen.map(\.content))")
+        try require(seen.last?.content.contains("synergies") == false && seen.last?.content.contains("14") == true && transport.judges >= 2,
+                    "The whole reply, tool round included, is checked and rewritten: \(seen.last?.content ?? "")")
     }
 }

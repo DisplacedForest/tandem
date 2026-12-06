@@ -6,6 +6,13 @@ extension ChatStore {
         return conversations.contains { $0.messages.contains { $0.id == messageID && $0.outputNote != nil && $0.state == .complete } }
     }
 
+    func recordOutputRewrites(_ messageID: UUID, _ spent: Int) {
+        guard let c = conversations.firstIndex(where: { $0.messages.contains { $0.id == messageID } }),
+              let r = conversations[c].messages.firstIndex(where: { $0.id == messageID }) else { return }
+        conversations[c].messages[r].outputRewrites = max(conversations[c].messages[r].outputRewrites, spent)
+        try? repository?.saveMessage(conversations[c].messages[r], conversationID: conversations[c].id, ordinal: r)
+    }
+
     func outputRewriteStatus(_ messageID: UUID) -> String? {
         outputRewriting.contains(messageID) ? Self.checkingStatus : nil
     }
@@ -40,7 +47,7 @@ extension ChatStore {
         }
         outputRewriting.insert(messageID)
         Task { [weak self] in
-            let outcome = await NativeOutputCheck.enforce(original.text, rules: current, judge: judge, rewrite: rewrite)
+            let outcome = await NativeOutputCheck.enforce(original.text, rules: current, judge: judge, rewrite: rewrite, retry: true)
             await MainActor.run {
                 guard let self else { return }
                 self.outputRewriting.remove(messageID)
