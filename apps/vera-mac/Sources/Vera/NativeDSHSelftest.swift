@@ -514,7 +514,45 @@ enum NativeDSHSelftest {
         try await handedOffHeldKeepsList()
         try await handedOffShortReport()
         try await handedOffApprovedCard()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, a changed send asks, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval)")
+        try await handedOffServiceSetting()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, a changed send asks, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval, always allow everywhere sets the service's setting and a failed write keeps the card)")
+    }
+
+    static func handedOffServiceSetting() async throws {
+        let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([NativeMCPChangesSelftest.tool("post_update")], reads: [], acts: ["post_update"])
+        let id = server.toolID("post_update")
+        let turns = NativeChatRulesCounter()
+        let rig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"title\":\"Fix the gate\"}", id: "post-1") : .text("Posted the update.")
+        })
+        let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
+        let thread = rig.harness.thread
+        let written = ServiceSettingsWritten()
+        let saved = ServiceAllowSaved()
+        var environment = rig.harness.environment
+        environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
+        environment.writeSetting = { written.write($0) }
+        environment.saveRules = { saved.add($0); return true }
+        _ = try NativeHandedOffFixture.create(rig, said: "Post the update", refusals: nil)
+        let log = NativeHandedOffDriverLog()
+        let waiting = try await handedOffSettle(environment, rig.model, log)
+        let decision = try rig.harness.decision(waiting)
+        try require(waiting.state == .needsDecision && (decision["choices"] as? [String])?.contains(NativeCardChoices.serviceAlways) == true,
+                    "Through DSH a service change waits on its card with the standing allow")
+        let shown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: decision["service"] ?? [:]))
+        written.failing = true
+        try rig.harness.reply(waiting, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(shown).confirmed), digest: decision["digest"] as? String)
+        let unsaved = try await handedOffSettle(environment, rig.model, log)
+        let again = try rig.harness.decision(unsaved)
+        try require(unsaved.state == .needsDecision && again["notice"] as? String == NativeCardChoices.notSaved && connection.count("post_update") == 0
+                    && written.all.isEmpty && saved.all.isEmpty, "Through DSH a failed settings write keeps the card waiting with its line and runs nothing")
+        written.failing = false
+        try rig.harness.reply(unsaved, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(shown).confirmed), digest: again["digest"] as? String)
+        let done = try await handedOffSettle(environment, rig.model, log)
+        try require(done.state == .completed && connection.count("post_update") == 1 && saved.all.isEmpty
+                    && written.all == [NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)],
+                    "Through DSH always allow everywhere sets the tool in the service's settings, saves no rule and runs once")
     }
 
     static func handedOffApprovedCard() async throws {

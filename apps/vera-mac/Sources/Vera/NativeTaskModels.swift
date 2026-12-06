@@ -618,6 +618,7 @@ struct NativeTaskDecision: Codable, Equatable, Hashable, Sendable {
     var covers: String? = nil
     var never: String? = nil
     var service: NativeServiceTool? = nil
+    var notice: String? = nil
 
     func accepts(_ choice: String) -> Bool {
         let parts = NativeCardChoices.split(choice)

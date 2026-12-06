@@ -298,6 +298,18 @@ enum NativeCardChoices {
         return subject.targets.first { $0.kind == .service }
     }
 
+    static let notSaved = "The change couldn't be saved, so nothing was changed. Try again."
+
+    static func setting(_ kind: NativeCardChoiceKind, subject: NativeCardSubject) -> NativeServiceSetting? {
+        guard kind == .allowAlways, subject.action == .serviceChanges, subject.service != nil, coverage(subject) == .wholeTool,
+              let tag = serviceTag(subject) else { return nil }
+        return NativeServiceSetting(tag: tag.value, toolID: subject.toolID, allowed: true)
+    }
+
+    static func writesSetting(_ kind: NativeCardChoiceKind, subject: NativeCardSubject) -> Bool {
+        kind == .allowAlways && subject.action == .serviceChanges && subject.service != nil
+    }
+
     static func lead(_ kind: NativeCardChoiceKind, place: NativeCardPlace) -> String {
         switch kind {
         case .allowAlways: return "Always allow"
@@ -311,7 +323,8 @@ enum NativeCardChoices {
 
     static func records(_ kind: NativeCardChoiceKind, subject: NativeCardSubject, place: NativeCardPlace, originMessageID: String?,
                         originToolCallID: String? = nil, now: Date = Date()) -> [NativeRuleRecord] {
-        guard kind.saves, offered(subject, place: place).contains(where: { $0.kind == kind }) || earlierWires(subject).contains(kind.rawValue),
+        guard kind.saves, !writesSetting(kind, subject: subject),
+              offered(subject, place: place).contains(where: { $0.kind == kind }) || earlierWires(subject).contains(kind.rawValue),
               let scope = scope(kind, place: place) else { return [] }
         let effect: NativeRuleEffect = kind == .never ? .forbid : .allow
         func record(_ action: NativeActionClass?, tool: String?, target: NativeRuleTarget?, statement: String) -> NativeRuleRecord {

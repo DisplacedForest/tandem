@@ -652,6 +652,14 @@ extension ChatStore {
               let continuation = execution.continuation else { return }
         if let subject = turnConfirmations[messageID]?.subject, let needed = NativeCardChoices.confirmation(decision, subject: subject),
            !needed.accepts(confirmed) { return }
+        if let waiting = turnConfirmations[messageID], let subject = waiting.subject, turnOwned(execution.record),
+           NativeCardChoices.writesSetting(decision, subject: subject), waiting.choices.contains(where: { $0.kind == decision }) {
+            guard let setting = NativeCardChoices.setting(decision, subject: subject), writeServiceSetting(setting) else {
+                turnConfirmations[messageID]?.notice = NativeCardChoices.notSaved
+                if pendingToolConfirmation?.id == waiting.id { pendingToolConfirmation = turnConfirmations[messageID] }
+                return
+            }
+        }
         execution.continuation = nil
         turnConfirmationTokens[messageID] = nil
         let request = turnConfirmations.removeValue(forKey: messageID)
@@ -662,7 +670,7 @@ extension ChatStore {
             let offered = request?.choices.contains(where: { $0.kind == decision }) ?? false
             if !offered { decision = decision.approves ? .allowOnce : .decline }
         }
-        if owned, decision.saves, let request, let subject = request.subject {
+        if owned, decision.saves, let request, let subject = request.subject, !NativeCardChoices.writesSetting(decision, subject: subject) {
             if request.digest != nil, decision.approves {
                 execution.deferredChoices[request.id] = (decision, request)
             } else {

@@ -252,6 +252,8 @@ final class ChatStore: ObservableObject {
     @Published var dotProfileLoaded = false
     var dotResetGeneration = 0
     var companionNameWriter: ((String) throws -> Void)?
+    var serviceSettingWriter: ((NativeServiceSetting) -> Bool)?
+    var movingServiceRules = false
     var companionNameResolver: (() -> String?)?
     @Published var companionNameAsk: CompanionNameAsk?
     var asksForCompanionName = false

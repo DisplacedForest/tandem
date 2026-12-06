@@ -20,13 +20,14 @@ enum RulesShot {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rules-shot-" + UUID().uuidString)
         try? FileManager.default.createDirectory(at: directory.appendingPathComponent("Seedlings"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = ChatStore()
+        let store = variant == "rules-saved-plugins" ? ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try? LocalChatRepository(inMemory: true), nativeMCP: pluginsManager()) : ChatStore()
         store.adoptAssistantName(companion ?? "")
         store.ensureVeraThread()
         store.prepareRuleRecords()
         if variant == "rules-saved-service" { seedService(store) }
         if variant == "rules-saved-plain" { seedPlain(store) }
         if variant == "rules-saved-service-tagged" { seedTaggedService(store) }
+        if variant == "rules-saved-plugins" { seedService(store) }
         if variant == "rules-saved" || variant == "rules-saved-kind" || showsMenu { seed(store, folder: directory.appendingPathComponent("Seedlings").path) }
         if variant == "rules-questions-failing" { store.permissionCheckFailures = ChatStore.permissionFailuresBeforeNotice }
         if variant == "rules-saved-kind" { store.addRuleRecord(RuleOffer.record(.fileEdits, conversationID: "rules-greenhouse")) }
@@ -151,6 +152,14 @@ enum RulesShot {
         store.reloadCapabilityTools(plainDeclarations)
         store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: declaration.id, effect: .allow,
                                              statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard))
+    }
+
+    static func pluginsManager() -> NativeMCPManager {
+        let lamps = try? NativeMCPServerConfiguration(id: "5c6f2b1e-7a0d-4c8e-9a51-2f3b7d9e1c40", name: "Synthetic home", endpoint: URL(string: "https://home.example/mcp")!,
+                                                      readTools: [], actTools: ["set_lamp", "open_vent"], permissions: NativeMCPStandingPermission(all: false, tools: ["set_lamp"]))
+        let sensors = try? NativeMCPServerConfiguration(id: "9d2e4f61-3b8a-4f0c-b7d2-6a1c5e8f0b93", name: "Garden sensors", endpoint: URL(string: "https://garden.example/mcp")!,
+                                                        readTools: [], actTools: ["reset_sensor"], permissions: NativeMCPStandingPermission(all: true))
+        return NativeMCPManager(servers: [lamps, sensors].compactMap { $0 })
     }
 
     static func seedService(_ store: ChatStore) {

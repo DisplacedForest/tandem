@@ -24,6 +24,7 @@ struct RuleRow: Identifiable, Equatable, Sendable {
     enum Source: Equatable, Sendable {
         case saved(String)
         case chat(conversationID: String, action: NativeActionClass)
+        case service(NativeServiceSetting)
     }
 
     let id: String
@@ -439,9 +440,32 @@ enum RuleRows {
         }
     }
 
+    static func settingSentence(_ setting: ServiceSettingRow, tools: [String: String]) -> String {
+        guard let toolID = setting.toolID else { return "Always allow every change in \(plain(setting.service))" }
+        let live = plain(tools[toolID] ?? "")
+        if !live.isEmpty { return "Always allow \(live)" }
+        let name = readable(setting.name ?? "")
+        return name.isEmpty ? "Always allow \(goneTool)" : "Always allow \(name) in \(plain(setting.service))"
+    }
+
+    static func settingRow(_ setting: ServiceSettingRow, places: RulePlaces) -> RuleRow {
+        RuleRow(id: "service|" + setting.tag + "|" + (setting.toolID ?? "all"), source: .service(setting.setting),
+                sentence: settingSentence(setting, tools: places.tools), place: .literal(everywhere),
+                note: nil, off: false, widens: false, widenQuestion: nil)
+    }
+
+    static func covered(_ record: NativeRuleRecord, by settings: [ServiceSettingRow]) -> Bool {
+        guard ChatStore.movable(record), let toolID = record.toolID else { return false }
+        return settings.contains { setting in
+            guard record.serviceTag == nil || record.serviceTag == setting.tag else { return false }
+            return setting.toolID == toolID
+        }
+    }
+
     static func rows(records: [NativeRuleRecord], chatRules: [(id: String, rules: NativeConversationRules)], places: RulePlaces,
-                     defaults: NativeRules = .defaults, now: Date = Date(), calendar: Calendar = .current) -> [RuleRow] {
-        let shown = records.filter { $0.status != .revoked && places.contains($0.scope) }
+                     defaults: NativeRules = .defaults, now: Date = Date(), calendar: Calendar = .current,
+                     settings: [ServiceSettingRow] = []) -> [RuleRow] {
+        let shown = records.filter { $0.status != .revoked && places.contains($0.scope) && !covered($0, by: settings) }
         let ordered = shown.sorted { first, second in
             let left = (rank(first.scope), sortKey(first.scope, places: places))
             let right = (rank(second.scope), sortKey(second.scope, places: places))
@@ -449,7 +473,8 @@ enum RuleRows {
             if first.createdAt != second.createdAt { return first.createdAt > second.createdAt }
             return first.id < second.id
         }
-        var rows = ordered.map { row($0, places: places, now: now, calendar: calendar) }
+        var rows = settings.map { settingRow($0, places: places) }
+        rows += ordered.map { row($0, places: places, now: now, calendar: calendar) }
         for entry in chatRules.sorted(by: { (places.chats[$0.id] ?? "", $0.id) < (places.chats[$1.id] ?? "", $1.id) })
         where places.contains(.conversation(entry.id)) {
             for action in NativeActionClass.allCases {

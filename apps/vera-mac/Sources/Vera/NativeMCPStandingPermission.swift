@@ -10,6 +10,36 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
         all || tools.contains { $0.utf8.elementsEqual(name.utf8) }
     }
 
+    func covers(_ other: Self) -> Bool {
+        if all { return true }
+        return !other.all && other.tools.allSatisfy { name in tools.contains { $0.utf8.elementsEqual(name.utf8) } }
+    }
+
+    func setting(_ name: String?, allowed: Bool) -> Self {
+        var next = self
+        guard let name else {
+            next.all = allowed
+            return next
+        }
+        next.tools = next.tools.filter { !$0.utf8.elementsEqual(name.utf8) }
+        if allowed { next.tools.insert(name) }
+        return next
+    }
+
+    static func carrying(from opened: Self, to edited: Self, onto current: Self) -> Self {
+        var next = current
+        if opened.all != edited.all { next.all = edited.all }
+        let removed = opened.tools.filter { name in !edited.tools.contains { $0.utf8.elementsEqual(name.utf8) } }
+        let added = edited.tools.filter { name in !opened.tools.contains { $0.utf8.elementsEqual(name.utf8) } }
+        next.tools = next.tools.filter { name in !removed.contains { $0.utf8.elementsEqual(name.utf8) } }
+        for name in added where !next.tools.contains(where: { $0.utf8.elementsEqual(name.utf8) }) { next.tools.insert(name) }
+        return next
+    }
+
+    static func carrying(from opened: Set<String>, to edited: Set<String>, onto current: Set<String>) -> Set<String> {
+        current.subtracting(opened.subtracting(edited)).union(edited.subtracting(opened))
+    }
+
     static func binding(id: String, endpoint: URL) -> String {
         piHash(Data((id.lowercased() + "\n" + endpoint.absoluteString).utf8))
     }
@@ -36,4 +66,10 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
         row["permissions"] = ["binding": Self.binding(id: id, endpoint: endpoint), "all": all, "tools": tools.sorted()]
         return row
     }
+}
+
+struct NativeServiceSetting: Equatable, Hashable, Sendable {
+    let tag: String
+    let toolID: String?
+    let allowed: Bool
 }

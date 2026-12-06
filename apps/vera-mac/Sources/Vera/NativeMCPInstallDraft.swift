@@ -19,6 +19,8 @@ final class NativeMCPInstallDraft: ObservableObject {
     let id = UUID().uuidString.lowercased()
     @Published var values: [String: String] = [:]
     @Published var permissions = NativeMCPStandingPermission()
+    private var writtenPermissions = NativeMCPStandingPermission()
+    private var writtenOffTools: Set<String> = []
     @Published var offTools: Set<String> = []
     @Published var scopes = Set(IntegrationsText.scopeKeys)
     @Published private(set) var step: Step = .fill
@@ -146,10 +148,17 @@ final class NativeMCPInstallDraft: ObservableObject {
         self.config = config
         var row = catalogue.configurationRow(for: entry, name: name, endpoint: endpoint, authentication: authentication,
                                              scopes: IntegrationsText.scopeKeys.filter { scopes.contains($0) }, id: id)
-        row = permissions.applying(to: row)
-        if !offTools.isEmpty { row["off_tools"] = offTools.sorted() }
+        let current = config.nativeMCPServerRows.first { ($0["id"] as? String)?.lowercased() == id }
+        let merged = stored && current != nil
+        let saved = merged ? NativeMCPServerConfiguration.load(["native_mcp_servers": [current ?? [:]]]).0.first?.permissions ?? NativeMCPStandingPermission() : permissions
+        let permitted = merged ? NativeMCPStandingPermission.carrying(from: writtenPermissions, to: permissions, onto: saved) : permissions
+        let off = merged ? NativeMCPStandingPermission.carrying(from: writtenOffTools, to: offTools, onto: Set(current?["off_tools"] as? [String] ?? [])) : offTools
+        row = permitted.applying(to: row)
+        if !off.isEmpty { row["off_tools"] = off.sorted() }
         do {
             if stored { try config.updateNativeMCPServer(row) } else { try config.addNativeMCPServer(row) }
+            writtenPermissions = permissions
+            writtenOffTools = offTools
         } catch {
             self.error = IntegrationsText.message(error)
             return nil

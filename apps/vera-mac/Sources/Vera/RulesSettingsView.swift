@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 enum RulesCopy {
     static let headerTemplate = "These apply everywhere, including work \(CompanionSentence.placeholder) does without you. A chat can make them stricter, never looser."
@@ -300,6 +301,7 @@ struct RulesSettingsTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in refresh() }
         .onChange(of: store.conversations.map(\.title)) { _, _ in refresh() }
         .onChange(of: config.nativeSettings.rules) { _, _ in refresh() }
+        .onReceive(config.nativeMCP.$servers.map { ChatStore.settingRows($0) }.removeDuplicates().receive(on: RunLoop.main)) { _ in refresh() }
         .sheet(item: $confirming) { row in
             if let confirm = row.confirm {
                 ServiceAllowConfirmSheet(confirm: confirm, onAllow: { confirmed in

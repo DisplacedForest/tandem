@@ -40,6 +40,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var preferences: @Sendable () -> [String] = { [] }
     var recordsChanged: @Sendable () -> Void = {}
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
+    var writeSetting: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
     var checkRecorded: NativeRequestAuthorizer.Recorder? = nil
@@ -1767,6 +1768,19 @@ struct NativeCompanionRun {
                     checkpoint.note(title, "not done")
                     checkpoint.answer(call, NativeCompanionWorker.message("Not done: \(error.localizedDescription)"))
                     return nil
+                }
+            }
+            if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
+                let written: Bool
+                if let setting = NativeCardChoices.setting(chosen, subject: shown) { written = await environment.writeSetting(setting) } else { written = false }
+                guard written else {
+                    var again = pending
+                    again.coverage = NativeCardChoices.signature(shown)
+                    checkpoint.pending = again
+                    var extra = approvalExtra(shown, title: asked?.title ?? record.proposal.function, digest: digest, authority: standing,
+                                              argumentsJSON: record.proposal.argumentsJSON)
+                    extra["notice"] = NativeCardChoices.notSaved
+                    return try NativeCompanionWorker.decide(checkpoint, approvalPrompt(shown, definition: asked, title: title), offered, extra: extra)
                 }
             }
             let authority = self.authority()

@@ -63,6 +63,18 @@ enum CardShot {
         case "card-service-handed-menus":
             size = CGSize(width: 640, height: 420)
             content = AnyView(serviceTask(store))
+        case "card-service-unsaved":
+            let base = self.chat("card-service", store: store)
+            var request = base.confirmation
+            request.notice = NativeCardChoices.notSaved
+            content = AnyView(ShotView(store: store, section: .chat, cardChat: CardShotChat(messages: base.messages, confirmation: request), width: size.width))
+        case "card-service-handed-unsaved":
+            size = CGSize(width: 1180, height: 1040)
+            seedServiceTask(store)
+            let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
+                                                     services: "Can reach every service that is turned on.",
+                                                     rules: store.companionRulesSummary, activity: [], results: [])
+            content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-offer-service", "card-offer-service-allowed", "card-offer-service-everywhere":
             size = CGSize(width: 760, height: 320)
             let tool = IntegrationsShotFixture.changeDefinition(store)
@@ -338,6 +350,36 @@ enum CardShot {
             Message(role: .user, text: command ? "Rebuild the greenhouse PDF when you get a chance." : "Book the workshop inspection for Tuesday morning."),
             message,
         ]
+    }
+
+    static func seedServiceTask(_ store: ChatStore) {
+        store.dotProfile = NativeDotProfile(state: .active, setupCompleted: true)
+        store.openVeraThread()
+        guard let threadID = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == threadID }) else { return }
+        let definition = IntegrationsShotFixture.changeDefinition(store)
+        let subject = NativeCardSubject(action: .serviceChanges, toolID: definition.id, toolTitle: definition.title, service: definition.service)
+        let place = NativeCardPlace.task(taskID: "card-handed", conversationID: threadID, scheduleID: nil)
+        let offered = NativeCardChoices.offered(subject, place: place)
+        var decision: [String: Any] = [
+            "id": "card-decision", "prompt": NativeCardChoices.sentence(actor: CompanionSentence.placeholder, subject: subject, title: definition.title),
+            "choices": offered.map { NativeCardChoices.wire($0, subject: subject) },
+            "details": NativeCompanionWorker.shownDetails(definition.title, argumentsJSON: "{\"name\":\"Porch light\"}"),
+            "notice": NativeCardChoices.notSaved,
+        ]
+        if let never = offered.first(where: { $0.kind == .never })?.title { decision["never"] = never }
+        if let covers = NativeCardChoices.scope(subject) { decision["covers"] = covers }
+        if let service = definition.service, let data = try? JSONEncoder().encode(service), let object = try? JSONSerialization.jsonObject(with: data) {
+            decision["service"] = object
+        }
+        guard let reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: "Turn off the porch light", workerType: "companion",
+                                                                state: "needs_decision", decision: decision),
+              var display = try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot) else { return }
+        display.card.choices = reference.snapshot?.decision?.choices.filter { NativeTaskCardPresentation.choiceTitle($0) != nil }
+        store.nativeTaskEngine.set(engineURL)
+        store.nativeTaskReferences = [reference]
+        var message = Message(role: .assistant, text: "I'll turn off the porch light.")
+        message.displayBlocks = [.taskCard(display.card)]
+        store.conversations[index].messages = [Message(role: .user, text: "Turn off the porch light."), message]
     }
 
     static let askedWork = "Find three public libraries near the river with quiet reading spaces and compare them."

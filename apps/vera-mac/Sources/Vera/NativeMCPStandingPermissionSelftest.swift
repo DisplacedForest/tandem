@@ -18,6 +18,11 @@ enum NativeMCPStandingPermissionSelftest {
         ChatStore.ruled(definition, rules: rules, store: nil, conversationID: "fixture-conversation", requestText: "Update the fixture")
     }
 
+    static func started(_ connection: NativeMCPChangesConnection, _ name: String, count: Int) async throws {
+        for _ in 0..<400 where connection.count(name) < count { try await Task.sleep(for: .milliseconds(5)) }
+        try require(connection.count(name) >= count, "The held fixture call started")
+    }
+
     static func run() async throws {
         let tools = [NativeMCPChangesSelftest.tool("read_item", readOnly: true),
                      NativeMCPChangesSelftest.tool("update_item", readOnly: false),
@@ -71,10 +76,18 @@ enum NativeMCPStandingPermissionSelftest {
         try require(ruled(selected, rules: failed).confirmationFor?([:]) == true, "Unreadable rules cannot be bypassed by setup permission")
 
         guard var row = config.nativeMCPServerRows.first else { throw NativeToolError.failed("The saved fixture is missing") }
+        await connection.hold()
+        let running = Task { try await ruled(selected).execute([:]) }
+        try await started(connection, "update_item", count: 2)
         row = NativeMCPStandingPermission(all: true).applying(to: row)
         try config.updateNativeMCPServer(row)
-        try require(!selected.isAvailable(), "Changing grants invalidates already-advertised tool definitions")
-        try await NativeMCPAuthoritySelftest.reject { _ = try await selected.execute([:]) }
+        await config.settleNativeMCP()
+        try require(selected.isAvailable(), "An added permission leaves already-advertised tool definitions usable")
+        try require(dispatcher.connectionPermission?() == false && ruled(dispatcher).confirmationFor?([:]) == true,
+                    "A definition built before an added permission still asks")
+        await connection.release()
+        _ = try await running.value
+        try require(connection.count("update_item") == 2, "An added permission keeps a call in progress alive")
         let broad = try definition(manager, id, "dispatch_change")
         try require(ruled(broad).confirmationFor?([:]) == false, "Whole-service permission includes dispatcher tools")
         _ = try await ruled(broad).execute([:])
@@ -111,11 +124,17 @@ enum NativeMCPStandingPermissionSelftest {
             try require(beforeFailure.connectionPermission?() == true, "A failed configuration write preserves existing authority")
         }
         disk.failing = nil
+        await connection.hold()
+        let cut = Task { try await ruled(beforeFailure).execute([:]) }
+        try await started(connection, "dispatch_change", count: 2)
         try config.updateNativeMCPServer(NativeMCPStandingPermission().applying(to: config.nativeMCPServerRows[0]))
+        await config.settleNativeMCP()
+        await connection.release()
+        try await NativeMCPAuthoritySelftest.reject { _ = try await cut.value }
         try require(!beforeFailure.isAvailable(), "Revocation invalidates a previously planned call")
         try await NativeMCPAuthoritySelftest.reject { _ = try await beforeFailure.execute([:]) }
         try require(ruled(try definition(manager, id, "dispatch_change")).confirmationFor?([:]) == true, "After revocation the same tool asks again")
-        try require(connection.count("dispatch_change") == 1, "Revocation prevented dispatch before any side effect")
+        try require(connection.count("dispatch_change") == 2, "Revocation cancels a call in progress and nothing else is sent")
 
         row = NativeMCPStandingPermission(all: true).applying(to: config.nativeMCPServerRows[0])
         try config.updateNativeMCPServer(row)
