@@ -50,8 +50,8 @@ enum NativeRulePromptSelftest {
             record("Other project rule.", scope: .project("p2"), offset: 41),
             record("This chat only.", scope: .conversation("c1"), offset: 42),
             record("Other chat.", scope: .conversation("c2"), offset: 43),
-            record("This task only.", scope: .task("t1"), offset: 44),
-            record("Other task.", scope: .task("t2"), offset: 45),
+            record("This job only.", scope: .task("t1"), offset: 44),
+            record("Other job.", scope: .task("t2"), offset: 45),
             record("This schedule only.", scope: .schedule("s1"), offset: 46),
             record("Other schedule.", scope: .schedule("s2"), offset: 47),
             record("Allow commands that start with make.", effect: .allow, action: .commands, offset: 48),
@@ -62,7 +62,7 @@ enum NativeRulePromptSelftest {
         ]
         let lines = NativeRulePrompt.statements(records, context: context, now: now)
         try require(lines == ["Keep drafts under a page.", "Same moment, earlier id.", "Never email my landlord.",
-                              "In this project, ask before sending anything.", "This chat only.", "This task only.", "This schedule only.",
+                              "In this project, ask before sending anything.", "This chat only.", "This job only.", "This schedule only.",
                               "Allow commands that start with make."],
                     "every applicable standing record is listed in creation order, other scopes and inactive or limited-use records are left out")
         try require(NativeRulePrompt.statements(records.reversed(), context: context, now: now) == lines, "the order does not depend on how records arrive")
@@ -352,10 +352,10 @@ enum NativeRulePromptSelftest {
         failing.readRules = { throw NativeRulePromptUnavailable() }
         var code = ""
         do { _ = try failing.withCurrentRules() } catch let failure as NativeTaskGenerationFailure { code = failure.code }
-        try require(code == NativeRulePrompt.unavailableCode, "a rule store failure stops worker requests with a retryable reason")
+        try require(code == NativeRulePrompt.unavailableCode, "rules that can't be read stop delegated requests with a reason that can be retried")
         try require(NativeTaskWorkerFailures.pauseMessage(NativeRulePrompt.unavailableCode).contains("saved rules couldn't be read")
                     && NativeTaskWorkerFailures.pauseMessage(NativeRulePrompt.tooLargeCode).contains("don't fit")
-                    && !NativeTaskWorkerFailures.retriesAutomatically(NativeRulePrompt.tooLargeCode), "worker pauses say plainly what stopped them")
+                    && !NativeTaskWorkerFailures.retriesAutomatically(NativeRulePrompt.tooLargeCode), "paused work says plainly what stopped it")
     }
 
     static func workerFailures() async throws {
@@ -364,9 +364,9 @@ enum NativeRulePromptSelftest {
         let identitySource = NativeWorkerIdentitySource()
         identitySource.attach(rules: source)
         let reader = identitySource.ruleReader(conversationID: "c1", taskID: "t1")
-        try require(try reader() == block(["Never email my landlord."]), "a worker reads the rules for its own conversation and task")
-        source.setRecords([record("Task rule.", scope: .task("t1")), record("Other task.", scope: .task("t2"))])
-        try require(try reader() == block(["Task rule."]), "a worker sees its own task's rules and not another task's")
+        try require(try reader() == block(["Never email my landlord."]), "delegated work reads the rules for its own conversation and job")
+        source.setRecords([record("Job rule.", scope: .task("t1")), record("Other job.", scope: .task("t2"))])
+        try require(try reader() == block(["Job rule."]), "delegated work sees its own job's rules and not another job's")
         let orphan = identitySource.ruleReader(conversationID: nil, taskID: "t1")
         var threw = false
         do { _ = try orphan() } catch is NativeRulePromptUnavailable { threw = true }
