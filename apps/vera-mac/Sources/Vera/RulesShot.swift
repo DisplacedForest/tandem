@@ -165,7 +165,8 @@ enum RulesShot {
                                                  statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard))
         }
         seedService(store)
-        store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp_removed_fixture", effect: .allow,
+        store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp_removed_fixture",
+                                             target: NativeRuleTarget.make(.service, "7b1e2f30-4c5d-4e6f-8a7b-9c0d1e2f3a4b:removed"), effect: .allow,
                                              statement: "Always allow: Call HA-MCP Tool in Home Assistant", origin: .confirmCard))
     }
 
