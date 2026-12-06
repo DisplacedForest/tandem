@@ -255,8 +255,8 @@ extension ChatStore {
         let refusals = await carriedRefusals(messageID: gate.turn.userMessageID, said: gate.said, authorizer: gate.authorizer)
         let (profile, usable) = askedWorkProfile()
         let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
-        guard usable, turnOwned(gate.turn),
-              ChatStore.fittedChange(work, connectedToolIDs: dotProfile.connectedToolIDs?.sorted(), said: gate.said, carried: trial,
+        guard usable, dotProfileReady, turnOwned(gate.turn),
+              ChatStore.fittedChange(work, said: gate.said, carried: trial,
                                     refusals: refusals, profile: profile, engine: engine) != nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
@@ -323,10 +323,9 @@ extension ChatStore {
             for title in unsaved.unsure where !unsure.contains(title) { unsure.append(title) }
             let carried = CompanionHoldTools.carried(reference: old, firstAsked: companionFirstAsked(old), snapshots: snapshots, done: done, unsure: unsure)
             let (profile, usable) = askedWorkProfile()
-            guard usable, !dotProfile.isPaused else { continue }
-            let connected = dotProfile.connectedToolIDs?.sorted()
+            guard usable, dotProfileReady, !dotProfile.isPaused else { continue }
             let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
-            guard let request = ChatStore.fittedChange(change.work, connectedToolIDs: connected, said: change.said, carried: carried,
+            guard let request = ChatStore.fittedChange(change.work, said: change.said, carried: carried,
                                                        refusals: change.refusals, profile: profile, engine: engine)?.request else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart

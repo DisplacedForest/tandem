@@ -157,7 +157,7 @@ enum NativeDSHWorker {
         var checkpoint = try restored(task.checkpoint)
         checkpoint.dsh = true
         _ = try environment.ledger.abandonAdmitted(taskID: task.id)
-        guard let context = await environment.context(dot.mode, dot.connectedToolIDs) else {
+        guard let context = await environment.context(dot.mode) else {
             return try NativeCompanionWorker.fail(&checkpoint, code: "companion_missing", message: "The conversation is unavailable, so this work stopped.")
         }
         if let thread = checkpoint.threadID, thread != context.threadID {

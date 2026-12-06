@@ -375,7 +375,7 @@ extension SelfTest {
             store.loadDotProfile()
             store.skipDotSetup()
             store.ensureVeraThread()
-            return store.companionWorkerContext(connectedToolIDs: nil)
+            return store.companionWorkerContext()
         }
         let base = URL(string: "https://search.test")!
         let noURL = try context(base: nil, enabled: [NativeWebTools.searchToolID])
@@ -390,7 +390,7 @@ extension SelfTest {
             var harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text("The beds look fine.") }
             let thread = harness.thread
             let tools = NativeCompanionHarness.tools(harness.service, reconcile: false)
-            harness.environment.context = { _, _ in
+            harness.environment.context = { _ in
                 var context = NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools)
                 context.searchNote = note
                 return context

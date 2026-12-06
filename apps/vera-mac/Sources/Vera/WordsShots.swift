@@ -163,7 +163,7 @@ enum WordsShot {
             display.map { CompanionOverviewModel.taskItem(card: $0.card, reference: reference, decision: nil, hasArtifact: false, date: Date()) }
         }
         store.nativeTaskReferences = reference.map { [$0] } ?? []
-        let model = CompanionOverviewModel(name: CompanionSubject(name).leading, services: "", rules: "", paused: false,
+        let model = CompanionOverviewModel(name: CompanionSubject(name).leading, rules: "", paused: false,
                                            activity: item.map { [$0] } ?? [], outputs: [])
         return CompanionThreadPanel(fixed: model, selectedID: item?.id)
             .padding(20)

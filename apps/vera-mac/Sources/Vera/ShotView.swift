@@ -141,7 +141,7 @@ struct ShotView: View {
         ZStack {
             ShotView(store: store, section: .vera, dotHeader: true).opacity(0.5)
             Color.black.opacity(0.35)
-            DotSheetShot(settings: settings, options: NativeDotShotFixture.options, selected: NativeDotShotFixture.selected)
+            DotSheetShot(settings: settings)
                 .environmentObject(store)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

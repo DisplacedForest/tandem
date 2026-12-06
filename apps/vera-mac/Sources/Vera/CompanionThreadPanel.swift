@@ -108,7 +108,7 @@ struct CompanionThreadPanel: View {
         self.width = width
         self.onClose = onClose
         _selectedID = State(initialValue: selectedID)
-        _model = State(initialValue: fixed ?? CompanionOverviewModel(name: "", services: "", rules: "", paused: false, activity: [], outputs: []))
+        _model = State(initialValue: fixed ?? CompanionOverviewModel(name: "", rules: "", paused: false, activity: [], outputs: []))
     }
 
     private var current: CompanionOverviewModel { fixed ?? model }

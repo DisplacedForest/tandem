@@ -82,7 +82,6 @@ enum CardShot {
                 seedTask(command: variant == "card-task-command", asks: variant == "card-task-asks", store: store)
             }
             let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
-                                                     services: "Can reach every service that is turned on.",
                                                      rules: store.companionRulesSummary, activity: [], results: [])
             content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-stop-left", "card-stop-left-earlier", "card-stop-declined", "card-stop-unconfirmed", "card-stop-old",
@@ -90,7 +89,6 @@ enum CardShot {
             size = CGSize(width: 1180, height: 1040)
             seedStop(variant, store: store)
             let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
-                                                     services: "Can reach every service that is turned on.",
                                                      rules: store.companionRulesSummary, activity: [], results: [])
             content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-rules-popover":

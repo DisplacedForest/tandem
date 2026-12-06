@@ -5,10 +5,8 @@ struct DotSettingsView: View {
     @EnvironmentObject var config: ConfigStore
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    @State private var selected: Set<String> = []
     @State private var rules: [NativeActionClass: NativeRuleChoice] = [:]
     @State private var revokedPrefixes: Set<String> = []
-    @State private var options: [NativeDotServiceOption] = []
     @State private var problem: String?
     @State private var resetFailed: Bool
 
@@ -28,7 +26,7 @@ struct DotSettingsView: View {
                 .environment(\.companionName, displayName).padding(.bottom, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    DotProfileForm(name: $name, selected: $selected, rules: $rules, revokedPrefixes: $revokedPrefixes, options: options)
+                    DotProfileForm(name: $name, rules: $rules, revokedPrefixes: $revokedPrefixes)
                     stateSection
                     startOverSection
                 }
@@ -100,8 +98,6 @@ struct DotSettingsView: View {
 
     private func load() {
         name = config["assistant_name"]
-        options = store.dotServiceOptions()
-        selected = store.dotSelectedServices(options)
         rules = DotProfileCopy.draftRules(store)
         revokedPrefixes = []
     }
@@ -111,11 +107,7 @@ struct DotSettingsView: View {
             problem = failure
             return
         }
-        let connected = store.dotConnectedToolIDs(selected: selected, options: options)
-        store.saveDotProfile {
-            $0.connectedToolIDs = connected
-            $0.setupCompleted = true
-        }
+        store.saveDotProfile { $0.setupCompleted = true }
         DotProfileCopy.commitRules(rules, revokedPrefixes: revokedPrefixes, store: store)
         dismiss()
     }

@@ -592,7 +592,7 @@ enum Shot {
                     .background(Theme.bg)
             )
         } else if view == "companion-saved-detail", let delivered = try? OngoingWorkFixture.deliveredDocumentStore() {
-            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, services: "", rules: "", paused: false,
+            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, rules: "", paused: false,
                                                activity: [delivered.item], outputs: [])
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
             content = AnyView(
@@ -607,7 +607,7 @@ enum Shot {
             let display = try! NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot)
             let item = CompanionOverviewModel.taskItem(card: display.card, reference: reference, decision: nil,
                                                        hasArtifact: true, date: Date())
-            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, services: "", rules: "", paused: false,
+            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, rules: "", paused: false,
                                                activity: [item], outputs: [])
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
             content = AnyView(
@@ -622,7 +622,7 @@ enum Shot {
                             "companion-changed-detail": 2, "companion-newer-detail": 3][view] ?? 0
             let items = OngoingWorkFixture.asideItems(fixture)
             let item = items[position]
-            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, services: "", rules: "", paused: false,
+            let model = CompanionOverviewModel(name: CompanionSubject(CompanionNameShot.name(environment: ProcessInfo.processInfo.environment)).leading, rules: "", paused: false,
                                                activity: items, outputs: [])
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
             content = AnyView(
@@ -639,7 +639,7 @@ enum Shot {
                           "companion-profile-closed-narrow"].contains(view)
             let model = filled ? CompanionOverviewFixture.profileModel(name: store.companion.leading,
                                                                        extraTasks: view == "companion-profile-aside" ? OngoingWorkFixture.asideItems(OngoingWorkFixture.asideStore()) : [])
-                : CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile, services: "",
+                : CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                                rules: "", activity: [], results: [],
                                                lastMessage: store.conversations.first { $0.id == store.veraThreadID }?.messages.last?.createdAt)
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
@@ -675,7 +675,7 @@ enum Shot {
                 if introduction { store.dotProfile = NativeDotProfile() }
             }
             let model = populated && !introduction && !refinement ? CompanionOverviewFixture.model(name: store.companion.leading)
-                : CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile, services: "Can reach every service that is turned on.",
+                : CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                                rules: store.companionRulesSummary, activity: [], results: [])
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
             content = AnyView(

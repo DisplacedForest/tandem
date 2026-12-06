@@ -28,7 +28,7 @@ extension SelfTest {
         store.nativeSchedulerLoop = nil
 
         try require(store.dotProfileLoaded && !store.dotProfile.setupCompleted
-                    && store.dotProfile.state == .active && store.dotProfile.connectedToolIDs == nil, "A fresh install starts with an empty profile that still needs setup")
+                    && store.dotProfile.state == .active && store.dotProfileReady, "A fresh install starts with an empty profile that still needs setup")
         try require(try NativeDotProfileStore(database: repository.database).load() == nil, "Nothing is stored until setup is answered")
         store.skipDotSetup()
         try require(store.dotProfile.setupCompleted, "Skipping setup marks it answered")
@@ -42,7 +42,7 @@ extension SelfTest {
         try require(reopened.dotProfile.state == .paused && reopened.dotProfile.setupCompleted,
                     "A second store over the same database loads the same state")
         let partial = try JSONDecoder().decode(NativeDotProfile.self, from: Data("{\"goal\":\"Plan the garden\"}".utf8))
-        try require(partial.state == .active && !partial.setupCompleted && partial.connectedToolIDs == nil,
+        try require(partial.state == .active && !partial.setupCompleted,
                     "Older or partial profile JSON still loads with defaults")
         store.setDotState(.active)
 
@@ -83,14 +83,7 @@ extension SelfTest {
         try require(unnamed.hasPrefix("You are the user's standing assistant.") && unnamed.contains(NativeDotContext.coordinatorNote)
                     && unnamed.count <= NativeDotContext.limit, "An unnamed companion keeps the coordinator role")
 
-        store.saveDotProfile { $0.connectedToolIDs = ["a"] }
-        try require(store.dotToolIDs(base: ["a", "b"]) == ["a"], "Connected services narrow the tools")
-        store.saveDotProfile { $0.connectedToolIDs = nil }
-        try require(store.dotToolIDs(base: ["a", "b"]) == ["a", "b"], "No selection passes every enabled tool")
-        let options = [NativeDotServiceOption(id: "a", name: "A", detail: "", toolIDs: ["a"]),
-                       NativeDotServiceOption(id: "service:s", name: "S", detail: "", toolIDs: ["s1", "s2"])]
-        try require(store.dotConnectedToolIDs(selected: ["a", "service:s"], options: options) == nil
-                    && store.dotConnectedToolIDs(selected: ["service:s"], options: options) == ["service:s", "s1", "s2"], "Service choices map to tool sets")
+        try require(store.dotToolIDs(base: ["a", "b"]) == ["a", "b"], "The companion gets every tool Settings allows")
 
         try await checkTurnTools(store, veraID: veraID, focusedID: focused.id)
         try checkRuleDrafts(store, veraID: veraID)
@@ -192,16 +185,9 @@ extension SelfTest {
 
         let summary = store.dotRemovalSummary()
         try require(summary.messages == 3 && summary.memories == 1 && summary.proposals == 1 && summary.schedules == 1
-                    && summary.artifacts == 1 && !summary.services, "The removal summary counts what start over removes: \(summary)")
+                    && summary.artifacts == 1, "The removal summary counts what start over removes: \(summary)")
         try require(summary.sentence == "This removes 3 messages, 1 memory, 1 suggested memory and 1 schedule. Your Library is kept.",
                     "The removal summary reads plainly: \(summary.sentence)")
-        store.saveDotProfile { $0.connectedToolIDs = ["a"] }
-        let withServices = store.dotRemovalSummary()
-        try require(withServices.services && withServices.sentence
-                    == "This removes 3 messages, 1 memory, 1 suggested memory, 1 schedule and the service choices. Your Library is kept.",
-                    "The removal summary lists the service choices when some were made: \(withServices.sentence)")
-        let servicesOnly = NativeDotRemovalSummary(services: true)
-        try require(servicesOnly.sentence == "This removes the service choices.", "Service choices alone read plainly: \(servicesOnly.sentence)")
 
         store.openVeraThread()
         store.resetDot()
@@ -228,7 +214,7 @@ extension SelfTest {
         let savedReset = try NativeDotProfileStore(database: repository.database).load()
         try require(store.dotProfile == resetProfile && !store.dotProfile.setupCompleted
                     && savedReset?.needsIntroduction == true
-                    && savedReset?.connectedToolIDs == nil && savedReset?.setupCompleted == false,
+                    && savedReset?.setupCompleted == false,
                     "Reset persists the introduction request with default profile choices")
         try require(store.conversationRules(for: freshID).isEmpty, "The fresh thread starts with the global rules")
         try checkHeaderSummary()
@@ -253,16 +239,11 @@ extension SelfTest {
         let search = NativeWebTools.searchToolID
         let mention = "@Search the web for greenhouse vents"
         store.updateNativeToolConsent(["a"])
-        store.saveDotProfile { $0.connectedToolIDs = nil }
         let veraTools = store.turnToolAuthority(for: turn(store, conversationID: veraID, text: mention)).1
         let focusedTools = store.turnToolAuthority(for: turn(store, conversationID: focusedID, text: mention)).1
         try require(!veraTools.contains(search) && veraTools.contains("a"), "A mention cannot restore a tool that is off in Settings in the Vera thread: \(veraTools)")
         try require(focusedTools.contains(search), "Focused chats keep mention consent: \(focusedTools)")
         store.updateNativeToolConsent(["a", search])
-        store.saveDotProfile { $0.connectedToolIDs = ["a"] }
-        let notConnected = store.turnToolAuthority(for: turn(store, conversationID: veraID, text: mention)).1
-        try require(notConnected == ["a"], "A mention cannot restore a service the Vera thread turned off: \(notConnected)")
-        store.saveDotProfile { $0.connectedToolIDs = nil }
         let both = store.turnToolAuthority(for: turn(store, conversationID: veraID, text: mention)).1
         try require(both.contains(search), "A mention of a tool that is on and connected still counts: \(both)")
         store.updateNativeToolConsent([])
@@ -386,9 +367,7 @@ extension SelfTest {
     private static func checkCorruptProfile(folder: URL) async throws {
         let require = NativeTaskFixture.require
         let odd = try JSONDecoder().decode(NativeDotProfile.self, from: Data("{\"goal\":\"Plan\",\"state\":\"sleeping\",\"connected_tool_ids\":\"oops\"}".utf8))
-        try require(odd.state == .paused && odd.connectedToolIDs == [], "An unknown state pauses and malformed services connect nothing")
-        let cleared = try JSONDecoder().decode(NativeDotProfile.self, from: Data("{\"connected_tool_ids\":null,\"state\":\"active\"}".utf8))
-        try require(cleared.connectedToolIDs == nil && cleared.state == .active, "A null service list still means every enabled tool")
+        try require(odd.state == .paused, "An unknown state pauses, and an old list in any shape is ignored")
         let url = folder.appendingPathComponent("corrupt.sqlite")
         let repository = try LocalChatRepository(url: url)
         try await repository.database.write { db in
@@ -397,13 +376,14 @@ extension SelfTest {
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
                               nativeAssistantName: "Ada", artifactPersistenceEnabled: false)
         await store.connect()
-        try require(store.dotProfile.state == .paused && store.dotProfile.connectedToolIDs == [] && store.dotProfile.setupCompleted,
-                    "A profile that can't be read fails closed: \(store.dotProfile)")
-        try require(store.chatConfigurationError?.contains("Scheduled work is paused and no services are connected until the settings are saved again.") == true,
+        try require(!store.dotProfileReady && store.dotProfile.setupCompleted,
+                    "A profile that can't be read fails closed without inventing a list: \(store.dotProfile)")
+        try require(store.chatConfigurationError?.contains("Nothing is started or run on a schedule until you save these settings again.") == true,
                     "The failure says what is held and how to fix it: \(store.chatConfigurationError ?? "")")
-        try require(store.dotToolIDs(base: ["a", "b"]).isEmpty && !store.dotProfile.allowsScheduledRun(runsAsCompanion: true), "Nothing runs or connects while the profile is unreadable")
-        store.saveDotProfile { $0.connectedToolIDs = ["a"] }
-        try require(try NativeDotProfileStore(database: repository.database).load()?.connectedToolIDs == ["a"], "Saving the settings repairs the stored profile")
+        try require(store.dotToolIDs(base: ["a", "b"]).isEmpty, "Nothing runs while the profile is unreadable")
+        store.saveDotProfile { $0.setupCompleted = true }
+        try require(store.dotProfileReady && store.dotToolIDs(base: ["a", "b"]) == ["a", "b"]
+                    && (try NativeDotProfileStore(database: repository.database).load()) != nil, "Saving the settings repairs the stored profile")
         store.stopNativeTaskRecovery()
     }
 

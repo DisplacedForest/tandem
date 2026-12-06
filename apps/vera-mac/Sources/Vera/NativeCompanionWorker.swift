@@ -29,7 +29,7 @@ struct NativeCompanionWorkerAuthority: Sendable {
 }
 
 struct NativeCompanionWorkerEnvironment: Sendable {
-    var context: @Sendable (_ mode: String, _ connectedToolIDs: [String]?) async -> NativeCompanionWorkerContext?
+    var context: @Sendable (_ mode: String) async -> NativeCompanionWorkerContext?
     var authority: @Sendable (_ conversationID: String, _ requestText: String) -> NativeCompanionWorkerAuthority
     var ledger: NativeEffectLedgerStore
     var tasks: NativeTaskStore
@@ -295,7 +295,7 @@ enum NativeCompanionWorker {
         guard let dot = payload.dot else { return .failed(checkpoint: NativeTaskStore.emptyObject, reason: "worker_error") }
         var checkpoint = (try? JSONDecoder().decode(NativeCompanionCheckpoint.self, from: task.checkpoint)) ?? NativeCompanionCheckpoint()
         _ = try environment.ledger.abandonAdmitted(taskID: task.id)
-        guard let context = await environment.context(dot.mode, dot.connectedToolIDs) else {
+        guard let context = await environment.context(dot.mode) else {
             return try fail(&checkpoint, code: "companion_missing", message: "The companion conversation is unavailable, so this work stopped.")
         }
         if let thread = checkpoint.threadID, thread != context.threadID {

@@ -200,7 +200,6 @@ final class ChatStore: ObservableObject {
     let turnDeclineSource = NativeDeclineSource()
     private(set) var nativeMemoryService: (any NativeMemoryServing)?
     let nativeMCP: NativeMCPManager?
-    var serviceReports: AnyCancellable?
     let serviceRuleRecovery = NativeServiceRuleRecovery()
     var serviceRuleTags: AnyCancellable?
     private var nativeToolRegistry: NativeToolRegistry
@@ -250,6 +249,7 @@ final class ChatStore: ObservableObject {
     var nativeScheduleStore: NativeScheduleStore?
     @Published var dotProfile = NativeDotProfile()
     @Published var dotProfileLoaded = false
+    @Published var dotProfileReady = true
     var dotResetGeneration = 0
     var companionNameWriter: ((String) throws -> Void)?
     var companionNameResolver: (() -> String?)?

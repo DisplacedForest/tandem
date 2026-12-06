@@ -256,18 +256,18 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
 
     let assignment: String
     let mode: String
-    let connectedToolIDs: [String]?
     let scheduleID: String?
     let said: String?
     let carried: NativeCompanionCarried?
     let refusals: NativeCarriedRefusals?
     private var savedGoal: NativeCarriedJSON? = nil
+    private var savedTools: NativeCarriedJSON? = nil
 
     var origin: NativeRunOrigin { NativeRunOrigin(mode: mode, scheduleID: scheduleID) }
 
     var typedRequest: String { said ?? "" }
 
-    init(assignment: String, mode: String, connectedToolIDs: [String]? = nil, scheduleID: String? = nil, said: String? = nil,
+    init(assignment: String, mode: String, scheduleID: String? = nil, said: String? = nil,
          carried: NativeCompanionCarried? = nil, refusals: NativeCarriedRefusals? = nil, admitting: Bool = true) throws {
         let cleanAssignment = assignment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAssignment.isEmpty else {
@@ -278,13 +278,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         }
         guard Self.modes.contains(mode) else {
             throw NativeTaskError.invalidRequest("This must start manually, on a schedule or on its own.")
-        }
-        if let connectedToolIDs {
-            guard Set(connectedToolIDs).count == connectedToolIDs.count,
-                  connectedToolIDs.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128
-                      && $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }) else {
-                throw NativeTaskError.invalidRequest("Connected services must be a list of distinct names.")
-            }
         }
         guard NativeRunOrigin.validSchedule(scheduleID), scheduleID == nil || mode == "scheduled" else {
             throw NativeTaskError.invalidRequest("The schedule for this work isn't valid.")
@@ -300,13 +293,12 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         self.said = said
         self.assignment = cleanAssignment
         self.mode = mode
-        self.connectedToolIDs = connectedToolIDs
         self.scheduleID = scheduleID
     }
 
     enum CodingKeys: String, CodingKey {
         case assignment, mode, goal
-        case connectedToolIDs = "connected_tool_ids"
+        case savedTools = "connected_tool_ids"
         case scheduleID = "schedule_id"
         case said, carried, refusals
     }
@@ -315,12 +307,12 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(assignment: container.decode(String.self, forKey: .assignment),
                       mode: container.decode(String.self, forKey: .mode),
-                      connectedToolIDs: container.decodeIfPresent([String].self, forKey: .connectedToolIDs),
                       scheduleID: container.decodeIfPresent(String.self, forKey: .scheduleID),
                       said: container.decodeIfPresent(String.self, forKey: .said),
                       carried: container.decodeIfPresent(NativeCompanionCarried.self, forKey: .carried),
                       refusals: container.decodeIfPresent(NativeCarriedRefusals.self, forKey: .refusals), admitting: false)
         savedGoal = NativeCarriedJSON.carried(container, .goal)
+        savedTools = NativeCarriedJSON.carried(container, .savedTools)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -328,7 +320,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encode(assignment, forKey: .assignment)
         try container.encode(mode, forKey: .mode)
         try NativeCarriedJSON.carry(savedGoal, &container, .goal)
-        try container.encodeIfPresent(connectedToolIDs, forKey: .connectedToolIDs)
+        try NativeCarriedJSON.carry(savedTools, &container, .savedTools)
         try container.encodeIfPresent(scheduleID, forKey: .scheduleID)
         try container.encodeIfPresent(said, forKey: .said)
         try container.encodeIfPresent(carried, forKey: .carried)

@@ -228,7 +228,7 @@ enum CompanionTalkControlFixture {
     static func startElsewhere(_ harness: Harness, _ assignment: String) async throws -> NativeTaskReference {
         guard let service = harness.store.nativeTaskService else { throw NativeTaskFixture.Failure.assertion("The service exists") }
         let origin = try NativeTaskFixture.origin(harness.repository)
-        let reference = try await service.submit(origin: origin, request: try ChatStore.companionRequest(assignment, connectedToolIDs: nil, said: ""))
+        let reference = try await service.submit(origin: origin, request: try ChatStore.companionRequest(assignment, said: ""))
         harness.store.reloadNativeTaskReferences()
         return reference
     }
@@ -759,7 +759,7 @@ enum CompanionTalkControlFixture {
         try harness.repository.saveMessage(user, conversationID: harness.threadID, ordinal: 9000)
         try harness.repository.saveMessage(assistant, conversationID: harness.threadID, ordinal: 9001)
         let later = try await service.submit(origin: NativeTaskOrigin(conversationID: harness.threadID, userMessageID: user.id, assistantMessageID: assistant.id),
-                                             request: try ChatStore.companionRequest(seeds, connectedToolIDs: nil, said: ""))
+                                             request: try ChatStore.companionRequest(seeds, said: ""))
         harness.store.reloadNativeTaskReferences()
         try await settle(harness, later, .going)
         open.value = true
