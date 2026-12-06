@@ -179,6 +179,7 @@ enum NativeDocumentWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue writing this document."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if failure.code == NativeRulePrompt.changedCode { return try progress(checkpoint) }
             if failure.code == "request_conflict", checkpoint.conflictStep != checkpoint.stepKey {
                 checkpoint.conflictStep = checkpoint.stepKey
                 checkpoint.attempt = freshAttempt()
@@ -786,7 +787,9 @@ enum NativeDocumentWorker {
         }
         let attempt = checkpoint.attempt
         func call(_ phase: String, _ messages: [NativeTaskGenerationMessage]) async throws -> String {
-            try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)
+            try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard) {
+                try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)
+            }
         }
         let again = NativeTaskWorkerFailures.askingAgainNote
         switch checkpoint.phase {

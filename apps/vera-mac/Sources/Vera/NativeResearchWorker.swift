@@ -131,6 +131,17 @@ struct NativeWorkerIdentity: Sendable {
     var rules: String?
     var readRules: (@Sendable () throws -> String?)?
 
+    var rulesGuard: (@Sendable ([NativeTaskGenerationMessage]) throws -> [NativeTaskGenerationMessage])? {
+        guard let readRules else { return nil }
+        let sent = rules
+        return { messages in
+            let now: String?
+            do { now = try readRules() } catch { throw NativeTaskGenerationFailure(code: NativeRulePrompt.unavailableCode) }
+            guard now == sent else { throw NativeTaskGenerationFailure(code: NativeRulePrompt.changedCode) }
+            return messages
+        }
+    }
+
     func withCurrentRules() throws -> NativeWorkerIdentity {
         guard let readRules else { return self }
         var copy = self
@@ -157,11 +168,11 @@ final class NativeWorkerIdentitySource: @unchecked Sendable {
         lock.withLock { ruleSource = rules }
     }
 
-    func ruleReader(conversationID: String?, taskID: String) -> @Sendable () throws -> String? {
+    func ruleReader(conversationID: String?, taskID: String, scheduleID: String? = nil) -> @Sendable () throws -> String? {
         let source = lock.withLock { ruleSource }
         return {
             guard let source, let conversationID else { throw NativeRulePromptUnavailable() }
-            return try NativeRulePrompt.section(source, conversationID: conversationID, taskID: taskID)
+            return try NativeRulePrompt.section(source, conversationID: conversationID, taskID: taskID, scheduleID: scheduleID)
         }
     }
 
@@ -387,6 +398,7 @@ enum NativeResearchWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this research."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if failure.code == NativeRulePrompt.changedCode { return try progress(checkpoint) }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 checkpoint.failureReason = failure.code
                 return NativeTaskStepResult(state: .failed, checkpoint: try checkpoint.encoded(), event: "failed",
@@ -482,7 +494,9 @@ enum NativeResearchWorker {
         let attempt = checkpoint.attempt
         func call(_ messages: [NativeTaskGenerationMessage]) async throws -> String {
             defer { ordinal += 1 }
-            return try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: ordinal, messages: messages)
+            return try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard) {
+                try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: ordinal, messages: messages)
+            }
         }
         if checkpoint.retry {
             let reply = task.decisionReply.flatMap { try? NativeTaskStore.object($0) }

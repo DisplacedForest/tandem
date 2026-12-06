@@ -50,11 +50,9 @@ enum NativeDSHWorker {
     static let outputLimitMessage = "Max output tokens in Settings is larger than this model can hold, so this work didn't start. Lower it or clear it in the model's profile, then start the work again."
     static let notFinishedReason = "not_finished"
     static let failureReasons = ["unavailable": "execution_unavailable", "response_cut_short": "reply_cut_short",
-                                 "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large",
-                                 NativeRulePrompt.tooLargeCode: NativeRulePrompt.tooLargeCode]
+                                 "response_empty": "reply_empty", "report_limit": "report_too_large", "output_limit": "output_limit_too_large"]
     static let failureMessages = ["execution_unavailable": unavailableMessage, "execution_failed": stoppedMessage, "reply_cut_short": cutShortMessage,
-                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage,
-                                  NativeRulePrompt.tooLargeCode: NativeRulePrompt.tooLargeMessage]
+                                  "reply_empty": emptyMessage, "report_too_large": reportLimitMessage, "output_limit_too_large": outputLimitMessage]
     typealias Driver = @Sendable (Data, @escaping @Sendable (Data) async throws -> Data) async throws -> Data
 
     static func generationAttempt(_ attempt: String, nonce: String) -> String {
@@ -114,10 +112,13 @@ enum NativeDSHWorker {
         return nil
     }
 
-    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, tools: [NativeToolSchema]?,
-                        contextTokens: Int, outputTokens: Int) throws -> [NativeTaskGenerationMessage] {
+    static func current(_ messages: [NativeTaskGenerationMessage], opening: String, fresh: String, passThrough: Bool = false,
+                        tools: [NativeToolSchema]?, contextTokens: Int, outputTokens: Int) throws -> [NativeTaskGenerationMessage] {
         guard let index = messages.firstIndex(where: { $0.role == "system" }),
-              let range = messages[index].content.range(of: opening) else { throw NativeDSHFailure(code: "protocol") }
+              let range = messages[index].content.range(of: opening) else {
+            if passThrough { return messages }
+            throw NativeDSHFailure(code: "protocol")
+        }
         var result = messages
         if fresh != opening {
             var content = messages[index].content
@@ -129,7 +130,7 @@ enum NativeDSHWorker {
         let latest = result.last(where: { $0.role != "system" })?.content ?? ""
         guard NativeRulePrompt.fits(system: result[index].content, latest: latest, toolBytes: toolBytes,
                                     contextTokens: contextTokens, outputTokens: outputTokens) else {
-            throw NativeDSHFailure(code: NativeRulePrompt.tooLargeCode)
+            throw NativeTaskGenerationFailure(code: NativeRulePrompt.tooLargeCode)
         }
         return result
     }
@@ -236,11 +237,18 @@ enum NativeDSHWorker {
                 if let tools {
                     guard tools == offered else { throw NativeDSHFailure(code: "tool_inventory") }
                 }
-                let messages = request.purpose == "compaction" ? request.messages
-                    : try current(request.messages, opening: opening, fresh: try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt),
-                                  tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
-                let result = try await wrappedModel("work-\(round)", attempt, ordinal.next(), messages,
-                    tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
+                let compaction = request.purpose == "compaction"
+                let fresh = try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt)
+                let messages = try current(request.messages, opening: opening, fresh: fresh, passThrough: compaction,
+                                           tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                let prepare: @Sendable ([NativeTaskGenerationMessage]) throws -> [NativeTaskGenerationMessage] = { waited in
+                    try current(waited, opening: fresh, fresh: try run.systemPrompt(finishing: closing, stoppedOnRepairs: stoppedOnRepairs, now: startedAt),
+                                passThrough: true, tools: tools, contextTokens: contextTokens, outputTokens: outputTokens)
+                }
+                let result = try await NativeTaskRequestPreparation.$prepare.withValue(prepare) {
+                    try await wrappedModel("work-\(round)", attempt, ordinal.next(), messages,
+                        tools, tools == nil || closing ? "none" : request.toolChoice ?? "auto")
+                }
                 guard result.finishReason != "length" else { throw NativeDSHFailure(code: "response_cut_short") }
                 guard ["stop", "tool_calls"].contains(result.finishReason) else { throw NativeDSHFailure(code: "incomplete") }
                 return try nativeTaskEncoded(NativeDSHModelResult(id: request.id, content: result.content,

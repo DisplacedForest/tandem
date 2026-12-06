@@ -7,6 +7,45 @@ final class NativeRulePromptRecorder: @unchecked Sendable {
     func note(_ messages: [NativeTaskGenerationMessage]) { lock.withLock { seen.append(messages) } }
 }
 
+final class NativeRulePromptReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private let first: String?
+    private let later: String?
+    init(first: String?, later: String?) { self.first = first; self.later = later }
+    var calls: Int { lock.withLock { count } }
+    func next() -> String? { lock.withLock { count += 1; return count == 1 ? first : later } }
+}
+
+final class NativeRulePromptWaitTransport: NativeChatTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits = 0
+    private var sent: [[NativeChatMessage]] = []
+    private let whileWaiting: @Sendable () -> Void
+    init(whileWaiting: @escaping @Sendable () -> Void) { self.whileWaiting = whileWaiting }
+    var histories: [[NativeChatMessage]] { lock.withLock { sent } }
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        stream(messages: messages, model: model, tools: tools, validateRequest: {})
+    }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
+                validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let first = lock.withLock { waits += 1; return waits == 1 }
+        if first { whileWaiting() }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await validateRequest()
+                    self.lock.withLock { self.sent.append(messages) }
+                    continuation.yield(NativeChatStreamSnapshot(content: "Done.", toolCalls: [], finishReason: "stop"))
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
 enum NativeRulePromptSelftest {
     static func require(_ value: Bool, _ message: String) throws {
         if !value { throw NativeTaskFixture.Failure.assertion("Rules in requests: " + message) }
@@ -30,6 +69,8 @@ enum NativeRulePromptSelftest {
         try assembly()
         try await chatLoop()
         try await chatTooSmall()
+        try await chatWaiting()
+        try await chatTrimsHistory()
         try await chatStore()
         try await companionChat()
         try await companionWorker()
@@ -37,6 +78,7 @@ enum NativeRulePromptSelftest {
         try await dshAdapter()
         try workers()
         try await workerFailures()
+        try await workerChangeWhileWaiting()
     }
 
     static func renderer() throws {
@@ -188,6 +230,42 @@ enum NativeRulePromptSelftest {
         try require(roomy.histories.first?.first?.content.contains(rules) == true, "rules that fit are sent whole")
     }
 
+    static func chatWaiting() async throws {
+        let source = NativeRuleSource()
+        source.setRecords([record("Never email my landlord.", id: "landlord")])
+        let transport = NativeRulePromptWaitTransport {
+            source.setRecords([record("Never email my landlord.", id: "landlord"), record("Reply in French.", offset: 5, id: "french")])
+        }
+        let compose: @Sendable (String?) -> String = { rules in "Base prompt." + (rules.map { "\n\n" + $0 } ?? "") }
+        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [])).refreshing {
+            let rules = try NativeRulePrompt.section(source, conversationID: "c1")
+            return (compose(rules), rules != nil)
+        }
+        var final: NativeToolTurnSnapshot?
+        for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "system", content: compose(block(["Never email my landlord."]))),
+                                                         NativeChatMessage(role: "user", content: "Hi")],
+                                              model: "local-model", enabledToolIDs: []) { final = snapshot }
+        try require(final?.content == "Done." && transport.histories.count == 1
+                    && transport.histories[0].first?.content == compose(block(["Never email my landlord.", "Reply in French."])),
+                    "a rule changed while the request waited for the model is sent instead of the old one, without failing the reply")
+    }
+
+    static func chatTrimsHistory() async throws {
+        let rules = block(["Never email my landlord."])
+        let old = String(repeating: "Earlier talk. ", count: 300)
+        let transport = ScriptedNativeToolTransport(rounds: [[NativeChatStreamSnapshot(content: "Hi.", toolCalls: [], finishReason: "stop")]])
+        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), contextTokens: { 1_500 }, outputTokens: 500)
+            .refreshing { ("Base.\n\n" + rules, true) }
+        for try await _ in loop.stream(messages: [NativeChatMessage(role: "system", content: "Base.\n\n" + rules),
+                                                  NativeChatMessage(role: "user", content: old), NativeChatMessage(role: "assistant", content: old),
+                                                  NativeChatMessage(role: "user", content: "What now?")],
+                                       model: "local-model", enabledToolIDs: []) {}
+        let sent = transport.histories.first ?? []
+        try require(sent.map(\.role) == ["system", "user"] && sent.last?.content == "What now?" && sent.first?.content.contains(rules) == true,
+                    "older history is dropped first so the rules and the current message fit")
+        try require(NativeToolResultBudget.size(sent) <= NativeToolResultBudget.promptRoom(1_500, 500), "the whole request that is sent fits")
+    }
+
     @MainActor
     static func chatStore() async throws {
         let transport = NativePreferenceStubTransport(classifierReply: "{}")
@@ -262,30 +340,44 @@ enum NativeRulePromptSelftest {
         let rules = harness.rules
         guard let task = try harness.store.claim(workerTypes: ["companion"]) else { throw NativeTaskFixture.Failure.assertion("A step is queued") }
         let opening = NativeTypedText()
+        let waits = NativeRulePromptRecorder()
         let driver: NativeDSHWorker.Driver = { start, call in
             let system = try capture(start)
             opening.value = system
-            _ = try await call(try callback(system, purpose: "compaction", id: "squeeze"))
             _ = try await call(try callback(system, id: "first"))
             rules.setRecords([record("Never email my landlord.", id: "landlord"), record("Reply in French.", offset: 5, id: "french")])
+            _ = try await call(try callback(system, purpose: "compaction", id: "squeeze"))
             _ = try await call(try callback(system, id: "second"))
             rules.setRecords([record("Reply in French.", offset: 5, id: "french")])
             _ = try await call(try callback(system, id: "third"))
+            _ = try await call(try JSONSerialization.data(withJSONObject: ["id": "summary", "purpose": "compaction", "tools": [], "toolChoice": "none",
+                "messages": [["role": "system", "content": "Summarize the conversation."], ["role": "user", "content": "Earlier turns."]]]))
             return try JSONSerialization.data(withJSONObject: ["type": "final", "snapshot": ["log": [:]], "content": "Done."])
         }
         let stepped = try await NativeDSHWorker.step(task, environment: harness.environment, driver: driver) { phase, attempt, ordinal, messages, tools, _ in
             seen.note(messages)
+            if let prepare = NativeTaskRequestPreparation.prepare, messages.contains(where: { $0.content.contains("Runtime preamble.") }) {
+                let waited = rules.currentRecords
+                rules.setRecords(waited + [record("Waited rule.", offset: 9, id: "waited")])
+                let prepared = try prepare(messages)
+                rules.setRecords(waited)
+                waits.note(prepared)
+            }
             return try model.complete(phase, attempt + "-\(ordinal)", messages, tools)
         }
-        let systems = Array(seen.requests.map { $0.first { $0.role == "system" }?.content ?? "" }.prefix(4))
-        try require(systems.count == 4 && stepped.state != .failed, "every callback reaches the model")
-        try require(systems[0] == "Runtime preamble.\n\n" + (opening.value ?? "") + "\n\nRuntime tools.", "a compaction request passes through as the runtime sent it")
-        try require(systems[1].contains(block(["Never email my landlord."])) && systems[1].hasPrefix("Runtime preamble.") && systems[1].hasSuffix("Runtime tools."),
+        let systems = Array(seen.requests.map { $0.first { $0.role == "system" }?.content ?? "" }.prefix(5))
+        try require(systems.count == 5 && stepped.state != .failed && opening.value != nil, "every callback reaches the model")
+        try require(systems[0].contains(block(["Never email my landlord."])) && systems[0].hasPrefix("Runtime preamble.") && systems[0].hasSuffix("Runtime tools."),
                     "the first callback carries the rules inside the runtime's own text")
+        try require(systems[1].contains(block(["Never email my landlord.", "Reply in French."])),
+                    "a compaction request that carries the host instructions gets the rules as they are now")
         try require(systems[2].contains(block(["Never email my landlord.", "Reply in French."])), "a rule added between callbacks reaches the next one")
         try require(systems[3].contains(block(["Reply in French."])) && !systems[3].contains("landlord"),
                     "a rule removed between callbacks is gone from the next one, even though the runtime kept the old text")
+        try require(systems[4] == "Summarize the conversation.", "a compaction request without the host instructions passes through untouched")
 
+        try require(waits.requests.count == 4 && waits.requests.allSatisfy { $0.first { $0.role == "system" }?.content.contains("- Waited rule.") == true },
+                    "a rule changed while a callback waited for the model is in the request that is sent")
         let unchanged = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: "pre opening post"),
                                                      NativeTaskGenerationMessage(role: "user", content: "hi")],
                                                     opening: "opening", fresh: "opening", tools: nil, contextTokens: 32768, outputTokens: 4096)
@@ -302,8 +394,9 @@ enum NativeRulePromptSelftest {
         do {
             _ = try NativeDSHWorker.current([NativeTaskGenerationMessage(role: "system", content: big), NativeTaskGenerationMessage(role: "user", content: "hi")],
                                             opening: big, fresh: big, tools: nil, contextTokens: 120, outputTokens: 40)
-        } catch let failure as NativeDSHFailure { tooBig = failure.code == NativeRulePrompt.tooLargeCode }
-        try require(tooBig, "rules that can't fit in a callback stop it before inference")
+        } catch let failure as NativeTaskGenerationFailure { tooBig = failure.code == NativeRulePrompt.tooLargeCode }
+        try require(tooBig && !NativeTaskWorkerFailures.retriesAutomatically(NativeRulePrompt.tooLargeCode),
+                    "rules that can't fit in a callback stop it before inference and pause for Retry")
     }
 
     @MainActor
@@ -367,6 +460,9 @@ enum NativeRulePromptSelftest {
         try require(try reader() == block(["Never email my landlord."]), "delegated work reads the rules for its own conversation and job")
         source.setRecords([record("Job rule.", scope: .task("t1")), record("Other job.", scope: .task("t2"))])
         try require(try reader() == block(["Job rule."]), "delegated work sees its own job's rules and not another job's")
+        source.setRecords([record("Schedule rule.", scope: .schedule("s1")), record("Other schedule.", scope: .schedule("s2"))])
+        try require(try identitySource.ruleReader(conversationID: "c1", taskID: "t1", scheduleID: "s1")() == block(["Schedule rule."]),
+                    "scheduled work sees its own schedule's rules and not another schedule's")
         let orphan = identitySource.ruleReader(conversationID: nil, taskID: "t1")
         var threw = false
         do { _ = try orphan() } catch is NativeRulePromptUnavailable { threw = true }
@@ -375,5 +471,27 @@ enum NativeRulePromptSelftest {
         threw = false
         do { _ = try unattached() } catch is NativeRulePromptUnavailable { threw = true }
         try require(threw, "work started before the rule store is ready stops instead of running without rules")
+    }
+
+    @MainActor
+    static func workerChangeWhileWaiting() async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let reads = NativeRulePromptReads(first: block(["Old rule."]), later: block(["New rule."]))
+        let recorder = NativeRulePromptRecorder()
+        let harness = try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter(), identity: { _ in
+            var identity = NativeWorkerIdentity(assistantName: nil, ownerName: "Jordan")
+            identity.readRules = { reads.next() }
+            return identity
+        }) { job in
+            recorder.note(job.messages)
+            return "{\"subquestions\": [\"What is Luma?\"]}"
+        }
+        try await harness.start()
+        _ = try await harness.submit("Research a fictional moon")
+        let sent = try await harness.wait(seconds: 30) { !recorder.requests.isEmpty }
+        await harness.stop()
+        let system = recorder.requests.first?.first { $0.role == "system" }?.content ?? ""
+        try require(sent && system.contains("- New rule.") && !system.contains("Old rule.") && reads.calls >= 4,
+                    "work whose rules changed while it waited for the model starts that step again with the current rules")
     }
 }
