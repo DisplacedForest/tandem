@@ -32,16 +32,15 @@ enum NativeTaskTools {
         return base.union([toolID])
     }
 
-    static func briefed(_ request: NativeResearchTaskRequest, _ brief: NativeTaskBrief) -> NativeResearchTaskRequest {
+    static let tooLongToCarry = "Your message is too long to hand off along with everything it asks for. Nothing was started. Split it into smaller requests."
+
+    static func briefed(_ request: NativeResearchTaskRequest, _ brief: NativeTaskBrief) throws -> NativeResearchTaskRequest {
         let room = NativeTaskStore.maximumJSONBytes - NativeResourcePolicy.jobFrameBytes
-        func fits(_ candidate: NativeResearchTaskRequest) -> Bool {
-            ((try? NativeTaskStore.canonical(nativeTaskEncoded(NativeResearchTaskPayload(request: candidate)), limit: .max))?.count ?? .max) <= room
+        guard let whole = try? request.briefed(brief),
+              ((try? NativeTaskStore.canonical(nativeTaskEncoded(NativeResearchTaskPayload(request: whole)), limit: .max))?.count ?? .max) <= room else {
+            throw NotStarted(message: tooLongToCarry)
         }
-        if let whole = try? request.briefed(brief), fits(whole) { return whole }
-        let lean = NativeTaskBrief(outcome: brief.outcome, words: nil, exclusions: brief.exclusions, origin: brief.origin,
-                                   services: brief.services, rules: brief.rules, checks: brief.checks, format: brief.format, prior: brief.prior)
-        if let shorter = try? request.briefed(lean), fits(shorter) { return shorter }
-        return request
+        return whole
     }
 
     static func definition(service: NativeTaskHandoffService, origin: NativeTaskOrigin,
@@ -126,7 +125,9 @@ enum NativeTaskTools {
                     request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables, workerType: workerType, title: title)
                 }
                 if let brief, let made = try await brief(request, checks) {
-                    request = briefed(request, made)
+                    do { request = try briefed(request, made) } catch let refusal as NotStarted {
+                        return .object(["message": .string(refusal.message), "started": .bool(false)])
+                    }
                 }
                 var placed = origin
                 if general != nil, let position, position > 0 { placed.index = position }

@@ -41,14 +41,16 @@ enum NativeTaskBriefSelftest {
         let saved = store.addRuleRecord(NativeRuleRecord(action: nil, effect: .forbid, statement: "Never email the garden club."))
         let origin = NativeTaskOrigin(conversationID: conversation, userMessageID: UUID(), assistantMessageID: UUID())
         let request = try NativeResearchTaskRequest(objective: "Plan the seed swap", deliverables: ["Tables"], workerType: "document")
-        let ordinary = try await store.handOffBrief(origin: origin, said: typed, restrictions: nil, companion: false)(request, [])
+        let ordinary = try await store.handOffBrief(origin: origin, said: typed, restrictions: nil)(request, [])
         try require(ordinary?.words == typed && ordinary?.origin.conversationID == conversation && ordinary?.origin.messageID == origin.userMessageID.uuidString
                     && ordinary?.format == "document" && ordinary?.rules == [saved?.id].compactMap { $0 } && ordinary?.valid == true,
-                    "an ordinary chat hands off the person's words, where it came from and the rules in force, all set by the app")
-        let companion = try await store.handOffBrief(origin: origin, said: typed, restrictions: nil, companion: true)(request, ["A table plan"])
-        try require(companion?.words == nil && companion?.checks == ["A table plan"] && companion?.format == "document",
-                    "the companion's chat uses the same brief, with the words kept once in the saved request")
-        let read = try JSONDecoder().decode(NativeTaskCreateRequest.self, from: try encoded(NativeTaskTools.briefed(request, ordinary!)))
+                    "research or a document, from either chat, hands off the person's words, where it came from and the rules in force, all set by the app")
+        let general = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Plan the seed swap", mode: "manual", said: typed))
+        let companion = try await store.handOffBrief(origin: origin, said: typed, restrictions: nil)(general, ["A table plan"])
+        try require(companion?.words == nil && companion?.checks == ["A table plan"] && companion?.format == "report"
+                    && companion?.askedWords(general.dot) == typed,
+                    "companion work uses the same brief, with the words kept once in the saved request")
+        let read = try JSONDecoder().decode(NativeTaskCreateRequest.self, from: try encoded(try NativeTaskTools.briefed(request, ordinary!)))
         try require(read.payload.brief?.askedWords(nil)?.hasSuffix("don't email the garden club about it.") == true,
                     "the last clause is still there after saving and reading back, as after a restart or a model change")
     }
@@ -102,6 +104,15 @@ enum NativeTaskBriefSelftest {
         let context = system.last?.content ?? ""
         try require(context.contains("\"asked\"") && context.contains("garden club about it") && context.contains("\"ruled_out\""),
                     "the document request carries the whole request and what was ruled out")
+        try require(NativeDocumentWorker.materialSize(document) > NativeResourcePolicy.wireCost("Plan the seed swap") + NativeResourcePolicy.wireCost("Tables"),
+                    "the person's words count toward the material that may need condensing")
+        var condensed = NativeDocumentCheckpoint()
+        condensed.condenseBrief = true
+        condensed.condensed = ["Notes restating the brief and the request."]
+        let shortened = NativeDocumentWorker.messages(payload: document, checkpoint: condensed, identity: NativeWorkerIdentity(assistantName: nil, ownerName: nil))
+        try require(!(shortened.last?.content ?? "").contains("\"asked\"") && (shortened.last?.content ?? "").contains("person's own request are restated")
+                    && (shortened.last?.content ?? "").contains("\"ruled_out\""),
+                    "once condensed, the words travel in the inputs and are not sent twice, while what was ruled out stays word for word")
         let plain = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(objective: "Plan the seed swap", deliverables: [], workerType: "document"))
         let unchanged = NativeDocumentWorker.messages(payload: plain, checkpoint: NativeDocumentCheckpoint(), identity: NativeWorkerIdentity(assistantName: nil, ownerName: nil))
         try require(!(unchanged.last?.content ?? "").contains("\"asked\"") && !(unchanged.first?.content ?? "").contains("asked field"),
@@ -180,6 +191,11 @@ enum NativeTaskBriefSelftest {
         }
         let claimed = ["kind": "companion_report", "query": "q", "report": "Done.", "sources": [],
                        "outcome": NativeTaskOutcome(status: .finished, summary: "Done.", task: "w").object] as [String: Any]
+        let partial = ["kind": "companion_report", "query": "Plan the seed swap", "report": "Most of it.", "sources": [],
+                       "outcome": NativeTaskOutcome(status: .partial, summary: "Most of it.", task: "w").object] as [String: Any]
+        try require(ChatStore.companionTalkPhase(.completed, snapshot: try snapshot(state: .completed, result: partial)) == .partlyFinished
+                    && ChatStore.companionTalkPhase(.completed, snapshot: try snapshot(state: .completed, result: claimed)) == .finished,
+                    "asking what finished says partly finished for work that left something undone")
         try require(NativeTaskOutcome.shown(try snapshot(state: .canceled, result: claimed)) == .canceled
                     && NativeTaskOutcome.shown(try snapshot(state: .needsDecision, result: claimed)) == .waiting,
                     "a saved finished outcome can't make stopped or waiting work read as finished")
@@ -236,10 +252,10 @@ enum NativeTaskBriefSelftest {
     static func fallback() throws {
         let huge = String(repeating: "Please keep every detail. ", count: 12_000)
         let request = try NativeResearchTaskRequest(objective: "Plan the seed swap", deliverables: [])
-        let made = NativeTaskTools.briefed(request, brief(words: huge))
-        try require(made.brief != nil && made.brief?.words == nil && made.brief?.ruledOut(nil) == ["email the garden club"],
-                    "when the person's words don't fit, they drop first and the rest of the brief is kept")
-        let fits = NativeTaskTools.briefed(request, brief())
+        var refused = ""
+        do { _ = try NativeTaskTools.briefed(request, brief(words: huge)) } catch let refusal as NativeTaskTools.NotStarted { refused = refusal.message }
+        try require(refused == NativeTaskTools.tooLongToCarry, "a request too long to carry whole is refused plainly instead of losing part of it")
+        let fits = try NativeTaskTools.briefed(request, brief())
         try require(fits.brief?.words == typed, "words that fit are kept whole")
     }
 }

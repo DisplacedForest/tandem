@@ -83,12 +83,13 @@ extension ChatStore {
         }
     }
 
-    func handOffBrief(origin: NativeTaskOrigin, said typed: String, restrictions: NativeRestrictionCheck?,
-                      companion: Bool) -> @Sendable (NativeResearchTaskRequest, [String]) async throws -> NativeTaskBrief? {
+    func handOffBrief(origin: NativeTaskOrigin, said typed: String,
+                      restrictions: NativeRestrictionCheck?) -> @Sendable (NativeResearchTaskRequest, [String]) async throws -> NativeTaskBrief? {
         let rules = nativeRuleSource
         return { request, checks in
+            let carried = request.dot != nil
             var exclusions: NativeCarriedRefusals?
-            if !companion, let restrictions {
+            if !carried, let restrictions {
                 var list = restrictions.known
                 if list == nil { list = try await restrictions.within(NativeRestrictionCheck.handOffDeadline).refusals() }
                 try Task.checkCancellation()
@@ -96,7 +97,7 @@ extension ChatStore {
             }
             let resolver = rules.resolver(for: origin.conversationID, requestText: "")
             let applying = NativeRulePrompt.applicable(resolver.records, context: resolver.context, now: resolver.now).map(\.id)
-            let words = companion ? nil : typed
+            let words = carried ? nil : typed
             return NativeTaskBrief(outcome: request.objective, words: words, exclusions: exclusions,
                                    origin: .init(conversationID: origin.conversationID, messageID: origin.userMessageID.uuidString,
                                                  mode: "manual", scheduleID: nil),
