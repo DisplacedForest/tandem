@@ -4,7 +4,7 @@ import Foundation
 final class NativeTaskConfiguration {
     let settings: () -> NativeChatSettings
     let savedTemplate: () -> String?
-    let credential: (String) -> String?
+    let credential: @Sendable (String) -> String?
     let generationOptions: NativeChatRequestOptions?
     let credentialSeconds: Double
     let reads = NativeCredentialReads()
@@ -13,7 +13,7 @@ final class NativeTaskConfiguration {
          savedTemplate: @escaping () -> String? = { nil },
          generationOptions: NativeChatRequestOptions? = nil,
          credentialSeconds: Double = NativeTaskTransportLimits.configured.connectAndSend,
-         credential: @escaping (String) -> String? = {
+         credential: @escaping @Sendable (String) -> String? = {
              AppLocations.credentialStore(allowsInteraction: false).value(for: $0)
          }) {
         self.generationOptions = generationOptions
@@ -120,8 +120,8 @@ struct NativeCredentialRead: Sendable {
     let value: String?
 }
 
-struct NativeCredentialCall: @unchecked Sendable {
-    let call: (String) -> String?
+struct NativeCredentialCall: Sendable {
+    let call: @Sendable (String) -> String?
 }
 
 final class NativeCredentialWaiter: @unchecked Sendable {

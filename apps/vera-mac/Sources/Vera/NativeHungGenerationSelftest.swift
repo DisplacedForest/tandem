@@ -217,6 +217,29 @@ extension SelfTest {
         try require(delivered.failed == ["credential_unavailable"],
                     "When the credential lapses after a request was handed over, the request is answered with that failure instead of left waiting: \(delivered.failed)")
 
+        let quietCredential = NativeHungCredential(blocking: 3)
+        let quiet = NativeTaskConfiguration(settings: { frozen }, credentialSeconds: 2, credential: { quietCredential.read($0) })
+        let answered = NativeHungWire()
+        answered.set(hungJob(binding, remote: remote, attempt: "hung-3", deadline: 5))
+        let quietClient = NativeTaskClient { _, url, body, _ in
+            if url.lastPathComponent == "ready", let wire = answered.wire { return (wire, 200) }
+            if url.lastPathComponent == "result" {
+                let answer = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                if let failure = answer?["failure"] as? String { answered.fail(failure) }
+                return (Data("{}".utf8), 200)
+            }
+            throw NativeTaskHTTPError.unavailable
+        }
+        let stopping = NativeTaskGenerationBroker(repository: repository, client: quietClient, configuredBase: { engine.base },
+            isProfileAvailable: { await quiet.isAvailable($0) }, profileState: { await quiet.state($0) },
+            complete: { _, _ in .text("Unreachable") })
+        let polling = Task { await stopping.poll() }
+        try await Task.sleep(for: .milliseconds(150))
+        polling.cancel()
+        await polling.value
+        try await Task.sleep(for: .milliseconds(300))
+        try require(answered.failed.isEmpty, "A poll stopped while it waits on the credential reports nothing, so no work is wrongly marked as failed: \(answered.failed)")
+
         try await canceledReads()
         try await hungCredentialThroughTheQueue()
         print("  hung generation OK (credential hang bounded by the request deadline, one read outstanding, no waiters left, work settles and the queue frees, recovery)")

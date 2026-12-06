@@ -133,7 +133,7 @@ actor NativeTaskGenerationBroker {
             switch await profileState(profile) {
             case .available: break
             case .unresolved:
-                await settleUnresolved(reference)
+                if !Task.isCancelled { await settleUnresolved(reference) }
                 continue
             case .unavailable: continue
             }
@@ -189,7 +189,7 @@ actor NativeTaskGenerationBroker {
     }
 
     private func settleUnresolved(_ reference: NativeTaskReference) async {
-        guard let delivered = try? await client.nextGeneration(reference) else { return }
+        guard let delivered = try? await client.nextGeneration(reference), !Task.isCancelled else { return }
         try? await client.returnGeneration(reference, job: delivered, response: nil, failure: "credential_unavailable")
     }
 
@@ -201,6 +201,7 @@ actor NativeTaskGenerationBroker {
                   let current = try repository.taskReference(id: reference.id), !current.cancelRequested,
                   let base = configuredBase(), (try? NativeTaskEngineIdentity(base)) == current.engine else { return }
             guard await profileState(profile) == .available else {
+                guard !Task.isCancelled else { return }
                 try? await client.returnGeneration(current, job: delivered, response: nil, failure: await unavailableCode(profile))
                 return
             }

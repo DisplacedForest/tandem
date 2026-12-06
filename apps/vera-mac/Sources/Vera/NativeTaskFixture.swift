@@ -209,8 +209,8 @@ enum NativeTaskFixture {
         var settings = NativeChatSettings.fresh
         settings.profiles = [first, second]
         settings.activeProfileID = first.id
-        var unlocked = true
-        let adapter = NativeTaskConfiguration(settings: { settings }, credential: { _ in unlocked ? "synthetic-binding-key" : nil })
+        let unlocked = TaskCredentialBox("synthetic-binding-key")
+        let adapter = NativeTaskConfiguration(settings: { settings }, credential: { _ in unlocked.current })
         let config = NativeChatConfig(baseURL: URL(string: first.baseURL)!, apiKey: "synthetic-binding-key",
             model: first.selectedModel, chatTemplateKwargs: nil)
         let binding = try adapter.enroll(config: config)
@@ -234,7 +234,7 @@ enum NativeTaskFixture {
         let before = try await repository.database.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_generations") }
         for failure in ["deleted", "endpoint", "model", "credential"] {
             settings.profiles = [first, second]
-            unlocked = failure != "credential"
+            unlocked.set(failure == "credential" ? nil : "synthetic-binding-key")
             if failure == "deleted" { settings.profiles.removeFirst() }
             if failure == "endpoint" { settings.profiles[0].baseURL = second.baseURL }
             if failure == "model" { settings.profiles[0].selectedModel = second.selectedModel }
