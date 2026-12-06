@@ -60,14 +60,18 @@ extension SelfTest {
                     "An internal service title becomes the service and what it does: \(named)")
         try require(RuleRows.plainTool(title: "Turn on a light", detail: "Turns on a light.", service: "Home Assistant") == "Turn on a light in Home Assistant",
                     "A plain service title keeps the existing wording")
-        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == "Call HA MCP Tool in Home Assistant",
-                    "With no description the title is kept, made readable, with the service")
+        let quotedTitle = "\u{201C}Call HA-MCP Tool\u{201D} in Home Assistant"
+        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "", service: "Home Assistant") == quotedTitle,
+                    "With no description an internal-looking title is quoted as the service sent it, with the service")
+        try require(RuleRows.plainTool(title: "Call HA-MCP Tool", detail: nil, service: "Home Assistant") == quotedTitle,
+                    "With a missing description the title is quoted the same way")
         let leaky = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: "Calls call_ha_mcp_tool.", service: "Home Assistant")
-        try require(leaky == "Call HA MCP Tool in Home Assistant" && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
+        try require(leaky == quotedTitle && !leaky.contains("_"), "A description that names the raw tool isn't used: \(leaky)")
         for detail in ["Calls callHaMcpTool.", "Calls get-state.", "Runs HA-MCP calls.", "Calls (call_ha_mcp_tool) by name."] {
             let shown = RuleRows.plainTool(title: "Call HA-MCP Tool", detail: detail, service: "Home Assistant")
-            try require(shown == "Call HA MCP Tool in Home Assistant", "A description holding a selector anywhere isn't used: \(detail) -> \(shown)")
+            try require(shown == quotedTitle, "A description holding a selector anywhere isn't used: \(detail) -> \(shown)")
         }
+        try require(!quotedTitle.contains("HA MCP"), "The service's title is never respelled into words it didn't send")
         try require(RuleRows.readable("setWidget in Home Assistant") == "set widget in Home Assistant"
                     && RuleRows.readable("post_update in Synthetic tracker") == "post update in Synthetic tracker"
                     && RuleRows.readable("Search GitHub in Code") == "Search GitHub in Code"
@@ -92,12 +96,12 @@ extension SelfTest {
                                              statement: "Always allow: setWidget in Home Assistant", origin: .confirmCard, originConversationID: nil,
                                              remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
         let savedLine = RuleRows.sentence(savedSelector, tools: [:])
-        try require(!savedLine.contains("setWidget") && savedLine.contains("set widget in Home Assistant"), "A saved composite name loses its selector: \(savedLine)")
+        try require(!savedLine.contains("setWidget") && savedLine.contains("\u{201C}set widget\u{201D} in Home Assistant"), "A saved raw name is quoted in readable words: \(savedLine)")
         try require(RuleRows.plainTool(title: "OpenStreetMap", detail: "Looks up places.", service: "Maps") == "OpenStreetMap in Maps",
                     "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
-        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "call ha mcp tool", "With nothing else the name is made readable")
+        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
         try require(RuleRows.doesWhat("API key check. Second sentence.") == "API key check", "An acronym at the start keeps its case")
 
         let now = Date()
@@ -110,7 +114,31 @@ extension SelfTest {
         try require(live == "Always allow Home Assistant (calls a tool on the Home Assistant server by name)" && !live.contains("HA-MCP"),
                     "The rule row shows the service and a plain description, not the raw title: \(live)")
         let gone = RuleRows.sentence(record, tools: [:])
-        try require(gone == "Always allow Call HA MCP Tool" && !gone.contains("HA-MCP"), "Without the live tool the saved name is made readable: \(gone)")
+        try require(gone == "Always allow \u{201C}Call HA-MCP Tool\u{201D}", "Without the live tool the saved title is quoted as it was sent: \(gone)")
+        let savedWithService = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-ha-call", target: nil, effect: .allow,
+                                                statement: "Always allow: Call HA-MCP Tool in Home Assistant", origin: .confirmCard, originConversationID: nil,
+                                                remainingUses: nil, expiresAt: nil, status: .active, createdAt: now)
+        try require(RuleRows.sentence(savedWithService, tools: [:]) == "Always allow " + quotedTitle,
+                    "A saved rule keeps its quoted title and its service when the tool isn't live")
+        var removed = RulePlaces()
+        let removedRow = RuleRows.row(savedWithService, places: removed, now: now, calendar: .current)
+        try require(removedRow.line.plain(name: nil) == "Always allow \(quotedTitle), everywhere"
+                    && removedRow.note?.plain(name: nil).hasPrefix("Home Assistant is no longer here") == true,
+                    "A removed service's rule keeps the quoted name and says the service is no longer here: \(removedRow.line.plain(name: nil)) | \(String(describing: removedRow.note?.plain(name: nil)))")
+        removed.serviceToolIDs = ["mcp-ha-call"]
+        removed.serviceIDs = ["5c6f2b1e-7a0d-4c8e-9a51-2f3b7d9e1c40"]
+        try require(RuleRows.row(savedWithService, places: removed, now: now, calendar: .current).note.map { !$0.plain(name: nil).contains("no longer here") } ?? true,
+                    "A configured service that isn't connected right now is not called gone")
+        var unlisted = RulePlaces()
+        unlisted.servicesUnlisted = true
+        try require(RuleRows.row(savedWithService, places: unlisted, now: now, calendar: .current).note.map { !$0.plain(name: nil).contains("no longer here") } ?? true,
+                    "An untagged rule isn't called gone while a configured service hasn't listed its tools")
+        var tagged = savedWithService
+        tagged.target = NativeRuleTarget.make(.service, "9d2e4f61-3b8a-4f0c-b7d2-6a1c5e8f0b93:binding")
+        try require(RuleRows.row(tagged, places: unlisted, now: now, calendar: .current).note?.plain(name: nil).hasPrefix("Home Assistant is no longer here") == true,
+                    "A rule tagged with a service that isn't configured is called gone")
+        try require(RuleRows.row(savedWithService, places: places, now: now, calendar: .current).note.map { !$0.plain(name: nil).contains("no longer here") } ?? true,
+                    "A live tool's rule has no gone note")
         var widen = record
         widen.scope = .conversation("plain-words-chat")
         var servicePlaces = RulePlaces()

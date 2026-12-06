@@ -103,7 +103,7 @@ enum ServiceRulesStoreSelftest {
         gone.target = try tag(binding)
         try require(row(gone).line.plain(name: nil) == "Never allow \(RuleRows.goneService), everywhere", "A rule whose service can't be named says so")
         let named = record(.forbid, tool: "mcp_gone", statement: "Never allow: set_widget in Fixture hub")
-        try require(row(named).line.plain(name: nil) == "Never allow set widget in Fixture hub, everywhere", "A rule with its saved name keeps it, made readable")
+        try require(row(named).line.plain(name: nil) == "Never allow \u{201C}set widget\u{201D} in Fixture hub, everywhere", "A rule with its saved raw name keeps it, quoted in readable words")
         let send = record(.forbid, tool: "mcp_gone", target: NativeRuleTarget.make(.recipient, "ana@fixture.example"), action: .networkSends,
                           statement: "Never")
         try require(RuleRows.sentence(send, tools: places.tools).hasSuffix(RuleRows.goneTool), "A send through a missing tool keeps its wording")

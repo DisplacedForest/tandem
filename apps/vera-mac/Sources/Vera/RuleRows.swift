@@ -8,6 +8,9 @@ struct RulePlaces: Equatable, Sendable {
     var work: [String: String] = [:]
     var tools: [String: String] = [:]
     var services: [String: NativeServiceTool] = [:]
+    var serviceToolIDs: Set<String> = []
+    var serviceIDs: Set<String> = []
+    var servicesUnlisted = false
 
     func contains(_ scope: NativeRuleScope) -> Bool {
         switch scope {
@@ -138,16 +141,45 @@ enum RuleRows {
         if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
         if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
-        let shown = readable(name)
+        let shown = quoted(name)
         return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
+    }
+
+    static func quoted(_ name: String) -> String {
+        let text = plain(name)
+        guard !text.isEmpty else { return "" }
+        let words = text.split(separator: " ")
+        let shown = words.count == 1 && selectorWord(words[0]) ? readable(text) : text
+        return "\u{201C}\(shown)\u{201D}"
+    }
+
+    static func savedParts(_ record: NativeRuleRecord) -> (tool: String, service: String)? {
+        let saved = toolName(record)
+        guard saved != fallbackTool else { return nil }
+        guard let range = saved.range(of: " in ", options: .backwards) else { return (saved, "") }
+        return (String(saved[..<range.lowerBound]), String(saved[range.upperBound...]))
+    }
+
+    static func goneService(_ record: NativeRuleRecord, places: RulePlaces) -> Bool {
+        guard record.action == .serviceChanges, let toolID = record.toolID, places.tools[toolID] == nil,
+              !places.serviceToolIDs.contains(toolID) else { return false }
+        if let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) { return !places.serviceIDs.contains(id) }
+        return !places.servicesUnlisted
+    }
+
+    static func goneNote(_ record: NativeRuleRecord) -> String {
+        guard let service = savedParts(record)?.service, !plain(service).isEmpty else { return "Its service is no longer here" }
+        return "\(plain(service)) is no longer here"
     }
 
     static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
         let lead = lead(record.effect)
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
-        let saved = readable(toolName(record))
-        let fallback = saved == fallbackTool && record.action == .serviceChanges ? goneService : saved
-        return "\(lead) \(live.isEmpty ? fallback : live)"
+        guard live.isEmpty else { return "\(lead) \(live)" }
+        guard let parts = savedParts(record) else { return "\(lead) \(record.action == .serviceChanges ? goneService : fallbackTool)" }
+        let tool = titleInternal(parts.tool) ? quoted(parts.tool) : plain(parts.tool)
+        let service = plain(parts.service)
+        return "\(lead) \(service.isEmpty ? tool : "\(tool) in \(service)")"
     }
 
     static let shownValueLimit = 80
@@ -265,7 +297,8 @@ enum RuleRows {
         if wholeServiceTool(record) { return serviceSentence(record, tools: tools) }
         if let id = record.toolID {
             let live = plain(tools[id] ?? "")
-            return "\(colon(lead)) \(live.isEmpty ? readable(toolName(record)) : live)"
+            let saved = toolName(record)
+            return "\(colon(lead)) \(live.isEmpty ? (titleInternal(saved) ? quoted(saved) : plain(saved)) : live)"
         }
         if let action = record.action, RuleOffer.offerable(action) { return "\(lead) \(RuleOfferCopy.words(action))" }
         if let action = record.action { return "\(colon(lead)) \(lowered(action.title))" }
@@ -378,6 +411,7 @@ enum RuleRows {
             notes += parts
         }
         if record.status == .disabled { add([.text(offMark)]) }
+        if goneService(record, places: places) { add([.text(goneNote(record))]) }
         if let limit = limit(record, now: now, calendar: calendar) { add([.text(limit)]) }
         if let source = source(record, places: places, now: now, calendar: calendar) { add(source.parts) }
         return RuleRow(id: record.id, source: .saved(record.id), sentence: sentence(record, tools: places.tools),

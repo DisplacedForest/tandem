@@ -185,6 +185,11 @@ extension ChatStore {
                             hints: [host, spoken].filter { !$0.isEmpty }))
         }
         places.services = ruleServiceTools()
+        for server in nativeMCP?.servers ?? [] {
+            places.serviceIDs.insert(server.id)
+            places.serviceToolIDs.formUnion(server.configuration.declaredToolIDs.union(server.tools.map(\.id)))
+            if server.configuration.reportsTools && server.tools.isEmpty { places.servicesUnlisted = true }
+        }
         for (id, service) in places.services {
             entries.removeAll { $0.id == id }
             entries.append((id: id, title: RuleRows.plainTool(title: service.tool, detail: service.detail, service: service.service), hints: [service.host ?? ""].filter { !$0.isEmpty }))
