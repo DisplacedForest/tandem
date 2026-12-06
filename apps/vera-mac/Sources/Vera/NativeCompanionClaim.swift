@@ -55,7 +55,7 @@ enum NativeCompanionClaim {
     static let byHand = "You can change it in Settings, Rules."
 
     static func unchanged(_ rule: NativeActionClass?, choice: NativeRuleChoice?) -> String {
-        guard let rule, let choice else { return unchangedLead + " You can change your rules in Settings, Rules." }
+        guard let rule, let choice else { return unchangedLead }
         return unchangedLead + " " + rule.title + " is still set to " + choice.title + ". " + byHand
     }
 
