@@ -126,42 +126,6 @@ struct NativeCommandOutputBlock: View {
     }
 }
 
-struct ConversationRulesButton: View {
-    @EnvironmentObject private var store: ChatStore
-    @State private var open = false
-
-    static func besideChips(inProject: Bool, saved: Bool) -> Bool {
-        !inProject && saved
-    }
-
-    static func label(stricter: Bool, allowedHere: Bool) -> String {
-        stricter ? "Stricter rules for this chat" : allowedHere ? "Rules for this chat" : "Rules"
-    }
-
-    private var stricter: Bool { !store.selectedConversationRules.isEmpty }
-    private var allowedHere: Bool { !store.approvedCommandRecords(for: store.selectedID).isEmpty }
-    private var tightened: Bool { stricter || allowedHere }
-
-    var body: some View {
-        Button {
-            open.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                InterfaceIconView(icon: .rules, size: InterfaceIconSize.small)
-                Text(Self.label(stricter: stricter, allowedHere: allowedHere)).font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(Capsule().fill(Theme.surface))
-            .overlay(Capsule().stroke(tightened ? Theme.accent.opacity(0.6) : Theme.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .help("Make this chat stricter, or take back a command you allowed here")
-        .popover(isPresented: $open, arrowEdge: .top) {
-            ConversationRulesEditor().environmentObject(store)
-        }
-    }
-}
-
 struct ConversationRulesEditor: View {
     static let stricter = "A chat can be stricter than your settings, never looser. A specific thing you chose to always allow still runs."
 

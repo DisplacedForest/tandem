@@ -89,22 +89,27 @@ enum ProjectFolderSelftest {
         try check(!narrowed.contains(NativeFolderTools.filesOff) && !narrowed.contains(NativeFolderTools.commandsOff),
                   "with both switches on, handed-off work isn't told they're off just because it wasn't given those tools: \(narrowed)")
 
-        try check(ConversationRulesButton.label(stricter: false, allowedHere: false) == "Rules"
-                  && ConversationRulesButton.label(stricter: false, allowedHere: true) == "Rules for this chat"
-                  && ConversationRulesButton.label(stricter: true, allowedHere: true) == "Stricter rules for this chat",
-                  "a chat that only has commands allowed here isn't labeled stricter")
-        try check(!ConversationRulesButton.besideChips(inProject: true, saved: true),
-                  "in a project chat the rules entry point sits in the project row, not beside folder chips")
-        try check(ConversationRulesButton.besideChips(inProject: false, saved: true),
-                  "a chat outside a project shows the rules entry point with no folder chips")
-        try check(!ConversationRulesButton.besideChips(inProject: false, saved: false),
-                  "a chat that isn't saved yet has no rules entry point")
+        func rulesItem(_ items: [ConversationTopBarMenuItem]) -> ConversationTopBarMenuItem? { items.first { $0.action == .rules } }
+        let projectChat = store.conversations.first { $0.id == second }
+        let projectChatWithFolder = store.conversations.first { $0.id == first }
+        let looseChat = store.conversations.first { $0.id == outside }
+        var bareChat = Conversation(id: "bare", title: "Bare", messages: [], updatedAt: Date())
+        bareChat.grants = []
+        for (chat, kind) in [(projectChat, "a project chat"), (projectChatWithFolder, "a project chat whose project has a folder"),
+                             (looseChat, "a chat outside a project with a folder"), (bareChat, "a chat outside a project with no folder")] {
+            let item = rulesItem(ConversationTopBarModel.chatMenu(chat, projects: store.projects, companionThread: false))
+            try check(item?.title == "Rules for this chat", "\(kind) has Rules for this chat in its menu")
+        }
+        try check(rulesItem(ConversationTopBarModel.chatMenu(looseChat, projects: store.projects, companionThread: false, stricter: true))?.title
+                  == "Stricter rules for this chat", "a chat with stricter rules says so in its menu")
+        for paused in [false, true] {
+            try check(rulesItem(ConversationTopBarModel.companionMenu(name: "Wren", profileOpen: false, paused: paused))?.title == "Rules for this chat",
+                      "the companion's conversation has Rules for this chat in its menu")
+        }
         store.ensureVeraThread()
         guard let companion = store.veraThreadID else { throw Failure(description: "Project folders: no companion conversation") }
-        try check(store.conversations.first { $0.id == companion }?.grants.isEmpty == true && store.projectForConversation(companion) == nil
-                  && ConversationRulesButton.besideChips(inProject: store.projectForConversation(companion) != nil,
-                                                         saved: store.conversations.contains { $0.id == companion }),
-                  "the companion's conversation with no folder shows the rules entry point too")
-        print("  project folders OK (added in a project chat goes to the project, a second chat uses it, nested and repeated folders aren't added twice, a chat outside a project attaches its own, the tools turn on from the chat or the project sheet, the rules entry point shows for every saved chat)")
+        try check(store.conversations.first { $0.id == companion }?.grants.isEmpty == true,
+                  "the companion's conversation has no folder here, and its menu item doesn't depend on one")
+        print("  project folders OK (added in a project chat goes to the project, a second chat uses it, nested and repeated folders aren't added twice, a chat outside a project attaches its own, the tools turn on from the chat or the project sheet, every chat's menu has its rules, the companion's included)")
     }
 }

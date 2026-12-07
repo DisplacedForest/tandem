@@ -16,7 +16,6 @@ struct FolderGrantChips: View {
     let grants: [FolderGrant]
     var projectGrants: [FolderGrant] = []
     var projectName: String? = nil
-    var showsRules = true
     var unsupported: String? = nil
     var onRemove: (String) -> Void
     var availability: (FolderGrant) -> FolderAvailability = { _ in .usable }
@@ -30,7 +29,6 @@ struct FolderGrantChips: View {
             ForEach(projectGrants.filter { grant in !grants.contains { $0.path == grant.path } }) { grant in
                 FolderGrantChip(grant: grant, state: availability(grant), project: projectName)
             }
-            if showsRules, !renderSafe { ConversationRulesButton() }
         }
         .padding(.vertical, 2)
     }

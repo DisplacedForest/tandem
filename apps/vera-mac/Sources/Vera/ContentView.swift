@@ -1517,11 +1517,6 @@ struct ComposerField: View {
 
     private var projectGrants: [FolderGrant] { project?.grants ?? [] }
 
-    private var rulesBesideChips: Bool {
-        let id = store.selectedID
-        return ConversationRulesButton.besideChips(inProject: project != nil, saved: id.map { id in store.conversations.contains { $0.id == id } } ?? false)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if store.isVeraThread(store.selectedID) {
@@ -1543,7 +1538,6 @@ struct ComposerField: View {
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("Files for \(project.name)")
-                    ConversationRulesButton()
                     Button { store.section = .integrations } label: {
                         Label { Text("Plugins") } icon: { InterfaceIconView(icon: .plugins, size: InterfaceIconSize.regular) }
                     }
@@ -1589,12 +1583,10 @@ struct ComposerField: View {
             }
             if !store.selectedGrants.isEmpty || !projectGrants.isEmpty {
                 FolderGrantChips(grants: store.selectedGrants, projectGrants: projectGrants, projectName: project?.name,
-                                 showsRules: rulesBesideChips, unsupported: store.folderToolsUnsupportedReason,
+                                 unsupported: store.folderToolsUnsupportedReason,
                                  onRemove: { store.revokeGrant($0) }, availability: { store.folderState($0) })
                     .task(id: store.selectedGrants + projectGrants) { store.checkSharedFolders() }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.checkSharedFolders() }
-            } else if rulesBesideChips {
-                HStack { ConversationRulesButton(); Spacer() }.padding(.vertical, 2)
             }
             ComposerReplyBar()
             if !store.attachments.isEmpty {
