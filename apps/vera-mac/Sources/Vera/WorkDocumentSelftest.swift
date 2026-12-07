@@ -1,0 +1,148 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+enum WorkDocumentSelftest {
+    struct Failure: Error, CustomStringConvertible { let description: String }
+
+    static func check(_ value: Bool, _ message: String) throws {
+        if !value { throw Failure(description: "Document pane: " + message) }
+    }
+
+    static func checkpoint(_ object: [String: Any]) throws -> NativeTaskCheckpoint {
+        try JSONDecoder().decode(NativeTaskCheckpoint.self, from: NativeTaskClient.canonical(object))
+    }
+
+    static func run() async throws {
+        try text()
+        try documents()
+        try store()
+        try widths()
+        try await controls()
+        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it)")
+    }
+
+    static let outline: [[String: Any]] = [
+        ["heading": "Beds", "instructions": ""], ["heading": "Calendar", "instructions": ""], ["heading": "Watering", "instructions": ""],
+    ]
+
+    static func text() throws {
+        let title = "Planting plan"
+        try check(WorkDocument.written(title: title, checkpoint: try checkpoint(["phase": "outline"])).isEmpty,
+                  "nothing shows before anything is written")
+        try check(WorkDocument.written(title: title, checkpoint: try checkpoint(["phase": "draft", "outline": outline])).isEmpty,
+                  "a saved outline alone shows nothing, so no headings appear for sections that aren't written")
+        let drafting = WorkDocument.written(title: title, checkpoint: try checkpoint(
+            ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."]]))
+        try check(drafting == "# Planting plan\n\n## Beds\n\nBed one has lettuce.\n\n## Calendar\n\nSow in March.\n",
+                  "two drafted sections show in order under their headings: \(drafting)")
+        try check(!drafting.contains("Watering"), "the section that isn't written yet isn't named")
+        let revising = WorkDocument.written(title: title, checkpoint: try checkpoint(
+            ["phase": "revise", "outline": outline, "drafts": ["", "Sow in March.", "Water in the morning."],
+             "revisions": ["Bed one has lettuce and radishes."]]))
+        try check(revising.contains("Bed one has lettuce and radishes.") && revising.contains("Sow in March.")
+                  && revising.contains("## Watering\n\nWater in the morning."),
+                  "a revision replaces its draft and later drafts still show: \(revising)")
+        let kept = WorkDocument.written(title: title, checkpoint: try checkpoint(
+            ["phase": "revise", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."], "revisions": ["  "]]))
+        try check(kept.contains("Bed one has lettuce."), "an empty revision doesn't hide the draft it would replace")
+        let list = WorkDocument.written(title: title, checkpoint: try checkpoint(
+            ["phase": "revise", "outline": [["heading": title, "instructions": ""]], "drafts": [""], "revisions": ["- Lettuce\n- Radishes"]]))
+        try check(list == "# Planting plan\n\n- Lettuce\n- Radishes\n", "a single section named for the document doesn't repeat the title: \(list)")
+    }
+
+    static func documents() throws {
+        let running = try OngoingWorkFixture.reference(
+            conversationID: "c", title: "Planting plan", workerType: "document", state: "running",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce."]])
+        let open = OpenWorkDocument(referenceID: running.id, artifact: nil, conversationID: "c")
+        guard let writing = WorkDocument.make(open, references: [running]) else { throw Failure(description: "Document pane: no running document") }
+        try check(!writing.finished && writing.title == "Planting plan" && writing.text.contains("Bed one has lettuce.") && writing.status.isEmpty,
+                  "a running document shows its title and saved text, with no status line once there's text")
+        try check(writing.id == running.remoteTaskID, "the pane's document is identified by the work it belongs to")
+
+        let planning = try OngoingWorkFixture.reference(conversationID: "c", title: "Planting plan", workerType: "document",
+                                                        state: "running", checkpoint: ["phase": "outline"])
+        let waiting = WorkDocument.make(OpenWorkDocument(referenceID: planning.id, artifact: nil, conversationID: "c"), references: [planning])
+        try check(waiting?.text.isEmpty == true && waiting?.status.isEmpty == false,
+                  "before anything is written the pane says what's happening and shows no text: \(waiting?.status ?? "")")
+
+        var finished = running
+        finished.snapshot = try OngoingWorkFixture.snapshot(running, state: "completed", result: OngoingWorkFixture.documentResult("Planting plan"))
+        guard let done = WorkDocument.make(open, references: [finished]) else { throw Failure(description: "Document pane: no finished document") }
+        try check(done.finished && done.id == writing.id && done.text.contains("The plan is ready to read."),
+                  "the same pane shows the finished document when the work completes")
+
+        let artifact = NativeResearchArtifact(id: "gone", title: "Old plan", report: "# Old plan\n\nText.", sources: [], kind: "document")
+        let orphan = WorkDocument.make(OpenWorkDocument(referenceID: nil, artifact: artifact, conversationID: "c"), references: [])
+        try check(orphan?.finished == true && orphan?.title == "Old plan", "a finished document opens from its result even when its work record is gone")
+        try check(WorkDocument.make(OpenWorkDocument(referenceID: UUID(), artifact: nil, conversationID: "c"), references: []) == nil,
+                  "work that no longer exists shows no pane")
+    }
+
+    static func store() throws {
+        let store = ChatStore()
+        store.conversations.insert(Conversation(id: "one", title: "One", messages: [], updatedAt: Date()), at: 0)
+        store.conversations.insert(Conversation(id: "two", title: "Two", messages: [], updatedAt: Date()), at: 0)
+        store.selectedID = "one"
+        let first = try OngoingWorkFixture.reference(conversationID: "one", title: "First plan", workerType: "document", state: "running",
+                                                     checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
+        let second = try OngoingWorkFixture.reference(conversationID: "one", title: "Second plan", workerType: "document", state: "running",
+                                                      checkpoint: ["phase": "draft", "outline": outline, "drafts": ["B."]])
+        store.nativeTaskReferences = [first, second]
+        try check(store.shownWorkDocument == nil, "no pane is open until a document is opened")
+        store.openWorkDocument(card: first.id.uuidString)
+        try check(store.shownWorkDocument?.title == "First plan", "the card opens its document")
+        store.openWorkDocument(card: second.id.uuidString)
+        try check(store.shownWorkDocument?.title == "Second plan", "opening another document replaces the pane, one at a time")
+        store.selectedID = "two"
+        try check(store.shownWorkDocument == nil, "the pane belongs to its chat and doesn't follow into another")
+        store.selectedID = "one"
+        try check(store.shownWorkDocument?.title == "Second plan", "coming back to the chat shows its document again")
+        store.closeWorkDocument()
+        try check(store.shownWorkDocument == nil && store.nativeTaskReferences == [first, second]
+                  && !store.nativeTaskReferences.contains { $0.cancelRequested },
+                  "closing the pane stops nothing")
+        store.openWorkDocument(card: "not-an-id")
+        try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
+    }
+
+    static func widths() throws {
+        try check(WorkDocumentMetrics.paneWidth(available: 1400) == WorkDocumentMetrics.width, "a wide window gives the pane its full width")
+        let tight = WorkDocumentMetrics.paneWidth(available: 900)
+        try check(tight.map { $0 < WorkDocumentMetrics.width && 900 - $0 > WorkDocumentMetrics.minimumConversation } == true,
+                  "a tighter window narrows the pane and keeps room for the chat: \(String(describing: tight))")
+        try check(WorkDocumentMetrics.paneWidth(available: 700) == nil, "when both don't fit, the document takes the chat's place")
+    }
+
+    static func controls() async throws {
+        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApplication.shared.accessibilityAttributeValue(enhanced) ?? false
+        NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
+        defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
+        MenuAccessSelftest.settle()
+        let store = ChatStore()
+        let disk = EndpointEditorFixtureDisk()
+        let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { disk.contents },
+                                 nativeMCP: NativeMCPManager(servers: []), writeConfiguration: { disk.contents = $0 })
+        let document = WorkDocument(id: "d", title: "Planting plan", text: "# Planting plan\n\nText.", sources: [], finished: false, status: "")
+        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, onClose: {}), store: store, config: config) == 1,
+                  "the pane has one control, Close, and no Stop")
+        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, fills: true, onClose: {}), store: store, config: config) == 1,
+                  "the narrow pane has one control, Back to chat")
+
+        let running = try OngoingWorkFixture.reference(conversationID: "c", title: "Planting plan", workerType: "document", state: "running",
+                                                       checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
+        let research = try OngoingWorkFixture.reference(conversationID: "c", title: "Lumber prices", state: "running")
+        func card(_ reference: NativeTaskReference) throws -> NativeDisplayBlock {
+            .taskCard(try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card)
+        }
+        let withOpen = NativeDisplayBlocksView(blocks: [try card(running)], onCancel: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(withOpen, store: store, config: config) == 2, "a running document's card offers Open document and Stop")
+        let other = NativeDisplayBlocksView(blocks: [try card(research)], onCancel: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(other, store: store, config: config) == 1, "a running lookup's card offers only Stop")
+        let unwired = NativeDisplayBlocksView(blocks: [try card(running)], onCancel: { _ in })
+        try check(MenuAccessSelftest.buttons(unwired, store: store, config: config) == 1,
+                  "where the pane isn't offered, the document's card keeps only Stop")
+    }
+}
