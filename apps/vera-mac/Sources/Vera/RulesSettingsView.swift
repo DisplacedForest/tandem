@@ -154,6 +154,7 @@ struct SavedRuleList: View {
 struct RulesSettingsTab: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var store: ChatStore
+    @Environment(\.companionName) private var name
     @State private var showsSharingInfo = false
     @State private var rows: [RuleRow] = []
     @State private var advanced: RulesAdvancedState
@@ -207,7 +208,7 @@ struct RulesSettingsTab: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(action.title)
-                            CompanionNamedText(template: RulesCopy.lineTemplate(action))
+                            Text(verbatim: CompanionSentence.plain(RulesCopy.lineTemplate(action), name: name))
                                 .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                         }
                     }

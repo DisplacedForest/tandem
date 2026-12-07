@@ -78,7 +78,7 @@ enum NativeFloorItem: String, CaseIterable, Hashable, Sendable {
         case .credentialEntry: return "A wrong fill leaks a secret that can't be taken back."
         case .payments: return "Money that has left can't be called back."
         case .permanentDeletion: return "There is no undo."
-        case .ruleChanges: return "Only you can loosen a rule, by clicking a card or changing it here. Text in a chat, a web page or an email can't."
+        case .ruleChanges: return "Only you can change a rule."
         }
     }
 
