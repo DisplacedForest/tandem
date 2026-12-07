@@ -982,10 +982,17 @@ struct NativeToolLoop: Sendable {
                                     continue
                                 case .promise, .work:
                                     var clear = false
-                                    if canStart, let restrictionCheck {
-                                        clear = (try? await NativeInferenceDeadline.run(seconds: nativeTaskSeconds(NativeRestrictionCheck.handOffDeadline)) {
-                                            try await restrictionCheck.refusals()
-                                        })?.refusesNothing == true
+                                    if canStart, let restrictionCheck, let start = definitions[NativeTaskTools.toolName] {
+                                        let seconds = nativeTaskSeconds(NativeRestrictionCheck.handOffDeadline)
+                                        if let listed = try? await NativeInferenceDeadline.run(seconds: seconds) { try await restrictionCheck.refusals() } {
+                                            if listed.refusesNothing {
+                                                clear = true
+                                            } else {
+                                                let proposed = NativeProposedCall(start, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType),
+                                                                                                     "objective": .string(promise.assignment)])
+                                                clear = (try? await NativeInferenceDeadline.run(seconds: seconds) { try await restrictionCheck.outcome(proposed, refusals: listed) }) == .allowed
+                                            }
+                                        }
                                         try Task.checkCancellation()
                                     }
                                     if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
