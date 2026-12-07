@@ -13,6 +13,7 @@ enum ReplyClaimEveryChatSelftest {
     nonisolated static let realCheck = "The notes say the last frost is around April 20."
     nonisolated static let knowledge = CompanionClaimSelftest.knowledge
     nonisolated static let knowledgeReply = CompanionClaimSelftest.knowledgeReply
+    nonisolated static let willSave = "I'll save seeds.txt to the shared folder now."
 
     enum Place: String, CaseIterable { case ordinary = "an ordinary chat", project = "a project chat" }
 
@@ -46,11 +47,14 @@ enum ReplyClaimEveryChatSelftest {
         for place in Place.allCases {
             try await retryRunsTheTool(place)
             try await retryStillClaims(place)
+            try await mixedRetry(place, first: falseSave, then: willSave)
+            try await mixedRetry(place, first: willSave, then: falseSave)
+            try await retryFailsAfterClaiming(place)
             try await realChange(place)
             try await plainAnswer(place)
             try await claimedRule(place)
         }
-        print("  reply claims in every chat OK (ordinary and project chats: a false claim retries once and shows the real result or the unchanged line, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
+        print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
     }
 
     static func retryRunsTheTool(_ place: Place) async throws {
@@ -81,6 +85,43 @@ enum ReplyClaimEveryChatSelftest {
                     "In \(place.rawValue), a claim that's still false after one retry shows the companion's line: \(answer.text)")
         try require(judged.value == 2 && (try CompanionClaimSelftest.references(harness)).isEmpty,
                     "In \(place.rawValue), it retries once, then stops, and starts nothing: judged \(judged.value)")
+    }
+
+    nonisolated static func kind(_ text: String) -> String {
+        text == falseSave ? "{\"kind\": \"work\"}" : text == willSave ? "{\"kind\": \"promise\"}" : "{\"kind\": \"outcome\"}"
+    }
+
+    static func mixedRetry(_ place: Place, first: String, then: String) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: kind) { _, messages in
+            let retried = workRetried(messages) || messages.contains { $0.content.contains(NativeCompanionPromise.carryOnNote) }
+            return Talk.say(retried ? then : first)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
+        let turns = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == save }
+        try require(answer.text == NativeCompanionPromise.nothingDone && judged.value == 2 && turns.count == 2,
+                    "In \(place.rawValue), a claim then a promise, or the other way round, gets one retry in all: \(answer.text), \(turns.count) turns")
+        try require(try CompanionClaimSelftest.references(harness).isEmpty, "In \(place.rawValue), nothing is started after the mixed retry")
+    }
+
+    static func retryFailsAfterClaiming(_ place: Place) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: kind) { _, _ in Talk.say(falseSave) }
+        harness.transport.failAfterStreaming { workRetried($0) }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        try require(harness.store.sendText(save, conversationID: id, fromComposer: true), "The message is accepted")
+        var shown = ""
+        try await NativeSessionFixture.eventually("The failed retry settles in \(place.rawValue)") {
+            let saved = (try? harness.repository.messages(conversationID: id)) ?? []
+            guard let last = saved.last, last.role == .assistant, last.state != .streaming else { return false }
+            shown = last.text
+            return true
+        }
+        try require(shown == NativeCompanionPromise.nothingDone && !shown.contains(falseSave),
+                    "In \(place.rawValue), a retry that streams the claim again and then fails keeps the held line: \(shown)")
     }
 
     static func realChange(_ place: Place) async throws {
