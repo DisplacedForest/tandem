@@ -422,7 +422,9 @@ enum RuleRows {
         let lead = lead(record.effect)
         let live = record.toolID.flatMap { places.toolLabels[$0] }
         let titled = live != nil && !places.untitledTools.contains(record.toolID ?? "")
-        let name = live ?? savedToolName(savedParts(record, services: places.serviceNames(for: record))?.tool ?? "")
+        let parts = savedParts(record, services: places.serviceNames(for: record))
+        let matched = parts.map { part in places.serviceNames(for: record).map(plain).contains(part.service) } ?? false
+        let name = live ?? parts.map { matched ? $0.tool : savedToolName($0.tool) } ?? ""
         let names = places.serviceNames(for: record)
         let service = names.count == 1 ? names[0] : nil
         let raw = live != nil ? !titled : !name.contains(where: \.isWhitespace)

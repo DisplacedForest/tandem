@@ -121,6 +121,13 @@ enum ServicePluginRulesSelftest {
                     "A rule saved under the service's old, longer name still names only the tool once disconnected: \(String(describing: afterRename))")
         try require(RuleRows.savedToolName("Lights in kitchen") == "Lights in kitchen" && RuleRows.savedToolName("set_widget in Hub in Studio") == "set_widget",
                     "Only a raw-looking name is cut from a longer saved part; a title stays whole")
+        guard let titled = store.addRuleRecord(record(server.toolID("check_in"), tag: server.ruleTag,
+                                                      statement: "Always allow: Check-in in calendar in Synthetic tracker")) else {
+            throw NativeTaskFixture.Failure.assertion("The titled rule saves")
+        }
+        let titledRow = store.serviceRuleRows(serviceID: server.id).first { $0.id == titled.id }?.sentence
+        try require(titledRow == "Always allow \u{201C}Check-in in calendar\u{201D}",
+                    "A saved title that matches the service's current name stays whole once disconnected, even with a hyphen before an in: \(String(describing: titledRow))")
     }
 
     static func listKnown() throws {
