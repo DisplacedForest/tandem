@@ -320,6 +320,7 @@ struct ConversationTopBar: View {
             .frame(width: SidebarRoundButtonStyle.size, height: SidebarRoundButtonStyle.size)
             .background(Circle().fill(CompanionTileStyle.fill(selected: false, hovering: moreHovering, pressed: false)))
             .contentShape(Circle())
+            .accessibilityHidden(false)
     }
 
     private func menuContents(_ items: [ConversationTopBarMenuItem]) -> some View {
