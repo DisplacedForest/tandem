@@ -265,6 +265,7 @@ final class ChatStore: ObservableObject {
     var changesStarting: Set<UUID> = []
     @Published var grantError: String?
     @Published var grantConsentTick = 0
+    @Published var openWorkDocument: OpenWorkDocument?
     let nativeGrantSource = NativeFolderGrantSource()
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }

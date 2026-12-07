@@ -12,6 +12,7 @@ struct NativeTaskCardView: View {
     var companionThread = false
     var waiting = false
     var ranAt: Date? = nil
+    var onOpen: (() -> Void)? = nil
 
     var heading: String { waiting ? NativeTaskCardPresentation.waitingTitle : statusTitle ?? card.statusTitle }
     var headingIcon: InterfaceIcon { waiting ? .scheduled : card.statusIcon }
@@ -108,8 +109,14 @@ struct NativeTaskCardView: View {
                         .accessibilityLabel("\(question.answers.allowTitle), answer for \(card.title)")
                 }
             } else if card.canCancel {
-                Button(stopTitle ?? card.stopTitle) { onCancel?() }.disabled(onCancel == nil)
-                    .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                HStack(spacing: 8) {
+                    if let onOpen {
+                        Button(WorkDocument.openTitle, action: onOpen)
+                            .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                    }
+                    Button(stopTitle ?? card.stopTitle) { onCancel?() }.disabled(onCancel == nil)
+                        .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                }
             }
         }
         .padding(14)
@@ -176,6 +183,8 @@ struct NativeDisplayBlocksView: View {
     var highlightedTaskID: String? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var ranAt: (String) -> Date? = { _ in nil }
+    var onOpenDocument: ((String) -> Void)? = nil
+    var onOpenArtifact: ((NativeResearchArtifact) -> Void)? = nil
     @State private var openReport: NativeResearchArtifact?
 
     var body: some View {
@@ -190,7 +199,8 @@ struct NativeDisplayBlocksView: View {
                         onRetry: connected(card) ? onRetry.map { action in { action(card.id) } } : nil,
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
-                        companionThread: companionThread, waiting: shown.waiting, ranAt: ranAt(card.id))
+                        companionThread: companionThread, waiting: shown.waiting, ranAt: ranAt(card.id),
+                        onOpen: shown.card.isDocument ? onOpenDocument.map { action in { action(card.id) } } : nil)
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {
@@ -209,7 +219,9 @@ struct NativeDisplayBlocksView: View {
                 case .ruleOffer(let offer):
                     RuleOfferCard(offer: offer, onAnswer: onRuleOffer.map { action in { action(block.id, $0, $1) } })
                 case .artifact(let artifact):
-                    Button { openReport = artifact } label: {
+                    Button {
+                        if let onOpenArtifact, artifact.isDocument { onOpenArtifact(artifact) } else { openReport = artifact }
+                    } label: {
                         ConversationResultRow(title: artifact.title, action: artifact.openTitle)
                     }
                     .buttonStyle(.plain)
