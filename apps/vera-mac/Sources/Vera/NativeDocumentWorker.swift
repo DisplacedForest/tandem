@@ -255,7 +255,7 @@ enum NativeDocumentWorker {
             guard able else { return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_unusable") }
             return try askAgain(&checkpoint, reason: reason, note: again)
         case NativeDocumentPhase.revise.rawValue:
-            if reason == "other_section", !able, let heading = heading(checkpoint) {
+            if reason == "other_section", !able, checkpoint.rewriting != nil, let heading = heading(checkpoint) {
                 return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other")
             }
             if checkpoint.rewriting != nil, !able { return try rewriteStuck(&checkpoint, reason: reason) }

@@ -42,7 +42,7 @@ enum NativeDocumentOtherSectionSelftest {
         try await refusedAndAskedAgain()
         try await wholeCalendarKeepsFebruary()
         try await stillWrongIsNotReady(revising: false)
-        try await stillWrongIsNotReady(revising: true)
+        try await revisionStillWrongKeepsDraft()
         try await stillWrongWhenRewritten()
     }
 
@@ -267,6 +267,18 @@ enum NativeDocumentOtherSectionSelftest {
         let prompt = try repository.taskProjection(id: reference.id)?.snapshot?.decision?.prompt ?? ""
         await harness.stop()
         try require(named, "a rewrite that keeps writing other sections names the section it couldn't write: \(prompt)")
+    }
+
+    @MainActor
+    static func revisionStillWrongKeepsDraft() async throws {
+        let (harness, reference, log) = try await document(wrongForever: true, revising: true)
+        let done = try await harness.wait(seconds: 60) { try harness.state(reference) == .completed }
+        let report = try harness.repository.taskProjection(id: reference.id)?.snapshot?.result?.report ?? ""
+        await harness.stop()
+        try require(done, "a revision that keeps coming back with other sections keeps the accepted draft and the document finishes")
+        try require(log.count("revise-2") >= 2, "the revision was asked again before the draft was kept: \(log.count("revise-2"))")
+        try require(report.contains("## February\n\n" + body("February") + "\n\n## March"), "February's accepted draft is kept as written: \(report)")
+        try require(!report.contains("## January\n\n" + body("January") + "\n\n## January"), "nothing from the refused revisions is saved")
     }
 
     @MainActor
