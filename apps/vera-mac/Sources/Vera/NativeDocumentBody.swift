@@ -52,6 +52,97 @@ enum DocumentBody {
         return (lines[..<start] + definitions + lines[(underline + 1)...]).joined(separator: "\n")
     }
 
+    static func part(_ markdown: String, own: String, others: [String]) -> String? {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
+        defer { cmark_parser_free(parser) }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let root = cmark_parser_finish(parser) else { return nil }
+        defer { cmark_node_free(root) }
+        let outline = others + [own]
+        func isOwn(_ shown: String) -> Bool {
+            names(shown, among: [own]) || (claims(shown, own) && !names(shown, among: others))
+        }
+        func isOutline(_ shown: String) -> Bool {
+            names(shown, among: outline) || outline.contains { claims(shown, $0) }
+        }
+        let lines = markdown.components(separatedBy: "\n")
+        var start: Int?
+        var node = cmark_node_first_child(root)
+        while let current = node {
+            defer { node = cmark_node_next(current) }
+            guard kind(current) == "heading", Int(cmark_node_get_heading_level(current)) <= 2 else { continue }
+            let shown = text(current)
+            if let from = start {
+                guard isOutline(shown) else { continue }
+                let end = max(from, Int(cmark_node_get_start_line(current)) - 1)
+                return lines[from..<min(end, lines.count)].joined(separator: "\n")
+            }
+            if isOwn(shown) {
+                let headingStart = Int(cmark_node_get_start_line(current)) - 1
+                guard headingStart >= 0, headingStart < lines.count else { return nil }
+                if lines[headingStart].range(of: "^ {0,3}#{1,6}([ \t]|$)", options: .regularExpression) != nil {
+                    start = headingStart + 1
+                } else {
+                    guard let underline = lines.indices.dropFirst(headingStart).first(where: { setextUnderline(lines[$0]) }) else { return nil }
+                    start = underline + 1
+                }
+            }
+        }
+        guard let from = start else { return nil }
+        return lines[from...].joined(separator: "\n")
+    }
+
+    static func headings(_ markdown: String, deepest level: Int) -> [String] {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return [] }
+        defer { cmark_parser_free(parser) }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let root = cmark_parser_finish(parser) else { return [] }
+        defer { cmark_node_free(root) }
+        var found: [String] = []
+        func visit(_ parent: UnsafeMutablePointer<cmark_node>) {
+            var node = cmark_node_first_child(parent)
+            while let current = node {
+                let shape = kind(current)
+                if shape == "heading", Int(cmark_node_get_heading_level(current)) <= level { found.append(text(current)) }
+                if ["list", "item", "block_quote"].contains(shape) { visit(current) }
+                node = cmark_node_next(current)
+            }
+        }
+        visit(root)
+        return found
+    }
+
+    static func comparable(_ heading: String) -> String {
+        let unnumbered = strippingNumbering(heading)
+        let words = unnumbered.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(words).split(separator: " ").joined(separator: " ")
+    }
+
+    static func names(_ heading: String, among headings: [String]) -> Bool {
+        let shown = comparable(heading)
+        return !shown.isEmpty && headings.contains { comparable($0) == shown }
+    }
+
+    static func titled(_ heading: String) -> String {
+        let unnumbered = strippingNumbering(heading)
+        let title = unnumbered.components(separatedBy: CharacterSet(charactersIn: ":\u{2013}\u{2014}")).first ?? unnumbered
+        return comparable(title.components(separatedBy: " - ").first ?? title)
+    }
+
+    static func claims(_ heading: String, _ other: String) -> Bool {
+        let shown = [comparable(heading), titled(heading)].filter { !$0.isEmpty }
+        let wanted = Set([comparable(other), titled(other)].filter { !$0.isEmpty })
+        return shown.contains { wanted.contains($0) }
+    }
+
+    private static func strippingNumbering(_ heading: String) -> String {
+        let unnumbered = heading.replacingOccurrences(of: "^\\s*(\\(?[0-9]+[.):](?=\\s|$)|(step|part|section|stage)\\s+[0-9]+\\s*[.):-]?(?=\\s|$))\\s*",
+                                                       with: "", options: [.regularExpression, .caseInsensitive])
+        return unnumbered.rangeOfCharacter(from: .alphanumerics) == nil ? heading : unnumbered
+    }
+
     private static func setextUnderline(_ line: String) -> Bool {
         line.range(of: "^ {0,3}(=+|-+)[ \t]*$", options: .regularExpression) != nil
     }

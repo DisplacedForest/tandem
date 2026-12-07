@@ -10,11 +10,26 @@ final class NativeRulePromptRecorder: @unchecked Sendable {
 final class NativeRulePromptReads: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
+    private var building = false
+    private var changed = false
     private let first: String?
     private let later: String?
     init(first: String?, later: String?) { self.first = first; self.later = later }
     var calls: Int { lock.withLock { count } }
-    func next() -> String? { lock.withLock { count += 1; return count == 1 ? first : later } }
+    var changedWhileWaiting: Bool { lock.withLock { changed } }
+    func attemptStarted() { lock.withLock { building = true } }
+    func next() -> String? {
+        lock.withLock {
+            count += 1
+            if changed { return later }
+            if building {
+                building = false
+                return first
+            }
+            changed = true
+            return later
+        }
+    }
 }
 
 final class NativeRulePromptWaitTransport: NativeChatTransport, @unchecked Sendable {
@@ -506,6 +521,7 @@ enum NativeRulePromptSelftest {
         let reads = NativeRulePromptReads(first: block(["Old rule."]), later: block(["New rule."]))
         let recorder = NativeRulePromptRecorder()
         let harness = try NativeTaskEngineHarness.make(repository: repository, counter: NativeTaskEngineCounter(), identity: { _ in
+            reads.attemptStarted()
             var identity = NativeWorkerIdentity(assistantName: nil, ownerName: "Jordan")
             identity.readRules = { reads.next() }
             return identity
@@ -518,7 +534,7 @@ enum NativeRulePromptSelftest {
         let sent = try await harness.wait(seconds: 30) { !recorder.requests.isEmpty }
         await harness.stop()
         let system = recorder.requests.first?.first { $0.role == "system" }?.content ?? ""
-        try require(sent && system.contains("- New rule.") && !system.contains("Old rule.") && reads.calls >= 4,
+        try require(sent && system.contains("- New rule.") && !system.contains("Old rule.") && reads.changedWhileWaiting && reads.calls >= 4,
                     "work whose rules changed while it waited for the model starts that step again with the current rules")
     }
 
