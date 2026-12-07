@@ -358,12 +358,21 @@ extension SelfTest {
                     "An enabled shared folder adds no misleading unavailable note")
         try require(NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true).last == NativeFolderTools.noFolderCompanion
                     && NativeFolderTools.accessNotes(enabledIDs: [], grants: []).last == NativeFolderTools.noFolderChat
-                    && NativeFolderTools.noFolderChat.contains("in a project chat it's added to the whole project")
+                    && NativeFolderTools.accessNotes(enabledIDs: [], grants: [], inProject: true).last == NativeFolderTools.noFolderProjectChat
                     && !NativeFolderTools.accessNotes(enabledIDs: [], grants: [], namingNoFolder: false, companionThread: true).contains(NativeFolderTools.noFolderCompanion),
                     "The no-folder note follows the conversation, and handed-off work leaves it out")
-        try require(NativeFolderTools.workNoFolders.contains("add the folder to a project") && NativeFolderTools.workNoFolders.contains("the chat this came from")
+        let notesOutside = NativeFolderTools.accessNotes(enabledIDs: [], grants: []).joined(separator: " ").lowercased()
+        let notesInside = NativeFolderTools.accessNotes(enabledIDs: [], grants: [], inProject: true).joined(separator: " ").lowercased()
+        try require(!notesOutside.contains("project") && notesInside.contains("project"), "only a chat in a project is told about a project")
+        let switchedOff = NativeFolderTools.accessNotes(enabledIDs: [], grants: [grant]).joined(separator: " ").lowercased()
+        try require(switchedOff.contains("turned off") && !switchedOff.contains("connect") && !switchedOff.contains("service")
+                    && !switchedOff.contains("project") && !switchedOff.contains("add"),
+                    "with a folder already there, a switched-off note says only that it's turned off: \(switchedOff)")
+        try require(NativeFolderTools.accessNotes(enabledIDs: [NativeFolderTools.toolID], grants: [grant]) == [NativeFolderTools.commandsOff],
+                    "a switch that's on gets no note")
+        try require(!NativeFolderTools.workNoFolders.lowercased().contains("project") && !NativeFolderTools.workNoFolders.lowercased().contains("share")
                     && NativeFolderTools.workFolderNote([]) == NativeFolderTools.workNoFolders,
-                    "Handed-off work with no folder names where a folder can be added")
+                    "handed-off work with no folder says the folder has to be added, without naming a place it may not be")
         print("  native folder tools OK (grants, identity, bookmarks, path guard, symlink refusal, swapped root, list, bounded reads, binary, search caps, write, edit, CRLF, permissions, long names, move, mkdir, ledger, advertisement, scripted loop, revocation, persistence, diff)")
     }
 

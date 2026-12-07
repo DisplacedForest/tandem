@@ -184,12 +184,10 @@ enum PromptIdentitySelftest {
                     "An ordinary chat without a project keeps the no-folder note with both ways")
         tooled.ensureVeraThread()
         let companionUngranted = tooled.fullPromptPreview(companion: true, now: fixed, timeZone: zone).text
-        let companionNoFolder = companionUngranted.components(separatedBy: "\n").filter { $0.contains("No folder can be used from this conversation") }
+        let companionNoFolder = companionUngranted.components(separatedBy: "\n").filter { $0.contains("No folder has been added to this conversation") }
             .map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 }
-        try require(companionNoFolder == [NativeFolderTools.noFolderCompanion]
-                    && NativeFolderTools.noFolderCompanion.contains("Folders belong to projects")
-                    && NativeFolderTools.noFolderCompanion.contains("which project"),
-                    "The companion's no-folder note says folders belong to projects and asks which one: \(companionNoFolder)")
+        try require(companionNoFolder == [NativeFolderTools.noFolderCompanion] && !NativeFolderTools.noFolderCompanion.lowercased().contains("project"),
+                    "The companion's no-folder note says only how to add a folder here, with no project it isn't in: \(companionNoFolder)")
         tooled.openVeraThread()
         try require(tooled.sendText("Save a list of seeds for me."), "The companion accepts a message")
         try await NativeSessionFixture.eventually("The companion replies") {
@@ -201,8 +199,9 @@ enum PromptIdentitySelftest {
         guard let garden = tooled.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("The tooled store makes a project") }
         tooled.newConversation(inProject: garden.id)
         let inProject = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
-        try require(inProject.contains(NativeFolderTools.noFolderChat) && !inProject.contains(NativeFolderTools.noFolderCompanion),
-                    "An ordinary chat in a project keeps the no-folder note that names both ways")
+        try require(inProject.contains(NativeFolderTools.noFolderProjectChat) && !inProject.contains(NativeFolderTools.noFolderChat)
+                    && !inProject.contains(NativeFolderTools.noFolderCompanion),
+                    "An ordinary chat in a project is told a folder added there goes to its project")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prompt-identity-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

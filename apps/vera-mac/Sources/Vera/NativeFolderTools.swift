@@ -32,20 +32,25 @@ enum NativeFolderTools {
         return (object["path"] ?? object["from"]) as? String
     }
 
-    static let noFolderChat = "No folder has been added here. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu; in a project chat it's added to the whole project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+    static let noFolderClosing = " Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
 
-    static let noFolderCompanion = "No folder can be used from this conversation yet. Folders belong to projects, or are added to a chat from its attachment menu. Ask the person which project the request is about, or to add the folder. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+    static let noFolderChat = "No folder has been added here. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu." + noFolderClosing
 
-    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false) -> [String] {
+    static let noFolderProjectChat = "No folder has been added to this chat's project. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu; it's added to the project, so every chat in it can use it." + noFolderClosing
+
+    static let noFolderCompanion = "No folder has been added to this conversation. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu." + noFolderClosing
+
+    static let filesOff = "Reading and changing local files is turned off in Settings, Tools, under Files in your folders. If the request needs local files, ask the person to turn that on."
+
+    static let commandsOff = "Running local commands is turned off in Settings, Tools, under Commands in your folders. If the request needs a local command, ask the person to turn that on."
+
+    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false,
+                            inProject: Bool = false) -> [String] {
         var notes: [String] = []
-        if !enabledIDs.contains(toolID) {
-            notes.append("Tandem can read and edit local files. Files in your folders is currently off in Settings, Tools. Ask the person to enable Files in your folders and add the relevant folder when their request needs local files.")
-        }
-        if !enabledIDs.contains(NativeCommandTools.toolID) {
-            notes.append("Tandem can run local shell commands. Commands in your folders is currently off in Settings, Tools. Ask the person to enable Commands in your folders and add the folder to run in when their request needs a local command.")
-        }
+        if !enabledIDs.contains(toolID) { notes.append(filesOff) }
+        if !enabledIDs.contains(NativeCommandTools.toolID) { notes.append(commandsOff) }
         if grants.isEmpty, namingNoFolder {
-            notes.append(companionThread ? noFolderCompanion : noFolderChat)
+            notes.append(companionThread ? noFolderCompanion : inProject ? noFolderProjectChat : noFolderChat)
         }
         return notes
     }
@@ -65,7 +70,7 @@ enum NativeFolderTools {
         }.joined(separator: "\n")
     }
 
-    static let workNoFolders = "No folders can be used for this, so file paths can't be used. If it needs local files, say that the person can add the folder to a project, or add it to the chat this came from."
+    static let workNoFolders = "No folders can be used for this, so file paths can't be used. If it needs local files, say that the folder has to be added first."
 
     static func workFolderNote(_ grants: [FolderGrant]) -> String {
         guard !grants.isEmpty else { return workNoFolders }
