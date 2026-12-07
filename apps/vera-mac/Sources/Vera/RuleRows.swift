@@ -417,7 +417,7 @@ enum RuleRows {
         let name = live ?? savedParts(record, services: places.serviceNames(for: record))?.tool ?? ""
         let names = places.serviceNames(for: record)
         let service = names.count == 1 ? names[0] : nil
-        let raw = live != nil && !titled
+        let raw = live != nil ? !titled : !name.contains(where: \.isWhitespace)
         let shown = name.isEmpty ? fallbackTool : raw ? quoted(toolName(raw: name, service: service), verbatim: true) : quoted(name, verbatim: titled, service: service)
         if let target = record.target, target.kind == .conditions { return "\(lead) \(shown)" + conditions(target) }
         return "\(lead) \(shown)"

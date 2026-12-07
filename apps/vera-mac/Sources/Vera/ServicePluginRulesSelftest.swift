@@ -8,6 +8,7 @@ enum ServicePluginRulesSelftest {
         try await rulesScreenAndSheet()
         try await ownerless()
         try listKnown()
+        try await reportingOffline()
         print("  service rules on their plugin OK (Rules lists no service tool rule, each service lists its own, ownerless older rules removed only when no set-up service can own them, twice is a no-op)")
     }
 
@@ -96,6 +97,21 @@ enum ServicePluginRulesSelftest {
         try require(store.sweepOwnerlessServiceRules(live) == 1, "The ownerless rule is removed")
         try require(store.sweepOwnerlessServiceRules(live) == 0, "Running it again removes nothing")
         try require(store.ruleRecords.first { $0.id == owned.id }?.status == .active, "The owned rule stays")
+    }
+
+    static func reportingOffline() async throws {
+        let (manager, _, server) = try await NativeMCPChangesSelftest.connected([NativeMCPChangesSelftest.tool("SetWidget")], reads: [], acts: [])
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try LocalChatRepository(inMemory: true), nativeMCP: manager)
+        store.prepareRuleRecords()
+        guard let saved = store.addRuleRecord(record(server.toolID("SetWidget"), tag: server.ruleTag, statement: "Always allow: SetWidget in Synthetic tracker")) else {
+            throw NativeTaskFixture.Failure.assertion("The rule saves")
+        }
+        let online = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
+        await manager.disconnect(server.id)
+        let offline = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
+        try require(online == "Always allow \u{201C}Set widget\u{201D}" && offline == online,
+                    "A raw name reads the same once the service disconnects and only the saved name is left: \(String(describing: online)) then \(String(describing: offline))")
+        try require(RuleRows.toolName(raw: "Search", service: nil) == "Search", "A one-word title reads as sent")
     }
 
     static func listKnown() throws {
