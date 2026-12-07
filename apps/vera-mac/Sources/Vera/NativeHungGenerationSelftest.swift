@@ -164,7 +164,7 @@ extension SelfTest {
             if url.lastPathComponent == "result" {
                 let answer = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 if answer?["response"] is String { delivered.mark() }
-                if let failure = answer?["failure"] as? String { delivered.fail(failure) }
+                if let failure = answer?["failure"] as? String { delivered.fail(failure, job: answer?["job_id"] as? String ?? "") }
                 return (Data("{}".utf8), 200)
             }
             throw NativeTaskHTTPError.unavailable
@@ -208,14 +208,15 @@ extension SelfTest {
         let took = nativeTaskSeconds(recovered.duration(to: .now))
         try require(returned && took < 1.5, "Once the credential answers again, the next generation goes through within a poll or two: \(took) s")
         let checks = NativeHungCounter()
-        current.set(hungJob(binding, remote: remote, attempt: "hung-2", deadline: 5))
+        let lapseJob = hungJob(binding, remote: remote, attempt: "hung-2", deadline: 5)
+        current.set(lapseJob)
         let lapsing = NativeTaskGenerationBroker(repository: repository, client: client, configuredBase: { engine.base },
             isProfileAvailable: { _ in checks.next() == 1 },
             unavailableCode: { _ in "credential_unavailable" },
             complete: { _, _ in .text("Unreachable") })
         await lapsing.poll()
-        try require(delivered.failed == ["credential_unavailable"],
-                    "When the credential lapses after a request was handed over, the request is answered with that failure instead of left waiting: \(delivered.failed)")
+        try require(delivered.failed(job: lapseJob.id) == ["credential_unavailable"],
+                    "When the credential lapses after a request was handed over, the request is answered with that failure instead of left waiting: \(delivered.failed(job: lapseJob.id))")
 
         let quietCredential = NativeHungCredential(blocking: 3)
         let quiet = NativeTaskConfiguration(settings: { frozen }, credentialSeconds: 2, credential: { quietCredential.read($0) })
@@ -251,13 +252,15 @@ final class NativeHungWire: @unchecked Sendable {
     private var data: Data?
     private var marked = false
 
-    private var failures: [String] = []
+    private var failures: [(job: String, code: String)] = []
 
     var wire: Data? { lock.withLock { data } }
     var seen: Bool { lock.withLock { marked } }
-    var failed: [String] { lock.withLock { failures } }
+    var failed: [String] { lock.withLock { failures.map(\.code) } }
 
-    func fail(_ code: String) { lock.withLock { failures.append(code) } }
+    func failed(job: String) -> [String] { lock.withLock { failures.filter { $0.job == job }.map(\.code) } }
+
+    func fail(_ code: String, job: String = "") { lock.withLock { failures.append((job, code)) } }
 
     func set(_ job: NativeTaskGenerationJob) { lock.withLock { data = try? nativeTaskEncoded(job) } }
     func mark() { lock.withLock { marked = true } }
