@@ -132,15 +132,37 @@ extension ChatStore {
     func revealOngoingWork(_ reference: NativeTaskReference) {
         let target = reference.origin.conversationID
         guard conversations.contains(where: { $0.id == target }) else { return }
-        if revealDeliveredResult(reference.id, conversationID: target) { return }
+        if revealDeliveredResult(reference.id, conversationID: target) {
+            if let document = deliveredDocument(reference.id, conversationID: target) { openedWorkDocument = document }
+            return
+        }
         taskRevealGeneration &+= 1
         if selectedID != target || !(section == .chat || section == .vera) { select(target) }
         pendingTaskReveal = reference.id.uuidString
     }
 
+    func deliveredDocument(_ referenceID: UUID, conversationID: String) -> NativeResearchArtifact? {
+        guard let messageID = deliveredMessageID(for: referenceID),
+              let message = conversations.first(where: { $0.id == conversationID })?.messages.first(where: { $0.id == messageID }) else { return nil }
+        return message.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
+            if case .artifact(let artifact) = block { return artifact }
+            return nil
+        }.first
+    }
+
     func stopOngoingWork(_ item: OngoingWorkItem) {
         guard item.stopTitle != nil else { return }
         cancelNativeTask(item.id)
+    }
+}
+
+struct TranscriptHighlight: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(active ? 0.14 : 0)).padding(-8))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(active ? 0.9 : 0), lineWidth: 2).padding(-8))
     }
 }
 
@@ -239,6 +261,7 @@ struct OngoingWorkPanel: View {
     let onSelect: (NativeTaskReference) -> Void
     var onClose: (() -> Void)? = nil
     @State private var showingAll = false
+    @State private var goingTo: NativeTaskReference?
 
     var body: some View {
         let items = OngoingWork.items(store.nativeTaskReferences, conversationID: conversationID, newFlow: store.nativeTaskNewFlowIDs,
@@ -276,10 +299,13 @@ struct OngoingWorkPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.conversationBackground)
-        .sheet(isPresented: $showingAll) {
+        .sheet(isPresented: $showingAll, onDismiss: {
+            if let reference = goingTo { onSelect(reference) }
+            goingTo = nil
+        }) {
             OngoingWorkAllSheet(onGo: { reference in
+                goingTo = reference
                 showingAll = false
-                onSelect(reference)
             })
             .environmentObject(store)
         }

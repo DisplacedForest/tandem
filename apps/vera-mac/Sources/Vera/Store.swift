@@ -49,6 +49,7 @@ final class ChatStore: ObservableObject {
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
     @Published var pendingHighlightMessageID: UUID?
+    @Published var openedWorkDocument: NativeResearchArtifact?
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]

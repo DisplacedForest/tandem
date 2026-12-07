@@ -210,7 +210,6 @@ struct ChatPane: View {
     }
     @State private var highlightedMessageID: UUID?
     @State private var highlightVisible = false
-    @State private var openedWorkReport: NativeResearchArtifact?
     @State private var revealTask: Task<Void, Never>?
     @State private var revealConversationID: String?
     @StateObject private var transcriptContinuity = CompanionTranscriptContinuity()
@@ -329,10 +328,7 @@ struct ChatPane: View {
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
                                companionThread: store.isVeraThread(convo.id))
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(Theme.accent.opacity(highlightedMessageID == msg.id && highlightVisible ? 0.14 : 0))
-                                .padding(-8))
+                        .modifier(TranscriptHighlight(active: highlightedMessageID == msg.id && highlightVisible))
                         .id(msg.id)
                     if msg.role == .user, let marker = store.preferenceMarker(for: msg, in: convo.id) {
                         TranscriptMarkerRow(marker: marker)
@@ -426,7 +422,7 @@ struct ChatPane: View {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard applies() else { return }
                 remaining -= .milliseconds(350)
-                openedWorkReport = artifact
+                store.openedWorkDocument = artifact
             }
             try? await Task.sleep(for: remaining)
             guard applies() else { return }
@@ -528,7 +524,7 @@ struct ChatPane: View {
                         revealPendingSource(proxy)
                         revealPendingTask(proxy)
                     }
-                    .sheet(item: $openedWorkReport) { NativeResearchReportView(artifact: $0) }
+                    .sheet(item: $store.openedWorkDocument) { NativeResearchReportView(artifact: $0) }
                 }
                 if convo.isPersisted, store.isPulseConfigured {
                     HStack(spacing: 12) {

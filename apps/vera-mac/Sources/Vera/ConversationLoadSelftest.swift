@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 final class ConversationLoadFlakyRepository: ChatRepository, @unchecked Sendable {
     private let base: LocalChatRepository
@@ -36,9 +37,11 @@ enum ConversationLoadSelftest {
     static func run() async throws {
         try await deliveryIntoEmptySelection()
         try await revealFromUnloaded()
+        try await documentEntryOpensIt()
+        try highlightShows()
         try await failedLoadShowsNextTime()
         try await returnSendsAfterTheKeyPress()
-        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, a failed load shows next time, Return sends after the key press)")
+        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, a finished document entry opens the document the card opens, the highlight shows over a result card, a failed load shows next time, Return sends after the key press)")
     }
 
     static func store(_ repository: any ChatRepository) async -> ChatStore {
@@ -84,6 +87,71 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == id && store.pendingHighlightMessageID == delivered && shown().contains { $0.id == delivered }
                     && shown().map(\.id) == stored.map(\.id),
                     "Clicking the finished entry loads the whole transcript and points at its result: \(shown().count) of \(stored.count)")
+    }
+
+    static func documentEntryOpensIt() async throws {
+        let repository = try NativeTaskDeliverySelftest.memoryRepository()
+        let work = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Winter reading plan")
+        let finished = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "completed",
+            result: ["kind": "document_report", "query": work.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []])
+        _ = try NativeTaskDeliverySelftest.save(repository, work, finished)
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        let research = try NativeTaskDeliverySelftest.work(repository)
+        _ = try NativeTaskDeliverySelftest.save(repository, research, try NativeTaskDeliverySelftest.research(research))
+        _ = try repository.deliverTaskMessages(id: research.reference.id)
+        let store = await store(repository)
+        let id = work.conversationID
+        store.selectedID = nil
+        store.refreshNativeTaskDeliveries()
+        guard let delivered = store.deliveredMessageID(for: work.reference.id),
+              let card = try repository.messages(conversationID: id).first(where: { $0.id == delivered })?.displayBlocks.compactMap({ block -> NativeResearchArtifact? in
+                  if case .artifact(let artifact) = block { return artifact }
+                  return nil
+              }).first else { throw NativeTaskFixture.Failure.assertion("The document was delivered with its Open document row") }
+        try require(store.openedWorkDocument == nil, "Nothing is open before the click")
+        store.revealOngoingWork(work.reference)
+        guard let opened = store.openedWorkDocument else {
+            throw NativeTaskFixture.Failure.assertion("Clicking the finished document entry opens the document")
+        }
+        try require(opened == card && store.selectedID == id && store.pendingHighlightMessageID == delivered,
+                    "It opens exactly the document the transcript's Open document row opens, in its own conversation")
+        let fromEntry = ImageRenderer(content: NativeResearchReportView(artifact: opened).frame(width: 600, height: 400))
+        let fromCard = ImageRenderer(content: NativeResearchReportView(artifact: card).frame(width: 600, height: 400))
+        guard let entryImage = fromEntry.nsImage?.tiffRepresentation, let cardImage = fromCard.nsImage?.tiffRepresentation else {
+            throw NativeTaskFixture.Failure.assertion("The opened document draws")
+        }
+        try require(entryImage == cardImage, "The sheet the entry opens draws the same document as the card's")
+
+        store.openedWorkDocument = nil
+        store.revealOngoingWork(research.reference)
+        try require(store.openedWorkDocument == nil && store.pendingHighlightMessageID == store.deliveredMessageID(for: research.reference.id),
+                    "A finished result with no document scrolls to its message and highlights it instead")
+    }
+
+    static func highlightShows() throws {
+        func pixels(_ active: Bool) throws -> NSBitmapImageRep {
+            let view = ConversationResultRow(title: "Winter reading plan", action: "Open document")
+                .modifier(TranscriptHighlight(active: active)).padding(16).frame(width: 420).background(Theme.conversationBackground)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            guard let image = renderer.cgImage else { throw NativeTaskFixture.Failure.assertion("The highlighted row draws") }
+            return NSBitmapImageRep(cgImage: image)
+        }
+        let off = try pixels(false)
+        let on = try pixels(true)
+        try require(off.pixelsWide == on.pixelsWide && off.pixelsHigh == on.pixelsHigh, "Both renders are the same size")
+        var strongest: CGFloat = 0
+        var changed = 0
+        for x in 0..<on.pixelsWide {
+            for y in 0..<on.pixelsHigh {
+                guard let a = off.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), let b = on.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let delta = max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
+                strongest = max(strongest, delta)
+                if delta > 0.2 { changed += 1 }
+            }
+        }
+        try require(strongest > 0.3 && changed > on.pixelsWide * 2,
+                    "The highlight on a result card is plainly visible: strongest change \(strongest), \(changed) strongly changed pixels")
     }
 
     static func failedLoadShowsNextTime() async throws {
