@@ -475,6 +475,7 @@ enum NativeRuleRecordsSelftest {
                 try NativeRuleRecordStore.migrate(db)
                 try NativeRuleRecordStore.migrateActions(db)
                 try NativeRuleRecordStore.migrateCards(db)
+                try NativeRuleRecordStore.migrateToolNames(db)
             }
             return queue
         }

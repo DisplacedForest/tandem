@@ -9,6 +9,9 @@ enum ServicePluginRulesSelftest {
         try await ownerless()
         try listKnown()
         try await reportingOffline()
+        try await rememberedTitle(raw: "check_in", title: "Check-in in calendar", service: "Synthetic tracker", renamed: "Hub")
+        try await rememberedTitle(raw: "post_update", title: "Post update", service: "Tools in Studio", renamed: "Hub", legacyTitle: "Post update in Tools")
+        try await rememberedTitle(raw: "lookup_map", title: "OpenStreetMap", service: "Maps", renamed: nil)
         print("  service rules on their plugin OK (Rules lists no service tool rule, each service lists its own, ownerless older rules removed only when no set-up service can own them, twice is a no-op)")
     }
 
@@ -106,21 +109,18 @@ enum ServicePluginRulesSelftest {
         guard let saved = store.addRuleRecord(record(server.toolID("SetWidget"), tag: server.ruleTag, statement: "Always allow: SetWidget in Synthetic tracker")) else {
             throw NativeTaskFixture.Failure.assertion("The rule saves")
         }
-        let online = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
-        await manager.disconnect(server.id)
-        let offline = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
-        try require(online == "Always allow \u{201C}Set widget\u{201D}" && offline == online,
-                    "A raw name reads the same once the service disconnects and only the saved name is left: \(String(describing: online)) then \(String(describing: offline))")
-        try require(RuleRows.toolName(raw: "Search", service: nil) == "Search", "A one-word title reads as sent")
         guard let renamed = store.addRuleRecord(record(server.toolID("SetWidget"), effect: .forbid, tag: server.ruleTag,
                                                        statement: "Never allow: SetWidget in Synthetic tracker in Studio")) else {
             throw NativeTaskFixture.Failure.assertion("The rule from before the rename saves")
         }
+        let online = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
+        await manager.disconnect(server.id)
+        let offline = store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence
+        try require(saved.serviceToolName == "Set widget" && online == "Always allow \u{201C}Set widget\u{201D}" && offline == online,
+                    "A raw name stays readable after disconnect with no declared tools: \(String(describing: online)) then \(String(describing: offline))")
         let afterRename = store.serviceRuleRows(serviceID: server.id).first { $0.id == renamed.id }?.sentence
         try require(afterRename == "Never allow \u{201C}Set widget\u{201D}",
-                    "A rule saved under the service's old, longer name still names only the tool once disconnected: \(String(describing: afterRename))")
-        try require(RuleRows.savedToolName("Lights in kitchen") == "Lights in kitchen" && RuleRows.savedToolName("set_widget in Hub in Studio") == "set_widget",
-                    "Only a raw-looking name is cut from a longer saved part; a title stays whole")
+                    "A remembered raw name takes precedence over an outdated saved sentence: \(String(describing: afterRename))")
         guard let titled = store.addRuleRecord(record(server.toolID("check_in"), tag: server.ruleTag,
                                                       statement: "Always allow: Check-in in calendar in Synthetic tracker")) else {
             throw NativeTaskFixture.Failure.assertion("The titled rule saves")
@@ -128,6 +128,70 @@ enum ServicePluginRulesSelftest {
         let titledRow = store.serviceRuleRows(serviceID: server.id).first { $0.id == titled.id }?.sentence
         try require(titledRow == "Always allow \u{201C}Check-in in calendar\u{201D}",
                     "A saved title that matches the service's current name stays whole once disconnected, even with a hyphen before an in: \(String(describing: titledRow))")
+        guard let legacy = store.addRuleRecord(record(server.toolID("post_update"), tag: server.ruleTag)) else {
+            throw NativeTaskFixture.Failure.assertion("The older raw-name rule saves offline")
+        }
+        try require(legacy.serviceToolName == nil
+                    && store.serviceRuleRows(serviceID: server.id).first { $0.id == legacy.id }?.sentence == "Always allow \u{201C}Post update\u{201D}",
+                    "An older raw name reads naturally on a disconnected service without declared tools")
+    }
+
+    static func rememberedTitle(raw: String, title: String, service: String, renamed: String?, legacyTitle: String? = nil) async throws {
+        var tool = NativeMCPChangesSelftest.tool(raw)
+        tool.title = title
+        let server = try NativeMCPServerConfiguration(id: UUID().uuidString, name: service, endpoint: NativeMCPChangesSelftest.endpoint, readTools: [])
+        let connection = NativeMCPChangesConnection([tool])
+        let manager = NativeMCPManager(servers: [server], factory: { _ in connection })
+        await manager.connect(server.id)
+        try require(manager.servers.first?.connected == true && server.readTools.isEmpty && server.actTools.isEmpty,
+                    "The reporting service connects without declared tools")
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeMCP: manager)
+        store.prepareRuleRecords()
+        let statement = "Always allow: \(title) in \(service)"
+        guard let saved = store.addRuleRecord(record(server.toolID(raw), tag: server.ruleTag, statement: statement)) else {
+            throw NativeTaskFixture.Failure.assertion("The connected title rule saves")
+        }
+        let expected = "Always allow \u{201C}\(title)\u{201D}"
+        try require(saved.serviceToolName == title && saved.statement == statement
+                    && store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence == expected,
+                    "The connected row uses the supplied title: \(title)")
+        if let renamed {
+            let next = try NativeMCPServerConfiguration(id: server.id, name: renamed, endpoint: server.endpoint, readTools: [])
+            try require(next.ruleTag == server.ruleTag && next.toolID(raw) == server.toolID(raw), "Renaming keeps the service and tool identity")
+            await manager.replaceConfiguration([next])
+            await manager.connect(server.id)
+            try require(manager.servers.first?.connected == true && manager.servers.first?.configuration.name == renamed,
+                        "The renamed service connects before disconnecting")
+        }
+        await manager.disconnect(server.id)
+        try require(manager.servers.first?.connected == false && manager.servers.first?.tools.isEmpty == true,
+                    "Disconnecting removes the live tool list")
+        try require(store.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence == expected,
+                    "The supplied title survives rename and disconnect: \(title)")
+        let reopened = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeMCP: manager)
+        reopened.prepareRuleRecords()
+        try require(reopened.ruleRecords.first { $0.id == saved.id }?.serviceToolName == title
+                    && reopened.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence == expected,
+                    "A fresh store reads the remembered title from the database: \(title)")
+        try require(reopened.updateRuleRecord(id: saved.id) { $0.reason = "Keep this rule" }?.serviceToolName == title
+                    && reopened.serviceRuleRows(serviceID: server.id).first { $0.id == saved.id }?.sentence == expected,
+                    "Updating the rule preserves its remembered title")
+        let encoded = try JSONEncoder().encode(saved)
+        try require(try JSONDecoder().decode(NativeRuleRecord.self, from: encoded) == saved, "Remembered names survive record encoding")
+        guard var object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+            throw NativeTaskFixture.Failure.assertion("The encoded rule is an object")
+        }
+        object.removeValue(forKey: "serviceToolName")
+        let legacy = try JSONDecoder().decode(NativeRuleRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        var expectedLegacy = saved
+        expectedLegacy.serviceToolName = nil
+        try require(legacy == expectedLegacy, "Records encoded before remembered names still decode")
+        let legacyRecord = record(server.toolID(raw), tag: server.ruleTag, statement: statement)
+        guard let old = reopened.addRuleRecord(legacyRecord) else { throw NativeTaskFixture.Failure.assertion("The legacy rule saves offline") }
+        try require(old.serviceToolName == nil
+                    && reopened.serviceRuleRows(serviceID: server.id).first { $0.id == old.id }?.sentence == "Always allow \u{201C}\(legacyTitle ?? title)\u{201D}",
+                    "An older rule strips a known service suffix or splits at the last in")
     }
 
     static func listKnown() throws {

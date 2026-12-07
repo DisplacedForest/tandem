@@ -276,6 +276,7 @@ extension SelfTest {
             try NativeRuleRecordStore.migrate(db)
             try NativeRuleRecordStore.migrateActions(db)
             try NativeRuleRecordStore.migrateCards(db)
+            try NativeRuleRecordStore.migrateToolNames(db)
             try db.execute(sql: """
                 INSERT INTO native_rule_records(id, scope_kind, scope_id, action, tool_id, target_kind, target_value, effect, statement, origin,
                     status, created_at, updated_at)

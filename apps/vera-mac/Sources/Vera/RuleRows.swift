@@ -410,25 +410,23 @@ enum RuleRows {
         return "\(sentence(record, tools: tools, services: services)), everywhere?"
     }
 
-    static func savedToolName(_ saved: String) -> String {
-        guard let cut = saved.range(of: " in ") else { return saved }
-        let head = String(saved[..<cut.lowerBound])
-        let raw = !head.isEmpty && !head.contains(where: \.isWhitespace)
-            && (head.contains("_") || head.contains("-") || head.range(of: "[a-z0-9][A-Z]", options: .regularExpression) != nil)
-        return raw ? head : saved
+    static func serviceToolName(_ record: NativeRuleRecord, places: RulePlaces) -> String? {
+        guard let id = record.toolID, let label = places.toolLabels[id], !plain(label).isEmpty else { return nil }
+        guard places.untitledTools.contains(id) else { return plain(label) }
+        let names = places.serviceNames(for: record)
+        return toolName(raw: label, service: names.count == 1 ? names[0] : nil)
     }
 
     static func serviceToolSentence(_ record: NativeRuleRecord, places: RulePlaces) -> String {
         let lead = lead(record.effect)
-        let live = record.toolID.flatMap { places.toolLabels[$0] }
-        let titled = live != nil && !places.untitledTools.contains(record.toolID ?? "")
-        let parts = savedParts(record, services: places.serviceNames(for: record))
-        let matched = parts.map { part in places.serviceNames(for: record).map(plain).contains(part.service) } ?? false
-        let name = live ?? parts.map { matched ? $0.tool : savedToolName($0.tool) } ?? ""
-        let names = places.serviceNames(for: record)
-        let service = names.count == 1 ? names[0] : nil
-        let raw = live != nil ? !titled : !name.contains(where: \.isWhitespace)
-        let shown = name.isEmpty ? fallbackTool : raw ? quoted(toolName(raw: name, service: service), verbatim: true) : quoted(name, verbatim: titled, service: service)
+        let shown: String
+        if let name = serviceToolName(record, places: places) ?? record.serviceToolName {
+            shown = name.isEmpty ? fallbackTool : quoted(name, verbatim: true)
+        } else if let parts = savedParts(record, services: places.serviceNames(for: record)), !parts.tool.isEmpty {
+            shown = quoted(parts.tool, verbatim: false, service: parts.service)
+        } else {
+            shown = fallbackTool
+        }
         if let target = record.target, target.kind == .conditions { return "\(lead) \(shown)" + conditions(target) }
         return "\(lead) \(shown)"
     }
