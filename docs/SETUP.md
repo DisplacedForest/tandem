@@ -462,9 +462,9 @@ When a kind of action is set to Ask first and you click Allow on its card three 
 
 #### Rules you saved
 
-Settings, Rules lists every rule you saved from a card under **Rules you saved**. Each one reads as a single sentence with where it applies, like "Always allow commands that start with make pdf, in Greenhouse notes", plus a short note when it helps: where you saved it, how many uses are left, or how long it lasts.
+Settings, Rules lists every rule you saved from a card under **Rules you saved**, except rules for a connected service's tools. Those are listed on the service itself: open Plugins and choose Manage on that service, and the same rows appear there under **Rules you saved**, naming just the tool. Each one reads as a single sentence with where it applies, like "Always allow commands that start with make pdf, in Greenhouse notes", plus a short note when it helps: where you saved it, how many uses are left, or how long it lasts.
 
-**Remove** takes a rule back at once. The next action it would have covered asks again, and anything it already let through finishes. The menu on a row can switch a rule off without removing it, so you can switch it back on later. For a rule saved in a chat or a project, the same menu can apply it everywhere. A never asks you once before it widens, since it'll stop that action everywhere. An allow for a service's tool shows the confirm with the service's description, so it can only be applied everywhere while that service is connected. Scheduled runs only read, whatever is saved.
+**Remove** takes a rule back at once. The next action it would have covered asks again, and anything it already let through finishes. The menu on a row can switch a rule off without removing it, so you can switch it back on later. For a rule saved in a chat or a project, the same menu can apply it everywhere. A never asks you once before it widens, since it'll stop that action everywhere. In a service's Manage sheet, an allow for one of its tools shows the confirm with the service's description, so it can only be applied everywhere while that service is connected. Scheduled runs only read, whatever is saved.
 
 Chats you've made stricter than your defaults show up in the same list. Removing one of those puts the chat back on the default.
 

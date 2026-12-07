@@ -40,7 +40,10 @@ extension ChatStore {
 
     func followServiceRuleTags() {
         serviceRuleTags = nativeMCP?.$servers.sink { [weak self] servers in
-            MainActor.assumeIsolated { _ = self?.tagServiceRules(Self.serviceTags(servers)) }
+            MainActor.assumeIsolated {
+                _ = self?.tagServiceRules(Self.serviceTags(servers))
+                self?.sweepOwnerlessServiceRules(servers)
+            }
         }
     }
 
@@ -120,6 +123,31 @@ extension ChatStore {
             recovery.cancel(serviceIDs, store: store, source: source)
         }
         if let serviceIDs = config.nativeMCPServiceIDs { sweepServiceRules(keeping: serviceIDs) }
+        serviceListKnown = { [weak config] in config?.nativeMCPServiceListKnown ?? false }
+        sweepOwnerlessServiceRules(nativeMCP?.servers ?? [])
+    }
+
+    nonisolated static func toolIDs(of server: NativeMCPServerState) -> Set<String> {
+        server.configuration.declaredToolIDs.union(server.tools.map(\.id))
+    }
+
+    nonisolated static func inventoryKnown(_ server: NativeMCPServerState) -> Bool {
+        !server.configuration.locked && server.connected
+    }
+
+    nonisolated static func ownerless(_ records: [NativeRuleRecord], servers: [NativeMCPServerState]) -> [String] {
+        guard servers.allSatisfy(inventoryKnown) else { return [] }
+        let known = servers.reduce(into: Set<String>()) { $0.formUnion(toolIDs(of: $1)) }
+        return records.filter { record in
+            guard record.status != .revoked, serviceToolRule(record), record.serviceTag == nil, let toolID = record.toolID else { return false }
+            return !known.contains(toolID)
+        }.map(\.id)
+    }
+
+    @discardableResult
+    func sweepOwnerlessServiceRules(_ servers: [NativeMCPServerState]) -> Int {
+        guard serviceListKnown?() == true, let store = nativeRuleRecordStore, let records = try? store.all() else { return 0 }
+        return revokeServiceRules(Self.ownerless(records, servers: servers), store: store) ?? 0
     }
 }
 

@@ -44,6 +44,7 @@ final class ConfigStore: ObservableObject {
     var nativeMCPServicesLeaving: (@MainActor ([NativeMCPDeparture]) throws -> [String])?
     var nativeMCPServicesStayed: (@MainActor ([String]) -> Void)?
     private var nativeMCPListRead = false
+    private var nativeMCPListAbsent = false
     private var nativeMCPListWritten = false
     static let tokenLost = "The change couldn't be saved, and the service's token couldn't be put back in your keychain. The service needs its token again."
     @Published private var nativeAPIKeys: [String: String]
@@ -142,6 +143,7 @@ final class ConfigStore: ObservableObject {
         }
         raw = cleaned
         nativeMCPListRead = loaded["native_mcp_servers"] is [[String: Any]]
+        nativeMCPListAbsent = !loaded.isEmpty && loaded["native_mcp_servers"] == nil
         nativeMCP = injectedMCP ?? NativeMCPManager(raw: cleaned, enabled: settings.enabledToolIDs, tokens: credentialStore)
         nativeSettings = settings
         nativeAPIKeys = keys
@@ -349,6 +351,11 @@ final class ConfigStore: ObservableObject {
 
     func settleNativeMCP() async {
         await nativeMCPReplacement?.value
+    }
+
+    var nativeMCPServiceListKnown: Bool {
+        guard nativeMCPConfigurationError == nil else { return false }
+        return nativeMCPServiceIDs != nil || ((nativeMCPListAbsent || nativeMCPListRead) && nativeMCPServerRows.isEmpty)
     }
 
     var nativeMCPServiceIDs: Set<String>? {

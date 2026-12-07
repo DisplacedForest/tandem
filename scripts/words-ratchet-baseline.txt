@@ -34,10 +34,10 @@
 4 apps/vera-mac/Sources/Vera/NativeMCPAuthorityAuthSelftest.swift
 2 apps/vera-mac/Sources/Vera/NativeMCPAuthoritySelftest.swift
 9 apps/vera-mac/Sources/Vera/NativeMCPChangesSelftest.swift
-11 apps/vera-mac/Sources/Vera/NativeMCPInstallSelftest.swift
+10 apps/vera-mac/Sources/Vera/NativeMCPInstallSelftest.swift
 1 apps/vera-mac/Sources/Vera/NativeMCPIntegrationFixture.swift
 1 apps/vera-mac/Sources/Vera/NativeMCPOAuthUISelftest.swift
-2 apps/vera-mac/Sources/Vera/NativeMCPReadTestSelftest.swift
+1 apps/vera-mac/Sources/Vera/NativeMCPReadTestSelftest.swift
 2 apps/vera-mac/Sources/Vera/NativeMCPStarterCatalogSelftest.swift
 1 apps/vera-mac/Sources/Vera/NativeMCPUIFixture.swift
 1 apps/vera-mac/Sources/Vera/NativeMemory.swift
