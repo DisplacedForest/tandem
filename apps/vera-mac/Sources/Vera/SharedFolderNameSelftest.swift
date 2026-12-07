@@ -44,6 +44,16 @@ enum SharedFolderNameSelftest {
         guard let command = commands.first(where: { $0.id == NativeCommandTools.toolID }) else { throw Failure(description: "Same-named folders: the command tool is offered") }
         try check(command.sharedPlace?(commandArguments) == "Garden, Notes" && command.confirmationFor?(commandArguments) == true,
                   "a command run in one of two same-named folders asks, with the place in full")
+        let elsewhere = ChatStore.companionCommandDefinitions(grants: { [garden, house, distinct] }).first { $0.id == NativeCommandTools.toolID }
+        let operand: [String: NativeJSONValue] = ["command": .string("mkdir " + garden.path + "/seedlings"), "directory": .string(distinct.path)]
+        try check(elsewhere?.confirmationFor?(operand) == true, "a command run elsewhere while two folders share a name still asks")
+        try check(elsewhere?.confirmationFor?(["command": .string("mkdir seedlings")]) == true, "so does one that leaves out its folder")
+        let nested = gardenNotes.appendingPathComponent("Seedlings", isDirectory: true)
+        try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+        let inner = try FolderGrant.make(url: nested)
+        let nestedWrite = write([garden, house, inner])
+        let intoInner: [String: NativeJSONValue] = ["path": .string(inner.path + "/summary.txt"), "content": .string("x")]
+        try check(nestedWrite?.sharedPlace?(intoInner) == "Garden, Notes", "a write inside a separately added child of a same-named folder still asks, naming the outer place")
         let lone = ChatStore.companionCommandDefinitions(grants: { [garden, distinct] }).first { $0.id == NativeCommandTools.toolID }
         try check(lone?.sharedPlace?(commandArguments) == nil, "a command in a folder whose name isn't shared doesn't ask for that")
         let before = base.appendingPathComponent("Ledger", isDirectory: true)

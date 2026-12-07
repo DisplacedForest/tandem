@@ -299,13 +299,18 @@ enum NativeFolderTools {
         }
     }
 
+    static func sharesName(_ grant: FolderGrant, in reachable: [FolderGrant]) -> Bool {
+        reachable.contains { $0.id != grant.id && $0.name.caseInsensitiveCompare(grant.name) == .orderedSame }
+    }
+
     static func sharedPlace(_ reachable: [FolderGrant], raws: [String], placeName: (FolderGrant) -> String) -> String? {
         let access = NativeFolderAccess(grants: reachable)
         for raw in raws {
             guard let located = (try? access.locate(raw))?.root,
-                  let owner = reachable.first(where: { $0.id == located.id }),
-                  reachable.contains(where: { $0.id != owner.id && $0.name.caseInsensitiveCompare(owner.name) == .orderedSame }) else { continue }
-            return placeName(owner)
+                  let owner = reachable.first(where: { $0.id == located.id }) else { continue }
+            let containing = reachable.filter { NativeFolderAccess.contains(root: $0.path, path: owner.path) }
+                .sorted { $0.path.count > $1.path.count }
+            if let shared = containing.first(where: { sharesName($0, in: reachable) }) { return placeName(shared) }
         }
         return nil
     }
@@ -317,8 +322,13 @@ enum NativeFolderTools {
             var placed = definition
             placed.sharedPlace = { arguments in
                 let reachable = grants()
-                guard let directory = arguments.folderString("directory") ?? (reachable.count == 1 ? reachable[0].path : nil) else { return nil }
-                return sharedPlace(reachable, raws: [directory], placeName: placeName)
+                guard let shared = reachable.first(where: { sharesName($0, in: reachable) }) else { return nil }
+                if let directory = arguments.folderString("directory") ?? (reachable.count == 1 ? reachable[0].path : nil),
+                   let owner = (try? NativeFolderAccess(grants: reachable).locate(directory))?.root,
+                   let named = reachable.first(where: { $0.id == owner.id }) {
+                    return sharedPlace(reachable, raws: [directory], placeName: placeName) ?? placeName(named)
+                }
+                return placeName(shared)
             }
             return askingWhereShared(placed)
         }
