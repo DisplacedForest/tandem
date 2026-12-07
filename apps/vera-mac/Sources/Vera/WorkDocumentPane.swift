@@ -6,6 +6,12 @@ struct OpenWorkDocument: Equatable, Sendable {
     let conversationID: String
 }
 
+struct WorkDocumentCache {
+    let open: OpenWorkDocument
+    let reference: NativeTaskReference?
+    let document: WorkDocument?
+}
+
 struct WorkDocument: Equatable, Identifiable {
     let id: String
     let title: String
@@ -31,11 +37,18 @@ struct WorkDocument: Equatable, Identifiable {
         return "# \(title)\n\n" + sections.joined(separator: "\n\n") + "\n"
     }
 
-    static func make(_ open: OpenWorkDocument, references: [NativeTaskReference]) -> WorkDocument? {
-        let reference = references.first { reference in
+    static func reference(_ open: OpenWorkDocument, in references: [NativeTaskReference]) -> NativeTaskReference? {
+        references.first { reference in
             if let id = open.referenceID { return reference.id == id }
             return reference.remoteTaskID != nil && reference.remoteTaskID == open.artifact?.id
         }
+    }
+
+    static func make(_ open: OpenWorkDocument, references: [NativeTaskReference]) -> WorkDocument? {
+        make(open, reference: reference(open, in: references))
+    }
+
+    static func make(_ open: OpenWorkDocument, reference: NativeTaskReference?) -> WorkDocument? {
         let shown = reference.flatMap { try? NativeTaskProjection.display(reference: $0, snapshot: $0.snapshot) }
         if let artifact = shown?.artifact ?? open.artifact {
             return WorkDocument(id: artifact.id, title: artifact.title, text: artifact.report, sources: artifact.sources,
@@ -63,7 +76,11 @@ enum WorkDocumentMetrics {
 extension ChatStore {
     var shownWorkDocument: WorkDocument? {
         guard let open = openWorkDocument, open.conversationID == selectedID else { return nil }
-        return WorkDocument.make(open, references: nativeTaskReferences)
+        let reference = WorkDocument.reference(open, in: nativeTaskReferences)
+        if let cached = workDocumentCache, cached.open == open, cached.reference == reference { return cached.document }
+        let document = WorkDocument.make(open, reference: reference)
+        workDocumentCache = WorkDocumentCache(open: open, reference: reference, document: document)
+        return document
     }
 
     func openWorkDocument(card value: String) {

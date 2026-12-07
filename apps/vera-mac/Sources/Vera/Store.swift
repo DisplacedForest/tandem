@@ -266,6 +266,7 @@ final class ChatStore: ObservableObject {
     @Published var grantError: String?
     @Published var grantConsentTick = 0
     @Published var openWorkDocument: OpenWorkDocument?
+    var workDocumentCache: WorkDocumentCache?
     let nativeGrantSource = NativeFolderGrantSource()
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }
@@ -469,6 +470,7 @@ final class ChatStore: ObservableObject {
     }
 
     func openArtifact(_ a: Artifact) {
+        openWorkDocument = nil
         activeArtifact = a
         showCanvas = true
     }

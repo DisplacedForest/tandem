@@ -103,6 +103,22 @@ enum WorkDocumentSelftest {
         try check(store.shownWorkDocument == nil && store.nativeTaskReferences == [first, second]
                   && !store.nativeTaskReferences.contains { $0.cancelRequested },
                   "closing the pane stops nothing")
+        store.openWorkDocument(card: first.id.uuidString)
+        try check(store.shownWorkDocument?.text.contains("A second section.") == false, "the pane starts with what's saved")
+        var grown = first
+        if let saved = first.snapshot {
+            grown.snapshot = NativeTaskSnapshot(
+                id: saved.id, workerType: saved.workerType, payload: saved.payload, state: saved.state,
+                checkpoint: try checkpoint(["phase": "draft", "outline": outline, "drafts": ["A.", "A second section."]]),
+                result: nil, decision: nil, cancelRequested: false, generation: saved.generation + 1, updatedAt: saved.updatedAt + 1)
+        }
+        store.nativeTaskReferences = [grown, second]
+        try check(store.shownWorkDocument?.text.contains("A second section.") == true, "a newly saved section appears in the open pane")
+        store.openArtifact(Artifact(id: "piece", title: "Sketch", type: .markdown, language: "", content: "Text"))
+        try check(store.shownWorkDocument == nil && store.showCanvas, "opening something else beside the chat replaces the document")
+        store.openWorkDocument(card: first.id.uuidString)
+        try check(store.shownWorkDocument != nil && !store.showCanvas, "and opening the document replaces that in turn")
+        store.closeWorkDocument()
         store.openWorkDocument(card: "not-an-id")
         try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
     }

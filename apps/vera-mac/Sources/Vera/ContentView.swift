@@ -39,10 +39,14 @@ struct ContentView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        let document = shownDocument
+        let paneWidth = documentWidth
+        let documentFills = document != nil && paneWidth == nil
+        return HStack(spacing: 0) {
             VeraSidebar(collapsed: $sidebarCollapsed, search: $search, workflowEditor: workflowEditor, onSelect: select)
             Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, WindowStripMetrics.height)
             HStack(spacing: 0) {
+                if !documentFills {
                 Group {
                     switch store.section {
                     case .vera:
@@ -61,13 +65,12 @@ struct ContentView: View {
                     case .integrations: IntegrationsView()
                     }
                 }
-                .frame(maxWidth: documentFills ? 0 : .infinity, maxHeight: .infinity)
-                .opacity(documentFills ? 0 : 1)
-                .accessibilityHidden(documentFills)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(WindowStripPane(conversation: chatSection))
                 .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: !sidebarWide, fullScreen: fullScreen) { sidebarCollapsed.toggle() })
-                if let document = shownDocument {
-                    if let width = documentWidth {
+                }
+                if let document {
+                    if let width = paneWidth {
                         Divider()
                         WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
                     } else {
@@ -135,7 +138,6 @@ struct ContentView: View {
     private var wideEnoughForWork: Bool { windowWidth >= OngoingWorkMetrics.minimumWindowWidth }
     private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument : nil }
     private var documentWidth: CGFloat? { WorkDocumentMetrics.paneWidth(available: contentWidth) }
-    private var documentFills: Bool { shownDocument != nil && documentWidth == nil }
 
     private var deletionTitle: String {
         "Delete \u{201C}\(store.pendingConversationDeletion?.title ?? "chat")\u{201D}?"
