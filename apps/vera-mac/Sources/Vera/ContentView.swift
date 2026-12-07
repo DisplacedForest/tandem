@@ -46,7 +46,6 @@ struct ContentView: View {
             VeraSidebar(collapsed: $sidebarCollapsed, search: $search, workflowEditor: workflowEditor, onSelect: select)
             Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, WindowStripMetrics.height)
             HStack(spacing: 0) {
-                if !documentFills {
                 Group {
                     switch store.section {
                     case .vera:
@@ -68,14 +67,18 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(WindowStripPane(conversation: chatSection))
                 .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: !sidebarWide, fullScreen: fullScreen) { sidebarCollapsed.toggle() })
-                }
-                if let document {
-                    if let width = paneWidth {
-                        Divider()
-                        WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
-                    } else {
+                .disabled(documentFills)
+                .accessibilityHidden(documentFills)
+                .overlay {
+                    if documentFills, let document {
                         WorkDocumentPane(document: document, fills: true, onClose: store.closeWorkDocument)
                     }
+                }
+                if let document, let width = paneWidth {
+                    Divider()
+                    WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
+                } else if document != nil {
+                    EmptyView()
                 } else if store.showCanvas, chatSection {
                     Divider()
                     CanvasPanel().frame(width: 480)
