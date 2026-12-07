@@ -29,7 +29,7 @@ enum CardShot {
         var size = CGSize(width: 1180, height: 760)
         let content: AnyView
         switch variant {
-        case "card-command", "card-folder-edit", "card-once-only", "card-send", "card-reminder", "card-schedule", "card-schedule-companion", "card-schedule-anything", "card-schedule-anything-own", "card-send-companion",
+        case "card-command", "card-folder-edit", "card-folder-shared", "card-once-only", "card-send", "card-reminder", "card-schedule", "card-schedule-companion", "card-schedule-anything", "card-schedule-anything-own", "card-send-companion",
              "card-send-recipient", "card-send-unknown", "card-send-fixed", "card-service", "card-service-companion":
             let chat = self.chat(variant, store: store)
             content = AnyView(ShotView(store: store, section: .chat, cardChat: chat, width: size.width))
@@ -250,6 +250,13 @@ enum CardShot {
                                           request: "{\"path\":\"\(folder)/plan.md\"}", result: nil, state: .pending, confirmationRequired: true)
             subject = NativeCardSubject(action: .fileEdits, toolID: NativeFolderTools.toolID, toolTitle: "Edit a file",
                                         targets: [NativeRuleTarget.make(.folder, "\(folder)/plan.md")].compactMap { $0 })
+        case "card-folder-shared":
+            ask = "Read README.md from the Notes folder and write summary.txt beside it."
+            activity = NativeToolActivity(id: "card-shared", toolID: NativeFolderTools.toolID, name: NativeFolderTools.writeName, title: "Write a file", round: 1,
+                                          request: "{\"path\":\"\(folder)/Notes/summary.txt\"}", result: nil, state: .pending, confirmationRequired: true)
+            subject = NativeCardSubject(action: .fileEdits, toolID: NativeFolderTools.toolID, toolTitle: "Write a file",
+                                        targets: [NativeRuleTarget.make(.folder, "\(folder)/Notes/summary.txt")].compactMap { $0 },
+                                        alwaysAsks: true, place: "Garden, Notes")
         case "card-once-only":
             ask = "Note that I watered the tomato bed twice today."
             activity = NativeToolActivity(id: "card-garden", toolID: "garden-log", name: "garden_log_post", title: "Post to the garden log", round: 1,
