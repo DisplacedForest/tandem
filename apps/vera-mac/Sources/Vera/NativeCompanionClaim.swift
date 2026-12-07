@@ -58,5 +58,7 @@ enum NativeCompanionClaim {
         return unchangedLead + " " + rule.title + " is still set to " + choice.title + ". " + byHand
     }
 
+    static let workCarryOnNote = "Your last reply said something was done, but no tool ran in this turn, so nothing was done. If the person's message asked for it, do it now with your tools. If it can't be done, say plainly that it wasn't done and why."
+
     static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
 }

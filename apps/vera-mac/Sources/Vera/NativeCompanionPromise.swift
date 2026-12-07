@@ -54,6 +54,7 @@ struct NativeCompanionPromiseCheck: Sendable {
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
+    var startsWork = true
     var settle: @Sendable (String?) async -> Void = { _ in }
 
     func unchanged(_ rule: NativeActionClass?) -> String {

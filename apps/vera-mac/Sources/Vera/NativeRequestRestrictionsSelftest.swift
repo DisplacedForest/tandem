@@ -15,6 +15,12 @@ extension NativeRequestAuthorizer {
         messages.first?.content == restrictionPrompt
     }
 
+    static let plainReply = "{\"kind\": \"outcome\"}"
+
+    static func asksClaim(_ messages: [NativeChatMessage]) -> Bool {
+        NativeCompanionClaim.isJudge(messages.first?.content)
+    }
+
     static func asksRefusalCheck(_ messages: [NativeChatMessage]) -> Bool {
         messages.first?.content == refusalCheckPrompt
     }

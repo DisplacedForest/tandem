@@ -459,7 +459,11 @@ enum ProjectContextSelftest {
             try await NativeSessionFixture.eventually("The project query reached the provider and completed") {
                 wire.bodies.count > before && !store.isSchedulingTurns && store.turnExecutions.isEmpty && !store.conversationTurns.contains { $0.state == .running || $0.state == .pending }
             }
-            guard wire.bodies.count == before + 1, let raw = wire.bodies.last,
+            let chatBodies = wire.bodies.dropFirst(before).filter { body in
+                let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])?["messages"] as? [[String: Any]]
+                return !NativeCompanionClaim.isJudge(sent?.first?["content"] as? String)
+            }
+            guard chatBodies.count == 1, let raw = chatBodies.last,
                   let payload = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                   let messages = payload["messages"] as? [[String: Any]],
                   let system = messages.first(where: { $0["role"] as? String == "system" })?["content"] as? String else {

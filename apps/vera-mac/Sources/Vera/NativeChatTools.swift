@@ -863,6 +863,7 @@ struct NativeToolLoop: Sendable {
                     var carriedOn = false
                     var startedForThem = false
                     var changeRetried = false
+                    var workRetried = false
                     var claimedRule: NativeActionClass? = nil
                     var profileChanged = false
                     var quietRounds = 0
@@ -950,16 +951,24 @@ struct NativeToolLoop: Sendable {
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
-                                let canStart = definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
+                                let canStart = promise.startsWork && definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
                                     && round < Self.maximumRounds && !startedForThem
                                     && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 switch verdict {
-                                case .promise where !carriedOn && canStart:
+                                case .promise where !carriedOn && (canStart || (!promise.startsWork && round < Self.maximumRounds)):
                                     carriedOn = true
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
+                                    continue
+                                case .work where !promise.startsWork && !workRetried && round < Self.maximumRounds:
+                                    workRetried = true
+                                    quietRounds += 1
+                                    history = NativeRequestShape.withOpeningInstruction(
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.workCarryOnNote)
+                                    content = ""
+                                    continuation.yield(working(content, activities))
                                     continue
                                 case .promise, .work:
                                     var clear = false

@@ -279,6 +279,7 @@ final class NativeBoundedToolTransport: NativeChatTransport, @unchecked Sendable
     var schemas: [[NativeToolSchema]] { lock.withLock { captured } }
     func discoverModels() async throws -> [String] { ["fixture"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let reply: Reply = lock.withLock {
             captured.append(tools)
             return replies.isEmpty ? .failure : replies.removeFirst()

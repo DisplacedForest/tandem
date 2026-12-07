@@ -327,7 +327,9 @@ enum CompanionPromiseCarryOnFixture {
             throw NativeTaskFixture.Failure.assertion("A focused chat opens")
         }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, conversationID: focused, typed: true)
-        try require(answer.text == promise && judgeCount(harness) == 0 && turns(harness).count == 1,
-                    "Ordinary chat is unchanged: no judge and no extra turn: \(answer.text)")
+        try require(answer.text == started && judgeCount(harness) == 2 && turns(harness).count == 2,
+                    "An ordinary chat gets the same one carry-on as the companion: \(answer.text)")
+        try require(try harness.repository.taskReferences(conversationID: nil).isEmpty,
+                    "An ordinary chat never has work started on the person's behalf")
     }
 }

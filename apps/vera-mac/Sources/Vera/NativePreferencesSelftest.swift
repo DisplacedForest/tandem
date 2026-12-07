@@ -45,6 +45,7 @@ final class NativePreferenceStubTransport: NativeChatTransport, @unchecked Senda
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let system = messages.first(where: { $0.role == "system" })?.content ?? ""
         let content: String
         if system == NativeRequestAuthorizer.systemPrompt {
@@ -135,7 +136,8 @@ final class NativePreferenceClassifierCounter: @unchecked Sendable {
 final class SlowPreferenceTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { [] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        AsyncThrowingStream { continuation in
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 try? await Task.sleep(for: .seconds(30))
                 continuation.finish()

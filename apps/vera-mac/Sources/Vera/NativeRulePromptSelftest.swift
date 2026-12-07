@@ -41,7 +41,8 @@ final class NativeRulePromptWaitTransport: NativeChatTransport, @unchecked Senda
     var histories: [[NativeChatMessage]] { lock.withLock { sent } }
     func discoverModels() async throws -> [String] { ["local-model"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        stream(messages: messages, model: model, tools: tools, validateRequest: {})
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        return stream(messages: messages, model: model, tools: tools, validateRequest: {})
     }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema],
                 validateRequest: @escaping @Sendable () async throws -> Void) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {

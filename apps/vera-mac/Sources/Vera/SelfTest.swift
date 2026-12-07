@@ -18,6 +18,7 @@ final class SelfTestNativeTransport: NativeChatTransport, @unchecked Sendable {
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         withLock { captured.append(messages) }
         let interrupted = interrupt
         return AsyncThrowingStream { continuation in
@@ -169,6 +170,7 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let snapshots: [NativeChatStreamSnapshot] = locked {
             if NativeRequestAuthorizer.asksRestrictions(messages) {
                 restrictionAsked.append(messages.last?.content ?? "")
@@ -206,7 +208,8 @@ final class InterruptedNativeToolTransport: NativeChatTransport, @unchecked Send
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        AsyncThrowingStream { continuation in
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        return AsyncThrowingStream { continuation in
             continuation.yield(NativeChatStreamSnapshot(
                 content: "Partial response", toolCalls: [
                     NativeChatToolCall(id: "interrupted", name: "apple_reminders_list", arguments: "{}"),
@@ -377,7 +380,7 @@ enum SelfTest {
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
-            do { try await CompanionClaimSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
@@ -575,6 +578,7 @@ enum SelfTest {
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
+        do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
