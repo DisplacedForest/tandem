@@ -32,11 +32,12 @@ enum ServiceSettingSelftest {
 
     static func run() async throws {
         try merging()
+        try reconciling()
         try await unicodePermissions()
         try await narrowWrite()
         try await moves()
         try await order()
-        print("  one home for a whole tool OK (an add keeps calls alive and a removal cancels them, narrow write, stale and wrong service refused, rows from the service's settings, remove both ways, saved rules moved once at launch and on connect, switched off, limited, disconnected and failed moves left, an interrupted move shows one row, stricter chat and Not allowed beat the setting, a never beats it, Save applies only what changed)")
+        print("  one home for a whole tool OK (narrow writes, stale and wrong service refused, byte-exact tool names, saved rules moved at launch and on connect, limited and switched off rules preserved, interrupted and failed moves retried, Apply everywhere, stricter rules beat settings, open sheets reconcile permissions, Save applies only what changed)")
     }
 
     static func merging() throws {
@@ -60,6 +61,53 @@ enum ServiceSettingSelftest {
         let decomposed = "cafe\u{301}"
         try require(!NativeMCPStandingPermission(all: false, tools: [decomposed]).covers(NativeMCPStandingPermission(all: false, tools: [composed])),
                     "Names that only look alike are not an addition")
+    }
+
+    static func reconciling() throws {
+        let ask = NativeMCPStandingPermission()
+        let allow = NativeMCPStandingPermission(tools: ["a"])
+        let other = NativeMCPStandingPermission(tools: ["b"])
+        let both = NativeMCPStandingPermission(tools: ["a", "b"])
+        let whole = NativeMCPStandingPermission(all: true)
+        let rows: [(NativeMCPStandingPermission, NativeMCPStandingPermission, NativeMCPStandingPermission, NativeMCPStandingPermission, String)] = [
+            (ask, ask, allow, allow, "An outside add updates both snapshots when the tool is unedited"),
+            (ask, allow, allow, allow, "An outside add preserves a local allow for the same tool at Save"),
+            (ask, other, allow, both, "An outside add preserves an unrelated pending allow"),
+            (other, ask, both, allow, "An outside add preserves an unrelated pending removal"),
+            (allow, allow, ask, ask, "An outside removal updates both snapshots when the tool is unedited"),
+            (allow, ask, ask, ask, "An outside removal preserves a local Ask for the same tool"),
+            (ask, ask, whole, whole, "An outside whole-service allow updates both snapshots"),
+            (ask, whole, whole, whole, "An outside whole-service allow preserves the local switch edit"),
+            (whole, whole, ask, ask, "An outside whole-service removal updates both snapshots"),
+            (whole, ask, NativeMCPStandingPermission(all: true, tools: ["a"]), allow, "An outside tool allow preserves a pending switch-off"),
+            (allow, ask, NativeMCPStandingPermission(all: true, tools: ["a"]), whole, "An outside switch change preserves a pending tool removal"),
+            (ask, other, ask, other, "Unchanged saved permissions preserve pending edits")
+        ]
+        for (opened, edited, current, expected, message) in rows {
+            let next = NativeMCPStandingPermission.reconciling(opened: opened, edited: edited, current: current)
+            try require(next.opened == current && next.edited == expected, message)
+            try require(NativeMCPStandingPermission.carrying(from: next.opened, to: next.edited, onto: current) == expected, message)
+        }
+        for name: String? in ["a", nil] {
+            let current = ask.setting(name, allowed: true)
+            let next = NativeMCPStandingPermission.reconciling(opened: ask, edited: ask, current: current)
+            let edited = next.edited.setting(name, allowed: true).setting(name, allowed: false)
+            try require(NativeMCPStandingPermission.carrying(from: next.opened, to: edited, onto: current) == ask,
+                        "After an outside allow is reconciled, choosing Allow then Ask saves Ask for a tool or the whole service")
+        }
+        let composed = "caf\u{e9}"
+        let decomposed = "cafe\u{301}"
+        for (first, second) in [(composed, decomposed), (decomposed, composed)] {
+            let one = ask.setting(first, allowed: true)
+            let other = ask.setting(second, allowed: true)
+            let next = NativeMCPStandingPermission.reconciling(opened: ask, edited: one, current: other)
+            try require(next.opened == other && next.edited.tools.count == 2 && next.edited.allows(first) && next.edited.allows(second),
+                        "Reconciliation preserves a local allow beside a byte-distinct outside allow")
+            let edited = next.edited.setting(second, allowed: false)
+            let saved = NativeMCPStandingPermission.carrying(from: next.opened, to: edited, onto: other)
+            try require(saved == one && saved.allows(first) && !saved.allows(second),
+                        "Save removes only the exact outside spelling changed back to Ask")
+        }
     }
 
     static func fixture() async throws -> (ChatStore, NativeMCPManager, NativeMCPServerConfiguration, NativeMCPServerConfiguration, NativeMCPChangesConnection, ConfigStore?) {

@@ -46,6 +46,10 @@ struct NativeMCPStandingPermission: Equatable, Sendable {
         return next
     }
 
+    static func reconciling(opened: Self, edited: Self, current: Self) -> (opened: Self, edited: Self) {
+        (current, carrying(from: opened, to: edited, onto: current))
+    }
+
     static func carrying(from opened: Set<String>, to edited: Set<String>, onto current: Set<String>) -> Set<String> {
         current.subtracting(opened.subtracting(edited)).union(edited.subtracting(opened))
     }

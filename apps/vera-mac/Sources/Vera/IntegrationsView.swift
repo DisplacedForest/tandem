@@ -1041,6 +1041,15 @@ struct IntegrationsManageSheet: View {
         }
         .padding(24).frame(width: 520)
         .onAppear(perform: load)
+        .onReceive(config.$raw) { raw in
+            guard loaded, let rows = raw["native_mcp_servers"] as? [[String: Any]],
+                  let row = rows.first(where: { ($0["id"] as? String)?.lowercased() == target.id }),
+                  let current = NativeMCPServerConfiguration.load(["native_mcp_servers": [row]]).0.first?.permissions,
+                  current != openedPermissions else { return }
+            let reconciled = NativeMCPStandingPermission.reconciling(opened: openedPermissions, edited: permissions, current: current)
+            openedPermissions = reconciled.opened
+            permissions = reconciled.edited
+        }
         .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in rulesChanged &+= 1 }
         .confirmationDialog(IntegrationsText.removeQuestion(name),
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
