@@ -419,6 +419,10 @@ struct ChatPane: View {
                                    store.resolveTurnConfirmation(msg.id, decision: decision,
                                        requestID: confirmation?.id, token: confirmationToken, confirmed: confirmed)
                                },
+                               onToolPicked: { free in
+                                   store.resolveTurnConfirmation(msg.id, decision: .allowWhen,
+                                       requestID: confirmation?.id, token: confirmationToken, free: free)
+                               },
                                onRuleOffer: { blockID, answer, confirmed in
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
@@ -920,6 +924,7 @@ struct MessageRow: View {
     var attachmentStore: NativeAttachmentStore? = nil
     var pendingConfirmation: NativeToolConfirmationRequest? = nil
     var onToolDecision: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
+    var onToolPicked: (([String]) -> Void)? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var companionThread = false
 
@@ -962,7 +967,8 @@ struct MessageRow: View {
                                 detail: NativeToolConfirmationBar.detail(for: pendingConfirmation, assistantName: CompanionSentence.placeholder),
                                 actor: companionThread ? CompanionSentence.placeholder : "Tandem",
                                 onDecision: { onToolDecision?($0 ? .allowOnce : .decline, nil) },
-                                onChoice: { onToolDecision?($0, $1) }, companionThread: companionThread)
+                                onChoice: { onToolDecision?($0, $1) }, onPicked: onToolPicked,
+                                companionThread: companionThread)
                         }
                     }
                     if companionThread {
@@ -971,7 +977,8 @@ struct MessageRow: View {
                                 prompt: NativeToolConfirmationBar.prompt(for: pendingConfirmation),
                                 actor: CompanionSentence.placeholder,
                                 onDecision: { onToolDecision?($0 ? .allowOnce : .decline, nil) },
-                                onChoice: { onToolDecision?($0, $1) }, companionThread: true)
+                                onChoice: { onToolDecision?($0, $1) }, onPicked: onToolPicked,
+                                companionThread: true)
                         } else if let status = NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
@@ -1352,6 +1359,7 @@ struct NativeToolConfirmationBar: View {
     var allowDecline = true
     var onDecision: (Bool) -> Void
     var onChoice: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
+    var onPicked: (([String]) -> Void)? = nil
     var companionThread = false
     @Environment(\.renderSafe) private var renderSafe
 
@@ -1406,7 +1414,8 @@ struct NativeToolConfirmationBar: View {
     }
 
     var answers: CardAnswers {
-        onChoice == nil || (companionThread && request.subject?.service != nil) ? CardAnswers() : CardAnswers.chat(request)
+        if onChoice == nil || (companionThread && request.subject?.service != nil) { return CardAnswers() }
+        return onPicked == nil ? CardAnswers.chat(request).withoutPicks() : CardAnswers.chat(request)
     }
 
     private var sentenceLine: CompanionLine {
@@ -1472,7 +1481,8 @@ struct NativeToolConfirmationBar: View {
                           allowDecline: allowDecline,
                           onAllow: { onDecision(true) }, onDecline: { onDecision(false) },
                           onItem: { id in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, nil) } },
-                          onConfirmed: { id, confirmed in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, confirmed) } })
+                          onConfirmed: { id, confirmed in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, confirmed) } },
+                          onPicked: { _, free in onPicked?(free) })
                 .id(request.id + (request.digest ?? ""))
         }
         .padding(14)

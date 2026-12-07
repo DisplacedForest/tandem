@@ -40,7 +40,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var defaultToolSeconds: Double = 20
     var preferences: @Sendable () -> [String] = { [] }
     var recordsChanged: @Sendable () -> Void = {}
-    var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
+    var saveRules: @Sendable ([NativeRuleRecord]) async -> Bool = { _ in false }
     var writeSetting: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
@@ -933,6 +933,7 @@ struct NativeCompanionRun {
         let offered = NativeCardChoices.offered(subject, place: cardPlace(authority))
         if offered.contains(where: { $0.kind.saves && $0.kind.approves }), let scope = NativeCardChoices.scope(subject) { extra["covers"] = scope }
         if let never = offered.first(where: { $0.kind == .never }) { extra["never"] = never.title }
+        if offered.contains(where: { $0.kind == .allowWhen }) { extra["arguments"] = argumentsJSON }
         if let service = subject.service, let data = try? JSONEncoder().encode(service), let object = try? JSONSerialization.jsonObject(with: data) {
             extra["service"] = object
         }
@@ -1747,6 +1748,7 @@ struct NativeCompanionRun {
             let parts = NativeCardChoices.split(text)
             return (parts.choice, parts.confirmed)
         } ?? (nil, nil)
+        let free = given.flatMap(NativeCardChoices.whenFree)
         switch pending.kind {
         case "retry":
             guard action == "retry" else {
@@ -1791,13 +1793,14 @@ struct NativeCompanionRun {
             let earlier = shown.map { NativeCardChoices.earlierWires($0) } ?? []
             let unchanged = shown.map { NativeCardChoices.signature($0) == pending.coverage } ?? false
             let unconfirmed = chosen.flatMap { kind in shown.flatMap { NativeCardChoices.confirmation(kind, subject: $0) } }.map { !$0.accepts(confirmed) } ?? false
-            let honored = bound && !unconfirmed && (action.map { offered.contains($0) || earlier.contains($0) } ?? false)
+            let unpicked = chosen == .allowWhen && (free.flatMap { names in shown.flatMap { NativeCardChoices.condition($0, free: names) } } == nil)
+            let honored = bound && !unconfirmed && !unpicked && (action.map { offered.contains($0) || earlier.contains($0) } ?? false)
             let refused = chosen == .never && honored && unchanged
             if action == "decline" || refused || record.state == .declined {
                 if record.state == .proposed { try environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
                 if refused, let shown {
                     let drafts = NativeCardChoices.records(.never, subject: shown, place: cardPlace(standing), originMessageID: nil)
-                    if !drafts.isEmpty { _ = environment.saveRules(drafts) }
+                    if !drafts.isEmpty { _ = await environment.saveRules(drafts) }
                 }
                 checkpoint.note(title, "declined")
                 checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
@@ -1829,13 +1832,15 @@ struct NativeCompanionRun {
             let authority = self.authority()
             let approved = recordDecision(definition, arguments, authority, honoringLimitedUse: false)
             if approved.decision == .handOff { return try handOff(&checkpoint, call: call, title: title, action: approved.action, why: approved.why) }
-            if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
+            if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) || chosen == .allowWhen {
                 guard environment.now() <= record.proposal.expiresAt || record.proposal.turnID != nil else {
                     if record.state == .proposed { try? environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
                     checkpoint.note(title, "not done")
                     checkpoint.answer(call, NativeCompanionWorker.message("Not run: this approval expired, so nothing was saved."))
                     return nil
                 }
+            }
+            if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
                 var written = false
                 if let setting = NativeCardChoices.setting(chosen, subject: shown) { written = await environment.writeSetting(setting) }
                 guard written else {
@@ -1853,8 +1858,8 @@ struct NativeCompanionRun {
                                                          decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply,
                                                          live: liveRevisions, rulesDurable: authority.resolver.durable)
             if chosen.saves, case .admitted = admission, let shown {
-                let drafts = NativeCardChoices.records(chosen, subject: shown, place: cardPlace(authority), originMessageID: nil)
-                if !drafts.isEmpty { _ = environment.saveRules(drafts) }
+                let drafts = NativeCardChoices.records(chosen, subject: shown, place: cardPlace(authority), originMessageID: nil, free: free)
+                if !drafts.isEmpty { _ = await environment.saveRules(drafts) }
             }
             return try await dispatch(admission, call: call, definition: definition, arguments: arguments,
                                       key: record.proposal.idempotencyKey, title: title, footprint: approved.footprint, action: approved.action,
