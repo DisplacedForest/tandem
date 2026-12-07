@@ -74,7 +74,7 @@ struct SharedFolderRowView: View {
 
 struct SharedFolderInfo: View {
     var body: some View {
-        Text(SharedFolderRows.info)
+        CompanionNamedText(template: SharedFolderRows.infoTemplate)
             .font(.system(size: 12))
             .fixedSize(horizontal: false, vertical: true)
             .padding(14)
