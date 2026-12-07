@@ -172,18 +172,29 @@ struct SidebarRow: View {
         Button("Delete", role: .destructive, action: onDelete)
     }
 
+    private func optionsMenu(shown: Bool) -> some View {
+        Menu { menuItems } label: {
+            InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
+                .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
+                .opacity(shown ? 1 : 0)
+                .accessibilityHidden(false)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
+    }
+
     var body: some View {
         SidebarChatRowLabel(title: convo.title) {
             if hovering || revealsOptions {
-                Menu { menuItems } label: {
-                    InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
-                        .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
+                optionsMenu(shown: true)
             } else if convo.pinned {
                 InterfaceIconView(icon: .pin, size: InterfaceIconSize.mark)
                     .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !(hovering || revealsOptions) {
+                optionsMenu(shown: false).padding(.trailing, SidebarMetrics.inset).allowsHitTesting(false)
             }
         }
         .onHover { hovering = $0 }
@@ -1621,7 +1632,7 @@ struct ComposerField: View {
                         }
                     }
                 } label: {
-                    ComposerControlGlyph(kind: .plus)
+                    ComposerControlGlyph(kind: .plus).accessibilityHidden(false)
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 .frame(width: ComposerControlGlyph.sendSize, height: ComposerControlGlyph.sendSize)

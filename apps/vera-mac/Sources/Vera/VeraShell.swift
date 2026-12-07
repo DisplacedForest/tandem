@@ -533,6 +533,7 @@ struct SidebarProjectRow: View {
                 Button("Edit project") { editing = true }
             } label: {
                 InterfaceIconView(icon: .more, size: InterfaceIconSize.small).frame(width: 22, height: 28)
+                    .accessibilityHidden(false)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .opacity(hovering || revealsControls || focused != nil ? 1 : 0)
