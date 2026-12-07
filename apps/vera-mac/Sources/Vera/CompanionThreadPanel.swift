@@ -200,7 +200,7 @@ struct CompanionThreadPanel: View {
                     store.setDotState(current.paused ? .active : .paused)
                 }
                 Button("Appearance") { editingAppearance = true }
-            } label: { moreIcon }
+            } label: { moreIcon.accessibilityHidden(false) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help(CompanionProfileCopy.moreOptions)
             .accessibilityLabel(CompanionProfileCopy.moreOptions)
