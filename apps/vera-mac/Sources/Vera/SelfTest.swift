@@ -638,6 +638,7 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: project store \(error)"); exit(1) }
         do { try await ProjectContextSelftest.run() } catch { print("SELFTEST ERROR: project context \(error)"); exit(1) }
         do { try ProjectFolderSelftest.run() } catch { print("SELFTEST ERROR: project folders \(error)"); exit(1) }
+        do { try FolderSwitchSelftest.run() } catch { print("SELFTEST ERROR: folder switches \(error)"); exit(1) }
         do { try await ProjectReachSelftest.run() } catch { print("SELFTEST ERROR: project reach \(error)"); exit(1) }
         do { try await SharedFolderNameSelftest.run() } catch { print("SELFTEST ERROR: same-named folders \(error)"); exit(1) }
         do { try NativeMCPStarterCatalogSelftest.run() }

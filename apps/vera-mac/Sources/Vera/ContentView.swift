@@ -81,7 +81,7 @@ struct ContentView: View {
         .background(WindowButtonsPlacer(fullScreen: $fullScreen))
         .ignoresSafeArea(.container, edges: .top)
         .task { await store.connect() }
-        .onChange(of: store.grantConsentTick) { _, _ in config.enableFolderTools() }
+        .onChange(of: store.grantConsentTick) { _, _ in config.enableFileTools() }
         .modifier(CompanionAttentionWindow())
         .modifier(MessageActionsHost())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
