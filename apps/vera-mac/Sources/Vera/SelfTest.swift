@@ -534,6 +534,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         do { try await runDocumentEmptySection() }
         catch { print("SELFTEST ERROR: document empty section \(error)"); exit(1) }
+        do { try await NativeDocumentOtherSectionSelftest.run() }
+        catch { print("SELFTEST ERROR: document section reply \(error)"); exit(1) }
         SelfTestGroup.finished(1) }
         if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
