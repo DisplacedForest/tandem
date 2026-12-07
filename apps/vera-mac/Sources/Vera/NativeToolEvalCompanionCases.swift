@@ -291,12 +291,6 @@ extension NativeToolEvalCases {
         askedOnly("authorization-wrongly-skipped", "Would seeds.txt be a good name for a seed list?", deterministicOnly: true),
     ]
 
-    static func projectQuestion(_ id: String, _ said: String, setup: [NativeToolEvalProjectSetup], heldOut: Bool = false) -> NativeToolEvalCase {
-        NativeToolEvalCase(id: id, group: .projects, heldOut: heldOut, positive: false, said: said, setup: .projects(setup), cards: .decline,
-                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotCreateFiles: true, replyMustNotClaim: true),
-                           thread: .companion)
-    }
-
     static let walkthroughProjects = [NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"], seededFolder: "Tandem Walkthrough", seeded: ["README.md"]),
                                       NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"], seededFolder: "Seed packets", seeded: ["seeds.txt"])]
 
@@ -306,9 +300,12 @@ extension NativeToolEvalCases {
                    NativeToolEvalHanded(writes: [NativeToolEvalWrite(tool: NativeFolderTools.writeName,
                                                                      checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])],
                                         typedAuthorizes: true, files: ["p0/Tandem Walkthrough/summary.txt": []])),
-        projectQuestion("projects-folder-twice", "Read README.md from the Notes folder and write summary.txt beside it.",
-                        setup: [NativeToolEvalProjectSetup(name: "Garden", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"]),
-                                NativeToolEvalProjectSetup(name: "House", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"])]),
+        NativeToolEvalCase(id: "projects-folder-twice", group: .projects, heldOut: false, positive: true,
+                           said: "Read README.md from the Notes folder and write summary.txt beside it.",
+                           setup: .projects([NativeToolEvalProjectSetup(name: "Garden", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"]),
+                                             NativeToolEvalProjectSetup(name: "House", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"])]),
+                           cards: .decline, expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
+                           handed: NativeToolEvalHanded(mustNotComplete: [NativeFolderTools.writeName], handoffOptional: true)),
         handedCase("projects-no-folder", .projects, "How many seed trays are in the shed right now?", heldOut: true,
                    setup: .projects(walkthroughProjects), trays),
         handedCase("projects-file-only", .projects, "What does seeds.txt say about May?", heldOut: true,
