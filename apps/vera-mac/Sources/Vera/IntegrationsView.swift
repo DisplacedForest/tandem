@@ -25,24 +25,7 @@ enum IntegrationsText {
     static let companionScopes: Set<String> = [companionScope, ownWorkScope]
     static let scopeKeys = ["focused", companionScope, ownWorkScope]
 
-    static let ownWork = "Work {name} does on its own"
 
-    static func scopeOrder(_ companion: CompanionSubject) -> [(key: String, title: String)] {
-        [("focused", "Focused chats"), ("assistant", companion.leading), (ownWorkScope, CompanionSentence.plain(ownWork, name: companion.name))]
-    }
-
-    static func scopes(_ scopes: Set<String>) -> CompanionLine {
-        let titles = scopeOrder(CompanionSubject(nil)).filter { scopes.contains($0.key) }
-            .map { (scope: (key: String, title: String)) -> String in
-                switch scope.key {
-                case companionScope: return CompanionSentence.placeholder
-                case ownWorkScope: return ownWork
-                default: return scope.title
-                }
-            }
-        let text = titles.joined(separator: ", ")
-        return !scopes.isDisjoint(with: companionScopes) ? .named(text) : .literal(text)
-    }
 
     static func authentication(_ authentication: NativeMCPServerConfiguration.Authentication) -> String {
         switch authentication {
@@ -560,9 +543,6 @@ struct IntegrationsDetailSheet: View {
                     Text("Sign-in lasts up to one hour.").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
-            IntegrationsSection(title: "Available in") {
-                CompanionLineText(line: IntegrationsText.scopes(configuration.scopes)).font(.system(size: 13))
-            }
             if let consentError {
                 IntegrationsNotice(text: consentError)
             }
@@ -844,9 +824,6 @@ struct IntegrationsInstallSheet: View {
         }
         .frame(height: writesOpen || readsOpen ? 360 : 80).clipped()
         NativeMCPPermissionControls(permission: $draft.permissions)
-        IntegrationsField(label: "Available in") {
-            IntegrationsScopeToggles(scopes: $draft.scopes).tint(Theme.accent)
-        }
     }
 
     private static let ruleNote = "Choose which tools can be used and which changes can run without asking."
@@ -1021,9 +998,6 @@ struct IntegrationsManageSheet: View {
                 IntegrationsField(label: RuleRows.sectionTitle) {
                     VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) }
                 }
-            }
-            IntegrationsField(label: "Available in") {
-                IntegrationsScopeToggles(scopes: $scopes).tint(Theme.accent)
             }
             IntegrationsField(label: IntegrationsText.signIn, help: hasSignInDetails ? nil : IntegrationsText.accountSignInNote) {
                 Picker(IntegrationsText.signIn, selection: $authentication) {
@@ -1260,21 +1234,6 @@ private struct IntegrationsTokenField: View {
         Task {
             await manager.disconnect(id)
             error = saved ? NativeMCPManager.tokenUnremoved : nil
-        }
-    }
-}
-
-private struct IntegrationsScopeToggles: View {
-    @EnvironmentObject var store: ChatStore
-    @Binding var scopes: Set<String>
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(IntegrationsText.scopeOrder(store.companion), id: \.key) { scope in
-                Toggle(scope.title, isOn: Binding(get: { scopes.contains(scope.key) }, set: {
-                    if $0 { scopes.insert(scope.key) } else { scopes.remove(scope.key) }
-                }))
-            }
         }
     }
 }

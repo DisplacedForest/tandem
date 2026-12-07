@@ -47,7 +47,7 @@ final class NativeMCPInstallDraft: ObservableObject {
     var reads: [NativeMCPInstallOffer] { offers.filter { !$0.change } }
     var changes: [NativeMCPInstallOffer] { offers.filter(\.change) }
     var filled: Bool { entry.fields.allSatisfy { !$0.required || !value($0).isEmpty } }
-    var canInstall: Bool { step == .review && !offers.isEmpty && !scopes.isEmpty }
+    var canInstall: Bool { step == .review && !offers.isEmpty }
     var busy: Bool { step == .checking || step == .installing }
     var title: String { entry.isOwn ? "Add a service" : "Install \(entry.name)" }
     private var name: String { entry.nameField.map(value) ?? entry.name }

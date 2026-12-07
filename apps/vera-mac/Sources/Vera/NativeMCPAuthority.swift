@@ -302,7 +302,7 @@ final class NativeMCPAccess: @unchecked Sendable {
         lock.withLock {
             var lines = [identity, String(revision), scope]
             for state in states {
-                let parts = [state.id, state.generation.uuidString, String(state.connected), String(authorized(state.configuration)), String(state.configuration.scopes.contains(scope)), state.configuration.name]
+                let parts = [state.id, state.generation.uuidString, String(state.connected), String(authorized(state.configuration)), String(true), state.configuration.name]
                 lines.append(parts.joined(separator: ":"))
                 lines.append(contentsOf: state.tools.map { $0.id + "=" + $0.state.rawValue })
             }
@@ -314,10 +314,9 @@ final class NativeMCPAccess: @unchecked Sendable {
             guard expected == nil || expected == revision else { return false }
             guard let configuration = states.first(where: { $0.id == record.server.id })?.configuration,
                   !configuration.isOff(record.remoteName), configuration.reportsTools || enabled.contains(record.id),
-                  authorized(record.server), record.callable, record.server.scopes.contains(scope) else { return false }
+                  authorized(record.server), record.callable else { return false }
             return states.contains { state in
                 state.id == record.server.id && state.generation == record.generation && state.connected
-                    && state.configuration.scopes.contains(scope)
                     && state.tools.contains { $0.id == record.id && $0.callable && $0.state == record.state }
             }
         }
@@ -831,7 +830,7 @@ final class NativeMCPManager: ObservableObject {
     }
     func settleReconnects(scope: String) async {
         refresh()
-        let waiting = servers.filter { $0.configuration.scopes.contains(scope) && (reconnects($0) || $0.configuration.locked) }.map(\.id)
+        let waiting = servers.filter { reconnects($0) || $0.configuration.locked }.map(\.id)
         let runs = waiting.map { id in
             keeper.runNow(id) { [weak self] in await self?.attempt(id) } then: { [weak self] in self?.refresh() }
         }
