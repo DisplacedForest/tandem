@@ -1,42 +1,33 @@
 import SwiftUI
 
 enum RulesCopy {
-    static let headerTemplate = "These apply everywhere, including work \(CompanionSentence.placeholder) does without you. A chat can make them stricter, never looser."
     static let sectionTemplate = "What \(CompanionSentence.placeholder) may do"
-    static let infoLabel = "What each choice means"
     static let floorSectionTitle = "Not allowed"
-    static let imagesNote = "This also covers saving generated images."
     static let permissionQuestionsFailing = "Your model hasn't been able to answer the permission questions, so you've been asked before every action. Check the model in Settings, Model."
 
-    static func info(for action: NativeActionClass, choice: NativeRuleChoice) -> String {
-        let detail = NativeRules.detail(for: action, choice: choice)
-        return action == .fileEdits ? detail + " " + imagesNote : detail
-    }
-
-    static func infoLabel(for action: NativeActionClass) -> String { "About: \(action.title)" }
-
-    static func explanationTemplate(_ choice: NativeRuleChoice) -> String {
-        switch choice {
-        case .act: return "\(CompanionSentence.placeholder) does it and shows you what happened."
-        case .ask: return "You get a card to approve or decline."
-        case .handOff: return "\(CompanionSentence.placeholder) tells you the step and you do it yourself."
+    static func lineTemplate(_ action: NativeActionClass) -> String {
+        let asks = "Choose when \(CompanionSentence.placeholder) asks before "
+        switch action {
+        case .fileEdits: return asks + "changing a file"
+        case .commands: return asks + "running a command"
+        case .trash: return asks + "moving a file to the Trash"
+        case .networkSends: return asks + "sending something for you"
+        case .riskyCommands: return asks + "running a risky command"
+        case .reminders: return asks + "changing a reminder"
+        case .serviceChanges: return asks + "changing something in a connected service"
+        case .otherChanges: return asks + "making any other change"
+        case .credentialEntry, .payments, .permanentDeletion: return action.title
         }
     }
 
     static func screenStrings(name: String?) -> [String] {
-        var strings = [CompanionSentence.plain(headerTemplate, name: name), CompanionSentence.plain(sectionTemplate, name: name), infoLabel, floorSectionTitle,
-                       permissionQuestionsFailing]
+        var strings = [CompanionSentence.plain(sectionTemplate, name: name), floorSectionTitle, permissionQuestionsFailing]
         for choice in NativeRuleChoice.allCases {
             strings.append(choice.title)
-            strings.append(CompanionSentence.plain(explanationTemplate(choice), name: name))
         }
         for action in NativeActionClass.allCases {
             strings.append(action.title)
-            strings.append(action.detail)
-            strings.append(infoLabel(for: action))
-            for choice in NativeRuleChoice.allCases {
-                strings.append(info(for: action, choice: choice))
-            }
+            strings.append(CompanionSentence.plain(lineTemplate(action), name: name))
         }
         for item in NativeFloorItem.allCases {
             strings.append(item.title)
@@ -79,24 +70,6 @@ struct SharedFolderInfo: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(14)
             .frame(width: 300, alignment: .leading)
-    }
-}
-
-struct RulesChoiceHelp: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CompanionNamedText(template: RulesCopy.headerTemplate)
-                .font(.system(size: 12))
-            ForEach(NativeRuleChoice.allCases, id: \.self) { choice in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(choice.title).font(.system(size: 12))
-                    CompanionNamedText(template: RulesCopy.explanationTemplate(choice))
-                        .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                }
-            }
-        }
-        .padding(14)
-        .frame(width: 340, alignment: .leading)
     }
 }
 
@@ -181,9 +154,7 @@ struct SavedRuleList: View {
 struct RulesSettingsTab: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var store: ChatStore
-    @State private var showsChoiceHelp = false
     @State private var showsSharingInfo = false
-    @State private var infoFor: NativeActionClass?
     @State private var rows: [RuleRow] = []
     @State private var advanced: RulesAdvancedState
 
@@ -211,19 +182,10 @@ struct RulesSettingsTab: View {
         store.chooseAgain(row, url: url)
     }
 
-    private func infoShown(_ action: NativeActionClass) -> Binding<Bool> {
-        Binding(get: { infoFor == action }, set: { infoFor = $0 ? action : nil })
-    }
-
-
     private func binding(for action: NativeActionClass) -> Binding<NativeRuleChoice> {
         Binding(
             get: { config.nativeSettings.rules.choice(for: action) },
             set: { config.applyRule($0, for: action, store: store) })
-    }
-
-    private func detail(for action: NativeActionClass) -> String {
-        RulesCopy.info(for: action, choice: config.nativeSettings.rules.choice(for: action))
     }
 
     var body: some View {
@@ -238,47 +200,21 @@ struct RulesSettingsTab: View {
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 ForEach(NativeActionClass.configurable, id: \.self) { action in
-                    HStack(spacing: 8) {
-                        Picker(action.title, selection: binding(for: action)) {
-                            ForEach(NativeRuleChoice.allCases, id: \.self) { choice in
-                                Text(choice.title).tag(choice)
-                            }
+                    Picker(selection: binding(for: action)) {
+                        ForEach(NativeRuleChoice.allCases, id: \.self) { choice in
+                            Text(choice.title).tag(choice)
                         }
-                        Button {
-                            infoFor = infoFor == action ? nil : action
-                        } label: {
-                            Image(systemName: "info.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(RulesCopy.infoLabel(for: action))
-                        .help(RulesCopy.infoLabel(for: action))
-                        .popover(isPresented: infoShown(action), arrowEdge: .trailing) {
-                            Text(detail(for: action))
-                                .font(.system(size: 12))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(14)
-                                .frame(width: 300, alignment: .leading)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(action.title)
+                            CompanionNamedText(template: RulesCopy.lineTemplate(action))
+                                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                         }
                     }
                     .padding(.vertical, 2)
                 }
-                Text(RuleRows.scheduledNote).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
             } header: {
-                HStack {
-                    CompanionNamedText(template: RulesCopy.sectionTemplate)
-                    Spacer()
-                    Button {
-                        showsChoiceHelp.toggle()
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(RulesCopy.infoLabel)
-                    .help(RulesCopy.infoLabel)
-                    .popover(isPresented: $showsChoiceHelp, arrowEdge: .bottom) {
-                        RulesChoiceHelp()
-                    }
-                }
+                CompanionNamedText(template: RulesCopy.sectionTemplate)
             }
             Section(RuleRows.sectionTitle) {
                 if rows.isEmpty {

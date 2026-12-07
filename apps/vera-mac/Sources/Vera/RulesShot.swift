@@ -83,12 +83,6 @@ enum RulesShot {
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
                     .padding(.top, 20)
             }
-            if showsHelp {
-                RulesChoiceHelp()
-                    .background(Theme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
-            }
             if showsChoices {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Opens from each choice picker").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
