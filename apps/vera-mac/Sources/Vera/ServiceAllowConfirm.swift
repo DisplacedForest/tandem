@@ -7,6 +7,9 @@ struct NativeServiceTool: Codable, Hashable, Sendable {
     var host: String? = nil
 
     var words: String { "\(tool) in \(service)" }
+    var plainTool: String { RuleRows.readableTool(tool, service: service) }
+    var quotedTool: String { RuleRows.quoted(tool, service: service) }
+    var shownWords: String { "\(quotedTool) in \(service)" }
     var fits: Bool { [tool, service].allSatisfy { CardAnswers.shown($0) != nil } && words.unicodeScalars.count <= 240 }
 }
 
@@ -39,8 +42,8 @@ struct ServiceAllowConfirm: Equatable, Hashable, Identifiable, Sendable {
 
     static func tool(_ tool: NativeServiceTool) -> ServiceAllowConfirm {
         let said = NativeToolRepair.plain(tool.detail)
-        return ServiceAllowConfirm(question: "Allow everything \(tool.tool) can do in \(tool.service) without asking?",
-                                   quotes: [Quote(title: tool.tool, text: said.isEmpty ? undescribed(tool.service) : tool.detail.trimmingCharacters(in: .whitespacesAndNewlines))])
+        return ServiceAllowConfirm(question: "Allow everything \(tool.quotedTool) can do in \(tool.service) without asking?",
+                                   quotes: [Quote(title: tool.plainTool, text: said.isEmpty ? undescribed(tool.service) : tool.detail.trimmingCharacters(in: .whitespacesAndNewlines))])
     }
 }
 

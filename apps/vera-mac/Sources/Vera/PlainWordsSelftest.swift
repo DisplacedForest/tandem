@@ -179,7 +179,7 @@ extension SelfTest {
                     "Applying the rule everywhere asks in plain words: \(String(describing: confirm?.question))")
         let plainService = NativeServiceTool(tool: "post_update", service: "Synthetic tracker", detail: "Posts an update.")
         servicePlaces.services["mcp-ha-call"] = NativeServiceTool(tool: "Post an update", service: "Synthetic tracker", detail: "Posts an update.")
-        try require(RuleRows.confirm(widen, places: servicePlaces)?.question == "Allow everything Post an update can do in Synthetic tracker without asking?",
+        try require(RuleRows.confirm(widen, places: servicePlaces)?.question == "Allow everything \u{201C}Post an update\u{201D} can do in Synthetic tracker without asking?",
                     "A plain tool name keeps the existing question")
         _ = plainService
         let plainRecord = NativeRuleRecord(scope: .everywhere, action: .networkSends, toolID: "garden-log", target: nil, effect: .allow,

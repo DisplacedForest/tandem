@@ -52,7 +52,7 @@ enum ServiceAllowSelftest {
         for place in [chat, work] {
             let offered = NativeCardChoices.offered(subject(), place: place)
             try require(offered.map(\.kind) == [.decline, .never, .allowAlways, .allowOnce], "A service change offers one standing allow: \(place)")
-            try require(offered[1].title == "Never allow post_update \(place.neverWords)" && offered[2].title == "Always allow post_update everywhere", "The choices name the tool: \(offered)")
+            try require(offered[1].title == "Never allow \u{201C}Post update\u{201D} \(place.neverWords)" && offered[2].title == "Always allow \u{201C}Post update\u{201D} everywhere", "The choices name the tool: \(offered)")
             let records = NativeCardChoices.records(.allowAlways, subject: subject(), place: place, originMessageID: nil)
             var tagged = subject()
             tagged.targets = [NativeRuleTarget.make(.service, "tag:one")].compactMap { $0 }
@@ -68,13 +68,13 @@ enum ServiceAllowSelftest {
         request.subject = subject()
         request.choices = NativeCardChoices.offered(subject(), place: chat)
         let shown = CardAnswers.chat(request)
-        try require(shown.allowMenu.map(\.title) == ["Always allow post_update everywhere"] && shown.allowMenu[0].note == "Everything it can do in Synthetic tracker"
-                    && shown.declineMenu.map(\.title) == ["Never allow post_update in this chat"], "The chat menus hold one item each: \(shown)")
+        try require(shown.allowMenu.map(\.title) == ["Always allow \u{201C}Post update\u{201D} everywhere"] && shown.allowMenu[0].note == "Everything it can do in Synthetic tracker"
+                    && shown.declineMenu.map(\.title) == ["Never allow \u{201C}Post update\u{201D} in this chat"], "The chat menus hold one item each: \(shown)")
         let wires = NativeCardChoices.offered(subject(), place: work).map { NativeCardChoices.wire($0, subject: subject()) }
         try require(wires == ["decline", "never", NativeCardChoices.serviceAlways, "approve"] && NativeCardChoices.kind(wire: NativeCardChoices.serviceAlways) == .allowAlways,
                     "Handed-off work uses an answer an earlier version can't read: \(wires)")
         let task = CardAnswers.task(choices: wires, covers: NativeCardChoices.scope(subject()), neverTitle: "Never allow post_update for this", service: first)
-        try require(task.allowMenu == [CardMenuItem(id: NativeCardChoices.serviceAlways, title: "Always allow post_update everywhere", note: "Everything it can do in Synthetic tracker")],
+        try require(task.allowMenu == [CardMenuItem(id: NativeCardChoices.serviceAlways, title: "Always allow \u{201C}Post update\u{201D} everywhere", note: "Everything it can do in Synthetic tracker")],
                     "The handed-off menu holds the same item: \(task.allowMenu)")
         for text in (shown.allowMenu + task.allowMenu).map(\.spoken) {
             try require(!text.contains("in this chat") && !text.contains("for this"), "An allow never names the chat: \(text)")
@@ -88,7 +88,7 @@ enum ServiceAllowSelftest {
 
     static func confirm() throws {
         let asked = ServiceAllowConfirm.tool(NativeServiceTool(tool: "HassSynthetic", service: "Den", detail: " Opens the vent.\nFor gates, this unlatches. "))
-        try require(asked.question == "Allow everything HassSynthetic can do in Den without asking?" && asked.quotes.map(\.text) == ["Opens the vent.\nFor gates, this unlatches."],
+        try require(asked.question == "Allow everything \u{201C}HassSynthetic\u{201D} can do in Den without asking?" && asked.quotes.map(\.text) == ["Opens the vent.\nFor gates, this unlatches."],
                     "The confirm shows the server's own words: \(asked)")
         try require(ServiceAllowConfirm.tool(NativeServiceTool(tool: "x", service: "Den", detail: " ")).quotes.map(\.text) == ["Den doesn't describe it."], "A tool with no description says so")
         let answers = CardAnswers.task(choices: [NativeCardChoices.serviceAlways, "never"], covers: nil, neverTitle: "Never", service: first)
@@ -266,7 +266,7 @@ enum ServiceAllowSelftest {
 
         let (here, message, offer) = try await reach("post_update")
         guard let subject = offer.subject, subject.toolID == ids["post_update"] else { throw NativeTaskFixture.Failure.assertion("The offer covers the tool: \(offer)") }
-        try require(offer.action == nil && offer.actionName == RuleOfferSubject.toolName && RuleOfferCopy.question(subject) == "Stop asking before post_update in Synthetic tracker in this chat?",
+        try require(offer.action == nil && offer.actionName == RuleOfferSubject.toolName && RuleOfferCopy.question(subject) == "Stop asking before \u{201C}Post update\u{201D} in Synthetic tracker in this chat?",
                     "The offer names the tool and an earlier version can't read it as every service")
         let round = try JSONDecoder().decode(NativeRuleOffer.self, from: JSONEncoder().encode(offer))
         try require(round == offer, "The offer survives a save")

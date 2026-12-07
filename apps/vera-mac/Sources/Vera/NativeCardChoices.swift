@@ -125,7 +125,7 @@ enum NativeCardChoices {
         subject.service != nil && subject.action == .serviceChanges && !subject.alwaysAsks ? [NativeCardChoiceKind.allowHere.rawValue] : []
     }
 
-    static func alwaysTitle(_ service: NativeServiceTool) -> String { "Always allow \(service.tool) everywhere" }
+    static func alwaysTitle(_ service: NativeServiceTool) -> String { "Always allow \(service.quotedTool) everywhere" }
     static func everything(_ service: NativeServiceTool) -> String { "Everything it can do in \(service.service)" }
 
     static let declineMenu = true
@@ -230,7 +230,7 @@ enum NativeCardChoices {
         case .wholeTool:
             standing = standing && remembers(subject)
             if let service = subject.service {
-                let never = NativeCardChoice(kind: .never, title: "Never allow \(service.tool) \(place.neverWords)")
+                let never = NativeCardChoice(kind: .never, title: "Never allow \(service.quotedTool) \(place.neverWords)")
                 let always = NativeCardChoice(kind: .allowAlways, title: alwaysTitle(service))
                 return [decline] + (service.fits ? [never] : []) + (standing && service.fits ? [always] : []) + [once]
             }

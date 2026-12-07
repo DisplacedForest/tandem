@@ -145,7 +145,7 @@ enum RuleOfferCopy {
     static func words(_ subject: RuleOfferSubject) -> String {
         switch subject {
         case .action(let action): return words(action)
-        case .tool(_, let service): return service.words
+        case .tool(_, let service): return service.shownWords
         }
     }
 
