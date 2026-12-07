@@ -632,6 +632,7 @@ enum SelfTest {
         do { try await ProjectStoreSelftest.run() }
         catch { print("SELFTEST ERROR: project store \(error)"); exit(1) }
         do { try await ProjectContextSelftest.run() } catch { print("SELFTEST ERROR: project context \(error)"); exit(1) }
+        do { try ProjectFolderSelftest.run() } catch { print("SELFTEST ERROR: project folders \(error)"); exit(1) }
         do { try NativeMCPStarterCatalogSelftest.run() }
         catch { print("SELFTEST ERROR: mcp starter catalog \(error)"); exit(1) }
         do { try await IntegrationsPageSelftest.run() }

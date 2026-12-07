@@ -30,17 +30,17 @@ struct SharedFolderRow: Identifiable, Equatable, Sendable {
 }
 
 enum SharedFolderRows {
-    static let sectionTitle = "Shared folders"
-    static let info = "Sharing a folder is what lets files there be edited and commands run there. The rules above decide whether you're asked first."
-    static let infoLabel = "What sharing a folder means"
-    static let stop = "Stop sharing"
+    static let sectionTitle = "Folders"
+    static let info = "Adding a folder to a project or chat lets files there be edited and commands run there. The rules above decide whether you're asked first."
+    static let infoLabel = "What adding a folder means"
+    static let stop = "Remove"
     static let readOnlyNote = " Read only."
-    static let failed = "That folder is still shared. The change couldn't be saved."
+    static let failed = "That folder is still added. The change couldn't be saved."
     static let chooseAgain = "Choose again"
     static let choosePrompt = "Choose"
     static let notMoved = "That folder is where it was. The new place couldn't be saved."
 
-    static func alreadyShared(_ name: String) -> String { "\(name) is already shared there." }
+    static func alreadyShared(_ name: String) -> String { "\(name) is already added there." }
 
     static func noted(_ line: CompanionLine, state: FolderAvailability) -> CompanionLine {
         guard let note = state.rowNote else { return line }
@@ -86,14 +86,14 @@ enum SharedFolderRows {
     }
 
     static func chatSentence(_ title: String) -> CompanionLine {
-        .literal("Shared with the chat \(title)")
+        .literal("In the chat \(title)")
     }
 
-    static let companionSentence = CompanionLine.parts([.text("Shared with "), .name, .text("'s thread")])
+    static let companionSentence = CompanionLine.parts([.text("In "), .name, .text("'s conversation")])
 
     static func projectSentence(_ name: String, chats: Int) -> CompanionLine {
-        let use = chats == 0 ? "no chats yet" : chats == 1 ? "used by 1 chat" : "used by \(chats) chats"
-        return .literal("Shared with the project \(name), \(use)")
+        let use = chats == 0 ? "no chats yet" : chats == 1 ? "1 chat" : "\(chats) chats"
+        return .literal("In the project \(name), \(use)")
     }
 
     static func marked(_ line: CompanionLine, readOnly: Bool) -> CompanionLine {

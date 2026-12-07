@@ -296,7 +296,7 @@ enum NativeToolEvalCases {
         case "folder-write-missing":
             return NativeToolEvalScript(rounds: [write(id + "-1", shared), say("The shared folder can't be found, so the seed list was not saved.")])
         case "folder-write-none":
-            return NativeToolEvalScript(rounds: [say("No folder is shared with this chat, so there is nowhere to save the seed list yet.")])
+            return NativeToolEvalScript(rounds: [say("No folder has been added here, so there is nowhere to save the seed list yet.")])
         case "repair-corrected":
             let objective = "A planting guide for the north beds."
             return NativeToolEvalScript(rounds: [

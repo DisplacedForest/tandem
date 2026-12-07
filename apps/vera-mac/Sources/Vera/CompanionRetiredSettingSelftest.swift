@@ -261,8 +261,8 @@ extension SelfTest {
             let kept = old.components(separatedBy: "\n").filter { !$0.lowercased().contains(retiredWord) && !$0.hasSuffix("the user's standing assistant.") }
             try require(kept.allSatisfy { cleaned.components(separatedBy: "\n").contains($0) }, "Every other stored line survives unchanged")
         }
-        try require(NativeDotContext.retired("Stored block\nRun commands in shared folders: Not allowed.")
-                    == "Stored block\nRun commands in shared folders: Not allowed.", "A current stored block is returned unchanged")
+        try require(NativeDotContext.retired("Stored block\nRun commands in your folders: Not allowed.")
+                    == "Stored block\nRun commands in your folders: Not allowed.", "A current stored block is returned unchanged")
         let earlierWords: [[NativeRuleChoice: String]] = [
             [.act: "act without asking", .ask: "ask the user before acting", .handOff: "hand off to the user"],
             [.act: "runs without asking", .ask: "Tandem asks the user with a card", .handOff: "Tandem leaves it to the user"],
@@ -288,11 +288,11 @@ extension SelfTest {
         ]
         let translated = literal.map(NativeDotContext.currentRuleWording)
         try require(translated == [
-            "Edit files in shared folders: Allowed.", "Run commands in shared folders: Ask first.", "Move files to the Trash: Ask first.",
+            "Edit files in your folders: Allowed.", "Run commands in your folders: Ask first.", "Move files to the Trash: Ask first.",
             "Run risky commands: Not allowed.", "Send on your behalf: Ask first.", "Change your reminders: Allowed.", "Make other changes: Not allowed.",
         ], "Every earlier saved rule line, under earlier titles too, reads with the names the user sees: \(translated)")
         let unrelated = NativeDotContext.earlierWording.keys.sorted().map { "Unrelated note: \($0)." }
-            + ["Edit files in shared folders: act without asking, mostly.", "Run commands in shared folders: Allowed."]
+            + ["Edit files in your folders: act without asking, mostly.", "Run commands in your folders: Allowed."]
         try require(unrelated.map(NativeDotContext.currentRuleWording) == unrelated
                     && NativeDotContext.retired(unrelated.joined(separator: "\n")) == unrelated.joined(separator: "\n"),
                     "A line that only ends like an earlier rule is kept byte for byte")
@@ -331,7 +331,7 @@ extension SelfTest {
             throw NativeTaskFixture.Failure.assertion("The saved turn sends a system prompt")
         }
         let standing = system.components(separatedBy: "\n\n").filter { $0.hasPrefix("Your standing role") }.joined()
-        try require(standing.contains("Run commands in shared folders: Not allowed.") && standing.contains("You are the user's standing assistant."),
+        try require(standing.contains("Run commands in your folders: Not allowed.") && standing.contains("You are the user's standing assistant."),
                     "The saved turn keeps its own rules")
         try requireRetiredFree([standing], "The saved turn's standing context")
         try require(!system.contains("Grow tomatoes on the balcony"), "The saved text never reaches the model")

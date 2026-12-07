@@ -91,7 +91,7 @@ extension SelfTest {
         let greenhouse = chat("c-greenhouse", "Greenhouse notes", [seedlings])
         let single = rows([greenhouse])
         try require(single.count == 1 && single[0].title == "Seedlings" && single[0].path == "/garden/Seedlings"
-                    && single[0].sentence == .literal("Shared with the chat Greenhouse notes")
+                    && single[0].sentence == .literal("In the chat Greenhouse notes")
                     && single[0].kind == .chat(conversationID: "c-greenhouse", grantID: "g-seedlings") && !single[0].readOnly,
                     "A chat's folder is one row naming the folder and the chat: \(single)")
         try require(rows([chat("c-empty", "Nothing here", [])]).isEmpty, "Nothing shared means no rows")
@@ -102,13 +102,13 @@ extension SelfTest {
         let companion = chat(thread, "Ada", [journal])
         for name in ["Ada", nil] as [String?] {
             let listed = rows([companion], name: name)
-            try require(listed.count == 1 && listed[0].sentence == .parts([.text("Shared with "), .name, .text("'s thread")]),
+            try require(listed.count == 1 && listed[0].sentence == .parts([.text("In "), .name, .text("'s conversation")]),
                         "The companion's own conversation reads as its thread")
             let spoken = listed[0].spoken(name: name)
-            try require(spoken == (name == nil ? "Shared with your companion's thread" : "Shared with Ada's thread"),
+            try require(spoken == (name == nil ? "In your companion's conversation" : "In Ada's conversation"),
                         "The companion's thread follows the saved name: \(spoken)")
-            try require(listed[0].stopLabel(name: name).hasPrefix("Stop sharing Journal, shared with ")
-                        && listed[0].stopLabel(name: name).hasSuffix("'s thread"),
+            try require(listed[0].stopLabel(name: name).hasPrefix("Remove Journal, in ")
+                        && listed[0].stopLabel(name: name).hasSuffix("'s conversation"),
                         "The stop button names the folder and the place: \(listed[0].stopLabel(name: name))")
         }
 
@@ -122,17 +122,17 @@ extension SelfTest {
             }
             return listed[0].spoken(name: "Ada")
         }
-        try require(try projectLine(0) == "Shared with the project Spring garden, no chats yet", "A project with no chats says so")
-        try require(try projectLine(1) == "Shared with the project Spring garden, used by 1 chat", "A project with one chat counts it")
-        try require(try projectLine(3) == "Shared with the project Spring garden, used by 3 chats", "A project with three chats counts them")
+        try require(try projectLine(0) == "In the project Spring garden, no chats yet", "A project with no chats says so")
+        try require(try projectLine(1) == "In the project Spring garden, 1 chat", "A project with one chat counts it")
+        try require(try projectLine(3) == "In the project Spring garden, 3 chats", "A project with three chats counts them")
 
         let receipts = FolderGrant(id: "g-receipts", path: "/archive/Receipts", readOnly: true)
         let readOnly = rows([chat("c-receipts", "Receipts", [receipts])], [project("p-ro", "Archive", [FolderGrant(id: "g-ro", path: "/archive/Old", readOnly: true)])])
         try require(readOnly.count == 2 && readOnly.allSatisfy(\.readOnly)
-                    && readOnly.map { $0.spoken(name: nil) }.sorted() == ["Shared with the chat Receipts. Read only.", "Shared with the project Archive, no chats yet. Read only."],
+                    && readOnly.map { $0.spoken(name: nil) }.sorted() == ["In the chat Receipts. Read only.", "In the project Archive, no chats yet. Read only."],
                     "A read only folder says so after its sentence: \(readOnly.map { $0.spoken(name: nil) })")
         let readOnlyThread = rows([chat(thread, "Ada", [FolderGrant(path: "/home/Letters", readOnly: true)])], name: nil)
-        try require(readOnlyThread.first?.spoken(name: nil) == "Shared with your companion's thread. Read only.", "The companion's read only folder says so too")
+        try require(readOnlyThread.first?.spoken(name: nil) == "In your companion's conversation. Read only.", "The companion's read only folder says so too")
 
         let sharedTwice = FolderGrant(id: "g-twice-a", path: "/garden/Seed packets")
         let sharedTwiceAgain = FolderGrant(id: "g-twice-b", path: "/garden/Seed packets")
@@ -167,7 +167,7 @@ extension SelfTest {
         let unsorted = rows([chat("c-z", "Zinnias", [FolderGrant(id: "g-b1", path: "/b/Beds")]), chat("c-a", "Asters", [FolderGrant(id: "g-b2", path: "/b/Beds")]),
                              chat("c-m", "Middle", [FolderGrant(id: "g-a", path: "/a/Annuals")])],
                             [project("p-b", "Borders", [FolderGrant(id: "g-b3", path: "/b/Beds")])])
-        try require(unsorted.map { $0.spoken(name: "Ada") } == ["Shared with the chat Middle", "Shared with the chat Asters", "Shared with the project Borders, no chats yet", "Shared with the chat Zinnias"],
+        try require(unsorted.map { $0.spoken(name: "Ada") } == ["In the chat Middle", "In the chat Asters", "In the project Borders, no chats yet", "In the chat Zinnias"],
                     "Rows sort by folder name, then by place: \(unsorted.map { $0.spoken(name: "Ada") })")
         let grouped = rows([chat("c-g1", "Cedar", [FolderGrant(id: "g-d1", path: "/Alpha/Documents"), FolderGrant(id: "g-d2", path: "/Zulu/Documents"),
                                                    FolderGrant(id: "g-e", path: "/work/Expenses")])],
@@ -187,8 +187,8 @@ extension SelfTest {
                                [project("p-hostile", text, [FolderGrant(path: "/y/\(text)")])])
             for name in ["Ada", nil] as [String?] {
                 try require(literal.allSatisfy { $0.title.hasSuffix(text) }, "A folder name is shown exactly: \(literal.map(\.title))")
-                try require(literal.contains { $0.spoken(name: name) == "Shared with the chat \(text)" }
-                            && literal.contains { $0.spoken(name: name) == "Shared with the project \(text), no chats yet" },
+                try require(literal.contains { $0.spoken(name: name) == "In the chat \(text)" }
+                            && literal.contains { $0.spoken(name: name) == "In the project \(text), no chats yet" },
                             "Chat and project names are shown exactly: \(literal.map { $0.spoken(name: name) })")
             }
         }
@@ -210,7 +210,7 @@ extension SelfTest {
                 if name == nil { try require(!words(text).contains("tandem"), "An unnamed companion is never called by the app's name: \(text)") }
             }
         }
-        try require(SharedFolderRows.info == "Sharing a folder is what lets files there be edited and commands run there. The rules above decide whether you're asked first.",
+        try require(SharedFolderRows.info == "Adding a folder to a project or chat lets files there be edited and commands run there. The rules above decide whether you're asked first.",
                     "The info sentence reads as written")
         print("  shared folder rows OK (chat, companion, project counts, read only, same folder twice, same names told apart, files area left out, order, copy, names as written)")
     }
@@ -268,7 +268,7 @@ extension SelfTest {
         try add("s-member-b", "Member B", [], project: project.id)
         try require(paths("s-member-a") == [plans.path, ownBeds.path] && paths("s-member-b") == [plans.path], "Project chats see the project folder")
         guard let projectRow = row("project|\(project.id)|s-plans") else { throw NativeTaskFixture.Failure.assertion("The project folder is listed") }
-        try require(projectRow.spoken(name: nil) == "Shared with the project Spring garden, used by 2 chats", "The project row counts its chats")
+        try require(projectRow.spoken(name: nil) == "In the project Spring garden, 2 chats", "The project row counts its chats")
 
         repository.failProjects = true
         try require(!store.stopSharing(projectRow), "A failed project save reports it")

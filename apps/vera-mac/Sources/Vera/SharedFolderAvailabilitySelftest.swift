@@ -37,7 +37,7 @@ extension SelfTest {
         func located(_ access: NativeFolderAccess, _ path: String) -> NativeFolderAccessError? {
             do { _ = try access.locate(path); return nil } catch { return error as? NativeFolderAccessError }
         }
-        let nothing = "No folder has been shared with this chat."
+        let nothing = "No folder has been added here."
 
         try require(located(NativeFolderAccess(grants: []), "/anything/at/all.txt") == .noGrants
                     && NativeFolderAccessError.noGrants.errorDescription == nothing,
@@ -55,7 +55,7 @@ extension SelfTest {
 
         try manager.removeItem(atPath: scratch.path)
         let gone = NativeFolderAccess(grants: [scratch])
-        let missingSentence = "The shared folder tandem-scratch can't be found. It was at \(scratch.path) and may have been moved, renamed or deleted. It's still shared with this chat. Put it back, or choose it again in Settings, Rules."
+        let missingSentence = "The folder tandem-scratch can't be found. It was at \(scratch.path) and may have been moved, renamed or deleted. It's still added. Put it back, or choose it again in Settings, Rules."
         try require(scratch.availability == .missing && gone.roots.isEmpty && gone.unavailable.count == 1, "A deleted folder is missing, and still counted as shared")
         for path in [target, "check.txt", scratch.path] {
             let error = located(gone, path)
@@ -92,7 +92,7 @@ extension SelfTest {
 
         let volume = "tandem-selftest-\(UUID().uuidString.prefix(8))"
         let away = FolderGrant(path: "/Volumes/\(volume)/Plans")
-        let awaySentence = "The shared folder Plans is on the drive \(volume), which isn't connected. Connect the drive and try again."
+        let awaySentence = "The folder Plans is on the drive \(volume), which isn't connected. Connect the drive and try again."
         try require(away.availability == .offline(volume) && located(NativeFolderAccess(grants: [away]), "notes.txt")?.errorDescription == awaySentence,
                     "A folder on a drive that isn't connected says so")
         let awayRead = try await failure(NativeFolderTools.readName, [away], ["path": .string(away.path + "/notes.txt")])
@@ -100,7 +100,7 @@ extension SelfTest {
 
         let closed = try FolderGrant.make(url: try folder("Receipts"))
         try mode(closed.path, 0)
-        let closedSentence = "macOS won't let Tandem open the shared folder Receipts. Choose it again in Settings, Rules to give access."
+        let closedSentence = "macOS won't let Tandem open the folder Receipts. Choose it again in Settings, Rules to give access."
         let closedRead = try await failure(NativeFolderTools.listName, [closed], ["path": .string(closed.path)])
         try require(closed.availability == .denied && closedRead == closedSentence, "A folder that can't be opened says so: \(closedRead)")
         try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path)
@@ -161,7 +161,7 @@ extension SelfTest {
         try manager.moveItem(at: renamed, to: binned)
         let binnedWrite = try await failure(NativeFolderTools.writeName, [wandering], ["path": .string("note.txt"), "content": .string("x")])
         try require(wandering.availability == .missing && NativeFolderAccess(grants: [wandering]).roots.isEmpty
-                    && binnedWrite.hasPrefix("The shared folder Wandering can't be found.")
+                    && binnedWrite.hasPrefix("The folder Wandering can't be found.")
                     && (try manager.contentsOfDirectory(atPath: binned.path)).isEmpty,
                     "A folder in the Trash can't be found, and nothing is written into the Trash: \(binnedWrite)")
         try manager.moveItem(at: binned, to: renamed)
@@ -170,7 +170,7 @@ extension SelfTest {
         try manager.moveItem(at: renamed, to: binnedAgain)
         try manager.createSymbolicLink(atPath: renamed.path, withDestinationPath: binnedAgain.path)
         let throughLink = try await failure(NativeFolderTools.writeName, [wandering], ["path": .string("note.txt"), "content": .string("x")])
-        try require(wandering.availability == .missing && throughLink.hasPrefix("The shared folder Wandering can't be found.")
+        try require(wandering.availability == .missing && throughLink.hasPrefix("The folder Wandering can't be found.")
                     && (try manager.contentsOfDirectory(atPath: binnedAgain.path)).isEmpty,
                     "A link at the saved place that points into the Trash does not bring the share back: \(throughLink)")
         var followed = wandering
@@ -281,10 +281,10 @@ extension SelfTest {
                     && FolderAvailability.offline("x").chipNote("Seedlings") == "Seedlings is on a drive that isn't connected"
                     && FolderAvailability.denied.chipNote("Seedlings") == "Seedlings can't be opened" && FolderAvailability.usable.chipNote("Seedlings") == nil,
                     "Chip notes read as written and carry no path")
-        try require(SharedFolderRows.noted(.literal("Shared with the chat Seed orders"), state: .missing) == .literal("Shared with the chat Seed orders. Can't be found.")
-                    && SharedFolderRows.noted(SharedFolderRows.marked(.literal("Shared with the chat Receipts"), readOnly: true), state: .denied)
-                        == .literal("Shared with the chat Receipts. Read only. Can't be opened.")
-                    && SharedFolderRows.noted(SharedFolderRows.companionSentence, state: .offline("x")).plain(name: "Ada") == "Shared with Ada's thread. On a drive that isn't connected.",
+        try require(SharedFolderRows.noted(.literal("In the chat Seed orders"), state: .missing) == .literal("In the chat Seed orders. Can't be found.")
+                    && SharedFolderRows.noted(SharedFolderRows.marked(.literal("In the chat Receipts"), readOnly: true), state: .denied)
+                        == .literal("In the chat Receipts. Read only. Can't be opened.")
+                    && SharedFolderRows.noted(SharedFolderRows.companionSentence, state: .offline("x")).plain(name: "Ada") == "In Ada's conversation. On a drive that isn't connected.",
                     "The row's second line carries the state after the place")
         let banned = ["grant", "bookmark", "identity", "inode", "\u{2014}"]
         let sentences = [missingSentence, awaySentence, closedSentence, fixedSentence, SharedFolderRows.chooseAgain, SharedFolderRows.choosePrompt,
@@ -336,7 +336,7 @@ extension SelfTest {
         try add("a-check", "Folder check", [scratch])
         store.selectedID = "a-check"
         let rowID = "chat|a-check|\(scratch.id)"
-        try require(row(rowID)?.state == .usable && row(rowID)?.spoken(name: nil) == "Shared with the chat Folder check" && refused("a-check", "a.txt") == nil,
+        try require(row(rowID)?.state == .usable && row(rowID)?.spoken(name: nil) == "In the chat Folder check" && refused("a-check", "a.txt") == nil,
                     "A usable folder reads the same in the row and to the file tools")
         let scratchKey = ChatStore.folderStateKey(scratch)
         let olderGeneration = store.beginSharedFolderCheck()
@@ -365,7 +365,7 @@ extension SelfTest {
                     "Before the next check the row still shows the last known state, and the file tools refuse on their own check")
         guard let missing = row(rowID) else { throw NativeTaskFixture.Failure.assertion("A missing folder keeps its row") }
         try require(missing.title == "tandem-scratch" && missing.state == .missing && missing.state.canChooseAgain
-                    && missing.spoken(name: nil) == "Shared with the chat Folder check. Can't be found."
+                    && missing.spoken(name: nil) == "In the chat Folder check. Can't be found."
                     && store.selectedGrants.map(\.id) == [scratch.id]
                     && refused("a-check", "a.txt") == .unavailable(name: "tandem-scratch", path: scratch.path, state: .missing),
                     "A missing folder keeps its name, its share and its chip, and the row and the file tools agree: \(missing)")
@@ -420,7 +420,7 @@ extension SelfTest {
         try require(row(projectRowID)?.state == .usable && refused("a-member", "a.txt") == nil, "A chat in the project can use the project's folder")
         try manager.removeItem(atPath: plans.path)
         guard let projectRow = row(projectRowID) else { throw NativeTaskFixture.Failure.assertion("The project's missing folder keeps its row") }
-        try require(projectRow.state == .missing && projectRow.spoken(name: nil) == "Shared with the project Spring garden, used by 1 chat. Can't be found."
+        try require(projectRow.state == .missing && projectRow.spoken(name: nil) == "In the project Spring garden, 1 chat. Can't be found."
                     && refused("a-member", "a.txt") == .unavailable(name: "Plans", path: plans.path, state: .missing)
                     && store.project(project.id)?.grants == [plans],
                     "A project's missing folder is named to its chats and kept on the project: \(projectRow)")
