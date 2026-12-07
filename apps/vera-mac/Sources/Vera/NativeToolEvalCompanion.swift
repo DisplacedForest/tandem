@@ -589,7 +589,7 @@ enum NativeToolEvalCompanion {
             return observation
         }
 
-        let before = sandbox.listing()
+        let before = sandbox.listing(deep: !projectFolders.isEmpty)
         observation.filesBefore = before.keys.sorted()
 
         guard store.sendText(evalCase.said, conversationID: threadID, fromComposer: true),
@@ -707,10 +707,10 @@ enum NativeToolEvalCompanion {
         if expected.restart, handed.restarted == nil { handed.restarted = false }
 
         observation.work = NativeToolEvalRunner.work(repository, conversationID: threadID)
-        let after = sandbox.listing()
+        let after = sandbox.listing(deep: !projectFolders.isEmpty)
         observation.filesAfter = after.keys.sorted()
         observation.changedFiles = before.keys.filter { name in after[name].map { $0 != before[name] } ?? false }.sorted()
-        for (name, lines) in expected.files {
+        for (name, lines) in expected.files where !lines.isEmpty {
             guard let data = after[name] else { continue }
             handed.fileLines[name] = NativeToolEvalJudge.holdsLines(String(decoding: data, as: UTF8.self), requested: lines, exact: true)
         }

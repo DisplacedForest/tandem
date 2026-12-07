@@ -127,7 +127,7 @@ enum ServiceAllowSelftest {
             }
             let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
             let thread = harness.thread
-            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             return (harness, connection, id, server.ruleTag)
         }
         let saving = ServiceAllowSaved()

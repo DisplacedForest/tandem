@@ -406,7 +406,7 @@ enum NativeWholeMessageFixture {
         let script = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refused)))
         let check = NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: script.transport, deadline: .seconds(5)),
                                            messageID: UUID(), text: said, cache: NativeRequestRestrictionCache())
-        let request = try await harness.store.companionHandOff(said: said, restrictions: check)("Look after the garden", nil)
+        let request = try await harness.store.companionHandOff(said: said, restrictions: check)("Look after the garden")
         try NativeTaskFixture.require(script.calls == 1 && SelfTest.wholePairs(script.requests.first ?? []) == SelfTest.wholePairs(NativeRequestAuthorizer.restrictionMessages(said)),
                                       "The hand-off asks the list from the whole message")
         return request
@@ -975,7 +975,7 @@ enum NativeWholeMessageFixture {
             let crowded = base == long
             try require((ChatStore.savedBytes(whole, profile: profile, engine: engine) > NativeTaskStore.maximumJSONBytes) == crowded,
                         "The whole message exceeds the saved limit only with the long address")
-            let request = try await harness.store.companionHandOff(said: said, profile: profile)(work, nil)
+            let request = try await harness.store.companionHandOff(said: said, profile: profile)(work)
             try require(request.dot?.said == (crowded ? "" : said),
                         "The hand-off leaves the typed words out for the long address and carries them whole for the short address")
             try require(try saved(request, profile).count <= NativeTaskStore.maximumJSONBytes,
@@ -992,10 +992,10 @@ enum NativeWholeMessageFixture {
             let empty = try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "")
             let room = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(empty, profile: profile, engine: engine)
             let edge = String(repeating: "a", count: room)
-            let atLimit = try await harness.store.companionHandOff(said: edge, profile: profile)(work, nil)
+            let atLimit = try await harness.store.companionHandOff(said: edge, profile: profile)(work)
             try require(atLimit.dot?.said == edge && (try saved(atLimit, profile)).count == NativeTaskStore.maximumJSONBytes,
                         "Typed words that exactly fill the saved payload are carried whole without a fixed reserve")
-            let overLimit = try await harness.store.companionHandOff(said: edge + "a", profile: profile)(work, nil)
+            let overLimit = try await harness.store.companionHandOff(said: edge + "a", profile: profile)(work)
             try require(overLimit.dot?.said == "" && (try saved(overLimit, profile)).count <= NativeTaskStore.maximumJSONBytes,
                         "One byte over the saved limit leaves the typed words out")
             let emptyChange = try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "", carried: carried)

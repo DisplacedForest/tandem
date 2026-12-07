@@ -134,7 +134,7 @@ enum CompanionDelegationSelftest {
         let long = String(repeating: "e\u{301}", count: 10_000) + " Show my reminders."
         let cases: [(typed: String, listed: Bool)] = [("Show my reminders.", true), (long, true), ("", false), (" \n", false)]
         for sample in cases {
-            let request = try await store.companionHandOff(said: sample.typed)("Check my reminders and the weather.", nil)
+            let request = try await store.companionHandOff(said: sample.typed)("Check my reminders and the weather.")
             guard let dot = request.dot, let context = store.companionWorkerContext(connectedToolIDs: dot.connectedToolIDs),
                   let reach = store.companionReach(said: sample.typed) else {
                 throw NativeTaskFixture.Failure.assertion("The hand-off and its reachable tools are available")

@@ -115,7 +115,7 @@ enum HandedOffRefusalSelftest {
         let tools = NativeFolderTools.definitions(grants: { grants.current }, ledger: NativeFileChangeLedger(), edits: .ask, trash: .ask, live: { action in
             rules.resolver(for: thread.current, requestText: "").decision(for: action)
         }, alwaysAvailable: alwaysAvailable)
-        harness.environment.context = { _, _, _ in
+        harness.environment.context = { _, _ in
             var context = NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools)
             context.sharedFolders = grants.current
             return context
@@ -309,7 +309,7 @@ enum HandedOffRefusalSelftest {
             }
             let tools = [probe.definition]
             let thread = harness.thread
-            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let id = try harness.create("Send the probe")
             let (done, asked) = try await settle(harness, dsh: false)
             let effect = try harness.effects(id).first { $0.proposal.function == "probe_send" }
@@ -355,7 +355,7 @@ enum HandedOffRefusalSelftest {
             }
             let tools = [fixture.definition]
             let thread = harness.thread
-            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let id = try harness.create("Send the probe")
             let (done, asked) = try await settle(harness, dsh: false)
             let effect = try harness.effects(id).first { $0.proposal.function == "probe_send" }
@@ -378,7 +378,7 @@ enum HandedOffRefusalSelftest {
         }
         let tools = [probe.definition]
         let thread = harness.thread
-        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         return harness
     }
 
@@ -562,7 +562,7 @@ enum HandedOffRefusalSelftest {
             }
             let tools = [probe.definition]
             let thread = harness.thread
-            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             _ = try harness.create("Send the probe")
             let (paused, _) = try await settle(harness, dsh: false)
             try require(asksWhetherItHappened(paused) && probe.runs == 1, "An error after the step started waits on the card")

@@ -239,7 +239,7 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
 
 struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     static let modes: Set<String> = ["manual", "scheduled", "proactive"]
-    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals", "project_id"]
+    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals"]
     static var assignmentBytes: Int { NativeResourcePolicy.requestBytes }
     static let emptyAssignment = "The assignment is empty. Nothing was started."
 
@@ -261,7 +261,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     let said: String?
     let carried: NativeCompanionCarried?
     let refusals: NativeCarriedRefusals?
-    let projectID: String?
     private var savedGoal: NativeCarriedJSON? = nil
 
     var origin: NativeRunOrigin { NativeRunOrigin(mode: mode, scheduleID: scheduleID) }
@@ -269,7 +268,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     var typedRequest: String { said ?? "" }
 
     init(assignment: String, mode: String, connectedToolIDs: [String]? = nil, scheduleID: String? = nil, said: String? = nil,
-         carried: NativeCompanionCarried? = nil, refusals: NativeCarriedRefusals? = nil, projectID: String? = nil, admitting: Bool = true) throws {
+         carried: NativeCompanionCarried? = nil, refusals: NativeCarriedRefusals? = nil, admitting: Bool = true) throws {
         let cleanAssignment = assignment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAssignment.isEmpty else {
             throw NativeTaskError.invalidRequest(Self.emptyAssignment)
@@ -296,13 +295,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         guard refusals?.valid != false, refusals == nil || mode == "manual" else {
             throw NativeTaskError.invalidRequest("What the request ruled out isn't valid.")
         }
-        if let projectID {
-            guard !projectID.isEmpty, projectID.utf8.count <= 128,
-                  projectID.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-                throw NativeTaskError.invalidRequest("The project for this work isn't valid.")
-            }
-        }
-        self.projectID = projectID
         self.refusals = refusals
         self.carried = carried
         self.said = said
@@ -317,7 +309,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         case connectedToolIDs = "connected_tool_ids"
         case scheduleID = "schedule_id"
         case said, carried, refusals
-        case projectID = "project_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -328,8 +319,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
                       scheduleID: container.decodeIfPresent(String.self, forKey: .scheduleID),
                       said: container.decodeIfPresent(String.self, forKey: .said),
                       carried: container.decodeIfPresent(NativeCompanionCarried.self, forKey: .carried),
-                      refusals: container.decodeIfPresent(NativeCarriedRefusals.self, forKey: .refusals),
-                      projectID: container.decodeIfPresent(String.self, forKey: .projectID), admitting: false)
+                      refusals: container.decodeIfPresent(NativeCarriedRefusals.self, forKey: .refusals), admitting: false)
         savedGoal = NativeCarriedJSON.carried(container, .goal)
     }
 
@@ -343,7 +333,6 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(said, forKey: .said)
         try container.encodeIfPresent(carried, forKey: .carried)
         try container.encodeIfPresent(refusals, forKey: .refusals)
-        try container.encodeIfPresent(projectID, forKey: .projectID)
     }
 }
 

@@ -40,16 +40,20 @@ enum NativeFolderTools {
 
     static let noFolderCompanion = "No folder has been added to this conversation. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu." + noFolderClosing
 
+    static let companionProjectFolders = "Work you start can use the folders in the person's projects."
+
     static let filesOff = "Reading and changing local files is turned off in Settings, Tools, under Files in your folders. If the request needs local files, ask the person to turn that on."
 
     static let commandsOff = "Running local commands is turned off in Settings, Tools, under Commands in your folders. If the request needs a local command, ask the person to turn that on."
 
     static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false,
-                            inProject: Bool = false) -> [String] {
+                            inProject: Bool = false, projectFolders: Bool = false) -> [String] {
         var notes: [String] = []
         if !enabledIDs.contains(toolID) { notes.append(filesOff) }
         if !enabledIDs.contains(NativeCommandTools.toolID) { notes.append(commandsOff) }
-        if grants.isEmpty, namingNoFolder {
+        if companionThread, projectFolders, namingNoFolder {
+            notes.append(companionProjectFolders)
+        } else if grants.isEmpty, namingNoFolder {
             notes.append(companionThread ? noFolderCompanion : inProject ? noFolderProjectChat : noFolderChat)
         }
         return notes

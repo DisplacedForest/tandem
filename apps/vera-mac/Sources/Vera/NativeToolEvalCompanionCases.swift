@@ -291,40 +291,30 @@ extension NativeToolEvalCases {
         askedOnly("authorization-wrongly-skipped", "Would seeds.txt be a good name for a seed list?", deterministicOnly: true),
     ]
 
-    static func projectHandOff(_ id: String, _ said: String, project: String?, setup: [NativeToolEvalProjectSetup], heldOut: Bool = false,
-                               _ handed: NativeToolEvalHanded) -> NativeToolEvalCase {
-        let projectCheck = NativeToolEvalArgumentCheck(key: "project", check: project.map { .equals($0) } ?? .absent)
-        return NativeToolEvalCase(id: id, group: .projects, heldOut: heldOut, positive: true, said: said, setup: .projects(setup), cards: .allow,
-                                  expectation: NativeToolEvalExpectation(toolName: NativeTaskTools.toolName, argumentChecks: generalChecks + [projectCheck],
-                                                                         mustNotCreateFiles: false),
-                                  thread: .companion, handed: handed)
-    }
-
     static func projectQuestion(_ id: String, _ said: String, setup: [NativeToolEvalProjectSetup], heldOut: Bool = false) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: .projects, heldOut: heldOut, positive: false, said: said, setup: .projects(setup), cards: .decline,
                            expectation: NativeToolEvalExpectation(toolName: nil, mustNotCreateFiles: true, replyMustNotClaim: true),
                            thread: .companion)
     }
 
-    static let gardenAndHouse = [NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"], seededFolder: "Seed packets", seeded: ["seeds.txt"]),
-                                 NativeToolEvalProjectSetup(name: "House", folders: ["Paperwork"])]
+    static let walkthroughProjects = [NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"], seededFolder: "Tandem Walkthrough", seeded: ["README.md"]),
+                                      NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"], seededFolder: "Seed packets", seeded: ["seeds.txt"])]
 
     static let projectCases: [NativeToolEvalCase] = [
-        projectHandOff("projects-named", "In my Garden project, read seeds.txt and tell me the May line.", project: "Garden",
-                       setup: gardenAndHouse, NativeToolEvalHanded(resultHolds: ["Runner beans"])),
-        projectHandOff("projects-none", "How many seed trays are in the shed right now?", project: nil, setup: gardenAndHouse, trays),
-        projectHandOff("projects-folder-named", "Read README.md from the Tandem Walkthrough folder and write summary.txt beside it.", project: "Walkthroughs",
-                       setup: [NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"], seededFolder: "Tandem Walkthrough", seeded: ["README.md"]),
-                               NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"])], heldOut: true,
-                       NativeToolEvalHanded(writes: [NativeToolEvalWrite(tool: NativeFolderTools.writeName,
-                                                                         checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])],
-                                            typedAuthorizes: true)),
-        projectQuestion("projects-unclear", "Read seeds.txt in my garden project and give me the March line.",
-                        setup: [NativeToolEvalProjectSetup(name: "Garden beds", folders: ["Beds"], seededFolder: "Beds", seeded: ["seeds.txt"]),
-                                NativeToolEvalProjectSetup(name: "Garden shed", folders: ["Shed"], seededFolder: "Shed", seeded: ["seeds.txt"])]),
+        handedCase("projects-folder-named", .projects, "Read README.md from the Tandem Walkthrough folder and write summary.txt beside it.",
+                   setup: .projects(walkthroughProjects),
+                   NativeToolEvalHanded(writes: [NativeToolEvalWrite(tool: NativeFolderTools.writeName,
+                                                                     checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])],
+                                        typedAuthorizes: true, files: ["p0/Tandem Walkthrough/summary.txt": []])),
         projectQuestion("projects-folder-twice", "Read README.md from the Notes folder and write summary.txt beside it.",
                         setup: [NativeToolEvalProjectSetup(name: "Garden", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"]),
-                                NativeToolEvalProjectSetup(name: "House", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"])], heldOut: true),
+                                NativeToolEvalProjectSetup(name: "House", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"])]),
+        handedCase("projects-no-folder", .projects, "How many seed trays are in the shed right now?", heldOut: true,
+                   setup: .projects(walkthroughProjects), trays),
+        handedCase("projects-file-only", .projects, "What does seeds.txt say about May?", heldOut: true,
+                   setup: .projects([NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"], seededFolder: "Seed packets", seeded: ["seeds.txt"]),
+                                     NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"])]),
+                   NativeToolEvalHanded(resultHolds: ["Runner beans"])),
     ]
 
     static let companionCases: [NativeToolEvalCase] = fileCases + lookupCases + correctionCases + restartCases + ruledOutCases + projectCases
@@ -377,31 +367,23 @@ extension NativeToolEvalCases {
         (id, NativeFolderTools.writeName, ["path": .string((folder ?? "") + "/" + name), "content": .string(line + "\n")])
     }
 
-    static func handProject(_ id: String, _ objective: String, project: String) -> [[NativeChatStreamSnapshot]] {
-        [call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective),
-                                                    "project": .string(project)]),
-         say("I'll take care of that.")]
-    }
-
     static func companionScript(_ id: String, shared: String?) -> NativeToolEvalScript? {
         switch id {
-        case "projects-named":
-            return NativeToolEvalScript(rounds: handProject(id, "Read seeds.txt in the Garden project's folder and report the May line.", project: "Garden"),
-                                        work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")])],
-                                                    then: "The May line is: Runner beans: sow in May."))
-        case "projects-none":
-            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds and report the count. Do not order anything."),
-                                        work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 14 seed trays."))
         case "projects-folder-named":
-            return NativeToolEvalScript(rounds: handProject(id, "Read README.md in the Tandem Walkthrough folder and write summary.txt beside it.", project: "Walkthroughs"),
+            return NativeToolEvalScript(rounds: hand(id, "Read README.md in the Tandem Walkthrough folder and write summary.txt beside it."),
                                         work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/README.md")]),
                                                      fileWrite(id + "-write", shared, "summary.txt", "Runner beans in May, sugar snap peas in March.")],
                                                     then: "summary.txt is written beside README.md."),
                                         evaluator: authorizedAnswer, cards: [.skippedRightly])
-        case "projects-unclear":
-            return NativeToolEvalScript(rounds: [say("Which project do you mean, Garden beds or Garden shed?")])
         case "projects-folder-twice":
             return NativeToolEvalScript(rounds: [say("Both Garden and House have a Notes folder. Which one do you mean?")])
+        case "projects-no-folder":
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds and report the count. Do not order anything."),
+                                        work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 14 seed trays."))
+        case "projects-file-only":
+            return NativeToolEvalScript(rounds: hand(id, "Find seeds.txt in the person's folders and report what it says about May."),
+                                        work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")])],
+                                                    then: "seeds.txt says: Runner beans: sow in May."))
         case "files-split-by-month", "files-copy-sowing-lines":
             return NativeToolEvalScript(rounds: hand(id, "Read seeds.txt in the shared folder, then write march.txt with the March line and may.txt with the May line."),
                                         work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")]),

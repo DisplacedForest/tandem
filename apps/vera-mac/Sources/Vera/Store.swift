@@ -2571,7 +2571,6 @@ final class ChatStore: ObservableObject {
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
                         general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
-                        projects: isVeraThread(id) ? projects.map { NativeProjectSummary(name: $0.name, folders: $0.grants.map(\.name)) } : [],
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }
@@ -2896,7 +2895,8 @@ final class ChatStore: ObservableObject {
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread,
-                                                        inProject: projectForConversation(id) != nil),
+                                                        inProject: projectForConversation(id) != nil,
+                                                        projectFolders: companionThread && !allProjectFolders.isEmpty),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)

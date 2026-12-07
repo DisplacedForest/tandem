@@ -896,7 +896,7 @@ extension SelfTest {
                     && repairFields(blankResults["e-3"])["closed"] == NativeJSONValue.bool(true) && runs.count == runsBeforeBlank,
                     "Three blank briefs close the name without running anything")
         let generalTool = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
-                                                     general: { _, _ in throw NativeTaskFixture.Failure.assertion("The general hand-off must not be reached") },
+                                                     general: { _ in throw NativeTaskFixture.Failure.assertion("The general hand-off must not be reached") },
                                                      didSave: { _ in saves.hit() })
         var generalRefusal: String?
         do { _ = try generalTool.validatedArguments(#"{"worker_type":"general","objective":"   "}"#) }
@@ -1068,7 +1068,7 @@ extension SelfTest {
             let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
             let refuses = scenario == "refused"
             let handOff = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
-                allowedWorkerTypes: { ["general"] }, general: { assignment, _ in
+                allowedWorkerTypes: { ["general"] }, general: { assignment in
                     generalLog.started(["objective": .string(assignment)])
                     if refuses { throw NativeTaskTools.NotStarted(message: NativeTaskTools.pausedReply) }
                     return try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual"))
@@ -1138,7 +1138,7 @@ extension SelfTest {
             }
             let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { URL(string: "https://work.test/api") })
             let handOff: NativeToolDefinition = NativeTaskTools.definition(service: service, origin: try NativeTaskFixture.origin(repository), profile: nil,
-                allowedWorkerTypes: { ["general"] }, general: { assignment, _ in
+                allowedWorkerTypes: { ["general"] }, general: { assignment in
                     generalLog.started(["objective": .string(assignment)])
                     return try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual"))
                 }, didSave: { _ in saves.hit() })

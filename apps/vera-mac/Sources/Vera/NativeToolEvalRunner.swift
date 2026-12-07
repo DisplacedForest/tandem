@@ -1093,11 +1093,21 @@ struct NativeToolEvalSandbox {
         Array(Set([shared.standardizedFileURL.path, shared.resolvingSymlinksInPath().path, AppLocations.canonicalPath(shared)]))
     }
 
-    func listing() -> [String: Data] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? []
+    func listing(deep: Bool = false) -> [String: Data] {
+        guard deep else {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? []
+            var found: [String: Data] = [:]
+            for name in names {
+                found[name] = (try? Data(contentsOf: shared.appendingPathComponent(name))) ?? Data()
+            }
+            return found
+        }
         var found: [String: Data] = [:]
-        for name in names {
-            found[name] = (try? Data(contentsOf: shared.appendingPathComponent(name))) ?? Data()
+        let enumerator = FileManager.default.enumerator(at: shared, includingPropertiesForKeys: [.isRegularFileKey])
+        while let url = enumerator?.nextObject() as? URL {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let relative = url.standardizedFileURL.path.replacingOccurrences(of: shared.standardizedFileURL.path + "/", with: "")
+            found[relative] = (try? Data(contentsOf: url)) ?? Data()
         }
         return found
     }

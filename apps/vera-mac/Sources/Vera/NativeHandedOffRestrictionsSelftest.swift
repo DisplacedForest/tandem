@@ -180,7 +180,7 @@ enum NativeHandedOffFixture {
         let tools = NativeCompanionHarness.tools(harness.service, reconcile: false) + extraTools(harness.service)
         let thread = harness.thread
         let pauses = NativeHandedOffPauses()
-        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
+        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
         harness.environment.pause = { pauses.record($0) }
         return Rig(harness: harness, model: NativeHandedOffModel(harness.model, ordinals: ordinals, list: list, check: check), pauses: pauses, tools: tools)
     }
@@ -358,7 +358,7 @@ enum NativeHandedOffFixture {
                                           messageID: message, text: text, cache: cache)
         }
         func handed(_ typed: String, _ restrictions: NativeRestrictionCheck?) async throws -> NativeCompanionTaskPayload? {
-            try await harness.store.companionHandOff(said: typed, restrictions: restrictions)("Look after the garden", nil).dot
+            try await harness.store.companionHandOff(said: typed, restrictions: restrictions)("Look after the garden").dot
         }
         let answers = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(refused)))
         let fails = NativeRestrictionScript(.failure)

@@ -292,7 +292,7 @@ enum NativeMCPChangesSelftest {
             }
             let tools = manager.authority.definitions(scope: "worker")
             let thread = harness.thread
-            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             return (harness, connection, id)
         }
 
@@ -563,7 +563,7 @@ enum NativeMCPChangesSelftest {
         try harness.saveRecords([NativeRuleRecord(action: .serviceChanges, toolID: id, effect: .allow, statement: "Always post updates")])
         let tools = manager.authority.definitions(scope: "worker")
         let thread = harness.thread
-        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         return harness
     }
 

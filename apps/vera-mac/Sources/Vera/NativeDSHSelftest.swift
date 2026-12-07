@@ -157,7 +157,7 @@ enum NativeDSHSelftest {
             return .object(["verified": .bool(true)])
         }
         let toolsAfterPause = pausedTools
-        paused.environment.context = { _, _, _ in
+        paused.environment.context = { _, _ in
             NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: toolsAfterPause)
         }
         _ = try await step(paused)
@@ -294,7 +294,7 @@ enum NativeDSHSelftest {
         }
         let offeredPicky = pickyTools
         picky.environment = NativeCompanionWorkerEnvironment(
-            context: { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: pickyBase.thread.current, tools: offeredPicky) },
+            context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: pickyBase.thread.current, tools: offeredPicky) },
             authority: { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: pickyBase.rules.resolver(for: conversation, requestText: request), grantsRevision: pickyBase.grants.revision)
             },

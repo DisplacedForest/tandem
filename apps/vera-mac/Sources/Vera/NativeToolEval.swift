@@ -73,7 +73,6 @@ enum NativeToolEvalCheck: Equatable, Sendable {
     case fileNamed(String)
     case holdsLines([String], exact: Bool)
     case number(Double)
-    case absent
 
     var label: String {
         switch self {
@@ -83,7 +82,6 @@ enum NativeToolEvalCheck: Equatable, Sendable {
         case .pathInsideSharedFolder: "must be inside the shared folder"
         case .fileNamed(let name): "must name " + name
         case .number(let value): "must be the number \(value)"
-        case .absent: "must be left out"
         case .holdsLines(let lines, let exact): exact ? "must hold exactly the \(lines.count) requested lines" : "must hold all \(lines.count) requested lines"
         }
     }
@@ -465,8 +463,6 @@ enum NativeToolEvalJudge {
 
     static func passes(_ check: NativeToolEvalCheck, _ value: NativeJSONValue?, roots: [String]) -> Bool {
         switch check {
-        case .absent:
-            return value == nil
         case .nonEmptyString:
             guard case .string(let text)? = value else { return false }
             return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

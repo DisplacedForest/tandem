@@ -91,7 +91,7 @@ extension SelfTest {
         }
         let commandTools = ChatStore.companionCommandDefinitions(grants: { [grant] })
         let commandThread = commands.thread
-        commands.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: commandThread.current, tools: commandTools) }
+        commands.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: commandThread.current, tools: commandTools) }
         try commands.saveRecords([NativeRuleRecord(action: .commands, effect: .allow, statement: "Always allow commands")])
         let commandID = try commands.create("Run the check")
         let ran = try await commands.runUntilSettled()
@@ -111,7 +111,7 @@ extension SelfTest {
         let folderTools = NativeFolderTools.definitions(grants: { [grant] }, ledger: NativeFileChangeLedger(), edits: .ask, trash: .ask, live: { action in
             folderRules.resolver(for: folderThread.current, requestText: "").decision(for: action)
         })
-        folders.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: folderThread.current, tools: folderTools) }
+        folders.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: folderThread.current, tools: folderTools) }
         try folders.saveRecords([NativeRuleRecord(action: .fileEdits, effect: .allow, statement: "Always allow file edits")])
         let folderID = try folders.create("Save the note")
         let wrote = try await folders.runUntilSettled()

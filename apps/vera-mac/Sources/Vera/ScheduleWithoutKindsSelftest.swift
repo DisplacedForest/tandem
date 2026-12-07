@@ -390,7 +390,7 @@ extension SelfTest {
             var harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text("The beds look fine.") }
             let thread = harness.thread
             let tools = NativeCompanionHarness.tools(harness.service, reconcile: false)
-            harness.environment.context = { _, _, _ in
+            harness.environment.context = { _, _ in
                 var context = NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools)
                 context.searchNote = note
                 return context
