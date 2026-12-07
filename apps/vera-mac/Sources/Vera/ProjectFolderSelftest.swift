@@ -1,0 +1,74 @@
+import Foundation
+
+@MainActor
+enum ProjectFolderSelftest {
+    struct Failure: Error, CustomStringConvertible { let description: String }
+
+    static func check(_ value: Bool, _ message: String) throws {
+        if !value { throw Failure(description: "Project folders: " + message) }
+    }
+
+    static func run() throws {
+        let manager = FileManager.default
+        let base = manager.temporaryDirectory.appendingPathComponent("project-folders-\(UUID().uuidString)", isDirectory: true)
+        let artifacts = base.appendingPathComponent("artifacts", isDirectory: true)
+        let projects = base.appendingPathComponent("projects", isDirectory: true)
+        let beds = base.appendingPathComponent("Beds", isDirectory: true)
+        let inner = beds.appendingPathComponent("North", isDirectory: true)
+        let shed = base.appendingPathComponent("Shed", isDirectory: true)
+        let loose = base.appendingPathComponent("Loose", isDirectory: true)
+        for folder in [artifacts, projects, inner, shed, loose] { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
+        defer { try? manager.removeItem(at: base) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: artifacts, projectsDirectory: projects)
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        let store = ChatStore(nativeConfig: config, nativeTransport: ArtifactScriptTransport(), repository: repository,
+                              attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)
+
+        guard let project = store.createProject(name: "Garden") else { throw Failure(description: "Project folders: the project was not created") }
+        store.newConversation(inProject: project.id)
+        guard let first = store.selectedID else { throw Failure(description: "Project folders: no project chat is selected") }
+        let ticks = store.grantConsentTick
+        store.grantFolder(beds)
+        let bedsPath = try FolderGrant.make(url: beds).path
+        try check(store.project(project.id)?.grants.map(\.path) == [bedsPath], "a folder added in a project chat is added to the project")
+        try check(store.conversations.first { $0.id == first }?.grants.isEmpty == true, "the chat itself keeps no copy of the project's folder")
+        try check(store.grantConsentTick == ticks + 1, "adding a folder to the project turns the file and command tools on, as adding to a chat does")
+
+        store.newConversation(inProject: project.id)
+        guard let second = store.selectedID, second != first else { throw Failure(description: "Project folders: no second project chat") }
+        try check(store.grants(for: second).contains { $0.path == bedsPath }, "a second chat in the project can use the folder without adding it again")
+        try check(store.nativeGrantSource.grants(for: second).contains { $0.path == bedsPath }, "the second chat's tools reach the folder")
+
+        store.grantFolder(inner)
+        try check(store.project(project.id)?.grants.map(\.path) == [bedsPath] && store.grantError?.contains("already added") == true,
+                  "a folder inside one the project already has isn't added twice: \(store.grantError ?? "")")
+        store.grantFolder(beds)
+        try check(store.project(project.id)?.grants.count == 1, "adding the same folder again changes nothing")
+
+        store.newConversation()
+        guard let outside = store.selectedID else { throw Failure(description: "Project folders: no chat outside the project") }
+        store.grantFolder(loose)
+        let loosePath = try FolderGrant.make(url: loose).path
+        try check(store.conversations.first { $0.id == outside }?.grants.map(\.path) == [loosePath], "outside a project the folder is attached to the chat")
+        try check(store.project(project.id)?.grants.map(\.path) == [bedsPath], "a chat outside the project doesn't add to the project")
+        try check(!store.grants(for: second).contains { $0.path == loosePath }, "another chat's folder doesn't reach the project's chats")
+
+        let shedGrant = try FolderGrant.make(url: shed)
+        let before = store.grantConsentTick
+        _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: store.project(project.id)?.grants ?? [])
+        try check(store.grantConsentTick == before, "saving the project without a new folder leaves the tools as they are")
+        _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: (store.project(project.id)?.grants ?? []) + [shedGrant])
+        try check(store.grantConsentTick == before + 1, "adding a folder in the project sheet turns the tools on too")
+
+        try check(!ConversationRulesButton.besideChips(inProject: true, saved: true, companion: false, ownFolders: false),
+                  "in a project chat the rules entry point sits in the project row, not beside folder chips")
+        try check(ConversationRulesButton.besideChips(inProject: false, saved: true, companion: false, ownFolders: false),
+                  "a chat outside a project shows the rules entry point with no folder chips")
+        try check(!ConversationRulesButton.besideChips(inProject: false, saved: false, companion: false, ownFolders: false),
+                  "a chat that isn't saved yet has no rules entry point")
+        try check(!ConversationRulesButton.besideChips(inProject: false, saved: true, companion: true, ownFolders: false)
+                  && ConversationRulesButton.besideChips(inProject: false, saved: true, companion: true, ownFolders: true),
+                  "the companion's conversation shows it only beside its own folders, as before")
+        print("  project folders OK (added in a project chat goes to the project, a second chat uses it, nested and repeated folders aren't added twice, a chat outside a project attaches its own, the tools turn on from the chat or the project sheet, the rules entry point shows for every saved chat)")
+    }
+}

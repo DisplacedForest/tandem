@@ -130,6 +130,11 @@ struct ConversationRulesButton: View {
     @EnvironmentObject private var store: ChatStore
     @State private var open = false
 
+    static func besideChips(inProject: Bool, saved: Bool, companion: Bool, ownFolders: Bool) -> Bool {
+        guard !inProject, saved else { return false }
+        return !companion || ownFolders
+    }
+
     private var tightened: Bool { !store.selectedConversationRules.isEmpty || !store.approvedCommandRecords(for: store.selectedID).isEmpty }
 
     var body: some View {
@@ -138,14 +143,14 @@ struct ConversationRulesButton: View {
         } label: {
             HStack(spacing: 5) {
                 InterfaceIconView(icon: .rules, size: InterfaceIconSize.small)
-                Text(tightened ? "Rules for this chat" : "Rules").font(.system(size: 12, weight: .medium))
+                Text(tightened ? "Stricter rules for this chat" : "Rules").font(.system(size: 12, weight: .medium))
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(Capsule().fill(Theme.surface))
             .overlay(Capsule().stroke(tightened ? Theme.accent.opacity(0.6) : Theme.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .help("Tighten what asks first in this chat, or take back a command approval")
+        .help("Make this chat stricter, or take back a command you allowed here")
         .popover(isPresented: $open, arrowEdge: .top) {
             ConversationRulesEditor().environmentObject(store)
         }
@@ -210,7 +215,7 @@ struct ConversationRulesEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             if !embedded {
                 HStack(spacing: 6) {
-                    Text("Rules for this chat").font(.system(size: 13, weight: .semibold))
+                    Text("Stricter rules for this chat").font(.system(size: 13, weight: .semibold))
                     InfoTip(text: Self.stricter)
                 }
             }
@@ -241,7 +246,7 @@ struct ConversationRulesEditor: View {
             }
             if !shownPrefixes.isEmpty {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
-                Text("Commands allowed in this chat").font(.system(size: 12, weight: .medium))
+                Text("Commands you allowed here").font(.system(size: 12, weight: .medium))
                 ForEach(shownPrefixes, id: \.id) { record in
                     let prefix = record.target?.value ?? ""
                     HStack(spacing: 8) {

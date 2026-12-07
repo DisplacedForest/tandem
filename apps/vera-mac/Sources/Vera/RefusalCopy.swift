@@ -108,7 +108,7 @@ enum RefusalCopy {
             return .literal("This always asks you first, whatever your rules say.")
         case .folder:
             let path = why.subject.map { full ? clean($0) : shortened($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "This"
-            return .literal("\(path) is outside the folders shared with this chat, so share its folder to allow this.")
+            return .literal("\(path) isn't in a folder you've added, so add its folder to allow this.")
         case .unnamed:
             let address = why.subject.map(clean).flatMap { $0.isEmpty ? nil : $0 } ?? "where this is going"
             return .literal("You didn't type \(address) yourself, so this asks you first.")

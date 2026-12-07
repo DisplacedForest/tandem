@@ -370,16 +370,16 @@ enum NativeChatToolCatalog {
                 setup: "Enable this tool to let answers read pages you or a search point to."),
             NativeChatToolDescriptor(
                 id: NativeFolderTools.toolID,
-                name: "Files in shared folders",
-                summary: "Reads and edits files in folders you share with a chat. Nothing is deleted outright.",
+                name: "Files in your folders",
+                summary: "Reads and edits files in folders added to a project or chat. Nothing is deleted outright.",
                 available: true,
-                setup: "Share a folder from the message box to turn these on for that chat."),
+                setup: "Add a folder to a project, or to a chat from the message box."),
             NativeChatToolDescriptor(
                 id: NativeCommandTools.toolID,
-                name: "Commands in shared folders",
-                summary: "Runs commands inside a folder you shared. Your rules decide whether each one is allowed, asks first, or isn't allowed.",
+                name: "Commands in your folders",
+                summary: "Runs commands inside a folder you added. Your rules decide whether each one is allowed, asks first, or isn't allowed.",
                 available: true,
-                setup: "Share a folder from the message box to turn this on for that chat. Set what asks first in the Rules tab."),
+                setup: "Add a folder to a project, or to a chat from the message box. Set what asks first in the Rules tab."),
             NativeChatToolDescriptor(
                 id: NativeWebTools.researchToolID,
                 name: "Research and documents",

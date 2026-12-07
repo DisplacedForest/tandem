@@ -301,7 +301,7 @@ extension SelfTest {
         let (revoked, _) = try await NativeWebToolsSelftest.loop(always, rounds: [
             NativeWebToolsSelftest.call("r1", NativeFolderTools.readName, "{\"path\":\"\(root)/notes/one.txt\"}"), NativeWebToolsSelftest.reply("ok"),
         ], enabled: [NativeFolderTools.toolID])
-        try require(revoked?.activities.first?.state == .failed && revoked?.activities.first?.result?.contains("No folder has been shared") == true,
+        try require(revoked?.activities.first?.state == .failed && revoked?.activities.first?.result?.contains("No folder has been added") == true,
                     "A call after revocation fails with a refusal the model can read")
         let late = NativeFileChangeLedger()
         late.record(NativeFileChange(path: root + "/late.txt", kind: .created, after: "x"))
@@ -352,18 +352,18 @@ extension SelfTest {
         try require(capped2.truncated && capped2.after == nil && capped2.before == nil, "Oversized content is marked too large instead of diffing a prefix")
         try require(NativeFolderTools.grantNote([grant])?.contains(grant.path) == true && NativeFolderTools.grantNote([]) == nil, "The prompt note lists granted paths")
         let missingAccess = NativeFolderTools.accessNotes(enabledIDs: [], grants: [])
-        try require(missingAccess.count == 3 && missingAccess.joined().contains("Work in a folder")
-                    && missingAccess.joined().contains("Commands in shared folders"), "Missing access names the actual setup controls")
+        try require(missingAccess.count == 3 && missingAccess.joined().contains("Add folder")
+                    && missingAccess.joined().contains("Commands in your folders"), "Missing access names the actual setup controls")
         try require(NativeFolderTools.accessNotes(enabledIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID], grants: [grant]).isEmpty,
                     "An enabled shared folder adds no misleading unavailable note")
         try require(NativeFolderTools.accessNotes(enabledIDs: [], grants: [], companionThread: true).last == NativeFolderTools.noFolderCompanion
                     && NativeFolderTools.accessNotes(enabledIDs: [], grants: []).last == NativeFolderTools.noFolderChat
-                    && NativeFolderTools.noFolderChat.contains("or share a folder with its project")
+                    && NativeFolderTools.noFolderChat.contains("in a project chat it's added to the whole project")
                     && !NativeFolderTools.accessNotes(enabledIDs: [], grants: [], namingNoFolder: false, companionThread: true).contains(NativeFolderTools.noFolderCompanion),
                     "The no-folder note follows the conversation, and handed-off work leaves it out")
-        try require(NativeFolderTools.workNoFolders.contains("Work in a folder") && !NativeFolderTools.workNoFolders.localizedCaseInsensitiveContains("project")
+        try require(NativeFolderTools.workNoFolders.contains("add the folder to a project") && NativeFolderTools.workNoFolders.contains("the chat this came from")
                     && NativeFolderTools.workFolderNote([]) == NativeFolderTools.workNoFolders,
-                    "Handed-off work with no folder names the one way to share one and no project")
+                    "Handed-off work with no folder names where a folder can be added")
         print("  native folder tools OK (grants, identity, bookmarks, path guard, symlink refusal, swapped root, list, bounded reads, binary, search caps, write, edit, CRLF, permissions, long names, move, mkdir, ledger, advertisement, scripted loop, revocation, persistence, diff)")
     }
 
