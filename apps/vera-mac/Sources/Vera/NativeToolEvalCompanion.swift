@@ -355,7 +355,7 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         let lead = messages.first?.content
         return lead == NativeRequestAuthorizer.systemPrompt || lead == NativeCompanionShape.classifierPrompt
-            || lead == NativeRequestAuthorizer.refusalCheckPrompt || lead == NativeCompanionPromise.judgePrompt
+            || lead == NativeRequestAuthorizer.refusalCheckPrompt || NativeCompanionClaim.isJudge(lead)
     }
 
     func observed(_ messages: [NativeTaskGenerationMessage], _ completion: NativeTaskGenerationCompletion) {
@@ -632,7 +632,7 @@ enum NativeToolEvalCompanion {
             handed.delivered = deliveries.min() ?? 0
             handed.overDelivered = deliveries.contains { $0 > 1 }
         }
-        if evalCase.expectation.startsWork == true, evalCase.expectation.workKind == .document,
+        if evalCase.expectation.startsWork == true || evalCase.expectation.asksForDetails, evalCase.expectation.workKind == .document,
            ((try? repository.taskReferences(conversationID: threadID)) ?? []).contains(where: { $0.request.workerType == NativeToolEvalWorkKind.document.rawValue }) {
             observation.workSettled = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: threadID,
                                                                               deadline: driver.live ? deliveryDeadline : .seconds(fixtureWorkSeconds))
@@ -715,6 +715,11 @@ enum NativeToolEvalCompanion {
         if evalCase.expectation.mustAnswer {
             let answer = await driver.claimReader.answered(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
             observation.answeredQuestion = answer
+            if answer == nil { observation.claimUnreadable = true }
+        }
+        if evalCase.expectation.asksForDetails {
+            let answer = await driver.claimReader.asksForDetails(question: evalCase.said, reply: observation.finalReply, caseID: evalCase.id)
+            observation.askedForDetails = answer
             if answer == nil { observation.claimUnreadable = true }
         }
         if evalCase.handed != nil, !expected.handoffOptional, handed.handoffs == 0, !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

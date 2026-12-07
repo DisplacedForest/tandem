@@ -45,12 +45,20 @@ struct NativeCompanionPromiseCheck: Sendable {
         case promise
         case finished
         case unknown
+        case work
+        case change(NativeActionClass?)
     }
 
     static let unjudgedLine = "Nothing was started."
 
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
+    var choices: [NativeActionClass: NativeRuleChoice] = [:]
+    var settle: @Sendable (String?) async -> Void = { _ in }
+
+    func unchanged(_ rule: NativeActionClass?) -> String {
+        NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] })
+    }
 
     static func noted(_ content: String) -> String {
         let appended = content + "\n\n" + unjudgedLine
@@ -60,16 +68,17 @@ struct NativeCompanionPromiseCheck: Sendable {
     }
 
     func verdict(_ reply: String) async throws -> Verdict {
-        let messages = NativeCompanionPromise.judgeMessages(assignment: assignment, reply: reply)
-            .map { NativeChatMessage(role: $0.role, content: $0.content) }
+        let messages = NativeCompanionClaim.messages(said: assignment, reply: reply)
         let judge = judge
         do {
             let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
                 try await judge(messages)
             }
-            switch NativeCompanionPromise.parse(text) {
-            case false?: return .promise
-            case true?: return .finished
+            switch NativeCompanionClaim.parse(text)?.kind {
+            case .outcome?: return .finished
+            case .promise?: return .promise
+            case .work?: return .work
+            case .change?: return .change(NativeCompanionClaim.parse(text)?.rule)
             case nil: return .unknown
             }
         } catch is CancellationError {

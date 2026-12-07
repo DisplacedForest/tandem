@@ -376,6 +376,11 @@ enum SelfTest {
             catch { print("HUNG GENERATION SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
+            do { try await CompanionClaimSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_MEMORY_STATES_SELFTEST"] == "1" {
             do { try await runMemoryStates(); print("MEMORY STATES SELFTEST OK") }
             catch { print("MEMORY STATES SELFTEST FAILED: \(error)"); exit(1) }
@@ -569,6 +574,7 @@ enum SelfTest {
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
+        do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
@@ -644,6 +650,7 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: mcp address book \(error)"); exit(1) }
         do { try await ServiceAllowSelftest.run() } catch { print("SELFTEST ERROR: service allow \(error)"); exit(1) }
         do { try await ServiceRulesSelftest.run() } catch { print("SELFTEST ERROR: service rules \(error)"); exit(1) }
+        do { try await ServicePluginRulesSelftest.run() } catch { print("SELFTEST ERROR: service plugin rules \(error)"); exit(1) }
         do { try await ServiceRulesStoreSelftest.run() } catch { print("SELFTEST ERROR: service rules store \(error)"); exit(1) }
         do { try await NativeMCPChangesSelftest.run() }
         catch { print("SELFTEST ERROR: mcp changes \(error)"); exit(1) }
@@ -5342,7 +5349,7 @@ enum SelfTestGroup {
     static let dispatchKeys: Set<String> = [
         "\"TANDEM_DSH_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
-        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
+        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_COMPANION_CLAIMS_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",

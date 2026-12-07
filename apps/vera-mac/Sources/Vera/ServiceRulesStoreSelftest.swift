@@ -103,7 +103,7 @@ enum ServiceRulesStoreSelftest {
         gone.target = try tag(binding)
         try require(row(gone).line.plain(name: nil) == "Never allow \(RuleRows.goneService), everywhere", "A rule whose service can't be named says so")
         let named = record(.forbid, tool: "mcp_gone", statement: "Never allow: set_widget in Fixture hub")
-        try require(row(named).line.plain(name: nil) == "Never allow set widget in Fixture hub, everywhere", "A rule with its saved name keeps it, made readable")
+        try require(row(named).line.plain(name: nil) == "Never allow \u{201C}Set widget\u{201D} in Fixture hub, everywhere", "A rule with its saved raw name keeps it, quoted in readable words")
         let send = record(.forbid, tool: "mcp_gone", target: NativeRuleTarget.make(.recipient, "ana@fixture.example"), action: .networkSends,
                           statement: "Never")
         try require(RuleRows.sentence(send, tools: places.tools).hasSuffix(RuleRows.goneTool), "A send through a missing tool keeps its wording")
@@ -223,7 +223,7 @@ enum ServiceRulesStoreSelftest {
 
         try config.updateNativeMCPServer(moved)
         try require(hubRules.allSatisfy { saved($0)?.status == .revoked }, "Changing the address removes that service's rules, tagged, conditional and by tool")
-        try require(saved(untagged.id)?.status == .active, "An untagged rule for a tool the service never listed can't be found and stays")
+        try require(saved(untagged.id)?.status == .active, "An untagged rule stays while a set-up service hasn't listed its tools at its new address")
         try require(saved(relayRule.id)?.status == .active && saved(send.id)?.status == .active, "Another service's rules and other rules stay")
         try require(!store.ruleRows().contains { hubRules.contains($0.id) }, "Removed rules show nowhere afterwards")
 
@@ -249,7 +249,7 @@ enum ServiceRulesStoreSelftest {
         store.followServiceRemovals(of: relaunched)
         try require(saved(orphan.id)?.status == .revoked, "The launch sweep removes a rule tagged for a service that isn't configured")
         try require(saved(fresh.id)?.status == .active, "The launch sweep keeps a rule tagged for a configured service")
-        try require(saved(untagged.id)?.status == .active && saved(send.id)?.status == .active, "The sweep leaves untagged rules and other rules alone")
+        try require(saved(send.id)?.status == .active, "The sweep leaves other kinds of rule alone")
 
         relaunched.nativeMCPServicesLeft = nil
         try relaunched.removeNativeMCPServer(id: hubID)

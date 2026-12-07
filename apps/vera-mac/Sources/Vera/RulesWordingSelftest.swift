@@ -150,7 +150,7 @@ extension SelfTest {
         let expected: [String] = [
             "Not allowed: commands that start with rm", "Not allowed: file edits in Notes", "Not allowed: moving things in Notes to the Trash",
             "Not allowed: sending to orders@example.test", "Not allowed: sending to orders@example.test", "Not allowed: commands",
-            "Not allowed: update item", "Not allowed: update_item",
+            "Not allowed: \u{201C}Update item\u{201D}", "Not allowed: update_item",
         ]
         try require(Array(sentences.prefix(expected.count)) == expected, "Not allowed rows read plainly: \(sentences)")
         let fileEdits = NativeRuleRecord(action: .fileEdits, effect: .handOff, statement: "Action")
@@ -166,7 +166,7 @@ extension SelfTest {
         let allowService = NativeRuleRecord(action: .serviceChanges, toolID: "svc-update", effect: .allow, statement: "Service: update_item")
         let neverCommands = NativeRuleRecord(action: nil, toolID: NativeCommandTools.toolID, effect: .forbid, statement: "Commands")
         try require(RuleRows.sentence(askTool, tools: tools) == "Always ask before: update_item", "Ask rows are unchanged: \(RuleRows.sentence(askTool, tools: tools))")
-        try require(RuleRows.sentence(allowService) == "Always allow update item", "Allow rows are unchanged: \(RuleRows.sentence(allowService))")
+        try require(RuleRows.sentence(allowService) == "Always allow \u{201C}Update item\u{201D}", "A raw saved name is quoted in readable words: \(RuleRows.sentence(allowService))")
         try require(RuleRows.sentence(neverCommands) == "Never run commands", "Never rows are unchanged")
         try require(RuleRows.chatSentence(.commands, .handOff) == "Not allowed: commands", "A stricter chat reads Not allowed")
         try require(RuleRows.chatSentence(.trash, .ask) == "Always ask before moving files to the Trash", "Ask chat rows are unchanged")
@@ -276,6 +276,7 @@ extension SelfTest {
             try NativeRuleRecordStore.migrate(db)
             try NativeRuleRecordStore.migrateActions(db)
             try NativeRuleRecordStore.migrateCards(db)
+            try NativeRuleRecordStore.migrateToolNames(db)
             try db.execute(sql: """
                 INSERT INTO native_rule_records(id, scope_kind, scope_id, action, tool_id, target_kind, target_value, effect, statement, origin,
                     status, created_at, updated_at)

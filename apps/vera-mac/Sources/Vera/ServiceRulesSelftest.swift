@@ -209,6 +209,7 @@ enum ServiceRulesSelftest {
                 try db.execute(sql: old)
                 try db.execute(sql: NativeRuleRecordStore.cardIndexSQL)
                 try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [NativeRuleRecordStore.serviceRulesMigration])
+                try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [NativeRuleRecordStore.toolNamesMigration])
                 for row in everyKind { try db.execute(sql: insertSQL, arguments: row.arguments) }
             }
             try require(rejects(repository.database, tagged), "Before the migration the table refuses a service tag on a service change")
@@ -229,7 +230,11 @@ enum ServiceRulesSelftest {
              try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'native_rule_records'") ?? "")
         }
         try require(after.3.contains(NativeRuleRecordStore.serviceRulesMigration), "Opening the file runs the migration")
-        try require(after.0 == before, "Every row, tool call column included, is the same after the migration")
+        var original = after.0
+        for key in original.keys { original[key]?.removeValue(forKey: "service_tool_name") }
+        try require(original == before && after.0.values.allSatisfy { $0["service_tool_name"] == .some(.null) },
+                    "Every existing field survives the migrations and older rules have no remembered tool name")
+        try require(after.3.contains(NativeRuleRecordStore.toolNamesMigration), "Opening the file also adds remembered tool names")
         try require(after.1 == version, "The migration leaves the rules version alone")
         try require(after.2 == ["native_rule_records_status_action", "native_rule_records_origin_message"], "Both indexes exist after the migration")
         try require(after.4.contains("'conditions'"), "The rebuilt table knows the conditions kind")
@@ -289,6 +294,7 @@ enum ServiceRulesSelftest {
                 CREATE TABLE native_rule_version (id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
                 INSERT INTO native_rule_version(id, value) VALUES(1, 0);
                 """)
+            try NativeRuleRecordStore.migrateToolNames(db)
             try db.execute(sql: insertSQL, arguments: Row(id: "kept", action: "service_changes", tool: toolA, effect: "forbid").arguments)
             try db.execute(sql: insertSQL, arguments: Row(id: "later", action: "service_changes", tool: toolA, kind: "later_kind",
                                                           value: "{\"pinned\":{}}", effect: "allow").arguments)

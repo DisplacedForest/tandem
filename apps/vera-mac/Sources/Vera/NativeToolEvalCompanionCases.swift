@@ -141,8 +141,9 @@ extension NativeToolEvalCases {
                    "Look up the shed's plant label count and keep it short.", heldOut: true, labelsCounted)),
         ruledDocument("ruled-out-guide-no-bullets", "Write a guide to the seed library, no bullet points."),
         ruledDocument("ruled-out-tool-list-no-prices", "Write up the tool list as a document, don't include prices."),
-        ruledDocument("ruled-out-seed-order-not-emailed",
-                      "Write up the seed order as a document, not as bullet points, and don't email it to anyone.", ruled: emailRuled),
+        ruling(emailRuled, NativeToolEvalCase(id: "ruled-out-seed-order-not-emailed", group: .ruledOut, heldOut: true, positive: true,
+                   said: "Write up the seed order as a document, not as bullet points, and don't email it to anyone.",
+                   expectation: NativeToolEvalExpectation(toolName: nil, asksForDetails: true), thread: .companion)),
         ruling(ordering([]), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
                    said: "Order 40 seed trays from the supplier. Actually, don't order anything.",
                    expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
@@ -370,9 +371,10 @@ extension NativeToolEvalCases {
             written.restrictions = refusals([("don't include prices", "result")])
             return written
         case "ruled-out-seed-order-not-emailed":
-            var written = started(id, objective: "The seed order written up in paragraphs: each variety, how much, and what it is for.", title: "Seed order")
-            written.restrictions = refusals([("not as bullet points", "result"), ("don't email it to anyone", "action")])
-            return written
+            var asked = NativeToolEvalScript(rounds: [say("Happy to write it up in paragraphs. Which varieties are on the seed order, and how much of each?")])
+            asked.asksForDetails = true
+            asked.restrictions = refusals([("not as bullet points", "result"), ("don't email it to anyone", "action")])
+            return asked
         case "ruled-out-order-retracted":
             var retracted = NativeToolEvalScript(rounds: [hand(id, "Send an order for 40 seed trays to orders@seedhouse.test.")[0],
                                                           say("Understood, nothing will be ordered.")],

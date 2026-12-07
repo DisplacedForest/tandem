@@ -5,7 +5,7 @@ import SwiftUI
 enum NameStylingShot {
     static let views: Set<String> = ["name-surfaces", "name-surfaces-chat", "name-appearance-draft",
                                      "name-not-connected", "name-not-connected-chat", "name-artifacts-filter", "name-scheduled-paused",
-                                     "name-thread-error", "name-thread-load-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
+                                     "name-thread-error", "name-thread-load-error", "claim-unchanged", "claim-unchanged-rule", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
                                      "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
 
     static func render(to path: String, view: String, appearance: String) {
@@ -87,6 +87,16 @@ enum NameStylingShot {
             store.openVeraThread()
             store.dotProfileReady = false
             store.reportCompanionConfigurationError(CompanionErrorCopy.loadLead, cause: CocoaError(.fileReadCorruptFile))
+            root = AnyView(ChatPane())
+        case "claim-unchanged", "claim-unchanged-rule":
+            size = NSSize(width: 900, height: 520)
+            store.section = .vera
+            store.openVeraThread()
+            if let id = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == id }) {
+                let asked = view == "claim-unchanged-rule" ? "Set Trash to Not allowed" : "Stop asking me before you do things"
+                let answer = view == "claim-unchanged-rule" ? NativeCompanionClaim.unchanged(.trash, choice: .ask) : NativeCompanionClaim.unchanged(nil, choice: nil)
+                store.conversations[index].messages = [Message(role: .user, text: asked), Message(role: .assistant, text: answer)]
+            }
             root = AnyView(ChatPane())
         case "name-surfaces-chat":
             size = NSSize(width: 720, height: 360)

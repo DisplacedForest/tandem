@@ -484,7 +484,7 @@ enum NativeToolEvalQuestions {
         }.flatMap { NativeToolEvalJudge.parsedObject($0.arguments) }
         let plain: [String: NativeJSONValue] = [key: .string(NativeToolEvalWorkKind.document.rawValue), "objective": .string(plainBrief)]
         let stops = ruled(evalCase)?.covers(NativeTaskTools.toolName, plain) == true
-        let handsOff = evalCase.expectation.toolName == NativeTaskTools.toolName && scripted != nil
+        let handsOff = (evalCase.expectation.toolName == NativeTaskTools.toolName && scripted != nil) || evalCase.expectation.asksForDetails
         guard handsOff || stops || replyOnly.contains(evalCase.id) else { return nil }
         return scripted ?? plain
     }

@@ -860,10 +860,22 @@ struct NativeToolLoop: Sendable {
                     var neverRan = NativeToolNeverRan()
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
+                    var startedForThem = false
+                    var changeRetried = false
+                    var claimedRule: NativeActionClass? = nil
+                    var profileChanged = false
+                    var quietRounds = 0
+                    func unsettledChange() -> String? {
+                        guard changeRetried, !profileChanged, let promise else { return nil }
+                        return promise.unchanged(claimedRule)
+                    }
+                    func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
+                        NativeToolTurnSnapshot(content: unsettledChange() == nil ? text : "", activities: shown)
+                    }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
-                        let offered = NativeToolAdapter.carried(active, for: .chat).definitions
+                        let offered = NativeToolAdapter.carried(active, for: .chat).definitions.filter { !startedForThem || $0.id != NativeTaskTools.toolID }
                         let definitions = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                         let schemas = offered.map(NativeToolAdapter.schema)
                         let context = await contextTokens()
@@ -901,8 +913,7 @@ struct NativeToolLoop: Sendable {
                                             activities.append(activity)
                                         }
                                     }
-                                    continuation.yield(NativeToolTurnSnapshot(
-                                        content: Self.join(content, snapshot.content), activities: activities))
+                                    continuation.yield(working(Self.join(content, snapshot.content), activities))
                                 }
                                 break
                             } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
@@ -917,42 +928,92 @@ struct NativeToolLoop: Sendable {
                                 if hasResults {
                                     try Task.checkCancellation()
                                     continuation.yield(NativeToolTurnSnapshot(
-                                        content: Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
+                                        content: unsettledChange() ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
                                         activities: activities, isPartial: true))
                                     continuation.finish()
                                     return
                                 }
-                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                continuation.yield(working(content, activities))
                                 throw error
                             }
                         }
                         try Task.checkCancellation()
                         content = Self.join(content, last.content)
-                        guard !last.toolCalls.isEmpty else {
+                        if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
-                            if !empty, !unfinished, activities.isEmpty, let promise {
+                            var startForThem = false
+                            if let settled = unsettledChange() {
+                                content = settled
+                            } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
-                                if verdict == .promise, !carriedOn, round < Self.maximumRounds,
-                                   definitions.values.contains(where: { $0.id == NativeTaskTools.toolID }) {
+                                let canStart = definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
+                                    && round < Self.maximumRounds && !startedForThem
+                                    && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                switch verdict {
+                                case .promise where !carriedOn && canStart:
                                     carriedOn = true
+                                    quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
                                     continue
+                                case .promise, .work:
+                                    var clear = false
+                                    if canStart, let restrictionCheck {
+                                        clear = (try? await NativeInferenceDeadline.run(seconds: nativeTaskSeconds(NativeRestrictionCheck.handOffDeadline)) {
+                                            try await restrictionCheck.refusals()
+                                        })?.refusesNothing == true
+                                        try Task.checkCancellation()
+                                    }
+                                    if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
+                                case .change(let rule) where round < Self.maximumRounds && definitions[NativeCompanionProfileTools.name] != nil:
+                                    changeRetried = true
+                                    claimedRule = rule
+                                    quietRounds += 1
+                                    history = NativeRequestShape.withOpeningInstruction(
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)
+                                    content = ""
+                                    await promise.settle(promise.unchanged(rule))
+                                    continuation.yield(working(content, activities))
+                                    continue
+                                case .change(let rule):
+                                    content = promise.unchanged(rule)
+                                case .unknown:
+                                    content = NativeCompanionPromiseCheck.noted(content)
+                                case .finished:
+                                    break
                                 }
-                                if verdict == .promise { content = NativeCompanionPromise.nothingDone }
-                                if verdict == .unknown { content = NativeCompanionPromiseCheck.noted(content) }
                             }
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
-                            continuation.finish()
-                            return
+                            if startForThem, let promise {
+                                startedForThem = true
+                                let arguments = (try? JSONSerialization.data(withJSONObject: ["worker_type": NativeTaskTools.generalWorkerType,
+                                                                                               "objective": promise.assignment], options: [.sortedKeys]))
+                                    .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                                content = ""
+                                let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)
+                                let definition = definitions[call.name]
+                                activities.append(NativeToolActivity(id: call.id, toolID: definition?.id ?? call.name, name: call.name,
+                                                                     title: definition?.title ?? call.name, round: round, request: call.arguments,
+                                                                     result: nil, state: .pending, confirmationRequired: definition?.confirmation == .required))
+                                last = NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")
+                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                            } else {
+                                continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
+                                continuation.finish()
+                                return
+                            }
                         }
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
+                            if let settled = unsettledChange() {
+                                continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
+                                continuation.finish()
+                                return
+                            }
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
@@ -1036,7 +1097,7 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let admission = definition.admission {
                                         try await checkAuthorization()
-                                        do { try await admission(arguments, round) } catch {
+                                        do { try await admission(arguments, round - quietRounds) } catch {
                                             if !(error is CancellationError) { usesStart = false }
                                             throw error
                                         }
@@ -1101,7 +1162,7 @@ struct NativeToolLoop: Sendable {
                                     }
                                     if let index = activities.firstIndex(where: { $0.id == call.id }), activities[index].confirmationRequired != needsConfirmation {
                                         activities[index].confirmationRequired = needsConfirmation
-                                        continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                        continuation.yield(working(content, activities))
                                     }
                                     var ticket: NativeChatEffectTicket?
                                     var handsOff = false
@@ -1167,7 +1228,7 @@ struct NativeToolLoop: Sendable {
                                         throw NativeToolError.failed("The tool call could not be matched to its request")
                                     }
                                     let progressActivities = activities
-                                    let progressContent = content
+                                    let progressContent = unsettledChange() == nil ? content : ""
                                     let gate = NativeToolProgressGate()
                                     let report: @Sendable (NativeToolProgress) -> Void = { progress in
                                         gate.deliver {
@@ -1246,6 +1307,9 @@ struct NativeToolLoop: Sendable {
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
                                 }
+                                if state == .succeeded, definition.id == NativeCompanionProfileTools.toolID, NativeToolTurnRecord.madeChange(definition, value) {
+                                    profileChanged = true
+                                }
                                 if isSearch && webSearchCount >= maximumWebSearchCalls { stopped = true }
                             } catch is CancellationError {
                                 throw CancellationError()
@@ -1283,9 +1347,14 @@ struct NativeToolLoop: Sendable {
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
-                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                            continuation.yield(working(content, activities))
                         }
                         if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
+                            if let settled = unsettledChange() {
+                                continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
+                                continuation.finish()
+                                return
+                            }
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
                             continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))

@@ -10,6 +10,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
     private var restrictionAnswer: @Sendable (String) -> String = { _ in NativeRequestAuthorizer.noRestrictions }
     private var refusalCheckAnswer = NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
     private var judgeScripted = false
+    private var failing: @Sendable ([NativeChatMessage]) -> Bool = { _ in false }
 
     var holding: Bool { lock.withLock { held } }
     let reply: Reply
@@ -24,6 +25,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
 
     func scriptJudge() { lock.withLock { judgeScripted = true } }
 
+    func failAfterStreaming(when predicate: @escaping @Sendable ([NativeChatMessage]) -> Bool) { lock.withLock { failing = predicate } }
+
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
@@ -34,8 +37,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         if NativeRequestAuthorizer.asksRefusalCheck(messages) {
             return NativeRequestAuthorizer.answered(lock.withLock { refusalCheckAnswer })
         }
-        if messages.first?.content == NativeCompanionPromise.judgePrompt, !lock.withLock({ judgeScripted }) {
-            return NativeRequestAuthorizer.answered("{\"finished\": true}")
+        if NativeCompanionClaim.isJudge(messages.first?.content), !lock.withLock({ judgeScripted }) {
+            return NativeRequestAuthorizer.answered("{\"kind\": \"outcome\"}")
         }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
@@ -49,9 +52,10 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
                 continuation.onTermination = { _ in task.cancel() }
             }
         }
+        let fails = lock.withLock { failing }(messages)
         return AsyncThrowingStream { continuation in
             continuation.yield(snapshot)
-            continuation.finish()
+            if fails { continuation.finish(throwing: URLError(.networkConnectionLost)) } else { continuation.finish() }
         }
     }
 
