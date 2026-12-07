@@ -106,6 +106,7 @@ struct SavedRuleRow: View {
     var onWiden: () -> Void
     var onRemove: () -> Void
     @Environment(\.companionName) private var name
+    @Environment(\.renderSafe) private var renderSafe
 
     private var spoken: String { row.line.plain(name: name) }
 
@@ -120,7 +121,9 @@ struct SavedRuleRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let toggle = row.toggleTitle {
+            if renderSafe, row.toggleTitle != nil {
+                Image(systemName: "ellipsis.circle").foregroundStyle(Theme.textSecondary)
+            } else if let toggle = row.toggleTitle {
                 Menu {
                     Button(toggle, action: onToggle)
                     if row.widens { Button(RuleRows.applyEverywhere, action: onWiden) }
@@ -140,6 +143,41 @@ struct SavedRuleRow: View {
     }
 }
 
+struct SavedRuleList: View {
+    @EnvironmentObject var store: ChatStore
+    let rows: [RuleRow]
+    @State private var widening: RuleRow?
+    @State private var confirming: RuleRow?
+
+    private func widen(_ row: RuleRow) {
+        if row.confirm != nil { confirming = row } else if row.widenQuestion != nil { widening = row } else { store.widenRule(row) }
+    }
+
+    var body: some View {
+        ForEach(rows) { row in
+            SavedRuleRow(row: row, onToggle: { store.toggleRule(row) },
+                         onWiden: { widen(row) },
+                         onRemove: { store.removeRule(row) })
+        }
+        .sheet(item: $confirming) { row in
+            if let confirm = row.confirm {
+                ServiceAllowConfirmSheet(confirm: confirm, onAllow: { confirmed in
+                    store.widenRule(row, confirmed: confirmed)
+                    confirming = nil
+                }, onCancel: { confirming = nil })
+            }
+        }
+        .confirmationDialog(widening?.widenQuestion ?? "", isPresented: Binding(get: { widening != nil }, set: { if !$0 { widening = nil } }),
+                            titleVisibility: .visible) {
+            Button(RuleRows.widenConfirm) {
+                if let row = widening { store.widenRule(row) }
+                widening = nil
+            }
+            Button(RuleRows.cancel, role: .cancel) { widening = nil }
+        }
+    }
+}
+
 struct RulesSettingsTab: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var store: ChatStore
@@ -147,8 +185,6 @@ struct RulesSettingsTab: View {
     @State private var showsSharingInfo = false
     @State private var infoFor: NativeActionClass?
     @State private var rows: [RuleRow] = []
-    @State private var widening: RuleRow?
-    @State private var confirming: RuleRow?
     @State private var advanced: RulesAdvancedState
 
     private let startsClosed: Bool
@@ -179,9 +215,6 @@ struct RulesSettingsTab: View {
         Binding(get: { infoFor == action }, set: { infoFor = $0 ? action : nil })
     }
 
-    private func widen(_ row: RuleRow) {
-        if row.confirm != nil { confirming = row } else if row.widenQuestion != nil { widening = row } else { store.widenRule(row) }
-    }
 
     private func binding(for action: NativeActionClass) -> Binding<NativeRuleChoice> {
         Binding(
@@ -251,11 +284,7 @@ struct RulesSettingsTab: View {
                 if rows.isEmpty {
                     Text(RuleRows.empty).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 }
-                ForEach(rows) { row in
-                    SavedRuleRow(row: row, onToggle: { store.toggleRule(row) },
-                                 onWiden: { widen(row) },
-                                 onRemove: { store.removeRule(row) })
-                }
+                SavedRuleList(rows: rows)
             }
             let shared = store.sharedFolderRows
             if !shared.isEmpty {
@@ -300,21 +329,5 @@ struct RulesSettingsTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in refresh() }
         .onChange(of: store.conversations.map(\.title)) { _, _ in refresh() }
         .onChange(of: config.nativeSettings.rules) { _, _ in refresh() }
-        .sheet(item: $confirming) { row in
-            if let confirm = row.confirm {
-                ServiceAllowConfirmSheet(confirm: confirm, onAllow: { confirmed in
-                    store.widenRule(row, confirmed: confirmed)
-                    confirming = nil
-                }, onCancel: { confirming = nil })
-            }
-        }
-        .confirmationDialog(widening?.widenQuestion ?? "", isPresented: Binding(get: { widening != nil }, set: { if !$0 { widening = nil } }),
-                            titleVisibility: .visible) {
-            Button(RuleRows.widenConfirm) {
-                if let row = widening { store.widenRule(row) }
-                widening = nil
-            }
-            Button(RuleRows.cancel, role: .cancel) { widening = nil }
-        }
     }
 }

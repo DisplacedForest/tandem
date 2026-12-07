@@ -89,7 +89,7 @@ enum CompanionPermissionText {
         return false
     }
 
-    private static func actionName(_ raw: String, service: String?) -> String {
+    static func actionName(_ raw: String, service: String?) -> String {
         var name = raw.components(separatedBy: "__").last ?? raw
         if let service {
             let words = service.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
