@@ -42,7 +42,7 @@ enum ProjectReachSelftest {
                               attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)
         store.ensureVeraThread()
         guard let companion = store.veraThreadID else { throw Failure(description: "Project reach: no companion conversation") }
-        let emptyWork = store.companionWorkerContext(connectedToolIDs: nil)?.sharedFolders ?? [FolderGrant(path: "/missing")]
+        let emptyWork = store.companionWorkerContext()?.sharedFolders ?? [FolderGrant(path: "/missing")]
         try check(emptyWork.isEmpty && store.allProjectFolders.isEmpty, "with no folders anywhere, handed-off work has none")
         guard let garden = store.createProject(name: "Garden"), let house = store.createProject(name: "House") else {
             throw Failure(description: "Project reach: the projects were not created")
@@ -56,17 +56,17 @@ enum ProjectReachSelftest {
         let bedsPath = try FolderGrant.make(url: beds).path
         let shedPath = try FolderGrant.make(url: shed).path
         let journalPath = try FolderGrant.make(url: journal).path
-        let work = store.companionWorkerContext(connectedToolIDs: nil)?.sharedFolders.map(\.path) ?? []
+        let work = store.companionWorkerContext()?.sharedFolders.map(\.path) ?? []
         try check(Set(work) == [bedsPath, shedPath, journalPath], "handed-off work gets every project's folders and the companion's own: \(work)")
         let before = store.nativeGrantSource.revision
         try check(Set(store.nativeGrantSource.projectFolders.map(\.path)) == [bedsPath, shedPath], "the live list holds every project folder")
         _ = store.saveProjectEdits(house.id, name: "House", instructions: "", grants: [])
         try check(!store.nativeGrantSource.projectFolders.contains { $0.path == shedPath } && store.nativeGrantSource.revision > before,
                   "removing a project folder reaches work already running, and changes the revision it checks")
-        let afterRemoval = store.companionWorkerContext(connectedToolIDs: nil)?.sharedFolders.map(\.path) ?? []
+        let afterRemoval = store.companionWorkerContext()?.sharedFolders.map(\.path) ?? []
         try check(!afterRemoval.contains(shedPath), "work started after the removal doesn't get the folder")
         store.addProjectFolder(house.id, url: shed)
-        let tools = store.companionWorkerTools(connectedToolIDs: nil)?.tools ?? []
+        let tools = store.companionWorkerTools()?.tools ?? []
         try check(tools.contains { $0.name == NativeFolderTools.readName }, "handed-off work has the file tools to use them")
         let preview = store.fullPromptPreview(companion: true, now: Date(), timeZone: .current).text
         try check(preview.contains(NativeFolderTools.companionProjectFolders) && !preview.contains(NativeFolderTools.noFolderCompanion),

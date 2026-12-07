@@ -93,7 +93,7 @@ enum SharedFolderNameSelftest {
         }
         let thread = harness.thread
         let offered = tools([garden, house])
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: offered) }
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: offered) }
         _ = try harness.create("Write summary.txt beside the README in the Notes folder", said: "Write summary.txt beside the README in the Notes folder")
         let asked = try await harness.runUntilSettled()
         try check(asked.state == .needsDecision, "the handed-off write stops at a card")
