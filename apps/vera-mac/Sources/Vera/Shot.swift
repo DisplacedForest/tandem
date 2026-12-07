@@ -144,6 +144,8 @@ enum Shot {
             size = CGSize(width: 1180, height: 1380)
         } else if view == "top-bar-menu" {
             size = CGSize(width: 1100, height: 420)
+        } else if view == "top-bar-menu-chat" || view == "top-bar-menu-project" {
+            size = CGSize(width: 420, height: 440)
         } else if view == "companion-thread" || view == "companion-thread-collapsed" || CompanionShotFixture.workingViews.contains(view) || NativeTaskDeliveryShot.views.contains(view) {
             size = CGSize(width: 1180, height: 1040)
         } else if view.hasPrefix("companion-profile-"), view.hasSuffix("-narrow") {
@@ -652,6 +654,10 @@ enum Shot {
         } else if view == "top-bar-menu" {
             content = AnyView(TopBarMenuProposal(cards: ConversationTopBarShot.cards())
                 .frame(width: size.width, height: size.height))
+        } else if view == "top-bar-menu-chat" || view == "top-bar-menu-project" {
+            let title = view == "top-bar-menu-chat" ? "A chat" : "A chat in a project"
+            content = AnyView(TopBarMenuProposal(cards: ConversationTopBarShot.cards().filter { $0.title == title })
+                .padding(24).frame(width: size.width, height: size.height, alignment: .topLeading))
         } else if ["companion-thread", "companion-thread-collapsed", "companion-thread-unnamed", "companion-working-one", "companion-working-three", "companion-working-two-left", "companion-working-writing", "companion-working-changing", "companion-working-attention", "companion-thread-empty", "companion-thread-error", "companion-introduction", "companion-refinement", "vera-setup"].contains(view) {
             let introduction = view == "companion-introduction" || view == "vera-setup"
             let refinement = view == "companion-refinement"

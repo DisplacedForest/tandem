@@ -2894,7 +2894,8 @@ final class ChatStore: ObservableObject {
                     unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
-                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread),
+                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread,
+                                                        inProject: projectForConversation(id) != nil),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)

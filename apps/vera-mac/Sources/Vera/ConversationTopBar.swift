@@ -16,6 +16,7 @@ enum ConversationTopBarAction: Hashable, Sendable {
     case toggleProfile
     case pause
     case resume
+    case rules
     case startOver
     case rename
     case pin
@@ -32,6 +33,7 @@ enum ConversationTopBarAction: Hashable, Sendable {
         case .toggleProfile: "toggle-profile"
         case .pause: "pause"
         case .resume: "resume"
+        case .rules: "rules"
         case .startOver: "start-over"
         case .rename: "rename"
         case .pin: "pin"
@@ -124,20 +126,26 @@ enum ConversationTopBarModel {
         CompanionProfileCopy.toggleTitle(name: name, open: profileOpen)
     }
 
-    static func companionMenu(name: String, profileOpen: Bool, paused: Bool) -> [ConversationTopBarMenuItem] {
+    static func rulesTitle(stricter: Bool) -> String {
+        stricter ? "Stricter rules for this chat" : "Rules for this chat"
+    }
+
+    static func companionMenu(name: String, profileOpen: Bool, paused: Bool, stricter: Bool = false) -> [ConversationTopBarMenuItem] {
         [
             ConversationTopBarMenuItem(title: CompanionProfileCopy.toggleTitle(name: name, open: profileOpen), action: .toggleProfile),
             ConversationTopBarMenuItem(title: paused ? "Resume" : "Pause", action: paused ? .resume : .pause),
+            ConversationTopBarMenuItem(title: rulesTitle(stricter: stricter), action: .rules),
             ConversationTopBarMenuItem(title: "Start over\u{2026}", action: .startOver),
         ]
     }
 
-    static func chatMenu(_ conversation: Conversation?, projects: [ProjectRecord], companionThread: Bool) -> [ConversationTopBarMenuItem] {
+    static func chatMenu(_ conversation: Conversation?, projects: [ProjectRecord], companionThread: Bool, stricter: Bool = false) -> [ConversationTopBarMenuItem] {
         guard let conversation, !companionThread else { return [] }
         var items = [
             ConversationTopBarMenuItem(title: "Rename", action: .rename),
             ConversationTopBarMenuItem(title: conversation.pinned ? "Unpin" : "Pin", action: conversation.pinned ? .unpin : .pin),
             ConversationTopBarMenuItem(title: "Instructions\u{2026}", action: .instructions),
+            ConversationTopBarMenuItem(title: rulesTitle(stricter: stricter), action: .rules),
         ]
         if !projects.isEmpty {
             items.append(ConversationTopBarMenuItem(id: "move-to-project", title: "Move to project", children: projects.map {
@@ -182,6 +190,7 @@ struct ConversationTopBar: View {
     @State private var instructionsTarget: ConversationTopBarTarget?
     @State private var confirmingStartOver = false
     @State private var removal = NativeDotRemovalSummary()
+    @State private var showingRules = false
     @State private var moreHovering = false
 
     private var companion: Bool { profile != nil }
@@ -192,10 +201,14 @@ struct ConversationTopBar: View {
         ConversationTopBarModel.chatTitle(conversation, companionThread: store.isVeraThread(conversation?.id))
     }
 
+    private var rulesConversationID: String? { companion ? store.veraThreadID : conversation?.id }
+
+    private var stricter: Bool { rulesConversationID.map { !store.conversationRules(for: $0).isEmpty } ?? false }
+
     private var items: [ConversationTopBarMenuItem] {
-        if companion { return ConversationTopBarModel.companionMenu(name: mention, profileOpen: profileOpen, paused: paused) }
+        if companion { return ConversationTopBarModel.companionMenu(name: mention, profileOpen: profileOpen, paused: paused, stricter: stricter) }
         return ConversationTopBarModel.chatMenu(conversation, projects: store.projects,
-                                                companionThread: store.isVeraThread(conversation?.id))
+                                                companionThread: store.isVeraThread(conversation?.id), stricter: stricter)
     }
 
     private var leadingClearance: CGFloat {
@@ -294,6 +307,9 @@ struct ConversationTopBar: View {
                     .menuIndicator(.hidden).fixedSize()
                     .onHover { moreHovering = $0 }
                     .help(ConversationTopBarModel.moreTitle).accessibilityLabel(ConversationTopBarModel.moreTitle)
+                    .popover(isPresented: $showingRules, arrowEdge: .bottom) {
+                        ConversationRulesEditor(conversationID: rulesConversationID).environmentObject(store)
+                    }
             }
         }
     }
@@ -332,6 +348,7 @@ struct ConversationTopBar: View {
         case .toggleProfile: toggleProfile()
         case .pause: store.setDotState(.paused)
         case .resume: store.setDotState(.active)
+        case .rules: showingRules = true
         case .startOver:
             removal = store.dotRemovalSummary()
             confirmingStartOver = true

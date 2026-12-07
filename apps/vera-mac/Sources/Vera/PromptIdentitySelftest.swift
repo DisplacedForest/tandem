@@ -178,18 +178,16 @@ enum PromptIdentitySelftest {
             (NativeFolderTools.toolNames.union(NativeCommandTools.toolNames)).contains { text.contains("- \($0) (") }
         }
         let ungranted = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
-        try require(!listsAnyFileTool(ungranted) && !ungranted.contains("Folders shared with this chat"),
-                    "Without a shared folder the full prompt has no folder or command tools and no folder note")
+        try require(!listsAnyFileTool(ungranted) && !ungranted.contains("Folders you can use here"),
+                    "Without a folder the full prompt has no folder or command tools and no folder note")
         try require(ungranted.contains(NativeFolderTools.noFolderChat) && !ungranted.contains(NativeFolderTools.noFolderCompanion),
                     "An ordinary chat without a project keeps the no-folder note with both ways")
         tooled.ensureVeraThread()
         let companionUngranted = tooled.fullPromptPreview(companion: true, now: fixed, timeZone: zone).text
-        let companionNoFolder = companionUngranted.components(separatedBy: "\n").filter { $0.contains("No folder is shared") }
+        let companionNoFolder = companionUngranted.components(separatedBy: "\n").filter { $0.contains("No folder has been added to this conversation") }
             .map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 }
-        try require(companionNoFolder == [NativeFolderTools.noFolderCompanion]
-                    && !NativeFolderTools.noFolderCompanion.localizedCaseInsensitiveContains("project")
-                    && NativeFolderTools.noFolderCompanion.contains("Work in a folder"),
-                    "The companion's no-folder note names only Work in a folder in its own conversation: \(companionNoFolder)")
+        try require(companionNoFolder == [NativeFolderTools.noFolderCompanion] && !NativeFolderTools.noFolderCompanion.lowercased().contains("project"),
+                    "The companion's no-folder note says only how to add a folder here, with no project it isn't in: \(companionNoFolder)")
         tooled.openVeraThread()
         try require(tooled.sendText("Save a list of seeds for me."), "The companion accepts a message")
         try await NativeSessionFixture.eventually("The companion replies") {
@@ -201,8 +199,9 @@ enum PromptIdentitySelftest {
         guard let garden = tooled.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("The tooled store makes a project") }
         tooled.newConversation(inProject: garden.id)
         let inProject = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
-        try require(inProject.contains(NativeFolderTools.noFolderChat) && !inProject.contains(NativeFolderTools.noFolderCompanion),
-                    "An ordinary chat in a project keeps the no-folder note that names both ways")
+        try require(inProject.contains(NativeFolderTools.noFolderProjectChat) && !inProject.contains(NativeFolderTools.noFolderChat)
+                    && !inProject.contains(NativeFolderTools.noFolderCompanion),
+                    "An ordinary chat in a project is told a folder added there goes to its project")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prompt-identity-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -213,7 +212,7 @@ enum PromptIdentitySelftest {
         }
         let granted = tooled.fullPromptPreview(companion: false, now: fixed, timeZone: zone).text
         try require(listsFileTools(granted) && granted.contains(note),
-                    "With a shared folder the full prompt lists folder and command tools and the folder note")
+                    "With a folder the full prompt lists folder and command tools and the folder note")
         let transport = NativeSessionFixtureTransport()
         let sending = try fixtureStore(transport: transport)
         sending.newConversation()
@@ -242,7 +241,7 @@ enum PromptIdentitySelftest {
                     "With work running the companion view has the work section and rule")
         try require(withoutHandles(withoutClock(sent)) == withoutHandles(withoutClock(shown)),
                     "The companion sends exactly the prompt the view shows while work is running, apart from each turn's own work handles")
-        try require(!sent.contains("No folder is shared with this chat") && !sent.contains("share a folder with its project"),
+        try require(!sent.contains("No folder has been added here") && !sent.contains("added to the whole project"),
                     "The companion's sent prompt never carries the ordinary chat's no-folder note")
     }
 }

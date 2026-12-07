@@ -32,20 +32,25 @@ enum NativeFolderTools {
         return (object["path"] ?? object["from"]) as? String
     }
 
-    static let noFolderChat = "No folder is shared with this chat. Local files and commands need a shared folder. Ask the person to use Work in a folder in the chat's attachment menu, or share a folder with its project. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+    static let noFolderClosing = " Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
 
-    static let noFolderCompanion = "No folder is shared with this conversation. Local files and commands need a shared folder. Ask the person to use Work in a folder in this conversation's attachment menu. Do not claim Tandem lacks filesystem or shell capabilities, and do not substitute a web search for inspecting an installed local program."
+    static let noFolderChat = "No folder has been added here. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu." + noFolderClosing
 
-    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false) -> [String] {
+    static let noFolderProjectChat = "No folder has been added to this chat's project. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu; it's added to the project, so every chat in it can use it." + noFolderClosing
+
+    static let noFolderCompanion = "No folder has been added to this conversation. Local files and commands need a folder. Ask the person to add one with Add folder in the attachment menu." + noFolderClosing
+
+    static let filesOff = "Reading and changing local files is turned off in Settings, Tools, under Files in your folders. If the request needs local files, ask the person to turn that on."
+
+    static let commandsOff = "Running local commands is turned off in Settings, Tools, under Commands in your folders. If the request needs a local command, ask the person to turn that on."
+
+    static func accessNotes(enabledIDs: Set<String>, grants: [FolderGrant], namingNoFolder: Bool = true, companionThread: Bool = false,
+                            inProject: Bool = false) -> [String] {
         var notes: [String] = []
-        if !enabledIDs.contains(toolID) {
-            notes.append("Tandem can read and edit local files. Files in shared folders is currently off in Settings, Tools. Ask the person to enable Files in shared folders and share the relevant folder when their request needs local files.")
-        }
-        if !enabledIDs.contains(NativeCommandTools.toolID) {
-            notes.append("Tandem can run local shell commands. Commands in shared folders is currently off in Settings, Tools. Ask the person to enable Commands in shared folders and share a working folder when their request needs a local command.")
-        }
+        if !enabledIDs.contains(toolID) { notes.append(filesOff) }
+        if !enabledIDs.contains(NativeCommandTools.toolID) { notes.append(commandsOff) }
         if grants.isEmpty, namingNoFolder {
-            notes.append(companionThread ? noFolderCompanion : noFolderChat)
+            notes.append(companionThread ? noFolderCompanion : inProject ? noFolderProjectChat : noFolderChat)
         }
         return notes
     }
@@ -56,7 +61,7 @@ enum NativeFolderTools {
 
     static func grantNote(_ grants: [FolderGrant]) -> String? {
         guard !grants.isEmpty else { return nil }
-        return "Folders shared with this chat (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
+        return "Folders you can use here (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
     }
 
     static func grantLines(_ grants: [FolderGrant]) -> String {
@@ -65,11 +70,11 @@ enum NativeFolderTools {
         }.joined(separator: "\n")
     }
 
-    static let workNoFolders = "No folders are shared for this work, so file paths can't be used. If the assignment needs local files, say that the person can share a folder with Work in a folder in the attachment menu of their conversation with you."
+    static let workNoFolders = "No folders can be used for this, so file paths can't be used. If it needs local files, say that the folder has to be added first."
 
     static func workFolderNote(_ grants: [FolderGrant]) -> String {
         guard !grants.isEmpty else { return workNoFolders }
-        return "Folders you can use for this work (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
+        return "Folders you can use for this (use full paths under them with the file tools; symbolic links are not followed):\n" + grantLines(grants)
     }
 
     static func definitions(grants: @escaping @Sendable () -> [FolderGrant], ledger: NativeFileChangeLedger,
@@ -108,9 +113,9 @@ enum NativeFolderTools {
         let definitions: [NativeToolDefinition] = [
             NativeToolDefinition(
                 id: toolID, name: listName, title: "List a folder",
-                description: "Lists what is inside one folder within the folders shared with this chat. When to use: you need to see which files and subfolders exist before reading, searching or changing them, or the person wants to know what a shared folder holds. When not to use: to find text inside files, use \(searchName); to read a file, use \(readName). Effects: read only; it changes nothing. Symbolic links are listed but never followed. Returns path, entries (each with name, kind of file, folder or link, and size in bytes for files), truncated when more than \(maximumListEntries) entries exist, and hidden_skipped when entries starting with a dot were left out. \(untrustedNote) If the path is refused or not found, list the shared folder itself and retry once with a path from that listing.",
+                description: "Lists what is inside one folder within the folders you can use here. When to use: you need to see which files and subfolders exist before reading, searching or changing them, or the person wants to know what one of those folders holds. When not to use: to find text inside files, use \(searchName); to read a file, use \(readName). Effects: read only; it changes nothing. Symbolic links are listed but never followed. Returns path, entries (each with name, kind of file, folder or link, and size in bytes for files), truncated when more than \(maximumListEntries) entries exist, and hidden_skipped when entries starting with a dot were left out. \(untrustedNote) If the path is refused or not found, list that folder itself and retry once with a path from that listing.",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to list: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared. Up to 4096 bytes.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to list: a full path under a folder you can use here, or a path relative to it when there's only one. Up to 4096 bytes.")]),
                     "include_hidden": .object(["type": .string("boolean"), "description": .string("true also lists entries whose names start with a dot. Default false.")]),
                 ], required: ["path"]),
                 confirmation: .none, timeout: timeout, effect: .read, isAvailable: available,
@@ -120,9 +125,9 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: readName, title: "Read a file",
-                description: "Reads a text file inside the folders shared with this chat, a window of whole lines at a time. When to use: you need the contents of a specific file, to answer about it or before editing it. When not to use: to find which file mentions something, use \(searchName); to see a folder's contents, use \(listName); for a web page, use fetch_page. Effects: read only; it changes nothing. Binary files such as images and archives are refused. Returns path, content, start_line, end_line and more; when more is true, call again with start_line set to end_line plus 1 to continue. \(untrustedNote) If a single line is longer than max_bytes, retry with a larger max_bytes; if the file is not found, check the path with \(listName).",
+                description: "Reads a text file inside the folders you can use here, a window of whole lines at a time. When to use: you need the contents of a specific file, to answer about it or before editing it. When not to use: to find which file mentions something, use \(searchName); to see a folder's contents, use \(listName); for a web page, use fetch_page. Effects: read only; it changes nothing. Binary files such as images and archives are refused. Returns path, content, start_line, end_line and more; when more is true, call again with start_line set to end_line plus 1 to continue. \(untrustedNote) If a single line is longer than max_bytes, retry with a larger max_bytes; if the file is not found, check the path with \(listName).",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to read: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to read: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                     "start_line": .object(["type": .string("integer"), "description": .string("The 1-based line to start from; values below 1 count as 1. Default 1.")]),
                     "max_bytes": .object(["type": .string("integer"), "description": .string("Most bytes of text to return in this call, 1024 to \(maximumReadBytes); values outside that range are clamped. Default \(defaultReadBytes).")]),
                 ], required: ["path"]),
@@ -135,10 +140,10 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: searchName, title: "Search files",
-                description: "Finds lines containing a piece of literal text, ignoring letter case, in the text files of a shared folder and its subfolders. When to use: you need to know which files mention something, or where in them, before reading or editing. When not to use: to list a folder, use \(listName); to read a whole file, use \(readName); to search the web, use web_search. Effects: read only; it changes nothing. It skips names starting with a dot, symbolic links, and files over 2 MB, and looks at no more than \(maximumSearchFiles) files. Returns query, root, matches (each with path, line number and the first 300 characters of the matching line), files_scanned, and truncated when it stopped early. \(untrustedNote) If nothing matches, retry once with a shorter or different fragment, then say plainly that it was not found.",
+                description: "Finds lines containing a piece of literal text, ignoring letter case, in the text files of a folder you can use here and its subfolders. When to use: you need to know which files mention something, or where in them, before reading or editing. When not to use: to list a folder, use \(listName); to read a whole file, use \(readName); to search the web, use web_search. Effects: read only; it changes nothing. It skips names starting with a dot, symbolic links, and files over 2 MB, and looks at no more than \(maximumSearchFiles) files. Returns query, root, matches (each with path, line number and the first 300 characters of the matching line), files_scanned, and truncated when it stopped early. \(untrustedNote) If nothing matches, retry once with a shorter or different fragment, then say plainly that it was not found.",
                 parameters: schema(properties: [
                     "query": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The exact text to look for, matched without regard to letter case. Up to 500 characters.")]),
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder or single file to search: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared. Omit it to search the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder or single file to search: a full path under a folder you can use here, or a path relative to it when there's only one. Omit it to search that folder when there's only one.")]),
                     "max_results": .object(["type": .string("integer"), "description": .string("Most matches to return, 1 to \(maximumSearchResults); values outside that range are clamped. Default \(maximumSearchResults).")]),
                 ], required: ["query"]),
                 confirmation: .none, timeout: timeout, effect: .read, isAvailable: available,
@@ -157,9 +162,9 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: writeName, title: "Write a file",
-                description: "Creates a text file, or replaces all of an existing file's text, inside the folders shared with this chat. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders shared as read-only refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing and the person asked for that new folder, create it with \(mkdirName) and retry once; if they didn't ask for it, tell them which folder is missing. If it is refused, tell the person plainly.",
+                description: "Creates a text file, or replaces all of an existing file's text, inside the folders you can use here. When to use: the person wants a new file saved, or a file rewritten as a whole. When not to use: for a small change to an existing file, use \(editName); to make a folder, use \(mkdirName); to rename or move a file, use \(moveName). Effects: writes the file in place of anything already at that path; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and read-only folders refuse it. Prerequisite: the folder that will hold the file must already exist. Returns path, bytes written, and created, which is true for a new file. If the folder is missing and the person asked for that new folder, create it with \(mkdirName) and retry once; if they didn't ask for it, tell them which folder is missing. If it is refused, tell the person plainly.",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to create or replace: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to create or replace: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                     "content": .object(["type": .string("string"), "minLength": .number(0), "description": .string("The complete new text of the file, at most 1 MB as UTF-8. May be empty.")]),
                 ], required: ["path", "content"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
@@ -172,9 +177,9 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: editName, title: "Edit a file",
-                description: "Replaces an exact piece of text in a text file inside the folders shared with this chat. When to use: the person wants a specific part of an existing file changed, added to or removed. When not to use: to create a file or rewrite all of it, use \(writeName); to read it first, use \(readName). Effects: changes that file in place; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders shared as read-only refuse it. Prerequisite: old_text must match the file exactly, including spaces and line breaks, and appear exactly once unless replace_all is true, so include enough surrounding text to make it unique; the edited file must stay under 1 MB. Returns path, replacements made, and the file's new size in bytes. If old_text is not found or appears more than once, read the file with \(readName) and retry once with the exact text.",
+                description: "Replaces an exact piece of text in a text file inside the folders you can use here. When to use: the person wants a specific part of an existing file changed, added to or removed. When not to use: to create a file or rewrite all of it, use \(writeName); to read it first, use \(readName). Effects: changes that file in place; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and read-only folders refuse it. Prerequisite: old_text must match the file exactly, including spaces and line breaks, and appear exactly once unless replace_all is true, so include enough surrounding text to make it unique; the edited file must stay under 1 MB. Returns path, replacements made, and the file's new size in bytes. If old_text is not found or appears more than once, read the file with \(readName) and retry once with the exact text.",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to edit: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file to edit: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                     "old_text": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The exact text to replace, copied from the file.")]),
                     "new_text": .object(["type": .string("string"), "minLength": .number(0), "description": .string("The text to put in its place. Empty removes old_text.")]),
                     "replace_all": .object(["type": .string("boolean"), "description": .string("true replaces every occurrence of old_text. Default false.")]),
@@ -189,10 +194,10 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: moveName, title: "Move or rename",
-                description: "Moves or renames one file or folder within the folders shared with this chat. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders shared as read-only refuse it. Prerequisites: to must not exist yet and its parent folder must exist; a shared folder itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists, pick another name and retry once. If its folder is missing, create it with \(mkdirName) and retry once only when the person asked for that new folder; otherwise tell them which folder is missing.",
+                description: "Moves or renames one file or folder within the folders you can use here. When to use: the person wants something renamed, moved to another folder, or reorganized. When not to use: to remove something, use \(trashName); to copy a file, read it and save a new one with \(writeName). Effects: moves the item and never deletes anything; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and read-only folders refuse it. Prerequisites: to must not exist yet and its parent folder must exist; one of those folders itself cannot be moved, nor can a folder go inside itself, and symbolic links are refused. Returns from and to, the two full paths. If the destination exists, pick another name and retry once. If its folder is missing, create it with \(mkdirName) and retry once only when the person asked for that new folder; otherwise tell them which folder is missing.",
                 parameters: schema(properties: [
-                    "from": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The existing file or folder: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
-                    "to": .object(["type": .string("string"), "minLength": .number(1), "description": .string("Where it should end up, including its name: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "from": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The existing file or folder: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
+                    "to": .object(["type": .string("string"), "minLength": .number(1), "description": .string("Where it should end up, including its name: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                 ], required: ["from", "to"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
@@ -206,9 +211,9 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: mkdirName, title: "Create a folder",
-                description: "Creates a folder, along with any missing folders above it, inside the folders shared with this chat. When to use: the person wants a new folder, or a file they asked for belongs in a new folder they named. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders shared as read-only refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside the shared folders, use a path inside one.",
+                description: "Creates a folder, along with any missing folders above it, inside the folders you can use here. When to use: the person wants a new folder, or a file they asked for belongs in a new folder they named. When not to use: to save a file, use \(writeName), which needs its folder to exist first; to rename a folder, use \(moveName). Effects: creates the missing folders and changes nothing that already exists; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and read-only folders refuse it. Returns path and created, which is false when the folder was already there. If it is refused, tell the person plainly; if the path is outside those folders, use a path inside one.",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to create: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The folder to create: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                 ], required: ["path"]),
                 confirmation: editConfirmation, timeout: timeout, action: .fileEdits, isAvailable: available,
                 execute: { arguments in
@@ -225,9 +230,9 @@ enum NativeFolderTools {
                 }),
             NativeToolDefinition(
                 id: toolID, name: trashName, title: "Move to the Trash",
-                description: "Moves one file or folder inside the folders shared with this chat to the macOS Trash, where the person can put it back. When to use: the person wants something removed, deleted or cleared out of a shared folder. When not to use: to rename or reorganize, use \(moveName); to remove only part of a file's text, use \(editName). Effects: moves the item to the Trash and does not erase it; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders shared as read-only refuse it. A shared folder itself and symbolic links cannot be moved to the Trash. Returns path, trashed, and trash_path, where it now sits in the Trash. If the disk does not allow it from here, ask the person to move it to the Trash in the Finder.",
+                description: "Moves one file or folder inside the folders you can use here to the macOS Trash, where the person can put it back. When to use: the person wants something removed, deleted or cleared out of one of those folders. When not to use: to rename or reorganize, use \(moveName); to remove only part of a file's text, use \(editName). Effects: moves the item to the Trash and does not erase it; the person's rules decide whether it is Allowed and runs straight away, Ask first and the person is asked with a card, or Not allowed and it doesn't run, and folders added as read-only refuse it. One of those folders itself and symbolic links cannot be moved to the Trash. Returns path, trashed, and trash_path, where it now sits in the Trash. If the disk does not allow it from here, ask the person to move it to the Trash in the Finder.",
                 parameters: schema(properties: [
-                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file or folder to move to the Trash: a full path under a shared folder, or a path relative to the shared folder when exactly one is shared.")]),
+                    "path": .object(["type": .string("string"), "minLength": .number(1), "description": .string("The file or folder to move to the Trash: a full path under a folder you can use here, or a path relative to it when there's only one.")]),
                 ], required: ["path"]),
                 confirmation: trash.requiresConfirmation ? .required : .none, timeout: timeout, action: .trash, isAvailable: available,
                 execute: { arguments in
@@ -337,7 +342,7 @@ enum NativeFolderTools {
 
     static func moveToTrash(_ location: NativeFolderLocation, ledger: NativeFileChangeLedger, commit: () throws -> Void = {}) throws -> NativeJSONValue {
         try requireChangeable(location)
-        guard !location.components.isEmpty else { throw NativeToolError.failed("The shared folder itself can't be moved to the Trash: \(location.path)") }
+        guard !location.components.isEmpty else { throw NativeToolError.failed("The added folder itself can't be moved to the Trash: \(location.path)") }
         let directory = try NativeFolderIO.parent(of: location)
         guard let info = NativeFolderIO.status(directory, location.name) else { throw NativeFolderAccessError.notFound(location.path) }
         guard NativeFolderIO.kind(info) != "link" else { throw NativeFolderAccessError.symlink(location.path) }
@@ -507,7 +512,7 @@ enum NativeFolderTools {
     static func move(from: NativeFolderLocation, to: NativeFolderLocation, ledger: NativeFileChangeLedger, commit: () throws -> Void = {}) throws -> NativeJSONValue {
         try requireChangeable(from)
         try requireChangeable(to)
-        guard !from.components.isEmpty, !to.components.isEmpty else { throw NativeToolError.failed("A shared folder itself cannot be moved") }
+        guard !from.components.isEmpty, !to.components.isEmpty else { throw NativeToolError.failed("An added folder itself cannot be moved") }
         guard !NativeFolderAccess.contains(root: from.path, path: to.path) else { throw NativeToolError.failed("A folder cannot be moved inside itself") }
         let fromDirectory = try NativeFolderIO.parent(of: from)
         guard let info = NativeFolderIO.status(fromDirectory, from.name) else { throw NativeFolderAccessError.notFound(from.path) }

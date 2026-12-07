@@ -14,6 +14,8 @@ extension EnvironmentValues {
 
 struct FolderGrantChips: View {
     let grants: [FolderGrant]
+    var projectGrants: [FolderGrant] = []
+    var projectName: String? = nil
     var unsupported: String? = nil
     var onRemove: (String) -> Void
     var availability: (FolderGrant) -> FolderAvailability = { _ in .usable }
@@ -24,7 +26,9 @@ struct FolderGrantChips: View {
             ForEach(grants) { grant in
                 FolderGrantChip(grant: grant, state: availability(grant), onRemove: { onRemove(grant.id) })
             }
-            if !renderSafe { ConversationRulesButton() }
+            ForEach(projectGrants.filter { grant in !grants.contains { $0.path == grant.path } }) { grant in
+                FolderGrantChip(grant: grant, state: availability(grant), project: projectName)
+            }
         }
         .padding(.vertical, 2)
     }
@@ -47,7 +51,8 @@ struct FolderGrantChips: View {
 struct FolderGrantChip: View {
     let grant: FolderGrant
     var state: FolderAvailability = .usable
-    var onRemove: () -> Void
+    var project: String? = nil
+    var onRemove: (() -> Void)? = nil
     @State private var hover = false
 
     var body: some View {
@@ -55,21 +60,23 @@ struct FolderGrantChip: View {
             InterfaceIconView(icon: state == .usable ? .folder : .warning, size: InterfaceIconSize.small)
                 .foregroundStyle(state == .usable ? Theme.accent : Theme.textSecondary)
             Text(grant.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            Button(action: onRemove) {
-                InterfaceIconView(icon: .close, size: InterfaceIconSize.mark)
+            if let onRemove {
+                Button(action: onRemove) {
+                    InterfaceIconView(icon: .close, size: InterfaceIconSize.mark)
+                }
+                .buttonStyle(.plain)
+                .opacity(hover ? 1 : 0.55)
+                .accessibilityLabel("Remove \(grant.name)")
             }
-            .buttonStyle(.plain)
-            .opacity(hover ? 1 : 0.55)
-            .accessibilityLabel("Stop working in \(grant.name)")
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Theme.surfaceHover)
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
         .onHover { hover = $0 }
-        .help(state.chipNote(grant.name) ?? grant.path)
+        .help(state.chipNote(grant.name) ?? project.map { "In the project \($0)" } ?? grant.path)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(state.chipNote(grant.name) ?? "")
+        .accessibilityValue(state.chipNote(grant.name) ?? project.map { "In the project \($0)" } ?? "")
     }
 }
 

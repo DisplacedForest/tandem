@@ -165,7 +165,7 @@ enum ProjectStoreSelftest {
                 throw Failure(description: "\(label) must be refused in a read-only grant")
             } catch let error as NativeFolderAccessError {
                 try check(error == .readOnly(path), "\(label) reports the read-only path: \(error)")
-                try check(error.localizedDescription == "\(path) is read-only in this chat.", "\(label) uses plain wording")
+                try check(error.localizedDescription == "\(path) can be read but not changed here.", "\(label) uses plain wording")
             }
         }
         try refuses("Write", fresh.path) { _ = try NativeFolderTools.write(fresh, content: "new", ledger: ledger) }

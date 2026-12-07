@@ -56,15 +56,18 @@ extension ChatStore {
             let text = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
             try NativePromptValidation.validateInstructions(text)
             guard var record = try projectRepository.project(id) else { throw ProjectStoreError.notFound }
+            let kept = Self.outermost(grants)
+            let added = kept.contains { grant in !record.grants.contains { NativeFolderAccess.contains(root: $0.path, path: grant.path) } }
             record.name = trimmed
             record.instructions = text
-            record.grants = grants
+            record.grants = kept
             record.updatedAt = Date()
             try projectRepository.saveProject(record)
             projects.removeAll { $0.id == id }
             projects.insert(record, at: 0)
             projectError = nil
             refreshProjectGrants(id)
+            if added { grantConsentTick &+= 1 }
             return true
         } catch {
             projectError = "The project couldn't save: \(error.localizedDescription)"
@@ -85,15 +88,36 @@ extension ChatStore {
         updateProject(id, failure: "The project instructions couldn't save") { $0.instructions = trimmed }
     }
 
+    static func outermost(_ grants: [FolderGrant]) -> [FolderGrant] {
+        var kept: [FolderGrant] = []
+        for grant in grants where !kept.contains(where: { NativeFolderAccess.contains(root: $0.path, path: grant.path) }) {
+            kept.removeAll { NativeFolderAccess.contains(root: grant.path, path: $0.path) }
+            kept.append(grant)
+        }
+        return kept
+    }
+
     func addProjectFolder(_ id: String, url: URL) {
         let grant: FolderGrant
         do { grant = try FolderGrant.make(url: url) }
         catch { projectError = error.localizedDescription; return }
-        updateProject(id, failure: "The folder couldn't be added") { record in
-            guard !record.grants.contains(where: { $0.path == grant.path }) else { return }
+        addProjectFolder(id, grant: grant)
+    }
+
+    func addProjectFolder(_ id: String, grant: FolderGrant) {
+        guard let current = project(id) else { return }
+        if current.grants.contains(where: { $0.path == grant.path }) { return }
+        if let inside = current.grants.first(where: { NativeFolderAccess.contains(root: $0.path, path: grant.path) }) {
+            grantError = "\(grant.name) is inside \(inside.name), which is already added."
+            return
+        }
+        grantError = nil
+        let added = updateProject(id, failure: "The folder couldn't be added") { record in
+            record.grants.removeAll { NativeFolderAccess.contains(root: grant.path, path: $0.path) }
             record.grants.append(grant)
         }
         refreshProjectGrants(id)
+        if added { grantConsentTick &+= 1 }
     }
 
     func projectFolders(_ id: String, edited: [FolderGrant], opened: Set<String>) -> [FolderGrant] {
