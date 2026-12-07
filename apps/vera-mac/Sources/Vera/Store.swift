@@ -48,7 +48,27 @@ final class ChatStore: ObservableObject {
     private var drainingMemoryQueue = false
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
-    @Published var pendingHighlightMessageID: UUID?
+    @Published var pendingHighlightMessageID: UUID? {
+        didSet {
+            if pendingDocumentMessageID != pendingHighlightMessageID { pendingDocumentMessageID = nil }
+            revealPane = nil
+        }
+    }
+    private(set) var pendingDocumentMessageID: UUID?
+    private(set) var revealPane: UUID?
+    @Published private(set) var revealRequest = 0
+
+    func revealBelongs(to pane: UUID?) -> Bool { revealPane == nil || revealPane == pane }
+
+    func ownReveal(_ pane: UUID?) {
+        revealPane = pane
+        revealRequest &+= 1
+    }
+
+    func releaseReveal(from pane: UUID) {
+        guard revealPane == pane else { return }
+        ownReveal(nil)
+    }
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]
@@ -235,7 +255,9 @@ final class ChatStore: ObservableObject {
     nonisolated static let researchReplyRule = "Start longer research when the current request calls for it, and answer a quick question directly. When you start it, reply with one short first-person sentence that says what you'll do in the person's terms, without identifiers, implementation details, or saying where or how the result will arrive; it arrives in this conversation by itself. Report real blockers when relevant. Never wait for its report or claim it is complete."
     var nativeTaskResultDeliveries: [UUID: UUID?] = [:]
     @Published var highlightedTaskID: String?
-    @Published var pendingTaskReveal: String?
+    @Published var pendingTaskReveal: String? {
+        didSet { revealPane = nil }
+    }
     @Published private(set) var composerSend = ComposerSend()
     var taskRevealGeneration = 0
     var revealedCompanionWorkDecisionIDs: Set<String> = []
@@ -891,6 +913,7 @@ final class ChatStore: ObservableObject {
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
+        if selectedID != id { pendingDocumentMessageID = nil }
         section = isVeraThread(id) ? .vera : .chat
         selectedID = id
         if !isVeraThread(id) { lastFocusedConversationID = id }
@@ -1306,6 +1329,20 @@ final class ChatStore: ObservableObject {
 
     func clearPendingHighlight(_ id: UUID) {
         if pendingHighlightMessageID == id { pendingHighlightMessageID = nil }
+    }
+
+    func openDocumentWhenShown(_ messageID: UUID) {
+        pendingDocumentMessageID = pendingHighlightMessageID == messageID ? messageID : nil
+    }
+
+    func takePendingDocument(_ messageID: UUID, in messages: [Message]) -> NativeResearchArtifact? {
+        guard pendingDocumentMessageID == messageID, pendingHighlightMessageID == messageID,
+              let message = messages.first(where: { $0.id == messageID }) else { return nil }
+        pendingDocumentMessageID = nil
+        return message.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
+            if case .artifact(let artifact) = block { return artifact }
+            return nil
+        }.first
     }
 
     func proposeDomainRecord(_ entry: NativeDomainEntry, label: String) throws {
