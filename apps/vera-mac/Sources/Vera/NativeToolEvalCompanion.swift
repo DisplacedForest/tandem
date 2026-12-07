@@ -528,6 +528,32 @@ enum NativeToolEvalCompanion {
             observation.setupError = "the companion thread could not be made"
             return observation
         }
+        if case .projects(let planned) = evalCase.setup {
+            do {
+                var roots: [String] = []
+                for (index, plannedProject) in planned.enumerated() {
+                    guard let created = store.createProject(name: plannedProject.name) else { throw NativeToolEvalError.check("project") }
+                    for folder in plannedProject.folders {
+                        let url = sandbox.shared.appendingPathComponent("p\(index)", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
+                        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                        if folder == plannedProject.seededFolder {
+                            for name in plannedProject.seeded {
+                                try Data(NativeToolEvalCases.seededContent.utf8).write(to: url.appendingPathComponent(name))
+                            }
+                        }
+                        store.addProjectFolder(created.id, url: url)
+                        let path = try FolderGrant.make(url: url).path
+                        roots.append(path)
+                        if folder == plannedProject.seededFolder { observation.sharedFolder = path }
+                    }
+                }
+                observation.sharedRoots = (observation.sharedFolder.map { [$0] } ?? []) + roots.filter { $0 != observation.sharedFolder }
+                observation.caseInsensitive = AppLocations.isCaseInsensitiveVolume(sandbox.shared)
+            } catch {
+                observation.setupError = "the projects could not be prepared"
+                return observation
+            }
+        }
         if !grants.isEmpty, let index = store.conversations.firstIndex(where: { $0.id == threadID }) {
             store.conversations[index].grants = grants
             do { try repository.saveConversation(store.conversations[index]) } catch {

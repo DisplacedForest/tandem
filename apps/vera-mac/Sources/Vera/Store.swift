@@ -2523,7 +2523,8 @@ final class ChatStore: ObservableObject {
         }
         definitions.append(contentsOf: folderToolDefinitions(for: turn.conversationID, ledger: NativeFileChangeLedger(), alwaysAvailable: true))
         definitions.append(contentsOf: commandToolDefinitions(for: turn, decision: .ask, record: { _ in }, alwaysAvailable: true))
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID)) { definitions.append(scheduleTool) }
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID),
+                                                     projectID: projectForConversation(turn.conversationID)?.id) { definitions.append(scheduleTool) }
         if let profileTool { definitions.append(profileTool) }
         let registry = NativeToolRegistry(definitions: definitions)
         return registry.active(enabledIDs: allowed).contains { $0.id == activity.toolID && $0.name == activity.name }
@@ -2570,11 +2571,12 @@ final class ChatStore: ObservableObject {
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
                         general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
+                        projects: isVeraThread(id) ? projects.map { NativeProjectSummary(name: $0.name, folders: $0.grants.map(\.name)) } : [],
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }
         }
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id)) {
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id), projectID: projectForConversation(id)?.id) {
             turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [scheduleTool])
         }
         let folderConsented = nativeEnabledToolIDs.contains(NativeFolderTools.toolID)

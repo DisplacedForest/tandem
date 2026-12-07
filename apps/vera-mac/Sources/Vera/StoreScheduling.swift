@@ -6,6 +6,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
     var workerType: String = NativeSchedule.companionWorkerType
     var owner: NativeScheduleOwner = .conversation
     var cadence: NativeScheduleCadence = .daily(minuteOfDay: 9 * 60)
+    var projectID: String?
 
     init() {}
 
@@ -15,6 +16,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
         workerType = schedule.workerType
         owner = schedule.owner
         cadence = schedule.cadence
+        projectID = schedule.projectID
     }
 }
 
@@ -214,7 +216,8 @@ extension ChatStore {
         }
         do {
             var schedule = try NativeSchedule(owner: draft.owner, workerType: draft.workerType, title: draft.title,
-                                              instruction: draft.instruction, cadence: draft.cadence, timeZone: .current)
+                                              instruction: draft.instruction, cadence: draft.cadence, timeZone: .current,
+                                              projectID: draft.projectID.flatMap { project($0)?.id })
             schedule.advance(after: Date(), from: nil)
             guard schedule.nextRunAt != nil else {
                 scheduleError = "Pick a time that is still ahead."
@@ -235,11 +238,13 @@ extension ChatStore {
         throw NativeScheduleError.invalid(scheduleError ?? "The schedule couldn't be saved.")
     }
 
-    func scheduleToolDefinition(companionThread: Bool = false) -> NativeToolDefinition? {
+    func scheduleToolDefinition(companionThread: Bool = false, projectID: String? = nil) -> NativeToolDefinition? {
         guard nativeScheduleStore != nil else { return nil }
         return NativeScheduleTools.definition(companionThread: companionThread, save: { [weak self] draft in
             guard let self else { throw NativeScheduleError.invalid("Tandem is closing.") }
-            return try await self.scheduleFromChat(draft)
+            var placed = draft
+            placed.projectID = projectID
+            return try await self.scheduleFromChat(placed)
         })
     }
 
@@ -251,7 +256,7 @@ extension ChatStore {
                                               workerType: draft.workerType, title: draft.title, instruction: draft.instruction,
                                               cadence: draft.cadence, timeZone: draft.cadence == existing.cadence ? existing.timeZone : .current,
                                               enabled: existing.enabled, lastRunAt: existing.lastRunAt,
-                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt)
+                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, projectID: existing.projectID)
             if existing.enabled {
                 if draft.cadence == existing.cadence, let kept = existing.nextRunAt {
                     schedule.nextRunAt = kept
@@ -390,7 +395,7 @@ extension ChatStore {
         }
     }
 
-    private func scheduleConversation(_ schedule: NativeSchedule) -> String? {
+    func scheduleConversation(_ schedule: NativeSchedule) -> String? {
         guard let repository, let store = nativeScheduleStore else { return nil }
         if schedule.owner == .dot {
             ensureVeraThread()
@@ -404,6 +409,7 @@ extension ChatStore {
         }
         var conversation = Conversation(id: UUID().uuidString, title: schedule.title, messages: [], updatedAt: Date(),
                                         originType: Self.scheduleOriginType, originID: schedule.id, titleSource: .user)
+        conversation.projectID = schedule.projectID.flatMap { project($0)?.id }
         do {
             try repository.saveConversation(conversation)
         } catch {

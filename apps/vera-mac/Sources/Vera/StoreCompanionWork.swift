@@ -59,14 +59,31 @@ extension ChatStore {
         }
     }
 
-    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil, profile: NativeTaskProfileBinding? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
+    nonisolated static func projectNotFound(_ name: String) -> String {
+        "There's no project called \(name) any more, so nothing was started. Ask the person which project they mean."
+    }
+
+    nonisolated static func projectAmbiguous(_ name: String) -> String {
+        "More than one project is called \(name), so nothing was started. Ask the person which one they mean."
+    }
+
+    func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil, profile: NativeTaskProfileBinding? = nil) -> @Sendable (String, String?) async throws -> NativeResearchTaskRequest {
         let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
-        return { [weak self] assignment in
-            let live: (paused: Bool, connected: [String]?)? = await MainActor.run { [weak self] in
-                self.map { ($0.dotProfile.isPaused, $0.dotProfile.connectedToolIDs?.sorted()) }
+        return { [weak self] assignment, projectName in
+            let live: (paused: Bool, connected: [String]?, matches: [String])? = await MainActor.run { [weak self] in
+                self.map { store in
+                    (store.dotProfile.isPaused, store.dotProfile.connectedToolIDs?.sorted(),
+                     projectName.map { name in store.projects.filter { $0.name == name }.map(\.id) } ?? [])
+                }
             }
             guard let live else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.notStarted) }
             guard !live.paused else { throw NativeTaskTools.NotStarted(message: NativeTaskTools.pausedReply) }
+            var projectID: String?
+            if let projectName {
+                guard !live.matches.isEmpty else { throw NativeTaskTools.NotStarted(message: Self.projectNotFound(projectName)) }
+                guard live.matches.count == 1 else { throw NativeTaskTools.NotStarted(message: Self.projectAmbiguous(projectName)) }
+                projectID = live.matches[0]
+            }
             var refusals: NativeCarriedRefusals?
             if let restrictions {
                 var list = restrictions.known
@@ -75,11 +92,12 @@ extension ChatStore {
                 refusals = NativeCarriedRefusals.carrying(list)
             }
             let profile = await NativeModelContext.reported(profile)
-            if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: typed, refusals: refusals),
+            if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: typed, refusals: refusals,
+                                                                            projectID: projectID),
                ChatStore.fitsStore(whole, profile: profile, engine: engine) {
                 return whole
             }
-            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: "", refusals: refusals)
+            return try ChatStore.companionRequest(assignment, connectedToolIDs: live.connected, said: "", refusals: refusals, projectID: projectID)
         }
     }
 
@@ -97,9 +115,9 @@ extension ChatStore {
 
     nonisolated static func companionRequest(_ assignment: String, connectedToolIDs: [String]?, said: String? = nil,
                                              carried: NativeCompanionCarried? = nil,
-                                             refusals: NativeCarriedRefusals? = nil) throws -> NativeResearchTaskRequest {
+                                             refusals: NativeCarriedRefusals? = nil, projectID: String? = nil) throws -> NativeResearchTaskRequest {
         try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual", connectedToolIDs: connectedToolIDs, said: said,
-                                                                      carried: carried, refusals: refusals))
+                                                                      carried: carried, refusals: refusals, projectID: projectID))
     }
 
     nonisolated static func savedBytes(_ request: NativeResearchTaskRequest, profile: NativeTaskProfileBinding? = nil,

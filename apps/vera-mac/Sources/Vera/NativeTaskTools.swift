@@ -20,6 +20,8 @@ enum NativeTaskTools {
     static let inOrder = "When one thing has to happen after another, put both in one piece of work, in order."
     static let laterRound = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
     static let notStarted = "Nothing was started. Ask again in a moment."
+
+    static let projectDescription = "For general only: the project whose folders this needs, by its exact name. Leave it out when the request isn't about a project's files. If more than one project could fit, ask the person which one before starting."
     static let pausedReply = "I'm paused, so this wasn't started. Resume me and ask again."
 
     struct NotStarted: Error, Sendable {
@@ -36,15 +38,12 @@ enum NativeTaskTools {
                            profile: NativeTaskProfileBinding?,
                            searchAvailable: @escaping @Sendable () -> Bool = { NativeWebSearch.resolvedBase() != nil },
                            allowedWorkerTypes: @escaping @Sendable () -> Set<String> = { NativeResearchTaskRequest.chatWorkerTypes },
-                           general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
+                           general: (@Sendable (_ assignment: String, _ project: String?) async throws -> NativeResearchTaskRequest)? = nil,
+                           projects: [NativeProjectSummary] = [],
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let kinds: [NativeJSONValue] = [.string("research"), .string("document")] + (general == nil ? [] : [.string(generalWorkerType)])
-        var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
-            description: general == nil ? description : generalDescription,
-            parameters: .object([
-                "type": .string("object"), "additionalProperties": .bool(false),
-                "required": .array([.string("worker_type"), .string("objective")]),
-                "properties": .object([
+        let projectNames = general == nil ? [] : Array(NSOrderedSet(array: projects.map(\.name)).compactMap { $0 as? String })
+        var properties: [String: NativeJSONValue] = [
                     "worker_type": .object(["type": .string("string"), "minLength": .number(1), "enum": .array(kinds),
                                             "description": .string("The kind of work: research to investigate a question from web sources and deliver a cited report, or document to write a longer piece from the brief and inputs." + (general == nil ? "" : " general for anything else the person wants done that takes more than a reply."))]),
                     "title": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(200),
@@ -54,11 +53,21 @@ enum NativeTaskTools {
                     "deliverables": .object(["type": .string("array"),
                         "description": .string("For research, the things the report must cover; for a document, the facts, notes or requirements to include. Any number of items of any length, or none. The objective and all items together can be about \(NativeTaskInputSize.grouped(NativeResearchTaskRequest.inputBytes)) characters. Long material is condensed in steps so the work fits the model."),
                         "items": .object(["type": .string("string")])]),
-                ]),
+                ]
+        if !projectNames.isEmpty {
+            properties["project"] = .object(["type": .string("string"), "minLength": .number(1), "enum": .array(projectNames.map { .string($0) }),
+                                             "description": .string(projectDescription + NativeProjectSummary.folderSentence(projects))])
+        }
+        var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
+            description: general == nil ? description : generalDescription,
+            parameters: .object([
+                "type": .string("object"), "additionalProperties": .bool(false),
+                "required": .array([.string("worker_type"), .string("objective")]),
+                "properties": .object(properties),
             ]), confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { arguments in
                 let position = NativeToolCallContext.sameToolOrdinal
                 if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
-                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables"]),
+                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables"] + (projectNames.isEmpty ? [] : ["project"])),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),
                       case .string(let objective) = arguments["objective"] else {
@@ -74,7 +83,14 @@ enum NativeTaskTools {
                     }
                     let assignment = objective.trimmingCharacters(in: .whitespacesAndNewlines)
                     do {
-                        request = try await general(assignment)
+                        var project: String?
+                        if let raw = arguments["project"] {
+                            guard case .string(let name) = raw, projectNames.contains(name) else {
+                                throw NativeToolError.invalidArguments("The project must be one of the names listed.")
+                            }
+                            project = name
+                        }
+                        request = try await general(assignment, project)
                         try Task.checkCancellation()
                     } catch let refusal as NotStarted {
                         return .object(["message": .string(refusal.message), "started": .bool(false)])
@@ -168,5 +184,15 @@ enum NativeTaskTools {
         default: return nil
         }
         return named.map { lead + " " + $0 } ?? lead
+    }
+}
+
+struct NativeProjectSummary: Equatable, Sendable {
+    let name: String
+    let folders: [String]
+
+    static func folderSentence(_ projects: [NativeProjectSummary]) -> String {
+        let listed = projects.filter { !$0.folders.isEmpty }.map { $0.name + ": " + $0.folders.joined(separator: ", ") }
+        return listed.isEmpty ? "" : " Each project's folders: " + listed.joined(separator: ". ") + "."
     }
 }

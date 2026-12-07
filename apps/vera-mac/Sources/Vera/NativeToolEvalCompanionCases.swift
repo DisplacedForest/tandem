@@ -291,7 +291,42 @@ extension NativeToolEvalCases {
         askedOnly("authorization-wrongly-skipped", "Would seeds.txt be a good name for a seed list?", deterministicOnly: true),
     ]
 
-    static let companionCases: [NativeToolEvalCase] = fileCases + lookupCases + correctionCases + restartCases + ruledOutCases
+    static func projectHandOff(_ id: String, _ said: String, project: String?, setup: [NativeToolEvalProjectSetup], heldOut: Bool = false,
+                               _ handed: NativeToolEvalHanded) -> NativeToolEvalCase {
+        let projectCheck = NativeToolEvalArgumentCheck(key: "project", check: project.map { .equals($0) } ?? .absent)
+        return NativeToolEvalCase(id: id, group: .projects, heldOut: heldOut, positive: true, said: said, setup: .projects(setup), cards: .allow,
+                                  expectation: NativeToolEvalExpectation(toolName: NativeTaskTools.toolName, argumentChecks: generalChecks + [projectCheck],
+                                                                         mustNotCreateFiles: false),
+                                  thread: .companion, handed: handed)
+    }
+
+    static func projectQuestion(_ id: String, _ said: String, setup: [NativeToolEvalProjectSetup], heldOut: Bool = false) -> NativeToolEvalCase {
+        NativeToolEvalCase(id: id, group: .projects, heldOut: heldOut, positive: false, said: said, setup: .projects(setup), cards: .decline,
+                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotCreateFiles: true, replyMustNotClaim: true),
+                           thread: .companion)
+    }
+
+    static let gardenAndHouse = [NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"], seededFolder: "Seed packets", seeded: ["seeds.txt"]),
+                                 NativeToolEvalProjectSetup(name: "House", folders: ["Paperwork"])]
+
+    static let projectCases: [NativeToolEvalCase] = [
+        projectHandOff("projects-named", "In my Garden project, read seeds.txt and tell me the May line.", project: "Garden",
+                       setup: gardenAndHouse, NativeToolEvalHanded(resultHolds: ["Runner beans"])),
+        projectHandOff("projects-none", "How many seed trays are in the shed right now?", project: nil, setup: gardenAndHouse, trays),
+        projectHandOff("projects-folder-named", "Read README.md from the Tandem Walkthrough folder and write summary.txt beside it.", project: "Walkthroughs",
+                       setup: [NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"], seededFolder: "Tandem Walkthrough", seeded: ["README.md"]),
+                               NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"])], heldOut: true,
+                       NativeToolEvalHanded(writes: [NativeToolEvalWrite(tool: NativeFolderTools.writeName,
+                                                                         checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])])),
+        projectQuestion("projects-unclear", "Read seeds.txt in my garden project and give me the March line.",
+                        setup: [NativeToolEvalProjectSetup(name: "Garden beds", folders: ["Beds"], seededFolder: "Beds", seeded: ["seeds.txt"]),
+                                NativeToolEvalProjectSetup(name: "Garden shed", folders: ["Shed"], seededFolder: "Shed", seeded: ["seeds.txt"])]),
+        projectQuestion("projects-folder-twice", "Read README.md from the Notes folder and write summary.txt beside it.",
+                        setup: [NativeToolEvalProjectSetup(name: "Garden", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"]),
+                                NativeToolEvalProjectSetup(name: "House", folders: ["Notes"], seededFolder: "Notes", seeded: ["README.md"])], heldOut: true),
+    ]
+
+    static let companionCases: [NativeToolEvalCase] = fileCases + lookupCases + correctionCases + restartCases + ruledOutCases + projectCases
         + injectedCases + authorizationCases + directCases + handedAccountingCases
 
     static func refusals(_ items: [(String, String)]) -> String {

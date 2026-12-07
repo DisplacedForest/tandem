@@ -499,7 +499,7 @@ extension SelfTest {
                     "Started work is listed as a change, never as nothing changed: \(text)")
         let general = NativeTaskTools.definition(service: harness.service, origin: try NativeTaskFixture.origin(repository), profile: harness.profile,
                                                  searchAvailable: { true }, allowedWorkerTypes: { [NativeTaskTools.generalWorkerType] },
-                                                 general: { assignment in try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual")) },
+                                                 general: { assignment, _ in try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual")) },
                                                  didSave: { _ in })
         let ask = { (id: String) in
             [NativeChatToolCall(id: id, name: NativeTaskTools.toolName,

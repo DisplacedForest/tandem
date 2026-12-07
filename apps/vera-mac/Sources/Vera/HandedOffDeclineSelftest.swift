@@ -133,7 +133,7 @@ enum HandedOffDeclineSelftest {
         let thread = harness.thread
         let rules = harness.rules
         let grants = harness.grants
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         harness.environment.authority = { conversation, request in
             NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request,
                                                                     typed: NativeTypedWords(typed: request.isEmpty ? nil : request)),

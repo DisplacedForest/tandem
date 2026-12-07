@@ -147,7 +147,7 @@ struct NativeCompanionHarness {
         self.withReconcile = withReconcile
         let tools = Self.tools(service, reconcile: withReconcile)
         environment = NativeCompanionWorkerEnvironment(
-            context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) },
+            context: { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) },
             authority: { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
             },
@@ -619,7 +619,7 @@ extension SelfTest {
         }
         let thread = harness.thread
         let plain = [post()]
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: plain) }
+        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: plain) }
         let records = harness.records
         let grant = try harness.saveRecords([NativeRuleRecord(action: .networkSends, toolID: "fixture-post", effect: .allow,
                                                               statement: "Post a line once without asking", origin: .confirmCard, remainingUses: 1)])[0]
@@ -643,7 +643,7 @@ extension SelfTest {
         }
         let waitingThread = waiting.thread
         let gatedTools = [gated]
-        waiting.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: waitingThread.current, tools: gatedTools) }
+        waiting.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: waitingThread.current, tools: gatedTools) }
         let saves = NativeChatRulesCounter()
         waiting.environment.saveRules = { _ in saves.hit(); return true }
         let waitingID = try waiting.create("Post the line")
@@ -665,7 +665,7 @@ extension SelfTest {
         }
         let strictThread = strict.thread
         let demanding = [post(.required)]
-        strict.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: strictThread.current, tools: demanding) }
+        strict.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: strictThread.current, tools: demanding) }
         let strictSaves = NativeChatRulesCounter()
         strict.environment.saveRules = { _ in strictSaves.hit(); return true }
         _ = try strict.create("Post the lines")
@@ -689,7 +689,7 @@ extension SelfTest {
             return NativeCompanionScriptedModel.text("Left the post to you.")
         }
         let handedThread = handed.thread
-        handed.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: handedThread.current, tools: demanding) }
+        handed.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: handedThread.current, tools: demanding) }
         let handedID = try handed.create("Post the line")
         try require(try await handed.runUntilSettled().state == .completed && posted.count == 0 && (try handed.effects(handedID)).isEmpty,
                     "A demanding tool whose kind is left to the person is refused with no card")
@@ -700,7 +700,7 @@ extension SelfTest {
         }
         let freeThread = free.thread
         let relaxed = [post()]
-        free.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: freeThread.current, tools: relaxed) }
+        free.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: freeThread.current, tools: relaxed) }
         _ = try free.create("Post the line")
         try require(try await free.runUntilSettled().state == .completed && posted.count == 1, "A tool that doesn't demand confirmation still acts under an act rule with no card")
     }
@@ -727,7 +727,7 @@ extension SelfTest {
             let thread = made.thread
             let rules = made.rules
             let grants = made.grants
-            made.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            made.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             made.environment.authority = { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request,
                                                                         typed: NativeTypedWords(typed: request.isEmpty ? nil : request)),
@@ -796,7 +796,7 @@ extension SelfTest {
             let thread = made.thread
             let rules = made.rules
             let grants = made.grants
-            made.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            made.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             made.environment.authority = { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request,
                                                                         typed: NativeTypedWords(typed: request.isEmpty ? nil : request)),
@@ -887,7 +887,7 @@ extension SelfTest {
             let tools = NativeFolderTools.definitions(grants: { [grant] }, ledger: NativeFileChangeLedger(), edits: .ask, trash: .ask, live: { action in
                 rules.resolver(for: thread.current, requestText: "").decision(for: action)
             })
-            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let records = harness.records
             let id = try harness.create("Save the note")
             let allow: NativeRuleRecord
@@ -1043,7 +1043,7 @@ extension SelfTest {
         let folderTools = NativeFolderTools.definitions(grants: { [grant] }, ledger: NativeFileChangeLedger(), edits: .ask, trash: .ask, live: { action in
             movingRules.resolver(for: movingThread.current, requestText: "").decision(for: action)
         })
-        moving.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: movingThread.current, tools: folderTools) }
+        moving.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: movingThread.current, tools: folderTools) }
         let movingClock = moving.clock
         let movingRecords = NativeRuleRecordStore(database: moving.repository.database, now: { movingClock.now })
         moving.environment.saveRules = { drafts in
@@ -1526,7 +1526,7 @@ extension SelfTest {
             }
             let tools = ChatStore.companionCommandDefinitions(grants: { [grant] })
             let thread = harness.thread
-            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
             let id = try harness.create("Run the check")
             var settled = try await harness.runUntilSettled()
             if approving {
@@ -1651,7 +1651,7 @@ extension SelfTest {
         var harness = try NativeCompanionHarness(rules: [:], script: companionWebScript(final))
         let thread = harness.thread
         let web = tools ?? companionWebTools().1
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: web) }
+        harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: web) }
         _ = try harness.create("Find out how much rain fell")
         let record = try await harness.runUntilSettled()
         return (harness, record, try harness.result(record))

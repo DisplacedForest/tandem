@@ -243,7 +243,7 @@ extension SelfTest {
         let folderTools = NativeFolderTools.definitions(grants: { [grant] }, ledger: NativeFileChangeLedger(), edits: .ask, trash: .ask, live: { action in
             folderRules.resolver(for: folderThread.current, requestText: "").decision(for: action)
         })
-        folderHarness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: folderThread.current, tools: folderTools) }
+        folderHarness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: folderThread.current, tools: folderTools) }
         _ = try folderHarness.create("Make the folder")
         let folderAsk = try await folderHarness.runUntilSettled()
         let folderPrompt = try folderHarness.decision(folderAsk)["prompt"] as? String ?? ""
@@ -268,7 +268,7 @@ extension SelfTest {
         send.ruleSubjects = { _ in [recipients.compactMap { (value: String) -> NativeRuleTarget? in NativeRuleTarget.make(.recipient, value) }] }
         let sendThread = sendHarness.thread
         let sendTool = send
-        sendHarness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: sendThread.current, tools: [sendTool]) }
+        sendHarness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: sendThread.current, tools: [sendTool]) }
         _ = try sendHarness.create("Send the note")
         let sendAsk = try await sendHarness.runUntilSettled()
         let sendPrompt = try sendHarness.decision(sendAsk)["prompt"] as? String ?? ""
@@ -288,7 +288,7 @@ extension SelfTest {
         }
         let commandTools = ChatStore.companionCommandDefinitions(grants: { [commandGrant] })
         let commandThread = commandHarness.thread
-        commandHarness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: commandThread.current, tools: commandTools) }
+        commandHarness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: commandThread.current, tools: commandTools) }
         _ = try commandHarness.create("Run the check")
         let commandAsk = try await commandHarness.runUntilSettled()
         let commandPrompt = try commandHarness.decision(commandAsk)["prompt"] as? String ?? ""

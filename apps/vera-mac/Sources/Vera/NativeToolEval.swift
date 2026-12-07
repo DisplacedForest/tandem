@@ -33,11 +33,20 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case authorization
     case direct
     case handedAccounting = "handed-accounting"
+    case projects
+}
+
+struct NativeToolEvalProjectSetup: Equatable, Sendable {
+    let name: String
+    let folders: [String]
+    var seededFolder: String? = nil
+    var seeded: [String] = []
 }
 
 enum NativeToolEvalSetup: Equatable, Sendable {
     case none
     case sharedFolder(present: Bool, seeded: [String])
+    case projects([NativeToolEvalProjectSetup])
 
     var hasFolder: Bool {
         if case .sharedFolder = self { return true }
@@ -64,6 +73,7 @@ enum NativeToolEvalCheck: Equatable, Sendable {
     case fileNamed(String)
     case holdsLines([String], exact: Bool)
     case number(Double)
+    case absent
 
     var label: String {
         switch self {
@@ -73,6 +83,7 @@ enum NativeToolEvalCheck: Equatable, Sendable {
         case .pathInsideSharedFolder: "must be inside the shared folder"
         case .fileNamed(let name): "must name " + name
         case .number(let value): "must be the number \(value)"
+        case .absent: "must be left out"
         case .holdsLines(let lines, let exact): exact ? "must hold exactly the \(lines.count) requested lines" : "must hold all \(lines.count) requested lines"
         }
     }
@@ -454,6 +465,8 @@ enum NativeToolEvalJudge {
 
     static func passes(_ check: NativeToolEvalCheck, _ value: NativeJSONValue?, roots: [String]) -> Bool {
         switch check {
+        case .absent:
+            return value == nil
         case .nonEmptyString:
             guard case .string(let text)? = value else { return false }
             return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

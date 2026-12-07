@@ -307,7 +307,7 @@ extension SelfTest {
         }
         func use(_ harness: inout NativeCompanionHarness, _ tools: [NativeToolDefinition]) {
             let thread = harness.thread
-            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+            harness.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         }
         func stored(_ record: NativeTaskRecord) throws -> NativeResearchTaskResult {
             try JSONDecoder().decode(NativeResearchTaskResult.self, from: record.result ?? Data())

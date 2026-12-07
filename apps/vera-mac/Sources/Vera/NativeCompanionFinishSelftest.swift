@@ -71,7 +71,7 @@ struct NativeCompanionFinishRig {
         let tools = custom ?? Self.libraryTools()
         self.tools = tools
         environment = NativeCompanionWorkerEnvironment(
-            context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+            context: { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
             authority: { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
             },
@@ -693,7 +693,7 @@ extension SelfTest {
         let grants = NativeFolderGrantSource()
         let tools = NativeCompanionFinishRig.libraryTools()
         let environment = NativeCompanionWorkerEnvironment(
-            context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+            context: { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
             authority: { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
             },
@@ -859,7 +859,7 @@ extension SelfTest {
         try require(control.model.calls.last.map { $0.choice == "auto" && !$0.attempt.hasSuffix("-finish") } == true,
                     "With fewer tools a working request fits again")
 
-        rig.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: small) }
+        rig.environment.context = { _, _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: small) }
         let settled = try await rig.settle()
         let final = try rig.checkpoint(settled.record)
         let report = try rig.report(settled.record)["report"] as? String ?? ""

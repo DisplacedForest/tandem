@@ -193,7 +193,7 @@ extension SelfTest {
 
         let variants: [NativeToolDefinition] = [
             NativeTaskTools.definition(service: service, origin: origin, profile: nil,
-                                       general: { _ in throw NativeToolError.unavailable }, didSave: { _ in }),
+                                       general: { _, _ in throw NativeToolError.unavailable }, didSave: { _ in }),
         ] + ChatStore.companionCommandDefinitions(grants: { [grant] })
 
         for definition in shipped + variants {

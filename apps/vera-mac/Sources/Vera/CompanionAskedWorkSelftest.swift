@@ -499,12 +499,12 @@ enum CompanionAskedWorkFixture {
         let twenty = String(repeating: "a", count: 20_000)
         let wide = String(repeating: "b", count: 200_000)
         let huge = String(repeating: "c", count: NativeTaskStore.maximumJSONBytes)
-        let carriedTwenty = try await harness.store.companionHandOff(said: twenty)(seeds)
-        let carriedWide = try await harness.store.companionHandOff(said: wide)(seeds)
+        let carriedTwenty = try await harness.store.companionHandOff(said: twenty)(seeds, nil)
+        let carriedWide = try await harness.store.companionHandOff(said: wide)(seeds, nil)
         try require(carriedTwenty.dot?.said == twenty && carriedTwenty.dot?.typedRequest == twenty
                     && carriedWide.dot?.said == wide && carriedWide.dot?.typedRequest == wide,
                     "A long typed message is carried whole with the work it starts")
-        let dropped = try await harness.store.companionHandOff(said: huge)(seeds)
+        let dropped = try await harness.store.companionHandOff(said: huge)(seeds, nil)
         try require(huge.utf8.count >= NativeTaskStore.maximumJSONBytes && dropped.dot?.said == "" && dropped.dot?.typedRequest == "",
                     "A typed message the saved request can't hold starts the work with nothing typed instead of failing")
     }
@@ -564,10 +564,10 @@ enum CompanionAskedWorkFixture {
             }
             return NativeTaskTools.definition(service: service, origin: NativeTaskOrigin(conversationID: harness.threadID, userMessageID: user.id,
                 assistantMessageID: answer.id), profile: nil, allowedWorkerTypes: { ["general"] },
-                general: { assignment in
+                general: { assignment, _ in
                     entered.hit()
                     await gate.wait()
-                    return try await handOff(assignment)
+                    return try await handOff(assignment, nil)
                 }, didSave: { _ in })
         }
         let gate = NativeSessionGate()
