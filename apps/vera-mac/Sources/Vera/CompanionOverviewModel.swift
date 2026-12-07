@@ -145,8 +145,8 @@ struct CompanionOverviewModel: Equatable, Sendable {
 
     static func build(name: String, profile: NativeDotProfile, rules: String,
                       activity: [CompanionActivityItem], results: [CompanionOverviewResult],
-                      schedules: [NativeSchedule] = [], lastMessage: Date? = nil) -> CompanionOverviewModel {
-        CompanionOverviewModel(name: name, rules: rules, paused: profile.isPaused,
+                      schedules: [NativeSchedule] = [], lastMessage: Date? = nil, paused: Bool? = nil) -> CompanionOverviewModel {
+        CompanionOverviewModel(name: name, rules: rules, paused: paused ?? profile.isPaused,
                                activity: activity, outputs: results.sorted { $0.updatedAt > $1.updatedAt },
                                upcoming: upcoming(schedules), lastActive: lastActive(lastMessage: lastMessage, activity: activity))
     }

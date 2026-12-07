@@ -40,7 +40,7 @@ enum CompanionNoSettingsShot {
     }
 
     private static func confirmation(appearance: String) -> Data? {
-        let summary = NativeDotRemovalSummary(messages: 42, memories: 3, schedules: 2)
+        let summary = NativeDotRemovalSummary(messages: 42, memories: 3, schedules: 2, rules: true, folders: true)
         let scheme: ColorScheme = appearance == "light" ? .light : .dark
         let dialog = VStack(alignment: .leading, spacing: 10) {
             if let icon = Brand.icon { Image(nsImage: icon).resizable().frame(width: 64, height: 64) }

@@ -127,6 +127,10 @@ extension ChatStore {
         var summary = NativeDotRemovalSummary()
         summary.schedules = ((try? nativeScheduleStore?.all()) ?? schedules).filter(\.runsAsCompanion).count
         guard let threadID = veraThreadID else { return summary }
+        let conversation = conversations.first { $0.id == threadID }
+        summary.folders = !(conversation?.grants.isEmpty ?? true)
+        summary.rules = !(conversation?.rules.choices.isEmpty ?? true)
+            || ruleRecords.contains { $0.scope == .conversation(threadID) && $0.status != .revoked }
         summary.messages = ((try? repository?.messages(conversationID: threadID)) ?? []).count
         if let memoryRepository = repository as? any NativeMemoryRepository {
             summary.memories = ((try? memoryRepository.allMemories()) ?? [])

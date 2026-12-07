@@ -186,7 +186,9 @@ extension SelfTest {
         try require(summary.messages == 3 && summary.memories == 1 && summary.proposals == 1 && summary.schedules == 1,
                     "The removal summary counts what start over removes: \(summary)")
         let sentence = summary.sentence(name: "Ada")
-        try require(sentence == "This removes the conversation, the 1 memory, 1 suggested memory and 1 schedule that came from it, and its rules and folders. Ada's name, your Library and your other chats are kept.",
+        try require(sentence.hasPrefix("This removes the conversation, the 1 memory, 1 suggested memory and 1 schedule that came from it")
+                    && sentence.hasSuffix(" Ada's name, your Library and your other chats are kept.")
+                    && sentence.contains("its rules") == summary.rules && sentence.contains("folders") == summary.folders,
                     "The removal summary reads plainly: \(sentence)")
 
         store.openVeraThread()

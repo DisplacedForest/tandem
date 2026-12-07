@@ -253,18 +253,23 @@ extension SelfTest {
                            NativeDotRemovalSummary(messages: 2, memories: 3, schedules: 2).sentence(name: "Ada"), ChatStore.libraryMoveLead]
         try require(libraryCopy.allSatisfy { !$0.contains("Artifact") && !$0.contains("artifact") },
                     "Library copy never names artifacts: \(libraryCopy)")
-        try require(NativeDotRemovalSummary(messages: 2, memories: 3, schedules: 2).sentence(name: "Ada")
-                    == "This removes the conversation, the 3 memories and 2 schedules that came from it, and its rules and folders. Ada's name, your Library and your other chats are kept.",
-                    "Start over names what it removes and what it keeps")
-        try require(NativeDotRemovalSummary(messages: 2, memories: 1, proposals: 2, schedules: 1).sentence(name: "Your companion")
-                    == "This removes the conversation, the 1 memory, 2 suggested memories and 1 schedule that came from it, and its rules and folders. Your companion's name, your Library and your other chats are kept.",
-                    "Every count is named, with no message count")
-        try require(NativeDotRemovalSummary(messages: 2).sentence(name: "Ada")
-                    == "This removes the conversation and its rules and folders. Ada's name, your Library and your other chats are kept.",
-                    "With nothing counted, only the conversation is named")
-        try require(NativeDotRemovalSummary().sentence(name: "Ada")
-                    == "This starts a fresh conversation. Ada's name, your Library and your other chats are kept.",
-                    "With nothing to remove, it says it starts fresh")
+        let kept = " Ada's name, your Library and your other chats are kept."
+        let cases: [(NativeDotRemovalSummary, String)] = [
+            (NativeDotRemovalSummary(messages: 2, memories: 3, schedules: 2, rules: true, folders: true),
+             "This removes the conversation, the 3 memories and 2 schedules that came from it, and its rules and folders."),
+            (NativeDotRemovalSummary(messages: 2, memories: 1, proposals: 2, schedules: 1, rules: true),
+             "This removes the conversation, the 1 memory, 2 suggested memories and 1 schedule that came from it, and its rules."),
+            (NativeDotRemovalSummary(messages: 2, schedules: 1), "This removes the conversation and the 1 schedule that came from it."),
+            (NativeDotRemovalSummary(messages: 2, folders: true), "This removes the conversation and its folders."),
+            (NativeDotRemovalSummary(messages: 2), "This removes the conversation."),
+            (NativeDotRemovalSummary(rules: true, folders: true), "This removes the conversation and its rules and folders."),
+            (NativeDotRemovalSummary(), "This starts a fresh conversation."),
+        ]
+        for (summary, removed) in cases {
+            try require(summary.sentence(name: "Ada") == removed + kept, "Start over says what goes and what stays: \(summary.sentence(name: "Ada"))")
+        }
+        try require(NativeDotRemovalSummary(messages: 1).sentence(name: "Your companion").hasSuffix(" Your companion's name, your Library and your other chats are kept."),
+                    "An unnamed companion reads plainly")
         try require(DotProfileCopy.startOverTitle("Ada") == "Start over with Ada?", "The confirmation asks one question")
 
         let focused = CompanionShotFixture.store()

@@ -159,6 +159,8 @@ struct NativeDotRemovalSummary: Equatable, Sendable {
     var memories = 0
     var proposals = 0
     var schedules = 0
+    var rules = false
+    var folders = false
 
     private static func count(_ value: Int, _ one: String, _ many: String) -> String {
         "\(value) \(value == 1 ? one : many)"
@@ -174,10 +176,15 @@ struct NativeDotRemovalSummary: Equatable, Sendable {
         if proposals > 0 { counted.append(Self.count(proposals, "suggested memory", "suggested memories")) }
         if schedules > 0 { counted.append(Self.count(schedules, "schedule", "schedules")) }
         let kept = " \(name)'s name, your Library and your other chats are kept."
-        guard messages > 0 || !counted.isEmpty else { return "This starts a fresh conversation." + kept }
-        let removed = counted.isEmpty
-            ? "This removes the conversation and its rules and folders."
-            : "This removes the conversation, the \(Self.list(counted)) that came from it, and its rules and folders."
+        let own = rules && folders ? "its rules and folders" : rules ? "its rules" : folders ? "its folders" : nil
+        guard messages > 0 || !counted.isEmpty || own != nil else { return "This starts a fresh conversation." + kept }
+        let removed: String
+        switch (counted.isEmpty, own) {
+        case (true, nil): removed = "This removes the conversation."
+        case (true, let own?): removed = "This removes the conversation and \(own)."
+        case (false, nil): removed = "This removes the conversation and the \(Self.list(counted)) that came from it."
+        case (false, let own?): removed = "This removes the conversation, the \(Self.list(counted)) that came from it, and \(own)."
+        }
         return removed + kept
     }
 }

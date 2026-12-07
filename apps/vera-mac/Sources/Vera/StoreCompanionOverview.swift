@@ -31,7 +31,7 @@ extension ChatStore {
         return CompanionOverviewModel.build(
             name: companion.leading, profile: dotProfile,
             rules: companionRulesSummary, activity: activity, results: results, schedules: schedules,
-            lastMessage: conversations.first { $0.id == threadID }?.messages.last?.createdAt)
+            lastMessage: conversations.first { $0.id == threadID }?.messages.last?.createdAt, paused: isDotPaused)
     }
 
     func refreshCompanionOverview() {

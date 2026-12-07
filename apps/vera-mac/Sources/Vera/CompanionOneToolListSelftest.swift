@@ -25,6 +25,29 @@ extension SelfTest {
         return store
     }
 
+    private static func heldUnattendedWork(_ repository: LocalChatRepository) async throws {
+        let require = NativeTaskFixture.require
+        let held = CompanionTalkBox(true)
+        let environment = NativeCompanionWorkerEnvironment(
+            context: { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: []) },
+            unattendedHeld: { held.value },
+            authority: { conversation, request in
+                NativeCompanionWorkerAuthority(resolver: NativeRuleSource().resolver(for: conversation, requestText: request), grantsRevision: 0)
+            },
+            ledger: NativeEffectLedgerStore(database: repository.database), tasks: NativeTaskStore(database: repository.database))
+        for mode in ["scheduled", "proactive", "manual"] {
+            var checkpoint = NativeCompanionCheckpoint()
+            let dot = try NativeCompanionTaskPayload(assignment: "Check the seed trays", mode: mode)
+            let result = try await NativeCompanionWorker.held(dot, environment: environment, &checkpoint)
+            try require((result?.state == .failed) == (mode != "manual"), "Recovered \(mode) work is held only when it runs on its own")
+        }
+        held.value = false
+        var checkpoint = NativeCompanionCheckpoint()
+        let scheduled = try NativeCompanionTaskPayload(assignment: "Check the seed trays", mode: "scheduled")
+        let readable = try await NativeCompanionWorker.held(scheduled, environment: environment, &checkpoint)
+        try require(readable.map { _ in false } ?? true, "Readable state lets scheduled work run")
+    }
+
     static func runCompanionOneToolList() async throws {
         let require = NativeTaskFixture.require
         let enabled: Set<String> = [NativeWebTools.searchToolID, NativeWeatherTools.toolID]
@@ -74,6 +97,10 @@ extension SelfTest {
         store.ensureVeraThread()
         guard let threadID = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
         try require(!store.dotProfileReady && store.isDotPaused, "An unreadable profile shows as paused")
+        try require(store.companionOverviewModel().paused, "The profile panel offers Resume too, so its button can't save a real pause")
+        store.prepareCompanionOpening()
+        try require(store.companionConfigurationError?.lead == CompanionErrorCopy.loadLead, "Opening the conversation keeps the notice and its Resume button")
+        try await heldUnattendedWork(repository)
         try require(store.turnConsentedToolIDs(conversationID: threadID, mentions: []) == enabled, "Chat in the companion's conversation keeps its tools")
         try require(store.companionWorkerTools() != nil, "Work asked for in chat still has its tools")
         var refused = false

@@ -36,6 +36,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
                 guard let store = self?.lock.withLock({ self?.store }) else { return nil }
                 return await MainActor.run { store.companionWorkerContext() }
             },
+            unattendedHeld: { [weak self] in
+                guard let store = self?.lock.withLock({ self?.store }) else { return true }
+                return await MainActor.run { !store.dotProfileReady }
+            },
             authority: { [weak self] conversation, request in
                 let sources = self?.lock.withLock { (self?.rules, self?.grants) }
                 guard let rules = sources?.0, let grants = sources?.1 else {
