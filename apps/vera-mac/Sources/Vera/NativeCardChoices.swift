@@ -161,6 +161,7 @@ enum NativeCardChoices {
     }
 
     static func wants(_ subject: NativeCardSubject, phrase: String) -> String {
+        if let place = subject.place { return phrase + " in " + place }
         switch coverage(subject) {
         case .folders(let folders): return phrase + " in " + list(folders.map { name($0.value) })
         case .sendTargets(let targets): return phrase + " to " + list(targets.map(\.value))

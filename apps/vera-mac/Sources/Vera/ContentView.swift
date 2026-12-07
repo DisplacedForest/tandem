@@ -1322,9 +1322,7 @@ struct NativeToolConfirmationBar: View {
             let rest = prompt.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
             return rest.isEmpty ? nil : rest
         }
-        let literal = Self.literal(for: request, companionThread: companionThread)
-        guard let place = request.subject?.place else { return literal }
-        return (literal.map { $0 + "\n" } ?? "") + "In " + place
+        return Self.literal(for: request, companionThread: companionThread)
     }
 
     var body: some View {

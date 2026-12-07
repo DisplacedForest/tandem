@@ -918,7 +918,6 @@ struct NativeCompanionRun {
         if let command = subject.command, let object = try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8)) as? [String: Any] {
             literal = (object["directory"] as? String).map { command + "\nin " + $0 } ?? command
         }
-        if let place = subject.place { literal += "\nIn " + place }
         var extra: [String: Any] = ["digest": digest, "details": literal]
         let offered = NativeCardChoices.offered(subject, place: cardPlace(authority))
         if offered.contains(where: { $0.kind.saves && $0.kind.approves }), let scope = NativeCardChoices.scope(subject) { extra["covers"] = scope }

@@ -57,8 +57,10 @@ enum SharedFolderNameSelftest {
         _ = try harness.create("Write summary.txt beside the README in the Notes folder", said: "Write summary.txt beside the README in the Notes folder")
         let asked = try await harness.runUntilSettled()
         try check(asked.state == .needsDecision, "the handed-off write stops at a card")
+        let prompt = (try harness.decision(asked)["prompt"] as? String) ?? ""
+        try check(prompt.hasSuffix(" wants to write a file in Garden, Notes."), "the card's sentence names the place in full: \(prompt)")
         let details = (try harness.decision(asked)["details"] as? String) ?? ""
-        try check(details.hasSuffix("In Garden, Notes"), "the card names the place in full: \(details)")
+        try check(!details.contains("In Garden"), "and no separate place line is added: \(details)")
         let choices = (try harness.decision(asked)["choices"] as? [String]) ?? []
         try check(!choices.contains("allow_always") && !choices.contains("allow_here"), "the card offers no standing allowance for it: \(choices)")
         _ = try harness.reply(asked, "decline")
