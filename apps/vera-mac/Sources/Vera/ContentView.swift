@@ -139,7 +139,9 @@ struct SidebarRow: View {
     var onMemoryExclusion: () -> Void = {}
     var onDelete: () -> Void = {}
     var revealsOptions = false
-    @State private var hovering = false
+    var optionsBeside = false
+    var hovered: Bool? = nil
+    @State private var pointerOver = false
     @State private var renaming = false
     @State private var renameText = ""
     @State private var editingInstructions = false
@@ -176,6 +178,8 @@ struct SidebarRow: View {
             .accessibilityHidden(false)
     }
 
+    private var hovering: Bool { hovered ?? pointerOver }
+
     private func beginRename() {
         renameText = convo.title
         renaming = true
@@ -188,7 +192,9 @@ struct SidebarRow: View {
 
     var body: some View {
         SidebarChatRowLabel(title: convo.title) {
-            if hovering || revealsOptions {
+            if hovering && optionsBeside {
+                Self.moreIcon(shown: false).accessibilityHidden(true)
+            } else if hovering || revealsOptions {
                 Menu { menuItems } label: { Self.moreIcon(shown: true) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
@@ -197,7 +203,7 @@ struct SidebarRow: View {
                     .foregroundStyle(Theme.textSecondary)
             }
         }
-        .onHover { hovering = $0 }
+        .onHover { pointerOver = $0 }
         .contextMenu { menuItems }
         .alert("Rename chat", isPresented: $renaming) {
             TextField("Title", text: $renameText)
@@ -213,6 +219,7 @@ struct SidebarRow: View {
 struct SidebarRowOptions: View {
     @EnvironmentObject var store: ChatStore
     let convo: Conversation
+    var shown = false
     var onPin: () -> Void = {}
     var onRename: (String) -> Void = { _ in }
     var onMemoryExclusion: () -> Void = {}
@@ -226,9 +233,9 @@ struct SidebarRowOptions: View {
             SidebarRow.items(convo, store: store, rename: { renameText = convo.title; renaming = true },
                              instructions: { editingInstructions = true },
                              onPin: onPin, onMemoryExclusion: onMemoryExclusion, onDelete: onDelete)
-        } label: { SidebarRow.moreIcon(shown: false) }
+        } label: { SidebarRow.moreIcon(shown: shown) }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel(SidebarRow.optionsLabel(convo.title))
+        .help("Chat options").accessibilityLabel(SidebarRow.optionsLabel(convo.title))
         .alert("Rename chat", isPresented: $renaming) {
             TextField("Title", text: $renameText)
             Button("Rename") { onRename(renameText) }
@@ -244,7 +251,16 @@ struct SidebarChatEntry: View {
     @EnvironmentObject var store: ChatStore
     let convo: Conversation
     let selected: Bool
-    @State private var hovering = false
+    @State private var overRow: Bool
+    @State private var overOptions = false
+
+    init(convo: Conversation, selected: Bool, hovering: Bool = false) {
+        self.convo = convo
+        self.selected = selected
+        _overRow = State(initialValue: hovering)
+    }
+
+    private var hovering: Bool { overRow || overOptions }
 
     var body: some View {
         let id = convo.id
@@ -252,20 +268,19 @@ struct SidebarChatEntry: View {
             SidebarRow(convo: convo, onPin: { store.togglePin(id) },
                        onRename: { store.renameConversation(id, title: $0) },
                        onMemoryExclusion: { store.toggleMemoryExclusion(id) },
-                       onDelete: { store.deleteConversation(id) })
+                       onDelete: { store.deleteConversation(id) }, optionsBeside: true, hovered: hovering)
         }
         .buttonStyle(SidebarRowStyle(selected: selected))
         .accessibilityLabel(convo.title).accessibilityAddTraits(selected ? [.isSelected] : [])
-        .onHover { hovering = $0 }
+        .onHover { overRow = $0 }
         .overlay(alignment: .trailing) {
-            if !hovering {
-                SidebarRowOptions(convo: convo, onPin: { store.togglePin(id) },
-                                  onRename: { store.renameConversation(id, title: $0) },
-                                  onMemoryExclusion: { store.toggleMemoryExclusion(id) },
-                                  onDelete: { store.deleteConversation(id) })
-                    .padding(.trailing, SidebarMetrics.inset)
-                    .allowsHitTesting(false)
-            }
+            SidebarRowOptions(convo: convo, shown: hovering, onPin: { store.togglePin(id) },
+                              onRename: { store.renameConversation(id, title: $0) },
+                              onMemoryExclusion: { store.toggleMemoryExclusion(id) },
+                              onDelete: { store.deleteConversation(id) })
+                .padding(.trailing, SidebarMetrics.inset)
+                .allowsHitTesting(hovering)
+                .onHover { overOptions = $0 }
         }
     }
 }

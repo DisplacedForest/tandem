@@ -44,8 +44,10 @@ enum MenuAccessSelftest {
         let sidebar = VeraSidebar(collapsed: .constant(false), search: .constant(""), workflowEditor: WorkflowEditorStore(), onSelect: { _ in })
         try check(menuButtons(sidebar.environmentObject(UpdateChecker()), store: store, config: config) >= 1,
                   "the sidebar's More destinations menu can be pressed")
-        try check(menuButtons(SidebarRow(convo: chat, revealsOptions: true), store: store, config: config) == 1,
-                  "a sidebar chat shows one options menu while it's revealed, not two")
+        try check(menuButtons(SidebarChatEntry(convo: chat, selected: false, hovering: true), store: store, config: config) == 1,
+                  "a hovered sidebar chat shows one options menu, not two")
+        try check(buttons(SidebarChatEntry(convo: chat, selected: false, hovering: true), store: store, config: config) >= 1,
+                  "a hovered sidebar chat can still be pressed beside its options")
 
         store.ensureVeraThread()
         guard let companionID = store.veraThreadID, let companion = store.conversations.first(where: { $0.id == companionID }) else {
