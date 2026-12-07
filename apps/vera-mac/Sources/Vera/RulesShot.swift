@@ -14,8 +14,7 @@ enum RulesShot {
         let showsChoices = variant == "rules-choices"
         let advancedVariant = variant.hasPrefix("rules-advanced")
         let sharedVariant = variant.hasPrefix("rules-shared")
-        let showsSharingInfo = variant == "rules-shared-info"
-        let size = NSSize(width: showsHelp || showsMenu || showsChoices || advancedVariant || showsSharingInfo ? 1240 : 860,
+        let size = NSSize(width: showsHelp || showsMenu || showsChoices || advancedVariant ? 1240 : 860,
                           height: advancedVariant ? 1100 : sharedVariant ? 1280 : 980)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rules-shot-" + UUID().uuidString)
         try? FileManager.default.createDirectory(at: directory.appendingPathComponent("Seedlings"), withIntermediateDirectories: true)
@@ -35,7 +34,7 @@ enum RulesShot {
         if variant == "rules-questions-failing" { store.permissionCheckFailures = ChatStore.permissionFailuresBeforeNotice }
         if variant == "rules-saved-kind" { store.addRuleRecord(RuleOffer.record(.fileEdits, conversationID: "rules-greenhouse")) }
         if variant == "rules-saved-literal" { seedLiteral(store, root: directory.path) }
-        if variant == "rules-shared" || showsSharingInfo { seedShared(store, root: directory.path) }
+        if variant == "rules-shared" { seedShared(store, root: directory.path) }
         if variant == "rules-shared-states" {
             seedStates(store, root: directory.path)
             store.checkSharedFoldersNow()
@@ -75,13 +74,6 @@ enum RulesShot {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
                 .padding(.top, 20)
-            }
-            if showsSharingInfo {
-                SharedFolderInfo()
-                    .background(Theme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
-                    .padding(.top, 20)
             }
             if showsChoices {
                 VStack(alignment: .leading, spacing: 10) {
