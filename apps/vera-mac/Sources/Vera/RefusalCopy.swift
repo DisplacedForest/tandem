@@ -125,7 +125,7 @@ enum RefusalCopy {
             return "This action was not run. The user sees: \(shown) Do not attempt it and do not look for another way to do it; tell the user exactly what you would do so they can do it themselves."
         }
         if why.kind == .folder {
-            return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user which folder they would need to share."
+            return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user which folder they would need to add."
         }
         if why.kind == .unnamed {
             return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user where you would send it so they can confirm it in their own words."

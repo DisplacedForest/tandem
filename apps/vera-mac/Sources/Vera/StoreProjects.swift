@@ -56,10 +56,11 @@ extension ChatStore {
             let text = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
             try NativePromptValidation.validateInstructions(text)
             guard var record = try projectRepository.project(id) else { throw ProjectStoreError.notFound }
-            let added = grants.contains { grant in !record.grants.contains { $0.path == grant.path } }
+            let kept = Self.outermost(grants)
+            let added = kept.contains { grant in !record.grants.contains { NativeFolderAccess.contains(root: $0.path, path: grant.path) } }
             record.name = trimmed
             record.instructions = text
-            record.grants = grants
+            record.grants = kept
             record.updatedAt = Date()
             try projectRepository.saveProject(record)
             projects.removeAll { $0.id == id }
@@ -85,6 +86,15 @@ extension ChatStore {
         do { try NativePromptValidation.validateInstructions(trimmed) }
         catch { projectError = error.localizedDescription; return }
         updateProject(id, failure: "The project instructions couldn't save") { $0.instructions = trimmed }
+    }
+
+    static func outermost(_ grants: [FolderGrant]) -> [FolderGrant] {
+        var kept: [FolderGrant] = []
+        for grant in grants where !kept.contains(where: { NativeFolderAccess.contains(root: $0.path, path: grant.path) }) {
+            kept.removeAll { NativeFolderAccess.contains(root: grant.path, path: $0.path) }
+            kept.append(grant)
+        }
+        return kept
     }
 
     func addProjectFolder(_ id: String, url: URL) {

@@ -60,6 +60,35 @@ enum ProjectFolderSelftest {
         _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: (store.project(project.id)?.grants ?? []) + [shedGrant])
         try check(store.grantConsentTick == before + 1, "adding a folder in the project sheet turns the tools on too")
 
+        let nestedBefore = store.grantConsentTick
+        let bedsGrant = try FolderGrant.make(url: beds)
+        let innerGrant = try FolderGrant.make(url: inner)
+        let current = store.project(project.id)?.grants ?? []
+        _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: current + [innerGrant])
+        try check(store.project(project.id)?.grants.map(\.path) == current.map(\.path) && store.grantConsentTick == nestedBefore,
+                  "the project sheet doesn't keep a folder inside one the project already has, and turns nothing on for it")
+        _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: current.filter { $0.path != bedsGrant.path } + [innerGrant])
+        let ticksAfterChild = store.grantConsentTick
+        _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: (store.project(project.id)?.grants ?? []) + [bedsGrant])
+        try check(store.project(project.id)?.grants.contains { $0.path == bedsGrant.path } == true
+                  && store.project(project.id)?.grants.contains { $0.path == innerGrant.path } == false
+                  && store.grantConsentTick == ticksAfterChild + 1,
+                  "adding the parent of a folder the project has keeps only the parent")
+
+        let settings = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
+        for id in [NativeFolderTools.toolID, NativeCommandTools.toolID] { settings.setNativeTool(id, enabled: false) }
+        settings.enableFolderTools()
+        try check([NativeFolderTools.toolID, NativeCommandTools.toolID].allSatisfy { settings.nativeSettings.enabledToolIDs.contains($0) },
+                  "adding a folder turns both the Files and Commands switches on")
+
+        let switchedOn = ChatStore(nativeConfig: config, nativeTransport: ArtifactScriptTransport(), repository: try LocalChatRepository(inMemory: true),
+                                   nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID],
+                                   attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)
+        switchedOn.ensureVeraThread()
+        let narrowed = switchedOn.companionWorkerContext(connectedToolIDs: [])?.localAccessNotes ?? ["missing context"]
+        try check(!narrowed.contains(NativeFolderTools.filesOff) && !narrowed.contains(NativeFolderTools.commandsOff),
+                  "with both switches on, handed-off work isn't told they're off just because it wasn't given those tools: \(narrowed)")
+
         try check(!ConversationRulesButton.besideChips(inProject: true, saved: true),
                   "in a project chat the rules entry point sits in the project row, not beside folder chips")
         try check(ConversationRulesButton.besideChips(inProject: false, saved: true),

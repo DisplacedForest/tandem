@@ -128,13 +128,12 @@ extension ChatStore {
         guard let threadID = veraThreadID, let reachable = companionWorkerTools(connectedToolIDs: connectedToolIDs) else { return nil }
         let source = nativeGrantSource
         let tools = reachable.tools
-        let enabled = reachable.enabled
         var context = NativeCompanionWorkerContext(assistantName: companionName, threadID: threadID, tools: tools)
         if !tools.contains(where: { $0.id == NativeWebTools.searchToolID }) {
             context.searchNote = nativeSearchAvailable() ? NativeCompanionWorkerContext.searchNotOn : NativeCompanionWorkerContext.noSearchURL
         }
         let folders = source.grants(for: threadID)
-        context.localAccessNotes = NativeFolderTools.accessNotes(enabledIDs: enabled, grants: folders, namingNoFolder: false)
+        context.localAccessNotes = NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: folders, namingNoFolder: false)
         context.sharedFolders = folders
         return context
     }

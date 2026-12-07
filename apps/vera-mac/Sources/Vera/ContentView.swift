@@ -81,12 +81,7 @@ struct ContentView: View {
         .background(WindowButtonsPlacer(fullScreen: $fullScreen))
         .ignoresSafeArea(.container, edges: .top)
         .task { await store.connect() }
-        .onChange(of: store.grantConsentTick) { _, _ in
-            let missing = [NativeFolderTools.toolID, NativeCommandTools.toolID].filter { !config.nativeSettings.enabledToolIDs.contains($0) }
-            guard !missing.isEmpty else { return }
-            for id in missing { config.setNativeTool(id, enabled: true) }
-            try? config.save()
-        }
+        .onChange(of: store.grantConsentTick) { _, _ in config.enableFolderTools() }
         .modifier(CompanionAttentionWindow())
         .modifier(MessageActionsHost())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
