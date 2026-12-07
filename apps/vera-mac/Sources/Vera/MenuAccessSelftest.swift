@@ -10,10 +10,10 @@ enum MenuAccessSelftest {
     }
 
     static func run() async throws {
-        NSApplication.shared.setActivationPolicy(.accessory)
         let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApplication.shared.accessibilityAttributeValue(enhanced) ?? false
         NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
-        defer { NSApplication.shared.accessibilitySetValue(false, forAttribute: enhanced) }
+        defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
         settle()
         let manager = FileManager.default
         let base = manager.temporaryDirectory.appendingPathComponent("menu-access-\(UUID().uuidString)", isDirectory: true)
@@ -37,8 +37,13 @@ enum MenuAccessSelftest {
                   "the composer's plus menu is a menu button that can be pressed")
         try check(menuButtons(ConversationTopBar(conversation: chat), store: store, config: config) == 1,
                   "the top bar's more menu is a menu button that can be pressed in an ordinary chat")
-        try check(menuButtons(SidebarRow(convo: chat), store: store, config: config) == 1,
+        try check(menuButtons(SidebarChatEntry(convo: chat, selected: true), store: store, config: config) == 1,
                   "a sidebar chat's options can be pressed without hovering")
+        try check(buttons(SidebarChatEntry(convo: chat, selected: true), store: store, config: config) >= 1,
+                  "the sidebar chat itself can still be pressed beside its options")
+        let sidebar = VeraSidebar(collapsed: .constant(false), search: .constant(""), workflowEditor: WorkflowEditorStore(), onSelect: { _ in })
+        try check(menuButtons(sidebar.environmentObject(UpdateChecker()), store: store, config: config) >= 1,
+                  "the sidebar's More destinations menu can be pressed")
         try check(menuButtons(SidebarRow(convo: chat, revealsOptions: true), store: store, config: config) == 1,
                   "a sidebar chat shows one options menu while it's revealed, not two")
 
@@ -52,7 +57,7 @@ enum MenuAccessSelftest {
         let profile = Binding.constant(CompanionProfileState(launchedAt: Date()))
         try check(menuButtons(ConversationTopBar(profile: profile, conversation: companion), store: store, config: config) == 1,
                   "the top bar's more menu can be pressed in the companion's conversation")
-        print("  menu access OK (the composer's plus menu, the top bar's more menu and each sidebar chat's options are menu buttons that can be pressed, at rest and in the companion's conversation)")
+        print("  menu access OK (the composer's plus menu, the top bar's more menu, each sidebar chat's options and the sidebar's More destinations are menu buttons that can be pressed, at rest and in the companion's conversation)")
     }
 
     static func menuButtons<Content: View>(_ view: Content, store: ChatStore, config: ConfigStore) -> Int {
@@ -94,6 +99,27 @@ enum MenuAccessSelftest {
     static func role(_ object: NSObject) -> String { (send(object, "accessibilityRole") as? String) ?? "" }
 
     static func children(_ object: NSObject) -> [Any] { (send(object, "accessibilityChildren") as? [Any]) ?? [] }
+
+    static func buttons<Content: View>(_ view: Content, store: ChatStore, config: ConfigStore) -> Int {
+        let root = view.environmentObject(store).environmentObject(config).frame(width: 640, height: 240)
+        let hosting = NSHostingView(rootView: root)
+        hosting.frame = NSRect(x: 0, y: 0, width: 640, height: 240)
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 640, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        hosting.layoutSubtreeIfNeeded()
+        settle()
+        let count = pressable(window, role: NSAccessibility.Role.button.rawValue)
+        window.orderOut(nil)
+        window.contentView = nil
+        return count
+    }
+
+    static func pressable(_ element: Any, role wanted: String) -> Int {
+        guard let object = element as? NSObject else { return 0 }
+        let own = role(object) == wanted && object.responds(to: NSSelectorFromString("accessibilityPerformPress")) ? 1 : 0
+        return own + children(object).reduce(0) { $0 + pressable($1, role: wanted) }
+    }
 
     static func pressableMenus(_ element: Any) -> Int {
         guard let object = element as? NSObject else { return 0 }

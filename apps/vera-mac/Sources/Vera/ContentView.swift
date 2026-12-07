@@ -146,15 +146,12 @@ struct SidebarRow: View {
 
     static func optionsLabel(_ title: String) -> String { "Options for \(title)" }
 
-    private func beginRename() {
-        renameText = convo.title
-        renaming = true
-    }
-
-    @ViewBuilder private var menuItems: some View {
-        Button("Rename", action: beginRename)
+    @ViewBuilder
+    static func items(_ convo: Conversation, store: ChatStore, rename: @escaping () -> Void, instructions: @escaping () -> Void,
+                      onPin: @escaping () -> Void, onMemoryExclusion: @escaping () -> Void, onDelete: @escaping () -> Void) -> some View {
+        Button("Rename", action: rename)
         Button(convo.pinned ? "Unpin" : "Pin", action: onPin)
-        Button("Instructions…") { editingInstructions = true }
+        Button("Instructions…", action: instructions)
         if !store.projects.isEmpty {
             Menu("Move to project") {
                 ForEach(store.projects) { project in
@@ -172,29 +169,32 @@ struct SidebarRow: View {
         Button("Delete", role: .destructive, action: onDelete)
     }
 
-    private func optionsMenu(shown: Bool) -> some View {
-        Menu { menuItems } label: {
-            InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
-                .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
-                .opacity(shown ? 1 : 0)
-                .accessibilityHidden(false)
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
+    static func moreIcon(shown: Bool) -> some View {
+        InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
+            .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
+            .opacity(shown ? 1 : 0)
+            .accessibilityHidden(false)
+    }
+
+    private func beginRename() {
+        renameText = convo.title
+        renaming = true
+    }
+
+    private var menuItems: some View {
+        Self.items(convo, store: store, rename: beginRename, instructions: { editingInstructions = true },
+                   onPin: onPin, onMemoryExclusion: onMemoryExclusion, onDelete: onDelete)
     }
 
     var body: some View {
         SidebarChatRowLabel(title: convo.title) {
             if hovering || revealsOptions {
-                optionsMenu(shown: true)
+                Menu { menuItems } label: { Self.moreIcon(shown: true) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
             } else if convo.pinned {
                 InterfaceIconView(icon: .pin, size: InterfaceIconSize.mark)
                     .foregroundStyle(Theme.textSecondary)
-            }
-        }
-        .overlay(alignment: .trailing) {
-            if !(hovering || revealsOptions) {
-                optionsMenu(shown: false).padding(.trailing, SidebarMetrics.inset).allowsHitTesting(false)
             }
         }
         .onHover { hovering = $0 }
@@ -206,6 +206,66 @@ struct SidebarRow: View {
         }
         .sheet(isPresented: $editingInstructions) {
             ConversationInstructionsEditor(conversation: convo)
+        }
+    }
+}
+
+struct SidebarRowOptions: View {
+    @EnvironmentObject var store: ChatStore
+    let convo: Conversation
+    var onPin: () -> Void = {}
+    var onRename: (String) -> Void = { _ in }
+    var onMemoryExclusion: () -> Void = {}
+    var onDelete: () -> Void = {}
+    @State private var renaming = false
+    @State private var renameText = ""
+    @State private var editingInstructions = false
+
+    var body: some View {
+        Menu {
+            SidebarRow.items(convo, store: store, rename: { renameText = convo.title; renaming = true },
+                             instructions: { editingInstructions = true },
+                             onPin: onPin, onMemoryExclusion: onMemoryExclusion, onDelete: onDelete)
+        } label: { SidebarRow.moreIcon(shown: false) }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(SidebarRow.optionsLabel(convo.title))
+        .alert("Rename chat", isPresented: $renaming) {
+            TextField("Title", text: $renameText)
+            Button("Rename") { onRename(renameText) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $editingInstructions) {
+            ConversationInstructionsEditor(conversation: convo)
+        }
+    }
+}
+
+struct SidebarChatEntry: View {
+    @EnvironmentObject var store: ChatStore
+    let convo: Conversation
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let id = convo.id
+        Button { store.select(id) } label: {
+            SidebarRow(convo: convo, onPin: { store.togglePin(id) },
+                       onRename: { store.renameConversation(id, title: $0) },
+                       onMemoryExclusion: { store.toggleMemoryExclusion(id) },
+                       onDelete: { store.deleteConversation(id) })
+        }
+        .buttonStyle(SidebarRowStyle(selected: selected))
+        .accessibilityLabel(convo.title).accessibilityAddTraits(selected ? [.isSelected] : [])
+        .onHover { hovering = $0 }
+        .overlay(alignment: .trailing) {
+            if !hovering {
+                SidebarRowOptions(convo: convo, onPin: { store.togglePin(id) },
+                                  onRename: { store.renameConversation(id, title: $0) },
+                                  onMemoryExclusion: { store.toggleMemoryExclusion(id) },
+                                  onDelete: { store.deleteConversation(id) })
+                    .padding(.trailing, SidebarMetrics.inset)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }
