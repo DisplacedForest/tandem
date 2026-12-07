@@ -134,7 +134,13 @@ struct ConversationRulesButton: View {
         !inProject && saved
     }
 
-    private var tightened: Bool { !store.selectedConversationRules.isEmpty || !store.approvedCommandRecords(for: store.selectedID).isEmpty }
+    static func label(stricter: Bool, allowedHere: Bool) -> String {
+        stricter ? "Stricter rules for this chat" : allowedHere ? "Rules for this chat" : "Rules"
+    }
+
+    private var stricter: Bool { !store.selectedConversationRules.isEmpty }
+    private var allowedHere: Bool { !store.approvedCommandRecords(for: store.selectedID).isEmpty }
+    private var tightened: Bool { stricter || allowedHere }
 
     var body: some View {
         Button {
@@ -142,7 +148,7 @@ struct ConversationRulesButton: View {
         } label: {
             HStack(spacing: 5) {
                 InterfaceIconView(icon: .rules, size: InterfaceIconSize.small)
-                Text(tightened ? "Stricter rules for this chat" : "Rules").font(.system(size: 12, weight: .medium))
+                Text(Self.label(stricter: stricter, allowedHere: allowedHere)).font(.system(size: 12, weight: .medium))
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(Capsule().fill(Theme.surface))

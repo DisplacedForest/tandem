@@ -89,6 +89,10 @@ enum ProjectFolderSelftest {
         try check(!narrowed.contains(NativeFolderTools.filesOff) && !narrowed.contains(NativeFolderTools.commandsOff),
                   "with both switches on, handed-off work isn't told they're off just because it wasn't given those tools: \(narrowed)")
 
+        try check(ConversationRulesButton.label(stricter: false, allowedHere: false) == "Rules"
+                  && ConversationRulesButton.label(stricter: false, allowedHere: true) == "Rules for this chat"
+                  && ConversationRulesButton.label(stricter: true, allowedHere: true) == "Stricter rules for this chat",
+                  "a chat that only has commands allowed here isn't labeled stricter")
         try check(!ConversationRulesButton.besideChips(inProject: true, saved: true),
                   "in a project chat the rules entry point sits in the project row, not beside folder chips")
         try check(ConversationRulesButton.besideChips(inProject: false, saved: true),
