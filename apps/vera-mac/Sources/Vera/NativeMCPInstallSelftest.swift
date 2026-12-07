@@ -231,77 +231,16 @@ enum NativeMCPInstallSelftest {
         for id in kinds { await manager.connect(id) }
         let reported: (Int) -> Set<String> = { index in Set(manager.servers[index].tools.map(\.id)) }
         try check(manager.servers.allSatisfy(\.connected) && reported(0).count == 78, "the fixture services should connect")
-        store.connectAddedService(kinds[0], scopes: Set(IntegrationsText.scopeKeys))
-        try check(store.dotProfile.connectedToolIDs == nil, "an open selection should stay open")
-        store.saveDotProfile { $0.connectedToolIDs = ["notes"] }
-        manager.refresh()
-        try check(store.dotProfile.connectedToolIDs == ["notes"], "services taken out should stay out")
-        store.connectAddedService(kinds[0], scopes: ["focused"])
-        try check(store.dotProfile.connectedToolIDs == ["notes"], "a service kept from the companion should not join")
-        for id in kinds { await manager.disconnect(id) }
-        store.connectAddedService(kinds[0], scopes: Set(IntegrationsText.scopeKeys))
-        for id in kinds { await manager.connect(id) }
-        try check(store.dotProfile.connectedToolIDs?.isSuperset(of: reported(0)) == true, "an added service should join once it reports its tools")
-        try check(store.dotProfile.connectedToolIDs?.isDisjoint(with: reported(1)) == true, "the other service should stay out")
-        await manager.disconnect(kinds[0])
+        store.ensureVeraThread()
+        let saved = store.dotProfile
+        try check(store.companionWorkerTools()?.enabled.isSuperset(of: reported(0).union(reported(1))) == true, "every connected service should reach the companion's work")
         offered.add(tool("stub_78", readOnly: true))
-        await manager.connect(kinds[0])
-        try check(reported(0).count == 79 && store.dotProfile.connectedToolIDs?.isSuperset(of: reported(0)) == true, "a tool the service adds later should join")
-        _ = try ChatStore.companionRequest("Check the stubs.", connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted(), said: "")
-
-        let marker = "service:" + kinds[0]
-        let left = "left:" + kinds[0]
-        let notes = NativeDotServiceOption(id: "notes", name: "Notes", detail: "", toolIDs: ["notes"])
         await manager.disconnect(kinds[0])
-        try check(store.dotConnectedToolIDs(selected: ["notes"], options: [notes]) == ["notes", marker], "saving the companion's services should keep one that isn't connected")
-        try check(store.dotConnectedToolIDs(selected: [], options: [notes]) == [marker], "taking one service out should leave the ones out of sight")
-        store.saveDotProfile { $0.connectedToolIDs = nil }
-        try check(store.dotConnectedToolIDs(selected: [], options: [notes]) == Set(kinds.map { "service:" + $0 }), "narrowing should keep the services it can't see")
-
-        offered.set([tool("stub_old", readOnly: true), tool("stub_current", readOnly: true)])
-        store.saveDotProfile { $0.connectedToolIDs = ["notes", marker] }
         await manager.connect(kinds[0])
+        try check(reported(0).count == 79 && store.companionWorkerTools()?.enabled.isSuperset(of: reported(0)) == true, "a tool the service adds later should reach the companion")
         await manager.disconnect(kinds[1])
-        let shown = { [notes, NativeDotServiceOption(id: marker, name: "Stub", detail: "", toolIDs: reported(0))] }
-        let picked = store.dotConnectedToolIDs(selected: ["notes", marker], options: shown())
-        try check(picked?.contains(marker) == true && picked?.isSuperset(of: reported(0)) == true, "choosing a service should remember the service")
-        offered.set([tool("stub_renamed", readOnly: true)])
-        await manager.disconnect(kinds[0])
-        await manager.connect(kinds[0])
-        try check(store.dotProfile.connectedToolIDs?.isSuperset(of: reported(0)) == true && reported(0).count == 1, "a service that renames every tool should stay chosen")
-        let taken = store.dotConnectedToolIDs(selected: ["notes"], options: shown())
-        try check(taken?.contains(left) == true && taken?.contains(marker) == false && taken?.isDisjoint(with: reported(0)) == true, "a service taken out should be recorded as out")
-        store.saveDotProfile { $0.connectedToolIDs = taken }
-        offered.set([tool("stub_old", readOnly: true)])
-        await manager.disconnect(kinds[0])
-        await manager.connect(kinds[0])
-        try check(store.dotProfile.connectedToolIDs == taken && store.dotToolIDs(base: reported(0).union(["notes"])) == ["notes"], "a tool that comes back shouldn't bring its service back")
-
-        offered.set([tool("stub_old", readOnly: true)])
-        store.saveDotProfile { $0.connectedToolIDs = reported(0) }
-        manager.refresh()
-        try check(store.dotProfile.connectedToolIDs?.contains(marker) == true, "a selection made before services were remembered should remember them")
-
-        let sheet = shown() + [NativeDotServiceOption(id: "web", name: "Web", detail: "", toolIDs: ["web"])]
-        offered.add(tool("stub_late", readOnly: true))
-        await manager.disconnect(kinds[0])
-        await manager.connect(kinds[0])
-        try check(store.dotConnectedToolIDs(selected: [marker, "notes"], options: sheet)?.isSuperset(of: reported(0)) == true && reported(0).count == 2,
-                  "saving a sheet opened before a tool arrived should keep the tool")
-
-        let legacy = reported(0)
-        await manager.disconnect(kinds[0])
-        store.saveDotProfile { $0.connectedToolIDs = legacy.union(["notes"]) }
-        let unseen = store.dotConnectedToolIDs(selected: ["notes"], options: [notes])
-        try check(unseen?.isSuperset(of: legacy) == true, "a selection from before should survive a save while its service is unreachable")
-        store.saveDotProfile { $0.connectedToolIDs = unseen }
-        await manager.connect(kinds[0])
-        try check(store.dotProfile.connectedToolIDs?.contains(marker) == true, "it should be remembered once the service reports")
-
-        store.saveDotProfile { $0.connectedToolIDs = legacy.union(["notes", left]) }
-        try check(store.dotToolIDs(base: legacy.union(["notes"])) == ["notes"] && !store.dotSelectedServices(shown()).contains(marker), "a service taken out should stay out whatever ids remain")
-        store.connectAddedService(kinds[0], scopes: Set(IntegrationsText.scopeKeys))
-        try check(store.dotProfile.connectedToolIDs?.contains(left) == false && store.dotToolIDs(base: legacy) == legacy, "adding it again should bring it back")
+        try check(store.companionWorkerTools()?.enabled.isDisjoint(with: reported(1)) == true || reported(1).isEmpty, "a disconnected service should not reach the companion")
+        try check(store.dotProfile == saved, "connecting and disconnecting services should never change the companion's profile")
     }
 
     final class Offered: @unchecked Sendable {

@@ -333,13 +333,13 @@ extension SelfTest {
 
         func titles(_ items: [ConversationTopBarMenuItem]) -> [String] { items.map(\.title) }
         try require(titles(ConversationTopBarModel.companionMenu(name: named, profileOpen: false, paused: false))
-                    == ["Open Ada's profile", "Pause", "Companion settings"], "The companion menu, profile closed")
+                    == ["Open Ada's profile", "Pause", "Start over\u{2026}"], "The companion menu, profile closed")
         try require(titles(ConversationTopBarModel.companionMenu(name: named, profileOpen: true, paused: true))
-                    == ["Close Ada's profile", "Resume", "Companion settings"], "The companion menu, profile open and paused")
+                    == ["Close Ada's profile", "Resume", "Start over\u{2026}"], "The companion menu, profile open and paused")
         try require(titles(ConversationTopBarModel.companionMenu(name: unnamed, profileOpen: false, paused: true))
-                    == ["Open your companion's profile", "Resume", "Companion settings"], "The unnamed companion menu")
+                    == ["Open your companion's profile", "Resume", "Start over\u{2026}"], "The unnamed companion menu")
         let actions = ConversationTopBarModel.companionMenu(name: unnamed, profileOpen: true, paused: false).map(\.action)
-        try require(actions == [.toggleProfile, .pause, .companionSettings], "The companion menu acts on the profile, pause and settings")
+        try require(actions == [.toggleProfile, .pause, .startOver], "The companion menu acts on the profile, pause and start over")
 
         let projects = [ConversationTopBarShot.project("garden", "Garden"), ConversationTopBarShot.project("house", "House")]
         try require(ConversationTopBarModel.chatMenu(nil, projects: projects, companionThread: false).isEmpty, "No chat, no menu")

@@ -120,8 +120,9 @@ final class ChatStore: ObservableObject {
         companionError = error.plain(name: companionName)
     }
 
-    func reportCompanionConfigurationError(_ lead: String, description: String, tail: String = "") {
-        let error = CompanionConfigurationError(lead: lead, detail: description + tail)
+    func reportCompanionConfigurationError(_ lead: String, cause: any Error) {
+        Self.companionLog.error("\(lead, privacy: .public) \(String(describing: cause), privacy: .public)")
+        let error = CompanionConfigurationError(lead: lead)
         companionConfigurationError = error
         chatConfigurationError = error.plain(name: companionName)
     }
@@ -200,7 +201,6 @@ final class ChatStore: ObservableObject {
     let turnDeclineSource = NativeDeclineSource()
     private(set) var nativeMemoryService: (any NativeMemoryServing)?
     let nativeMCP: NativeMCPManager?
-    var serviceReports: AnyCancellable?
     let serviceRuleRecovery = NativeServiceRuleRecovery()
     var serviceRuleTags: AnyCancellable?
     private var nativeToolRegistry: NativeToolRegistry
@@ -250,6 +250,7 @@ final class ChatStore: ObservableObject {
     var nativeScheduleStore: NativeScheduleStore?
     @Published var dotProfile = NativeDotProfile()
     @Published var dotProfileLoaded = false
+    @Published var dotProfileReady = true
     var dotResetGeneration = 0
     var companionNameWriter: ((String) throws -> Void)?
     var companionNameResolver: (() -> String?)?
@@ -846,7 +847,7 @@ final class ChatStore: ObservableObject {
             resolveCompanionConfigurationError(CompanionErrorCopy.threadLead)
         } catch {
             veraThreadID = nil
-            reportCompanionConfigurationError(CompanionErrorCopy.threadLead, description: error.localizedDescription)
+            reportCompanionConfigurationError(CompanionErrorCopy.threadLead, cause: error)
         }
     }
 
@@ -1927,7 +1928,7 @@ final class ChatStore: ObservableObject {
         do {
             try purgeConversation(id)
         } catch {
-            chatConfigurationError = "The conversation couldn't be removed: \(error.localizedDescription)"
+            reportCompanionConfigurationError(CompanionErrorCopy.resetLead, cause: error)
         }
         conversations.removeAll { $0.id == id }
         drafts.removeValue(forKey: id)

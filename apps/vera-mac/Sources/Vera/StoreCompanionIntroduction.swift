@@ -18,8 +18,7 @@ extension ChatStore {
                 companionNameAsk = .firstOpen
                 return
             }
-            let configured = !dotProfile.needsIntroduction && (dotProfile.setupCompleted || dotProfile.connectedToolIDs != nil
-                || companionHasSavedName)
+            let configured = !dotProfile.needsIntroduction && (dotProfile.setupCompleted || companionHasSavedName)
             var event = NativeCompanionEvent(kind: configured ? .welcome : .introduction, key: "opening")
             if !configured, companionName == nil, asksForCompanionName, companionNamePromptDismissed { event.observation = NativeCompanionEvent.nameDeclined }
             try enqueueCompanionEvent(event, conversationIndex: index)

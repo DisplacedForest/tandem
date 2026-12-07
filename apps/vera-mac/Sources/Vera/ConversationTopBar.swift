@@ -16,7 +16,7 @@ enum ConversationTopBarAction: Hashable, Sendable {
     case toggleProfile
     case pause
     case resume
-    case companionSettings
+    case startOver
     case rename
     case pin
     case unpin
@@ -32,7 +32,7 @@ enum ConversationTopBarAction: Hashable, Sendable {
         case .toggleProfile: "toggle-profile"
         case .pause: "pause"
         case .resume: "resume"
-        case .companionSettings: "companion-settings"
+        case .startOver: "start-over"
         case .rename: "rename"
         case .pin: "pin"
         case .unpin: "unpin"
@@ -128,7 +128,7 @@ enum ConversationTopBarModel {
         [
             ConversationTopBarMenuItem(title: CompanionProfileCopy.toggleTitle(name: name, open: profileOpen), action: .toggleProfile),
             ConversationTopBarMenuItem(title: paused ? "Resume" : "Pause", action: paused ? .resume : .pause),
-            ConversationTopBarMenuItem(title: "Companion settings", action: .companionSettings),
+            ConversationTopBarMenuItem(title: "Start over\u{2026}", action: .startOver),
         ]
     }
 
@@ -180,7 +180,8 @@ struct ConversationTopBar: View {
     @State private var renameTarget: ConversationTopBarTarget?
     @State private var renameText = ""
     @State private var instructionsTarget: ConversationTopBarTarget?
-    @State private var showingCompanionSettings = false
+    @State private var confirmingStartOver = false
+    @State private var removal = NativeDotRemovalSummary()
     @State private var moreHovering = false
 
     private var companion: Bool { profile != nil }
@@ -224,8 +225,11 @@ struct ConversationTopBar: View {
         .sheet(item: $instructionsTarget) { target in
             if let captured = target.instructionsSubject(in: store) { ConversationInstructionsEditor(conversation: captured) }
         }
-        .sheet(isPresented: $showingCompanionSettings) {
-            DotSettingsView().environmentObject(store).environmentObject(config)
+        .confirmationDialog(DotProfileCopy.startOverTitle(mention), isPresented: $confirmingStartOver, titleVisibility: .visible) {
+            Button("Start over", role: .destructive) { _ = store.resetDot() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removal.sentence(name: store.companion.leading))
         }
     }
 
@@ -328,7 +332,9 @@ struct ConversationTopBar: View {
         case .toggleProfile: toggleProfile()
         case .pause: store.setDotState(.paused)
         case .resume: store.setDotState(.active)
-        case .companionSettings: showingCompanionSettings = true
+        case .startOver:
+            removal = store.dotRemovalSummary()
+            confirmingStartOver = true
         case .rename:
             guard let target = ConversationTopBarTarget(conversation) else { return }
             renameTarget = target

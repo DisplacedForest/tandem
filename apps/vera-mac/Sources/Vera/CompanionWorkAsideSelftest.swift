@@ -97,7 +97,6 @@ enum CompanionWorkAsideFixture {
         try await cancelAfterGenerationMoved()
         try await quickPickUpResearch()
         try await changeLongRequest()
-        try await changeCannotBeBuilt()
         try await changeAfterFinish()
         try await refusals()
         try await injectedText()
@@ -105,7 +104,7 @@ enum CompanionWorkAsideFixture {
         try await carriedOver()
         try sweep()
         try await withdrawnDuringOwnStart()
-        print("  companion work aside OK (put aside before it starts, put aside during a model request, put aside during an outside call, a run that ignores the hold, relaunch while put aside, pick back up, put aside while a question is waiting, pick up under a tightened rule, unknown saved state, stopping something put aside, pick up before the step ends, model requests skipped for held work, reservation refused while held, hold between the broker's look and reservation, interrupted request resumes, approval kept across a hold, read retry held, put aside by talking, two possible matches, pick back up by talking, pick up before the hold lands, change, change waits for the stop, change after a relaunch, change waits while the companion is paused, saved change withdrawn by stopping, refused replacement, withdrawn while another starts, replacement already started can only be stopped, starting a change is one step, withdrawn before the start, prepared then relaunched, action known only to the ledger is carried, combining action is carried, saved change rests while the companion is paused, too long for the tools, canceled request after the work moved on, quick pick up of research, change to a long request, change that can't be built, change after it finished, changed work starts clean, not typed, not first, replayed turn, started after, injected text, ordinary chat, carried over, copy)")
+        print("  companion work aside OK (put aside before it starts, put aside during a model request, put aside during an outside call, a run that ignores the hold, relaunch while put aside, pick back up, put aside while a question is waiting, pick up under a tightened rule, unknown saved state, stopping something put aside, pick up before the step ends, model requests skipped for held work, reservation refused while held, hold between the broker's look and reservation, interrupted request resumes, approval kept across a hold, read retry held, put aside by talking, two possible matches, pick back up by talking, pick up before the hold lands, change, change waits for the stop, change after a relaunch, change waits while the companion is paused, saved change withdrawn by stopping, refused replacement, withdrawn while another starts, replacement already started can only be stopped, starting a change is one step, withdrawn before the start, prepared then relaunched, action known only to the ledger is carried, combining action is carried, saved change rests while the companion is paused, too long for the tools, canceled request after the work moved on, quick pick up of research, change to a long request, change after it finished, changed work starts clean, not typed, not first, replayed turn, started after, injected text, ordinary chat, carried over, copy)")
     }
 
     nonisolated static func researchPayload(_ query: String = "Find the oldest oak in the park") throws -> Data {
@@ -258,7 +257,7 @@ enum CompanionWorkAsideFixture {
         let watered = CompanionTalkBox<[String]>([])
         let tools = [waterTool(entered, gate, watered)]
         let thread = harness.thread
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         let fixed = harness
         let id = try fixed.create("Water the north and south beds")
         let running = Task { try await fixed.step() }
@@ -549,7 +548,7 @@ enum CompanionWorkAsideFixture {
         let gate = NativeSessionGate()
         let tools = NativeCompanionHarness.tools(harness.service, reconcile: false)
         let thread = harness.thread
-        harness.environment.context = { _, _ in
+        harness.environment.context = { _ in
             if armed.value {
                 armed.value = false
                 entered.value = true
@@ -716,7 +715,7 @@ enum CompanionWorkAsideFixture {
             let grants = NativeFolderGrantSource()
             let tools = NativeCompanionHarness.tools(NativeCompanionFakeService(), reconcile: false)
             let environment = NativeCompanionWorkerEnvironment(
-                context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+                context: { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
                 authority: { conversation, request in
                     NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
                 },
@@ -1362,7 +1361,7 @@ enum CompanionWorkAsideFixture {
     }
 
     static func changeRequest(_ work: String) throws -> NativeResearchTaskRequest {
-        try ChatStore.companionRequest(work, connectedToolIDs: nil, said: "Change it.")
+        try ChatStore.companionRequest(work, said: "Change it.")
     }
 
     static func changeIsOneStep() async throws {
@@ -1483,7 +1482,7 @@ enum CompanionWorkAsideFixture {
         let harness = try await asideHarness(released: released, workers: { exchange in
             let ledger = NativeEffectLedgerStore(database: exchange.store.database)
             let environment = NativeCompanionWorkerEnvironment(
-                context: { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
+                context: { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: "companion-thread-1", tools: tools) },
                 authority: { conversation, request in
                     NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request), grantsRevision: grants.revision)
                 },
@@ -1754,24 +1753,6 @@ enum CompanionWorkAsideFixture {
         await harness.engine.stop()
     }
 
-    static func changeCannotBeBuilt() async throws {
-        let ask = "Actually make it five libraries."
-        let released = CompanionTalkBox(false)
-        let harness = try await asideHarness(released: released, reply: changeReply(ask, "libraries"))
-        defer { Task { await finishAside(harness, released) } }
-        let old = try await Talk.start(harness, Talk.libraries)
-        try await Talk.settle(harness, old, .going)
-        try await Talk.eventually("The work is running") { (try? Talk.engineRecord(harness, old))??.state == .running }
-        harness.store.dotProfile.connectedToolIDs = ["notes\u{0007}"]
-        let count = try harness.repository.taskReferences(conversationID: nil).count
-        let reply = try await Talk.send(harness, ask)
-        let result = Talk.results(reply).first ?? ""
-        let now = try harness.repository.taskReference(id: old.id)
-        try require(result.contains(CompanionHoldCopy.couldNotChange) && result.contains("\"changed\":false"), "A replacement that can't be built is refused: \(result)")
-        try require(now?.cancelRequested == false && now?.pendingChange == nil && (try record(harness, old)).state == .running
-                    && (try harness.repository.taskReferences(conversationID: nil)).count == count, "The old work is not stopped")
-    }
-
     static func pickUpBeforeHoldLands() async throws {
         let ask = "Pick the library research back up."
         let released = CompanionTalkBox(false)
@@ -1895,7 +1876,7 @@ enum CompanionWorkAsideFixture {
         try harness.repository.saveMessage(user, conversationID: harness.threadID, ordinal: 9000)
         try harness.repository.saveMessage(assistant, conversationID: harness.threadID, ordinal: 9001)
         let later = try await service.submit(origin: NativeTaskOrigin(conversationID: harness.threadID, userMessageID: user.id, assistantMessageID: assistant.id),
-                                             request: try ChatStore.companionRequest(Talk.seeds, connectedToolIDs: nil, said: ""))
+                                             request: try ChatStore.companionRequest(Talk.seeds, said: ""))
         harness.store.reloadNativeTaskReferences()
         try await Talk.settle(harness, later, .going)
         open.value = true

@@ -647,7 +647,7 @@ enum ServiceRulesSelftest {
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = harness.thread
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
         let narrow = try conditions(["category": .string("beacon")], free: ["label"], binding: live)
         try harness.saveRecords([
             record(.allow, tool: id),

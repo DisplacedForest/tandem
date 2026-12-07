@@ -3,9 +3,9 @@ import SwiftUI
 
 @MainActor
 enum NameStylingShot {
-    static let views: Set<String> = ["name-dot-settings-reset-failed", "name-dot-settings", "name-surfaces", "name-surfaces-chat", "name-appearance-draft",
+    static let views: Set<String> = ["name-surfaces", "name-surfaces-chat", "name-appearance-draft",
                                      "name-not-connected", "name-not-connected-chat", "name-artifacts-filter", "name-scheduled-paused",
-                                     "name-thread-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
+                                     "name-thread-error", "name-thread-load-error", "name-saved-report", "name-saved-approval", "name-saved-scheduled",
                                      "name-saved-library", "name-library-after-reset", "name-panel-after-reset"]
 
     static func render(to path: String, view: String, appearance: String) {
@@ -24,13 +24,6 @@ enum NameStylingShot {
         let size: NSSize
         let root: AnyView
         switch view {
-        case "name-dot-settings":
-            size = NSSize(width: 560, height: 700)
-            root = AnyView(DotSettingsView())
-        case "name-dot-settings-reset-failed":
-            size = NSSize(width: 560, height: 760)
-            store.reportCompanionConfigurationError(CompanionErrorCopy.resetLead, description: "The disk is full.", tail: CompanionErrorCopy.resetTail)
-            root = AnyView(DotSettingsView(showsResetFailure: true))
         case "name-appearance-draft":
             size = NSSize(width: 680, height: 470)
             let fixture = CompanionAppearanceFixtureStore()
@@ -86,16 +79,23 @@ enum NameStylingShot {
             size = NSSize(width: 900, height: 620)
             store.section = .vera
             store.openVeraThread()
-            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, cause: CocoaError(.fileWriteOutOfSpace))
+            root = AnyView(ChatPane())
+        case "name-thread-load-error":
+            size = NSSize(width: 900, height: 620)
+            store.section = .vera
+            store.openVeraThread()
+            store.dotProfileReady = false
+            store.reportCompanionConfigurationError(CompanionErrorCopy.loadLead, cause: CocoaError(.fileReadCorruptFile))
             root = AnyView(ChatPane())
         case "name-surfaces-chat":
             size = NSSize(width: 720, height: 360)
             store.newConversation()
-            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, cause: CocoaError(.fileWriteOutOfSpace))
             root = AnyView(EmptyChatView().padding(20))
         default:
             size = NSSize(width: 720, height: 820)
-            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, cause: CocoaError(.fileWriteOutOfSpace))
             root = AnyView(
                 VStack(alignment: .leading, spacing: 18) {
                     PreferencesSettingsView()

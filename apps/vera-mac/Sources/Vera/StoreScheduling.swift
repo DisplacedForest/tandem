@@ -330,6 +330,7 @@ extension ChatStore {
 
     func fireSchedule(_ schedule: NativeSchedule, run: NativeScheduleRun, bind: NativeScheduleBind) async -> NativeScheduleFireResult {
         guard scheduleIsLive(schedule.id) else { return .skipped(Self.removedScheduleReason) }
+        guard dotProfileReady || !(schedule.runsAsCompanion || schedule.isCompanionWork) else { return .skipped("\(CompanionSavedText.marker) is paused.") }
         guard dotProfile.allowsScheduledRun(runsAsCompanion: schedule.runsAsCompanion) else { return .skipped("\(CompanionSavedText.marker) is paused.") }
         if dotProfile.missedWhilePaused(runsAsCompanion: schedule.runsAsCompanion, scheduledFor: run.scheduledFor) {
             return .skipped("Missed while \(CompanionSavedText.marker) was paused.")
@@ -355,6 +356,7 @@ extension ChatStore {
         reply.contentType = .runOrigin
         await bind(conversationID, reply.id.uuidString)
         guard scheduleIsLive(schedule.id) else { return .skipped(Self.removedScheduleReason) }
+        guard dotProfileReady || !(schedule.runsAsCompanion || schedule.isCompanionWork) else { return .skipped("\(CompanionSavedText.marker) is paused.") }
         guard dotProfile.allowsScheduledRun(runsAsCompanion: schedule.runsAsCompanion) else { return .skipped("\(CompanionSavedText.marker) is paused.") }
         if dotProfile.missedWhilePaused(runsAsCompanion: schedule.runsAsCompanion, scheduledFor: run.scheduledFor) {
             return .skipped("Missed while \(CompanionSavedText.marker) was paused.")

@@ -489,14 +489,19 @@ struct ChatPane: View {
                 HStack(alignment: .top, spacing: 8) {
                     InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(Theme.textSecondary)
                     CompanionLineText(line: error.line).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
+                    if error.lead == CompanionErrorCopy.loadLead {
+                        Button("Resume") { store.setDotState(.active) }
+                            .font(.system(size: 12))
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
                 .frame(maxWidth: ConversationMetrics.columnWidth)
                 .padding(.horizontal, 28)
                 .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
             }
             if let convo = conversation, !convo.messages.isEmpty {
                 ScrollViewReader { proxy in

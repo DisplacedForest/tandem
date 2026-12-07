@@ -32,9 +32,9 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
 
     func environment(database: DatabaseQueue) -> NativeCompanionWorkerEnvironment {
         var environment = NativeCompanionWorkerEnvironment(
-            context: { [weak self] _, connected in
+            context: { [weak self] _ in
                 guard let store = self?.lock.withLock({ self?.store }) else { return nil }
-                return await MainActor.run { store.companionWorkerContext(connectedToolIDs: connected) }
+                return await MainActor.run { store.companionWorkerContext() }
             },
             authority: { [weak self] conversation, request in
                 let sources = self?.lock.withLock { (self?.rules, self?.grants) }
@@ -85,7 +85,7 @@ extension ChatStore {
         NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in })
     }
 
-    func companionWorkerTools(connectedToolIDs: [String]?) -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
+    func companionWorkerTools() -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
         guard let threadID = veraThreadID else { return nil }
         var definitions = nativeSharedToolDefinitions
         let mcp = nativeMCP?.authority.definitions(scope: "worker") ?? []
@@ -101,8 +101,6 @@ extension ChatStore {
         for server in nativeMCP?.servers ?? [] {
             for tool in server.tools where nativeMCP?.authority.access.allowed(tool, scope: "worker") == true { enabled.insert(tool.id) }
         }
-        enabled = dotToolIDs(base: enabled)
-        if let connectedToolIDs { enabled.formIntersection(connectedToolIDs) }
         let extra = companionWorkerRelay.extraTools
         definitions.append(contentsOf: extra)
         enabled.formUnion(extra.map(\.id))
@@ -110,7 +108,7 @@ extension ChatStore {
     }
 
     func companionReach(said typed: String) -> NativeCompanionReach? {
-        guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
+        guard let reachable = companionWorkerTools() else { return nil }
         let tools = reachable.tools.filter { NativeCompanionWorker.allowsTool($0.id, unattended: false, typedRequest: typed) }
         var memberships: [String: NativeCompanionReach.Member] = [:]
         if let nativeMCP {
@@ -124,8 +122,8 @@ extension ChatStore {
         return NativeCompanionReach.build(tools: tools, memberships: memberships, catalog: catalog)
     }
 
-    func companionWorkerContext(connectedToolIDs: [String]?) -> NativeCompanionWorkerContext? {
-        guard let threadID = veraThreadID, let reachable = companionWorkerTools(connectedToolIDs: connectedToolIDs) else { return nil }
+    func companionWorkerContext() -> NativeCompanionWorkerContext? {
+        guard let threadID = veraThreadID, let reachable = companionWorkerTools() else { return nil }
         let source = nativeGrantSource
         let tools = reachable.tools
         let enabled = reachable.enabled

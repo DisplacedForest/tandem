@@ -11,18 +11,15 @@ extension SelfTest {
         let cases: [(String, String, String)] = [
             (pausedNote, "Paused with Ada", "Paused with your companion"),
             (NativeScheduleControls.title(.resumeAssistant), "Resume Ada", "Resume your companion"),
-            (DotProfileCopy.startOver, "Removes the conversation, what Ada remembered from it and its schedules. Your Library is kept.",
-             "Removes the conversation, what your companion remembered from it and its schedules. Your Library is kept."),
-            (DotProfileCopy.subtitle, "Choose what Ada can reach and set what asks first. You can change all of this later from the header.",
-             "Choose what your companion can reach and set what asks first. You can change all of this later from the header."),
             (ArtifactLibrarySelection.companionFilterTitle, "From Ada", "From your companion"),
             ("Ask anything. It goes to {name}'s thread.", "Ask anything. It goes to Ada's thread.", "Ask anything. It goes to your companion's thread."),
-            (CompanionErrorCopy.saveLead + "disk full", "Ada's settings couldn't be saved: disk full", "Your companion's settings couldn't be saved: disk full"),
-            (CompanionErrorCopy.clearLead + "disk full", "Ada's settings couldn't be cleared: disk full", "Your companion's settings couldn't be cleared: disk full"),
-            (CompanionErrorCopy.threadLead + "disk full", "Ada's thread couldn't be created: disk full", "Your companion's thread couldn't be created: disk full"),
-            (CompanionErrorCopy.loadLead + "disk full" + CompanionErrorCopy.loadTail,
-             "Ada's settings couldn't load: disk full Scheduled work is paused and no services are connected until the settings are saved again.",
-             "Your companion's settings couldn't load: disk full Scheduled work is paused and no services are connected until the settings are saved again."),
+            (CompanionErrorCopy.loadLead, "Scheduled work for Ada is paused because its saved state couldn't be read.",
+             "Scheduled work for your companion is paused because its saved state couldn't be read."),
+            (CompanionErrorCopy.pauseLead, "Ada couldn't be paused. Try again.", "Your companion couldn't be paused. Try again."),
+            (CompanionErrorCopy.resumeLead, "Ada couldn't be resumed. Try again.", "Your companion couldn't be resumed. Try again."),
+            (CompanionErrorCopy.saveLead, "Ada couldn't save that. Try again.", "Your companion couldn't save that. Try again."),
+            (CompanionErrorCopy.threadLead, "Ada's conversation couldn't be opened. Try again.", "Your companion's conversation couldn't be opened. Try again."),
+            (CompanionErrorCopy.resetLead, "Ada couldn't fully start over. Try again.", "Your companion couldn't fully start over. Try again."),
         ]
         for (template, named, unnamed) in cases {
             try require(template.contains(placeholder), "The template names the companion: \(template)")
@@ -51,13 +48,14 @@ extension SelfTest {
         try require(CompanionLine.literal("Keep {name}").plain(name: "Ada") == "Keep {name}", "Literal text is never filled in")
         try require(CompanionSentence.plain(NativeScheduleControls.title(.runNow), name: "Ada") == "Run now", "Other controls stay as they were")
 
+        struct Full: LocalizedError { var errorDescription: String? { "disk full" } }
         for name in ["Ada", nil] as [String?] {
             let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil)
             store.adoptAssistantName(name)
             let subject = name ?? "Your companion"
-            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "disk full")
-            let saved = CompanionLine.namedThenText(CompanionErrorCopy.saveLead, "disk full")
-            try require(store.chatConfigurationError == "\(subject)'s settings couldn't be saved: disk full", "The plain error is finished text")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, cause: Full())
+            let saved = CompanionLine.named(CompanionErrorCopy.saveLead)
+            try require(store.chatConfigurationError == "\(subject) couldn't save that. Try again.", "The plain error is finished text with no reason")
             try require(store.chatConfigurationErrorLine == saved, "Real text draws the styled line")
             try require(store.companionOpeningErrorLine == saved, "The opening view draws the styled line")
             try require(store.focusedChatConfigurationError == nil, "An ordinary chat is not shown the companion's error")
@@ -67,12 +65,12 @@ extension SelfTest {
             try require(store.companionError == store.chatConfigurationError && store.companionErrorLine == saved,
                         "A failed quick panel send shows the same styled line")
             store.adoptAssistantName("Moss")
-            try require(store.chatConfigurationError == "Moss's settings couldn't be saved: disk full" && store.chatConfigurationErrorLine == saved,
+            try require(store.chatConfigurationError == "Moss couldn't save that. Try again." && store.chatConfigurationErrorLine == saved,
                         "A rename carries into the error and keeps it styled")
-            try require(store.companionError == "Moss's settings couldn't be saved: disk full" && store.companionErrorLine == saved,
+            try require(store.companionError == "Moss couldn't save that. Try again." && store.companionErrorLine == saved,
                         "A rename carries into the quick panel's copy")
             store.adoptAssistantName(nil)
-            try require(store.chatConfigurationError == "Your companion's settings couldn't be saved: disk full" && store.chatConfigurationErrorLine == saved,
+            try require(store.chatConfigurationError == "Your companion couldn't save that. Try again." && store.chatConfigurationErrorLine == saved,
                         "Removing the name carries into the error")
             store.adoptAssistantName(name)
             store.chatConfigurationError = "Messages couldn't load: offline"
@@ -82,34 +80,33 @@ extension SelfTest {
             try require(store.companionErrorLine == saved, "The quick panel keeps its own styled line after the shared error is replaced")
             store.adoptAssistantName("Moss")
             try require(store.chatConfigurationError == "Messages couldn't load: offline", "A rename leaves an unrelated error alone")
-            try require(store.companionError == "Moss's settings couldn't be saved: disk full" && store.companionErrorLine == saved,
+            try require(store.companionError == "Moss couldn't save that. Try again." && store.companionErrorLine == saved,
                         "A rename still reaches the quick panel's line after the shared error is replaced")
             store.companionError = "Folders can be added from the main window."
             try require(store.companionPanelError == nil && store.companionErrorLine == .literal("Folders can be added from the main window."),
                         "Another quick panel error replaces the styled one")
             store.companionError = nil
             store.adoptAssistantName(name)
-            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "disk full")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, cause: Full())
             store.companionDraft = "hello"
             _ = store.sendCompanion()
             store.saveDotProfile { _ in }
             try require(store.chatConfigurationError == nil && store.companionConfigurationError == nil && store.companionError == nil,
                         "A save that works clears the earlier save error everywhere it showed")
-            store.reportCompanionConfigurationError(CompanionErrorCopy.threadLead, description: "disk full")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.threadLead, cause: Full())
             store.saveDotProfile { _ in }
-            try require(store.chatConfigurationErrorLine == .namedThenText(CompanionErrorCopy.threadLead, "disk full"),
+            try require(store.chatConfigurationErrorLine == .named(CompanionErrorCopy.threadLead),
                         "A save that works leaves a different companion error alone")
             store.chatConfigurationError = "Messages couldn't load: offline"
             store.saveDotProfile { _ in }
             try require(store.chatConfigurationError == "Messages couldn't load: offline", "A save that works leaves an unrelated error alone")
-            store.reportCompanionConfigurationError(CompanionErrorCopy.threadLead, description: "disk full")
+            store.reportCompanionConfigurationError(CompanionErrorCopy.threadLead, cause: Full())
             store.chatConfigurationError = nil
             try require(store.companionConfigurationError == nil && store.chatConfigurationErrorLine == nil, "Clearing the error clears the styled line")
-            store.reportCompanionConfigurationError(CompanionErrorCopy.loadLead, description: "bad {name} value", tail: CompanionErrorCopy.loadTail)
-            try require(store.chatConfigurationError == "\(subject)'s settings couldn't load: bad {name} value" + CompanionErrorCopy.loadTail,
-                        "A description holding the placeholder is kept word for word")
-            try require(store.chatConfigurationErrorLine == .namedThenText(CompanionErrorCopy.loadLead, "bad {name} value" + CompanionErrorCopy.loadTail),
-                        "That error still draws its own name styled")
+            struct Odd: LocalizedError { var errorDescription: String? { "bad {name} value" } }
+            store.reportCompanionConfigurationError(CompanionErrorCopy.loadLead, cause: Odd())
+            try require(store.chatConfigurationError == "Scheduled work for \(name ?? "your companion") is paused because its saved state couldn't be read.",
+                        "A reason holding the placeholder never reaches the line")
             store.chatConfigurationError = nil
         }
         try require(IntegrationsText.scopes(["focused", "assistant"]).plain(name: "Ada") == "Focused chats, Ada", "The scope list names the companion")
