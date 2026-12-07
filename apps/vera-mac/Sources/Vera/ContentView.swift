@@ -210,6 +210,7 @@ struct ChatPane: View {
     }
     @State private var highlightedMessageID: UUID?
     @State private var highlightVisible = false
+    @State private var openedWorkReport: NativeResearchArtifact?
     @State private var revealTask: Task<Void, Never>?
     @State private var revealConversationID: String?
     @StateObject private var transcriptContinuity = CompanionTranscriptContinuity()
@@ -422,7 +423,7 @@ struct ChatPane: View {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard applies() else { return }
                 remaining -= .milliseconds(350)
-                store.openedWorkDocument = artifact
+                openedWorkReport = artifact
             }
             try? await Task.sleep(for: remaining)
             guard applies() else { return }
@@ -448,7 +449,9 @@ struct ChatPane: View {
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard store.pendingHighlightMessageID == id else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
+            if let document { openedWorkReport = document }
             highlightedMessageID = id
             highlightVisible = true
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -524,7 +527,7 @@ struct ChatPane: View {
                         revealPendingSource(proxy)
                         revealPendingTask(proxy)
                     }
-                    .sheet(item: $store.openedWorkDocument) { NativeResearchReportView(artifact: $0) }
+                    .modifier(WorkDocumentSheet(document: $openedWorkReport))
                 }
                 if convo.isPersisted, store.isPulseConfigured {
                     HStack(spacing: 12) {

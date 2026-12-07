@@ -48,8 +48,10 @@ final class ChatStore: ObservableObject {
     private var drainingMemoryQueue = false
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
-    @Published var pendingHighlightMessageID: UUID?
-    @Published var openedWorkDocument: NativeResearchArtifact?
+    @Published var pendingHighlightMessageID: UUID? {
+        didSet { if pendingDocumentMessageID != pendingHighlightMessageID { pendingDocumentMessageID = nil } }
+    }
+    private(set) var pendingDocumentMessageID: UUID?
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]
@@ -892,6 +894,7 @@ final class ChatStore: ObservableObject {
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
+        if selectedID != id { pendingDocumentMessageID = nil }
         section = isVeraThread(id) ? .vera : .chat
         selectedID = id
         if !isVeraThread(id) { lastFocusedConversationID = id }
@@ -1307,6 +1310,20 @@ final class ChatStore: ObservableObject {
 
     func clearPendingHighlight(_ id: UUID) {
         if pendingHighlightMessageID == id { pendingHighlightMessageID = nil }
+    }
+
+    func openDocumentWhenShown(_ messageID: UUID) {
+        pendingDocumentMessageID = pendingHighlightMessageID == messageID ? messageID : nil
+    }
+
+    func takePendingDocument(_ messageID: UUID, in messages: [Message]) -> NativeResearchArtifact? {
+        guard pendingDocumentMessageID == messageID, pendingHighlightMessageID == messageID,
+              let message = messages.first(where: { $0.id == messageID }) else { return nil }
+        pendingDocumentMessageID = nil
+        return message.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
+            if case .artifact(let artifact) = block { return artifact }
+            return nil
+        }.first
     }
 
     func proposeDomainRecord(_ entry: NativeDomainEntry, label: String) throws {

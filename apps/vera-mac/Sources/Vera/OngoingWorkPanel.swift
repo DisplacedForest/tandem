@@ -132,27 +132,34 @@ extension ChatStore {
     func revealOngoingWork(_ reference: NativeTaskReference) {
         let target = reference.origin.conversationID
         guard conversations.contains(where: { $0.id == target }) else { return }
+        taskRevealGeneration &+= 1
+        pendingTaskReveal = nil
         if revealDeliveredResult(reference.id, conversationID: target) {
-            if let document = deliveredDocument(reference.id, conversationID: target) { openedWorkDocument = document }
+            if let messageID = deliveredMessageID(for: reference.id) { openDocumentWhenShown(messageID) }
             return
         }
-        taskRevealGeneration &+= 1
         if selectedID != target || !(section == .chat || section == .vera) { select(target) }
         pendingTaskReveal = reference.id.uuidString
-    }
-
-    func deliveredDocument(_ referenceID: UUID, conversationID: String) -> NativeResearchArtifact? {
-        guard let messageID = deliveredMessageID(for: referenceID),
-              let message = conversations.first(where: { $0.id == conversationID })?.messages.first(where: { $0.id == messageID }) else { return nil }
-        return message.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
-            if case .artifact(let artifact) = block { return artifact }
-            return nil
-        }.first
     }
 
     func stopOngoingWork(_ item: OngoingWorkItem) {
         guard item.stopTitle != nil else { return }
         cancelNativeTask(item.id)
+    }
+}
+
+struct OpenedWorkDocumentKey: PreferenceKey {
+    static let defaultValue: NativeResearchArtifact? = nil
+    static func reduce(value: inout NativeResearchArtifact?, nextValue: () -> NativeResearchArtifact?) { value = value ?? nextValue() }
+}
+
+struct WorkDocumentSheet: ViewModifier {
+    @Binding var document: NativeResearchArtifact?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $document) { NativeResearchReportView(artifact: $0) }
+            .preference(key: OpenedWorkDocumentKey.self, value: document)
     }
 }
 
