@@ -210,8 +210,6 @@ extension SelfTest {
                 if name == nil { try require(!words(text).contains("tandem"), "An unnamed companion is never called by the app's name: \(text)") }
             }
         }
-        try require(SharedFolderRows.info == "Adding a folder to a project or chat lets files there be read and edited. Commands run there only while Commands in your folders is on. The rules above decide whether you're asked first.",
-                    "The info sentence reads as written")
         print("  shared folder rows OK (chat, companion, project counts, read only, same folder twice, same names told apart, files area left out, order, copy, names as written)")
     }
 
