@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var fullScreen = false
     @State private var history = WindowHistory()
     @State private var companionProfile = CompanionProfileState(launchedAt: Date())
+    @State private var revealPane = UUID()
 
     private func select(_ item: AppSection) {
         switch item {
@@ -68,12 +69,14 @@ struct ContentView: View {
                 } else if chatSection, !companionThread, ConversationPresence.showsWorkPanel(
                     references: store.nativeTaskReferences, conversationID: store.selectedID,
                     wide: wideEnoughForWork, canvasOpen: store.showCanvas) {
-                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: store.revealOngoingWork)
+                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: { store.revealOngoingWork($0, from: revealPane) })
                         .frame(width: OngoingWorkMetrics.panelWidth)
                 }
             }
             .background(Theme.ink)
         }
+        .environment(\.revealPane, revealPane)
+        .onDisappear { store.releaseReveal(from: revealPane) }
         .modifier(WindowStripChrome(sidebarWide: sidebarWide, collapsed: sidebarCollapsed, fullScreen: fullScreen,
                                     canGoBack: history.canGoBack, canGoForward: history.canGoForward,
                                     back: { step(forward: false) }, forward: { step(forward: true) }) { sidebarCollapsed.toggle() })
@@ -305,6 +308,7 @@ struct ChatPane: View {
     @State private var unseenReplies = 0
     @State private var firstUnseenReply: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.revealPane) private var revealPane
 
     private func cancelTaskReveal() {
         revealTask?.cancel()
@@ -394,6 +398,10 @@ struct ChatPane: View {
             if store.pendingTaskReveal != nil { follow(convo.id) { $0.hold() } }
             revealPendingTask(proxy)
         }
+        .onChange(of: store.revealRequest) {
+            revealPendingSource(proxy)
+            revealPendingTask(proxy)
+        }
     }
 
     private func transcriptRows(_ convo: Conversation) -> some View {
@@ -415,10 +423,7 @@ struct ChatPane: View {
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
                                companionThread: store.isVeraThread(convo.id))
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(Theme.accent.opacity(highlightedMessageID == msg.id && highlightVisible ? 0.14 : 0))
-                                .padding(-8))
+                        .modifier(TranscriptHighlight(active: highlightedMessageID == msg.id && highlightVisible))
                         .id(msg.id)
                     if msg.role == .user, let marker = store.preferenceMarker(for: msg, in: convo.id) {
                         TranscriptMarkerRow(marker: marker)
@@ -487,7 +492,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingTask(_ proxy: ScrollViewProxy) {
-        guard let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
+        guard store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
               let reference = store.nativeTaskReferences.first(where: { $0.id.uuidString == taskID }),
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
@@ -532,13 +537,16 @@ struct ChatPane: View {
     }
 
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
-        guard let id = store.pendingHighlightMessageID,
+        guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
+        let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard store.pendingHighlightMessageID == id else { return }
+            guard store.pendingHighlightMessageID == id, store.revealRequest == request, store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
+            if let document { openedWorkReport = document }
             highlightedMessageID = id
             highlightVisible = true
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -614,7 +622,7 @@ struct ChatPane: View {
                         revealPendingSource(proxy)
                         revealPendingTask(proxy)
                     }
-                    .sheet(item: $openedWorkReport) { NativeResearchReportView(artifact: $0) }
+                    .modifier(WorkDocumentSheet(document: $openedWorkReport))
                 }
                 if convo.isPersisted, store.isPulseConfigured {
                     HStack(spacing: 12) {

@@ -46,6 +46,10 @@ enum Shot {
             SettingsTabShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if view == ResultHighlightShot.view {
+            ResultHighlightShot.render(to: path, appearance: appearance)
+            return
+        }
         if view == MarkdownRepairShot.view {
             MarkdownRepairShot.render(to: path, appearance: appearance)
             return
