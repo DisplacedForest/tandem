@@ -4,6 +4,9 @@ import SwiftUI
 struct CardShotChat {
     let messages: [Message]
     let confirmation: NativeToolConfirmationRequest
+    var grants: [FolderGrant]? = nil
+    var projectGrants: [FolderGrant] = []
+    var projectName: String? = nil
 }
 
 @MainActor
@@ -29,7 +32,7 @@ enum CardShot {
         var size = CGSize(width: 1180, height: 760)
         let content: AnyView
         switch variant {
-        case "card-command", "card-folder-edit", "card-once-only", "card-send", "card-reminder", "card-schedule", "card-schedule-companion", "card-schedule-anything", "card-schedule-anything-own", "card-send-companion",
+        case "card-command", "card-folder-edit", "card-folder-shared", "card-once-only", "card-send", "card-reminder", "card-schedule", "card-schedule-companion", "card-schedule-anything", "card-schedule-anything-own", "card-send-companion",
              "card-send-recipient", "card-send-unknown", "card-send-fixed", "card-service", "card-service-companion":
             let chat = self.chat(variant, store: store)
             content = AnyView(ShotView(store: store, section: .chat, cardChat: chat, width: size.width))
@@ -201,6 +204,9 @@ enum CardShot {
         return NativeCapabilityTools.definition(declaration!, base: { nil })
     }
 
+    static let sharedNotes = (project: FolderGrant(id: "garden-notes", path: "/Volumes/Notes/Garden/Notes", name: "Notes", bookmark: nil),
+                              own: FolderGrant(id: "own-notes", path: "/Volumes/Notes/Journal/Notes", name: "Notes", bookmark: nil))
+
     static func chat(_ variant: String, store: ChatStore) -> CardShotChat {
         let conversation = Conversation(id: "card-chat", title: "Greenhouse notes", messages: [], updatedAt: Date())
         let conversationID: String
@@ -250,6 +256,13 @@ enum CardShot {
                                           request: "{\"path\":\"\(folder)/plan.md\"}", result: nil, state: .pending, confirmationRequired: true)
             subject = NativeCardSubject(action: .fileEdits, toolID: NativeFolderTools.toolID, toolTitle: "Edit a file",
                                         targets: [NativeRuleTarget.make(.folder, "\(folder)/plan.md")].compactMap { $0 })
+        case "card-folder-shared":
+            ask = "Read README.md from the Notes folder and write summary.txt beside it."
+            activity = NativeToolActivity(id: "card-shared", toolID: NativeFolderTools.toolID, name: NativeFolderTools.writeName, title: "Write a file", round: 1,
+                                          request: "{\"path\":\"\(sharedNotes.project.path)/summary.txt\"}", result: nil, state: .pending, confirmationRequired: true)
+            subject = NativeCardSubject(action: .fileEdits, toolID: NativeFolderTools.toolID, toolTitle: "Write a file",
+                                        targets: [NativeRuleTarget.make(.folder, "\(sharedNotes.project.path)/summary.txt")].compactMap { $0 },
+                                        alwaysAsks: true, place: "Garden, Notes")
         case "card-once-only":
             ask = "Note that I watered the tomato bed twice today."
             activity = NativeToolActivity(id: "card-garden", toolID: "garden-log", name: "garden_log_post", title: "Post to the garden log", round: 1,
@@ -286,10 +299,19 @@ enum CardShot {
         request.subject = subject
         request.choices = NativeCardChoices.offered(subject, place: place)
         request.covers = NativeCardChoices.covers(subject)
-        return CardShotChat(messages: [
+        var built = CardShotChat(messages: [
             Message(role: .user, text: ask),
             Message(role: .assistant, text: "", toolActivities: [activity]),
         ], confirmation: request)
+        if variant == "card-folder-shared" {
+            store.projects = [ProjectRecord(id: "garden", name: "Garden", instructions: "", grants: [sharedNotes.project], files: [],
+                                            createdAt: Date(), updatedAt: Date())]
+            if let index = store.conversations.firstIndex(where: { $0.id == conversationID }) { store.conversations[index].projectID = "garden" }
+            built.grants = [sharedNotes.own]
+            built.projectGrants = [sharedNotes.project]
+            built.projectName = "Garden"
+        }
+        return built
     }
 
     static func serviceTask(_ store: ChatStore) -> some View {
