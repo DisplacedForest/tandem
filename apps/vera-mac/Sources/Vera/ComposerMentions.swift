@@ -34,8 +34,8 @@ struct ComposerMentionCatalog: Equatable, Sendable {
     static let filesItem = ComposerMentionItem(id: "add-files", section: .add, name: "Add photos and files",
         detail: "", icon: .attach, available: true, kind: .files)
 
-    static let folderItem = ComposerMentionItem(id: "grant-folder", section: .add, name: "Work in a folder",
-        detail: "Let this chat read and change files in a folder", icon: .folder, available: true, kind: .folder)
+    static let folderItem = ComposerMentionItem(id: "grant-folder", section: .add, name: "Add folder",
+        detail: "Read and change files in a folder", icon: .folder, available: true, kind: .folder)
 
     static func builtIns(webAvailable: Bool, imageAvailable: Bool) -> [ComposerMentionItem] {
         [

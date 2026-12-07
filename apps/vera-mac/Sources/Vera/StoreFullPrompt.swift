@@ -47,7 +47,8 @@ extension ChatStore {
             unavailableNotes: (NativeImageTools.resolvedBase() == nil ? [NativeImageTools.unavailableNote] : [])
                 + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                 + systemAccessNotes(registry, enabledIDs: enabledToolIDs)
-                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companion),
+                        + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companion,
+                                                        inProject: projectForConversation(conversationID) != nil),
             assistantProfile: dotContext(for: conversationID, requestText: ""),
             companionReach: companion ? companionReach(said: "Show my reminders.") : nil,
             rules: try? NativeRulePrompt.section(nativeRuleSource, conversationID: conversationID)))

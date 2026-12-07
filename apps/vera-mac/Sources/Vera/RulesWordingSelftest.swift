@@ -150,7 +150,7 @@ extension SelfTest {
         let expected: [String] = [
             "Not allowed: commands that start with rm", "Not allowed: file edits in Notes", "Not allowed: moving things in Notes to the Trash",
             "Not allowed: sending to orders@example.test", "Not allowed: sending to orders@example.test", "Not allowed: commands",
-            "Not allowed: update item", "Not allowed: update_item",
+            "Not allowed: \u{201C}Update item\u{201D}", "Not allowed: update_item",
         ]
         try require(Array(sentences.prefix(expected.count)) == expected, "Not allowed rows read plainly: \(sentences)")
         let fileEdits = NativeRuleRecord(action: .fileEdits, effect: .handOff, statement: "Action")
@@ -166,7 +166,7 @@ extension SelfTest {
         let allowService = NativeRuleRecord(action: .serviceChanges, toolID: "svc-update", effect: .allow, statement: "Service: update_item")
         let neverCommands = NativeRuleRecord(action: nil, toolID: NativeCommandTools.toolID, effect: .forbid, statement: "Commands")
         try require(RuleRows.sentence(askTool, tools: tools) == "Always ask before: update_item", "Ask rows are unchanged: \(RuleRows.sentence(askTool, tools: tools))")
-        try require(RuleRows.sentence(allowService) == "Always allow update item", "Allow rows are unchanged: \(RuleRows.sentence(allowService))")
+        try require(RuleRows.sentence(allowService) == "Always allow \u{201C}Update item\u{201D}", "A raw saved name is quoted in readable words: \(RuleRows.sentence(allowService))")
         try require(RuleRows.sentence(neverCommands) == "Never run commands", "Never rows are unchanged")
         try require(RuleRows.chatSentence(.commands, .handOff) == "Not allowed: commands", "A stricter chat reads Not allowed")
         try require(RuleRows.chatSentence(.trash, .ask) == "Always ask before moving files to the Trash", "Ask chat rows are unchanged")
@@ -184,7 +184,7 @@ extension SelfTest {
         let risky = NativeRuleWhy(kind: .unsaved, action: .riskyCommands, handsOff: true, choice: .handOff, source: .settings, trigger: .init(.program, "sudo"))
         try require(RefusalCopy.plain(risky) == "\"Run risky commands\" is set to Not allowed, and this command asks for administrator rights.", "The risky line")
         let tightened = NativeRuleWhy(kind: .unsaved, action: .fileEdits, handsOff: true, choice: .handOff, source: .chat)
-        try require(RefusalCopy.plain(tightened) == "\"Edit files in shared folders\" is set to Not allowed in this chat.", "The chat line")
+        try require(RefusalCopy.plain(tightened) == "\"Edit files in your folders\" is set to Not allowed in this chat.", "The chat line")
         try require(RefusalCopy.notAllowed == "Not allowed", "The label")
         let model: String = RefusalCopy.forModel(risky)
         try require(model.hasPrefix("This action was not run. The user sees: Not allowed. \"Run risky commands\" is set to Not allowed"), "The model line: \(model)")
@@ -197,10 +197,10 @@ extension SelfTest {
         try require(lines.contains("Sprout did not run this step. It's not allowed."), "The Not allowed line is listed")
         try require(lines.contains("Sprout did not run this step. It's left to you."), "The left to you line is listed")
 
-        try require(NativeCompanionProfileTools.cardPrompt(.commands, .act) == "Set \"Run commands in shared folders\" to Allowed?", "Card Allowed")
-        try require(NativeCompanionProfileTools.cardPrompt(.commands, .ask) == "Set \"Run commands in shared folders\" to Ask first?", "Card Ask first")
-        try require(NativeCompanionProfileTools.cardPrompt(.commands, .handOff) == "Set \"Run commands in shared folders\" to Not allowed?", "Card Not allowed")
-        let lead = "Change a permission rule in this conversation: set \"Run commands in shared folders\" to "
+        try require(NativeCompanionProfileTools.cardPrompt(.commands, .act) == "Set \"Run commands in your folders\" to Allowed?", "Card Allowed")
+        try require(NativeCompanionProfileTools.cardPrompt(.commands, .ask) == "Set \"Run commands in your folders\" to Ask first?", "Card Ask first")
+        try require(NativeCompanionProfileTools.cardPrompt(.commands, .handOff) == "Set \"Run commands in your folders\" to Not allowed?", "Card Not allowed")
+        let lead = "Change a permission rule in this conversation: set \"Run commands in your folders\" to "
         let act: String = NativeCompanionProfileTools.asks(("rule", "act", "commands")) ?? ""
         let ask: String = NativeCompanionProfileTools.asks(("rule", "ask", "commands")) ?? ""
         let hand: String = NativeCompanionProfileTools.asks(("rule", "hand_off", "commands")) ?? ""
@@ -209,7 +209,7 @@ extension SelfTest {
         try require(hand == lead + "\"Not allowed\", which means never do it.", "Check text Not allowed: \(hand)")
 
         let summary: String = NativeChatToolCatalog.tools(veraAPIConfigured: false).first { $0.id == NativeCommandTools.toolID }?.summary ?? ""
-        let wanted = "Runs commands inside a folder you shared. Your rules decide whether each one is allowed, asks first, or isn't allowed."
+        let wanted = "Runs commands inside a folder you added. Your rules decide whether each one is allowed, asks first, or isn't allowed."
         try require(summary == wanted, "The commands summary: \(summary)")
     }
 
@@ -276,6 +276,7 @@ extension SelfTest {
             try NativeRuleRecordStore.migrate(db)
             try NativeRuleRecordStore.migrateActions(db)
             try NativeRuleRecordStore.migrateCards(db)
+            try NativeRuleRecordStore.migrateToolNames(db)
             try db.execute(sql: """
                 INSERT INTO native_rule_records(id, scope_kind, scope_id, action, tool_id, target_kind, target_value, effect, statement, origin,
                     status, created_at, updated_at)

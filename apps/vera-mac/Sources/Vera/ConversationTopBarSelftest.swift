@@ -34,6 +34,8 @@ enum ConversationTopBarShot {
                                     items: ConversationTopBarModel.companionMenu(name: "Ada", profileOpen: false, paused: false)),
             TopBarMenuProposal.Card(title: "Profile open, paused",
                                     items: ConversationTopBarModel.companionMenu(name: "Ada", profileOpen: true, paused: true)),
+            TopBarMenuProposal.Card(title: "A chat",
+                                    items: ConversationTopBarModel.chatMenu(titledChat(), projects: projects, companionThread: false)),
             TopBarMenuProposal.Card(title: "A chat in a project",
                                     items: ConversationTopBarModel.chatMenu(titledChat(projectID: "garden"), projects: projects,
                                                                             companionThread: false)),
@@ -333,25 +335,25 @@ extension SelfTest {
 
         func titles(_ items: [ConversationTopBarMenuItem]) -> [String] { items.map(\.title) }
         try require(titles(ConversationTopBarModel.companionMenu(name: named, profileOpen: false, paused: false))
-                    == ["Open Ada's profile", "Pause", "Companion settings"], "The companion menu, profile closed")
+                    == ["Open Ada's profile", "Pause", "Rules for this chat", "Companion settings"], "The companion menu, profile closed")
         try require(titles(ConversationTopBarModel.companionMenu(name: named, profileOpen: true, paused: true))
-                    == ["Close Ada's profile", "Resume", "Companion settings"], "The companion menu, profile open and paused")
+                    == ["Close Ada's profile", "Resume", "Rules for this chat", "Companion settings"], "The companion menu, profile open and paused")
         try require(titles(ConversationTopBarModel.companionMenu(name: unnamed, profileOpen: false, paused: true))
-                    == ["Open your companion's profile", "Resume", "Companion settings"], "The unnamed companion menu")
+                    == ["Open your companion's profile", "Resume", "Rules for this chat", "Companion settings"], "The unnamed companion menu")
         let actions = ConversationTopBarModel.companionMenu(name: unnamed, profileOpen: true, paused: false).map(\.action)
-        try require(actions == [.toggleProfile, .pause, .companionSettings], "The companion menu acts on the profile, pause and settings")
+        try require(actions == [.toggleProfile, .pause, .rules, .companionSettings], "The companion menu acts on the profile, pause, its rules and settings")
 
         let projects = [ConversationTopBarShot.project("garden", "Garden"), ConversationTopBarShot.project("house", "House")]
         try require(ConversationTopBarModel.chatMenu(nil, projects: projects, companionThread: false).isEmpty, "No chat, no menu")
         try require(ConversationTopBarModel.chatMenu(ConversationTopBarShot.titledChat(), projects: [], companionThread: true).isEmpty,
                     "The companion's conversation never gets the chat menu")
         let plain = ConversationTopBarModel.chatMenu(ConversationTopBarShot.titledChat(), projects: [], companionThread: false)
-        try require(titles(plain) == ["Rename", "Pin", "Instructions\u{2026}", "Exclude from memory suggestions", "Delete"],
+        try require(titles(plain) == ["Rename", "Pin", "Instructions\u{2026}", "Rules for this chat", "Exclude from memory suggestions", "Delete"],
                     "A chat outside any project offers the row's actions")
         try require(plain.last?.destructive == true && plain.last?.action == .delete, "Delete is marked destructive")
         let filed = ConversationTopBarModel.chatMenu(ConversationTopBarShot.titledChat(projectID: "garden", pinned: true, memoryExcluded: true),
                                                      projects: projects, companionThread: false)
-        try require(titles(filed) == ["Rename", "Unpin", "Instructions\u{2026}", "Move to project", "Remove from project",
+        try require(titles(filed) == ["Rename", "Unpin", "Instructions\u{2026}", "Rules for this chat", "Move to project", "Remove from project",
                                       "Allow memory suggestions", "Delete"], "A pinned chat in a project offers the row's actions")
         let move = filed.first { $0.title == "Move to project" }
         try require(move?.children.map(\.title) == ["Garden", "House"] && move?.children.map(\.checked) == [true, false]

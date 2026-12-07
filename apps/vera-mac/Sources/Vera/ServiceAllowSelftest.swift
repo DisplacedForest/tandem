@@ -287,8 +287,6 @@ enum ServiceAllowSelftest {
         try require(shown(wide).first?.1.state == .allowedEverywhere && !store.ruleRecords.contains { $0.toolID == ids["close_update"] && $0.status != .revoked }
                     && allowed("close_update") && !allowed("post_update") && store.nativeRules.choice(for: .serviceChanges) == .ask,
                     "Allow everywhere on the offer sets that one tool in the service's settings, saves no rule and leaves the Rules setting")
-        try require(store.ruleRows().contains { $0.source == .service(NativeServiceSetting(tag: server.ruleTag, toolID: ids["close_update"], allowed: false)) },
-                    "Rules shows a row for the tool the offer allowed")
         _ = try chat()
         try require(!(try await turn("close_update")), "The tool allowed from the offer runs with no card in another chat")
 
@@ -352,8 +350,8 @@ enum ServiceAllowSelftest {
 
         guard let narrow = store.addRuleRecord(NativeRuleRecord(scope: .conversation(mixed), action: .serviceChanges, toolID: ids["post_update"], target: tag,
                                                                 effect: .allow, statement: "Always allow: post_update")),
-              let narrowRow = store.ruleRows().first(where: { $0.id == narrow.id }), let needed = narrowRow.confirm else { throw NativeTaskFixture.Failure.assertion("The row can be widened") }
-        try require(narrowRow.sentence == "Always allow post update in Synthetic tracker" && !narrowRow.sentence.contains("_"),
+              let narrowRow = store.serviceRuleRows(serviceID: server.id).first(where: { $0.id == narrow.id }), let needed = narrowRow.confirm else { throw NativeTaskFixture.Failure.assertion("The row can be widened") }
+        try require(narrowRow.sentence == "Always allow \u{201C}Post update\u{201D}" && !narrowRow.sentence.contains("_"),
                     "A connected service's row names the tool in plain words through the live service: \(narrowRow.sentence)")
         try require(needed.question == "Allow everything this tool can do in Synthetic tracker without asking?", "Its widening question is plain too: \(needed.question)")
         try require(!store.widenRule(narrowRow) && !store.widenRule(narrowRow, confirmed: ServiceAllowConfirmed(digest: "wrong"))

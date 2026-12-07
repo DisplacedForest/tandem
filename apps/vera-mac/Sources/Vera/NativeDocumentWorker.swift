@@ -243,6 +243,10 @@ enum NativeDocumentWorker {
                 guard able else { return try exhausted(&checkpoint, reason: reason, message: unusable, cause: "section_unusable") }
                 return try askAgain(&checkpoint, reason: reason, note: NativeTaskWorkerFailures.splittingNote)
             }
+            if reason == "other_section", let heading = heading(checkpoint) {
+                guard able else { return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other") }
+                return try askAgain(&checkpoint, reason: reason, note: again)
+            }
             if ["empty", "empty_heading"].contains(reason), let heading = heading(checkpoint) {
                 guard able else { return try exhausted(&checkpoint, reason: reason, message: sectionMissingMessage(heading), cause: "section_empty") }
                 return try askAgain(&checkpoint, reason: reason, note: again)
@@ -251,6 +255,9 @@ enum NativeDocumentWorker {
             guard able else { return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_unusable") }
             return try askAgain(&checkpoint, reason: reason, note: again)
         case NativeDocumentPhase.revise.rawValue:
+            if reason == "other_section", !able, checkpoint.rewriting != nil, let heading = heading(checkpoint) {
+                return try exhausted(&checkpoint, reason: reason, message: sectionWrongMessage(heading), cause: "section_other")
+            }
             if checkpoint.rewriting != nil, !able { return try rewriteStuck(&checkpoint, reason: reason) }
             guard able else { return try keepDraft(&checkpoint, legacy: legacy) }
             return try askAgain(&checkpoint, reason: reason, note: again)
@@ -267,6 +274,10 @@ enum NativeDocumentWorker {
     private static func rewriteStuck(_ checkpoint: inout NativeDocumentCheckpoint, reason: String?) throws -> NativeTaskStepResult {
         let message = heading(checkpoint).map(sectionMissingMessage) ?? NativeTaskWorkerFailures.sectionUnusableAgainMessage
         return try exhausted(&checkpoint, reason: reason, message: message, cause: "section_empty")
+    }
+
+    static func sectionWrongMessage(_ heading: String) -> String {
+        named([heading]) { names, _ in "The model's replies for \(names[0]) weren't in a form Tandem could use, even after asking again. The sections already written are kept." }
     }
 
     static func sectionMissingMessage(_ heading: String) -> String {
@@ -413,12 +424,17 @@ enum NativeDocumentWorker {
     }
 
     static let planRequest = " Plan as many sections as the document needs as {\"sections\":[{\"heading\":\"short heading\",\"instructions\":\"section scope\"}]}."
+    static func sectionNamed(_ heading: String) -> String {
+        " The section to write is the one headed “\(heading)”, given in the heading field. The section field is its place in the outline, counted from 1."
+    }
+
     static let sectionRequest = " Reply with only the body of this section in Markdown, without its heading, and nothing before or after it."
     static let splitRequest = " This section was too long to write in one reply. Replace it with two or more narrower sections that together cover the same scope, in the order they should appear. Do not repeat what the other sections in the outline cover. Return {\"sections\":[{\"heading\":\"short heading\",\"instructions\":\"section scope\"}]}."
     static let notJSONReason = "Your last reply could not be used because it was not the JSON object asked for. Return only the JSON object, with line breaks inside the text written as \\n."
     static let emptyReason = "Your last reply could not be used because the text was empty."
     static let emptyHeadingReason = "Your last reply could not be used because a heading in it had nothing under it. Write the body of this section only, with text under every heading."
     static let charactersReason = "Your last reply could not be used because it contained control characters. Use only ordinary text, line breaks and tabs."
+    static let otherSectionReason = "Your last reply could not be used because it also wrote other sections of the document, so write the body of this section only."
     static let oneSectionReason = "Your last reply could not be used because it did not replace the section with two or more sections."
     static let longNotesReason = "Your last reply could not be used because it was longer than asked."
     static let listCutOffReason = "Your last reply was cut off before it finished. Write the list again more briefly."
@@ -468,6 +484,7 @@ enum NativeDocumentWorker {
         case "empty_heading": return emptyHeadingReason
         case "characters": return charactersReason
         case "one_section": return oneSectionReason
+        case "other_section": return otherSectionReason
         case "reply_tools": return toolsReason
         case "reply_finish": return finishReason
         case "reply_unreadable": return unreadableReason
@@ -546,7 +563,12 @@ enum NativeDocumentWorker {
 
     static func sendable(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint, identity: NativeWorkerIdentity,
                          fits: ([NativeTaskGenerationMessage]) -> Bool) -> Bool {
-        fits(fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: fits))
+        var section = checkpoint
+        while true {
+            guard fits(fitted(payload: payload, checkpoint: section, identity: identity, fits: fits)) else { return false }
+            guard section.drafts.count + 1 < section.outline.count else { return true }
+            section.drafts.append("")
+        }
     }
 
     static func messages(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint,
@@ -564,9 +586,12 @@ enum NativeDocumentWorker {
             let index = checkpoint.sectionIndex
             context["outline"] = checkpoint.outline.map { ["heading": $0.heading, "instructions": $0.instructions] }
             context["section"] = index + 1
+            let named = index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil
+            if let named { context["heading"] = named }
             if checkpoint.isSplitting {
                 instruction += splitRequest
             } else {
+                if let named { instruction += sectionNamed(named) }
                 instruction += sectionRequest
                 let earlier = Array(covered(checkpoint).dropFirst(skipCovered))
                 if !earlier.isEmpty { context["covered"] = earlier }
@@ -672,7 +697,7 @@ enum NativeDocumentWorker {
         return .accepted(text)
     }
 
-    static func parseSectionText(_ response: String, heading: String? = nil) -> NativeDocumentParsed<String> {
+    static func parseSectionText(_ response: String, heading: String? = nil, others: [String] = []) -> NativeDocumentParsed<String> {
         let normalized = response.replacingOccurrences(of: "\r\n", with: "\n")
         let trimmed = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = SectionReply.unwrapped(trimmed)
@@ -680,6 +705,19 @@ enum NativeDocumentWorker {
         if SectionReply.opensObject(body) {
             guard let inner = SectionReply.text(in: body) else { return .rejected("not_json") }
             text = SectionReply.blankLinesTrimmed(inner)
+        }
+        let strangers = others.filter { !DocumentBody.names($0, among: heading.map { [$0] } ?? []) }
+        if !strangers.isEmpty {
+            let own = heading ?? ""
+            if holdsOtherSections(text, own: own, strangers: strangers) {
+                guard let kept = DocumentBody.part(text, own: own, others: strangers).map(SectionReply.blankLinesTrimmed), !kept.isEmpty,
+                      !DocumentBody.sectionEmpty(heading: own, body: kept),
+                      !holdsOtherSections(kept, own: own, strangers: strangers) else { return .rejected("other_section") }
+                text = kept
+                guard printable(text, allowNewlines: true) else { return .rejected("characters") }
+                if DocumentBody.sectionEmpty(heading: own, body: text) { return .rejected("empty_heading") }
+                return .accepted(text)
+            }
         }
         if let heading {
             let opening = SectionReply.blankLinesTrimmed(DocumentBody.withoutOpeningHeading(text, deepest: 2))
@@ -689,6 +727,19 @@ enum NativeDocumentWorker {
         guard printable(text, allowNewlines: true) else { return .rejected("characters") }
         if let heading, DocumentBody.sectionEmpty(heading: heading, body: text) { return .rejected("empty_heading") }
         return .accepted(text)
+    }
+
+    private static func holdsOtherSections(_ text: String, own: String, strangers: [String]) -> Bool {
+        let peers = DocumentBody.headings(text, deepest: 2).filter { shown in
+            if DocumentBody.names(shown, among: strangers) { return !DocumentBody.names(shown, among: [own]) }
+            return !DocumentBody.claims(shown, own) && strangers.contains { DocumentBody.claims(shown, $0) }
+        }
+        let nested = DocumentBody.headings(text, deepest: 6).filter { DocumentBody.names($0, among: strangers) }
+        return !peers.isEmpty || Set(nested.map(DocumentBody.comparable)).count >= 2
+    }
+
+    static func otherHeadings(_ checkpoint: NativeDocumentCheckpoint, _ index: Int) -> [String] {
+        checkpoint.outline.enumerated().filter { $0.offset != index }.map(\.element.heading)
     }
 
     static func emptySections(_ checkpoint: NativeDocumentCheckpoint) -> [Int] {
@@ -838,7 +889,7 @@ enum NativeDocumentWorker {
             planned.phase = NativeDocumentPhase.draft.rawValue
             planned.reaskReason = nil
             planned.splitting = nil
-            guard policy.fits(messages(payload: payload, checkpoint: planned, identity: identity)) else {
+            guard sendable(payload: payload, checkpoint: planned, identity: identity, fits: policy.fits) else {
                 guard canAskAgain(checkpoint) else {
                     return try exhausted(&checkpoint, reason: "too_long", message: NativeTaskWorkerFailures.planTooLongMessage, cause: "plan_too_long")
                 }
@@ -875,7 +926,7 @@ enum NativeDocumentWorker {
                 return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
             }
             let response = try await call("draft-\(index)", prompt)
-            let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
+            let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading, others: otherHeadings(checkpoint, index))
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
             guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
@@ -896,7 +947,7 @@ enum NativeDocumentWorker {
                     return try pause(&checkpoint, NativeTaskWorkerFailures.planGrewMessage, cause: "plan_too_long")
                 }
                 let response = try await call("revise-\(index)", prompt)
-                let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading)
+                let parsed = parseSectionText(response, heading: checkpoint.outline[index].heading, others: otherHeadings(checkpoint, index))
                 var reason = parsed.reason
                 if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
                 guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }
@@ -924,7 +975,8 @@ enum NativeDocumentWorker {
                 return try keepDraft(&checkpoint, legacy: policy.legacy)
             }
             let response = try await call("revise-\(index)", prompt)
-            let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil)
+            let parsed = parseSectionText(response, heading: index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil,
+                                          others: otherHeadings(checkpoint, index))
             var reason = parsed.reason
             if let text = parsed.value, let count = checkpoint.bulletCount, !validBullets(text, count: count) { reason = "bullets" }
             guard let text = parsed.value, reason == nil else { return try rejected(&checkpoint, reason: reason, legacy: policy.legacy) }

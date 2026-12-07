@@ -169,7 +169,7 @@ struct NativeTaskCardShotSurface: View {
         default: break
         }
         let documentState = variant.components(separatedBy: "-card-document-")
-        if documentState.count == 2, ["cut-short", "empty", "unusable", "model-changed", "shorter", "credential", "outline-cut-short", "condensing", "unrevised", "too-large", "plan-too-large"].contains(documentState[1]) {
+        if documentState.count == 2, ["cut-short", "empty", "unusable", "model-changed", "shorter", "credential", "outline-cut-short", "condensing", "unrevised", "too-large", "plan-too-large", "wrong-section", "wrong-section-long"].contains(documentState[1]) {
             result.title = "Workshop plan"
             result.workerType = "document"
             switch documentState[1] {
@@ -199,6 +199,12 @@ struct NativeTaskCardShotSurface: View {
             case "outline-cut-short":
                 result.status = .needsInput
                 result.milestone = NativeTaskWorkerFailures.outlineCutShortMessage
+                result.canRetry = true
+            case "wrong-section", "wrong-section-long":
+                result.title = documentState[1] == "wrong-section" ? "Garden calendar" : "Houseplant care handbook"
+                result.status = .needsInput
+                let heading = documentState[1] == "wrong-section" ? "February" : "Humidity and Temperature: Creating a Comfortable Climate for Tropical Plants"
+                result.milestone = NativeTaskWorkerFailures.retryPrompt(NativeDocumentWorker.sectionWrongMessage(heading))
                 result.canRetry = true
             case "credential":
                 result.status = .needsInput

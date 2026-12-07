@@ -529,6 +529,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: document section text \(error)"); exit(1) }
         do { try await runDocumentEmptySection() }
         catch { print("SELFTEST ERROR: document empty section \(error)"); exit(1) }
+        do { try await NativeDocumentOtherSectionSelftest.run() }
+        catch { print("SELFTEST ERROR: document section reply \(error)"); exit(1) }
         SelfTestGroup.finished(1) }
         if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
@@ -624,6 +626,7 @@ enum SelfTest {
         do { try await ProjectStoreSelftest.run() }
         catch { print("SELFTEST ERROR: project store \(error)"); exit(1) }
         do { try await ProjectContextSelftest.run() } catch { print("SELFTEST ERROR: project context \(error)"); exit(1) }
+        do { try ProjectFolderSelftest.run() } catch { print("SELFTEST ERROR: project folders \(error)"); exit(1) }
         do { try NativeMCPStarterCatalogSelftest.run() }
         catch { print("SELFTEST ERROR: mcp starter catalog \(error)"); exit(1) }
         do { try await IntegrationsPageSelftest.run() }
@@ -641,6 +644,7 @@ enum SelfTest {
         do { try await ServiceAllowSelftest.run() } catch { print("SELFTEST ERROR: service allow \(error)"); exit(1) }
         do { try await ServiceRulesSelftest.run() } catch { print("SELFTEST ERROR: service rules \(error)"); exit(1) }
         do { try await ServiceSettingSelftest.run() } catch { print("SELFTEST ERROR: service settings \(error)"); exit(1) }
+        do { try await ServicePluginRulesSelftest.run() } catch { print("SELFTEST ERROR: service plugin rules \(error)"); exit(1) }
         do { try await ServiceRulesStoreSelftest.run() } catch { print("SELFTEST ERROR: service rules store \(error)"); exit(1) }
         do { try await NativeMCPChangesSelftest.run() }
         catch { print("SELFTEST ERROR: mcp changes \(error)"); exit(1) }

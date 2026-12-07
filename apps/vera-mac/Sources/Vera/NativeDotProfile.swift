@@ -208,7 +208,7 @@ enum NativeDotContext {
         switch item {
         case .credentialEntry: return "entering credentials"
         case .payments: return "paying or transferring money"
-        case .permanentDeletion: return "permanently deleting outside a shared folder"
+        case .permanentDeletion: return "permanently deleting outside your folders"
         case .ruleChanges: return nil
         }
     }
@@ -282,6 +282,7 @@ enum NativeDotContext {
 
     static let earlierTitles: [String: NativeActionClass] = [
         "Edit files in granted folders": .fileEdits, "Run commands in granted folders": .commands,
+        "Edit files in shared folders": .fileEdits, "Run commands in shared folders": .commands,
     ]
 
     static func ruleAction(titled title: String) -> NativeActionClass? {

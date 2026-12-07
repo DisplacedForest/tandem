@@ -8,13 +8,25 @@ enum ComposerShot {
         let size = NSSize(width: view.hasSuffix("narrow") ? 380 : 1000, height: view.contains("project") ? 620 : 320)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("composer-shot-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil,
+        let repository = view.contains("companion") ? try? LocalChatRepository(inMemory: true) : nil
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
                               attachmentStore: NativeAttachmentStore(directory: directory))
         store.newConversation()
+        if view.contains("companion") {
+            store.ensureVeraThread()
+            store.openVeraThread()
+        }
+        let seedlings = directory.appendingPathComponent("Seedlings", isDirectory: true)
+        let journal = directory.appendingPathComponent("Journal", isDirectory: true)
+        try? FileManager.default.createDirectory(at: seedlings, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
         if view.contains("project") {
-            let project = ProjectRecord(id: "garden", name: "Spring garden", instructions: "", grants: [], files: [], createdAt: Date(), updatedAt: Date())
+            let grants = view.contains("folders") ? [FolderGrant(path: seedlings.path)] : []
+            let project = ProjectRecord(id: "garden", name: "Spring garden", instructions: "", grants: grants, files: [], createdAt: Date(), updatedAt: Date())
             store.projects = [project]
             store.newConversation(inProject: project.id)
+        } else if view.contains("folders"), let index = store.conversations.firstIndex(where: { $0.id == store.selectedID }) {
+            store.conversations[index].grants = [FolderGrant(path: journal.path)]
         }
         if view.contains("multiline") {
             store.draft = "Compare the two plans.\nInclude the materials, timing and tradeoffs.\nKeep the final recommendation brief."

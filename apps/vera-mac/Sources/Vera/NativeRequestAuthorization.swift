@@ -104,7 +104,7 @@ enum NativeActionDescription {
     static func describe(_ definition: NativeToolDefinition, arguments: [String: NativeJSONValue], directory: String? = nil) -> String {
         if definition.id == NativeCommandTools.toolID {
             let command = NativeInstruction.canonical(Self.string(arguments, "command") ?? "")
-            let place = (directory ?? definition.place?(arguments, "directory") ?? Self.string(arguments, "directory")).map { " in " + quoted($0) } ?? " in the shared folder"
+            let place = (directory ?? definition.place?(arguments, "directory") ?? Self.string(arguments, "directory")).map { " in " + quoted($0) } ?? " in the folder"
             return "Run the command " + quoted(command) + place
         }
         if definition.id == NativeFolderTools.toolID {
@@ -123,9 +123,9 @@ enum NativeActionDescription {
             case NativeFolderTools.readName:
                 return "Read the file " + file(target ?? "")
             case NativeFolderTools.listName:
-                return (target ?? definition.place?(arguments, "path")).map { "List what is in the folder " + file($0) } ?? "List what is in the shared folder"
+                return (target ?? definition.place?(arguments, "path")).map { "List what is in the folder " + file($0) } ?? "List what is in the folder"
             case NativeFolderTools.searchName:
-                return (target ?? definition.place?(arguments, "path")).map { "Search the files in " + file($0) } ?? "Search the files in the shared folder"
+                return (target ?? definition.place?(arguments, "path")).map { "Search the files in " + file($0) } ?? "Search the files in the folder"
             default:
                 return quoted(definition.title) + (target.map { " on " + quoted($0) } ?? "")
             }
@@ -363,7 +363,7 @@ struct NativeRefusalList: Equatable, Sendable {
     static let tooLongSentence = "The person's message is too large to be sure all of it was read, so this could not be checked against what they asked not to do and was not run. Carry on another way, or say plainly that this part was not done and why."
     static let tooLongReason = "Your message is too large to be sure all of it was read, so this lookup was skipped."
     static let tooLongNote = "Your message is too large to be sure all of it was read, so I'll ask before each action."
-    static let targetMovedSentence = "The shared folders changed while this was being checked, so it was not run."
+    static let targetMovedSentence = "The folders changed while this was being checked, so it was not run."
 }
 
 struct NativeRefusalAnswer: Equatable, Sendable {

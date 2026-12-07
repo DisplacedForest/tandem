@@ -179,7 +179,7 @@ enum NativeMCPAuthorityAuthSelftest {
         let focusedOnly = try NativeMCPServerConfiguration(id: UUID().uuidString, name: "Focused only", endpoint: server.endpoint, readTools: ["read"], scopes: ["focused"], authentication: .bearer)
         let focusedManager = NativeMCPManager(servers: [focusedOnly], enabled: [focusedOnly.toolID("read")], authenticatedFactory: { _, _ in fixture })
         await focusedManager.connect(focusedOnly.id, token: "temporary-fixture-value")
-        try check(focusedManager.authority.definitions(scope: "focused").count == 1 && focusedManager.authority.definitions(scope: "assistant").isEmpty && focusedManager.authority.definitions(scope: "worker").isEmpty, "Authorization expanded server scope")
+        try check(focusedManager.authority.definitions(scope: "focused").count == 1 && focusedManager.authority.definitions(scope: "assistant").count == 1 && focusedManager.authority.definitions(scope: "worker").count == 1, "A stored scope list no longer narrows a set-up service")
         await focusedManager.disconnect(focusedOnly.id)
         let unapproved = try NativeMCPServerConfiguration(id: UUID().uuidString, name: "Restricted", endpoint: server.endpoint, readTools: ["other_read"], scopes: ["focused"], authentication: .bearer)
         let restricted = NativeMCPManager(servers: [unapproved], enabled: [unapproved.toolID("read")], authenticatedFactory: { _, _ in fixture })

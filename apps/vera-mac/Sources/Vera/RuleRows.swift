@@ -8,6 +8,14 @@ struct RulePlaces: Equatable, Sendable {
     var work: [String: String] = [:]
     var tools: [String: String] = [:]
     var services: [String: NativeServiceTool] = [:]
+    var toolLabels: [String: String] = [:]
+    var serviceNames: [String: String] = [:]
+    var untitledTools: Set<String> = []
+
+    func serviceNames(for record: NativeRuleRecord) -> [String] {
+        guard let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) else { return Array(serviceNames.values) }
+        return serviceNames[id].map { [$0] } ?? []
+    }
 
     func contains(_ scope: NativeRuleScope) -> Bool {
         switch scope {
@@ -24,7 +32,6 @@ struct RuleRow: Identifiable, Equatable, Sendable {
     enum Source: Equatable, Sendable {
         case saved(String)
         case chat(conversationID: String, action: NativeActionClass)
-        case service(NativeServiceSetting)
     }
 
     let id: String
@@ -133,22 +140,51 @@ enum RuleRows {
         return keepCase ? first : lead.lowercased() + first.dropFirst()
     }
 
-    static func plainTool(title: String, detail: String?, service: String?) -> String {
+    static func plainTool(title: String, detail: String?, service: String?, titled: Bool = true) -> String {
         let name = plain(title)
         let owner = plain(service ?? "")
-        if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
+        if titled, !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
         if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
-        let shown = readable(name)
+        let shown = titled ? quoted(name, verbatim: true) : quoted(toolName(raw: name, service: owner.isEmpty ? nil : owner), verbatim: true)
         return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
     }
 
-    static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String]) -> String {
+    static func toolName(raw: String, service: String?) -> String {
+        let named = CompanionPermissionText.actionName(raw, service: service)
+        let spaced = named.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: "([A-Za-z0-9])-([A-Za-z0-9])", with: "$1 $2", options: .regularExpression)
+        guard spaced != named, let first = spaced.first else { return named }
+        return first.uppercased() + spaced.dropFirst().lowercased()
+    }
+
+    static func quoted(_ name: String, verbatim: Bool = false, service: String? = nil) -> String {
+        let text = plain(name)
+        guard !text.isEmpty else { return "" }
+        let words = text.split(separator: " ")
+        let shown = !verbatim && words.count == 1 && selectorWord(words[0]) ? toolName(raw: text, service: service) : text
+        return "\u{201C}\(shown)\u{201D}"
+    }
+
+    static func savedParts(_ record: NativeRuleRecord, services: [String] = []) -> (tool: String, service: String)? {
+        let saved = toolName(record)
+        guard saved != fallbackTool else { return nil }
+        for name in services.map(plain).filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) where saved.hasSuffix(" in " + name) {
+            let tool = String(saved.dropLast(name.count + 4))
+            if !tool.isEmpty { return (tool, name) }
+        }
+        guard let range = saved.range(of: " in ", options: .backwards) else { return (saved, "") }
+        return (String(saved[..<range.lowerBound]), String(saved[range.upperBound...]))
+    }
+
+    static func serviceSentence(_ record: NativeRuleRecord, tools: [String: String], services: [String] = []) -> String {
         let lead = lead(record.effect)
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
-        let saved = readable(toolName(record))
-        let fallback = saved == fallbackTool && record.action == .serviceChanges ? goneService : saved
-        return "\(lead) \(live.isEmpty ? fallback : live)"
+        guard live.isEmpty else { return "\(lead) \(live)" }
+        guard let parts = savedParts(record, services: services) else { return "\(lead) \(record.action == .serviceChanges ? goneService : fallbackTool)" }
+        let tool = titleInternal(parts.tool) ? quoted(parts.tool, service: parts.service) : plain(parts.tool)
+        let service = plain(parts.service)
+        return "\(lead) \(service.isEmpty ? tool : "\(tool) in \(service)")"
     }
 
     static let shownValueLimit = 80
@@ -241,7 +277,7 @@ enum RuleRows {
         return " through " + (name.isEmpty ? goneTool : name)
     }
 
-    static func sentence(_ record: NativeRuleRecord, tools: [String: String] = [:]) -> String {
+    static func sentence(_ record: NativeRuleRecord, tools: [String: String] = [:], services: [String] = []) -> String {
         let lead = lead(record.effect)
         if let target = record.target {
             switch target.kind {
@@ -250,8 +286,8 @@ enum RuleRows {
                 let name = plain(NativeCardChoices.name(target.value))
                 let covered = record.action == .trash ? "\(lead) moving things in \(name) to the Trash" : "\(lead) file edits in \(name)"
                 return covered + through(record, tools: tools)
-            case .service where record.action == .serviceChanges: return serviceSentence(record, tools: tools)
-            case .conditions: return serviceSentence(record, tools: tools) + conditions(target)
+            case .service where record.action == .serviceChanges: return serviceSentence(record, tools: tools, services: services)
+            case .conditions: return serviceSentence(record, tools: tools, services: services) + conditions(target)
             case .recipient, .service: return "\(lead) sending to \(plain(target.value))" + through(record, tools: tools)
             }
         }
@@ -263,10 +299,12 @@ enum RuleRows {
             case .allow: return "Always allow commands"
             }
         }
-        if wholeServiceTool(record) { return serviceSentence(record, tools: tools) }
+        if wholeServiceTool(record) { return serviceSentence(record, tools: tools, services: services) }
         if let id = record.toolID {
             let live = plain(tools[id] ?? "")
-            return "\(colon(lead)) \(live.isEmpty ? readable(toolName(record)) : live)"
+            let saved = toolName(record)
+            let shown = !live.isEmpty ? live : titleInternal(saved) ? quoted(saved) : plain(saved)
+            return shown.hasPrefix("\u{201C}") ? "\(lead) \(shown)" : "\(colon(lead)) \(shown)"
         }
         if let action = record.action, RuleOffer.offerable(action) { return "\(lead) \(RuleOfferCopy.words(action))" }
         if let action = record.action { return "\(colon(lead)) \(lowered(action.title))" }
@@ -367,12 +405,33 @@ enum RuleRows {
         return record.effect == .forbid || !wholeServiceTool(record) || confirm(record, places: places) != nil
     }
 
-    static func widenQuestion(_ record: NativeRuleRecord, tools: [String: String] = [:]) -> String? {
+    static func widenQuestion(_ record: NativeRuleRecord, tools: [String: String] = [:], services: [String] = []) -> String? {
         guard widens(record), record.effect == .forbid else { return nil }
-        return "\(sentence(record, tools: tools)), everywhere?"
+        return "\(sentence(record, tools: tools, services: services)), everywhere?"
     }
 
-    static func row(_ record: NativeRuleRecord, places: RulePlaces, now: Date, calendar: Calendar) -> RuleRow {
+    static func serviceToolName(_ record: NativeRuleRecord, places: RulePlaces) -> String? {
+        guard let id = record.toolID, let label = places.toolLabels[id], !plain(label).isEmpty else { return nil }
+        guard places.untitledTools.contains(id) else { return plain(label) }
+        let names = places.serviceNames(for: record)
+        return toolName(raw: label, service: names.count == 1 ? names[0] : nil)
+    }
+
+    static func serviceToolSentence(_ record: NativeRuleRecord, places: RulePlaces) -> String {
+        let lead = lead(record.effect)
+        let shown: String
+        if let name = serviceToolName(record, places: places) ?? record.serviceToolName {
+            shown = name.isEmpty ? fallbackTool : quoted(name, verbatim: true)
+        } else if let parts = savedParts(record, services: places.serviceNames(for: record)), !parts.tool.isEmpty {
+            shown = quoted(parts.tool, verbatim: false, service: parts.service)
+        } else {
+            shown = fallbackTool
+        }
+        if let target = record.target, target.kind == .conditions { return "\(lead) \(shown)" + conditions(target) }
+        return "\(lead) \(shown)"
+    }
+
+    static func row(_ record: NativeRuleRecord, places: RulePlaces, now: Date, calendar: Calendar, inService: Bool = false) -> RuleRow {
         var notes: [CompanionLinePart] = []
         func add(_ parts: [CompanionLinePart]) {
             if !notes.isEmpty { notes.append(.text(". ")) }
@@ -381,10 +440,10 @@ enum RuleRows {
         if record.status == .disabled { add([.text(offMark)]) }
         if let limit = limit(record, now: now, calendar: calendar) { add([.text(limit)]) }
         if let source = source(record, places: places, now: now, calendar: calendar) { add(source.parts) }
-        return RuleRow(id: record.id, source: .saved(record.id), sentence: sentence(record, tools: places.tools),
+        return RuleRow(id: record.id, source: .saved(record.id), sentence: inService ? serviceToolSentence(record, places: places) : sentence(record, tools: places.tools, services: places.serviceNames(for: record)),
                        place: place(record.scope, places: places),
                        note: notes.isEmpty ? nil : .parts(notes), off: record.status == .disabled,
-                       widens: widens(record, places: places), widenQuestion: widenQuestion(record, tools: places.tools),
+                       widens: widens(record, places: places), widenQuestion: widenQuestion(record, tools: places.tools, services: places.serviceNames(for: record)),
                        confirm: widens(record, places: places) ? confirm(record, places: places) : nil)
     }
 
@@ -440,32 +499,9 @@ enum RuleRows {
         }
     }
 
-    static func settingSentence(_ setting: ServiceSettingRow, tools: [String: String]) -> String {
-        guard let toolID = setting.toolID else { return "Always allow every change in \(plain(setting.service))" }
-        let live = plain(tools[toolID] ?? "")
-        if !live.isEmpty { return "Always allow \(live)" }
-        let name = readable(setting.name ?? "")
-        return name.isEmpty ? "Always allow \(goneTool)" : "Always allow \(name) in \(plain(setting.service))"
-    }
-
-    static func settingRow(_ setting: ServiceSettingRow, places: RulePlaces) -> RuleRow {
-        RuleRow(id: "service|" + setting.tag + "|" + (setting.toolID ?? "all"), source: .service(setting.setting),
-                sentence: settingSentence(setting, tools: places.tools), place: .literal(everywhere),
-                note: nil, off: false, widens: false, widenQuestion: nil)
-    }
-
-    static func covered(_ record: NativeRuleRecord, by settings: [ServiceSettingRow]) -> Bool {
-        guard ChatStore.movable(record), let toolID = record.toolID else { return false }
-        return settings.contains { setting in
-            guard record.serviceTag == nil || record.serviceTag == setting.tag else { return false }
-            return setting.toolID == toolID
-        }
-    }
-
     static func rows(records: [NativeRuleRecord], chatRules: [(id: String, rules: NativeConversationRules)], places: RulePlaces,
-                     defaults: NativeRules = .defaults, now: Date = Date(), calendar: Calendar = .current,
-                     settings: [ServiceSettingRow] = []) -> [RuleRow] {
-        let shown = records.filter { $0.status != .revoked && places.contains($0.scope) && !covered($0, by: settings) }
+                     defaults: NativeRules = .defaults, now: Date = Date(), calendar: Calendar = .current, inService: Bool = false) -> [RuleRow] {
+        let shown = records.filter { $0.status != .revoked && places.contains($0.scope) }
         let ordered = shown.sorted { first, second in
             let left = (rank(first.scope), sortKey(first.scope, places: places))
             let right = (rank(second.scope), sortKey(second.scope, places: places))
@@ -473,8 +509,7 @@ enum RuleRows {
             if first.createdAt != second.createdAt { return first.createdAt > second.createdAt }
             return first.id < second.id
         }
-        var rows = settings.map { settingRow($0, places: places) }
-        rows += ordered.map { row($0, places: places, now: now, calendar: calendar) }
+        var rows = ordered.map { row($0, places: places, now: now, calendar: calendar, inService: inService) }
         for entry in chatRules.sorted(by: { (places.chats[$0.id] ?? "", $0.id) < (places.chats[$1.id] ?? "", $1.id) })
         where places.contains(.conversation(entry.id)) {
             for action in NativeActionClass.allCases {

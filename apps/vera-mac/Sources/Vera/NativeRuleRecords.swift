@@ -235,6 +235,7 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
     var scope: NativeRuleScope
     var action: NativeActionClass?
     var toolID: String?
+    var serviceToolName: String?
     var target: NativeRuleTarget?
     var effect: NativeRuleEffect
     var statement: String
@@ -252,7 +253,7 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
     var revokedAt: Date?
 
     init(id: String = UUID().uuidString.lowercased(), scope: NativeRuleScope = .everywhere, action: NativeActionClass?,
-         toolID: String? = nil, target: NativeRuleTarget? = nil, effect: NativeRuleEffect, statement: String,
+         toolID: String? = nil, serviceToolName: String? = nil, target: NativeRuleTarget? = nil, effect: NativeRuleEffect, statement: String,
          origin: NativeRuleOrigin = .settings, originConversationID: String? = nil, originMessageID: String? = nil, originToolCallID: String? = nil,
          quote: String? = nil, reason: String? = nil, remainingUses: Int? = nil, expiresAt: Date? = nil,
          status: NativeRuleStatus = .active, createdAt: Date = Date(), updatedAt: Date? = nil, revokedAt: Date? = nil) {
@@ -260,6 +261,7 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
         self.scope = scope
         self.action = action
         self.toolID = toolID
+        self.serviceToolName = serviceToolName
         self.target = target
         self.effect = effect
         self.statement = statement
@@ -566,8 +568,8 @@ struct NativeRuleRecordStore: Sendable {
     static func migrateServiceRules(_ db: Database) throws {
         try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions, cards: true, services: true))
         try db.execute(sql: """
-            INSERT INTO native_rule_records_next(\(columns))
-            SELECT \(columns) FROM native_rule_records;
+            INSERT INTO native_rule_records_next(\(cardColumns))
+            SELECT \(cardColumns) FROM native_rule_records;
             DROP TABLE native_rule_records;
             ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
             """)
@@ -578,6 +580,12 @@ struct NativeRuleRecordStore: Sendable {
                 rule_ids TEXT NOT NULL
             )
             """)
+    }
+
+    static let toolNamesMigration = "nativeRuleToolNamesV48"
+
+    static func migrateToolNames(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE native_rule_records ADD COLUMN service_tool_name TEXT")
     }
 
     static func migratePrefixes(_ db: Database) throws {
@@ -603,7 +611,7 @@ struct NativeRuleRecordStore: Sendable {
                                              origin: .migration, originConversationID: conversationID,
                                              reason: "Carried over from an approval you gave in this chat.", createdAt: stamp)
                 guard let record = try? NativeRuleRecord.validated(draft, creating: true) else { lost = true; continue }
-                try write(db, record, inserting: true)
+                try write(db, record, inserting: true, includingToolName: false)
                 inserted += 1
             }
             if lost { continue }
@@ -618,7 +626,8 @@ struct NativeRuleRecordStore: Sendable {
         origin_message_id, quote, reason, remaining_uses, expires_at, status, created_at, updated_at, revoked_at
         """
 
-    private static let columns = originalColumns + ", origin_tool_call_id"
+    private static let cardColumns = originalColumns + ", origin_tool_call_id"
+    private static let columns = cardColumns + ", service_tool_name"
 
     private static func decode(_ row: Row) -> NativeRuleRecord? {
         guard let id: String = row["id"], let scopeKind: String = row["scope_kind"],
@@ -639,7 +648,7 @@ struct NativeRuleRecordStore: Sendable {
         let revoked: Double? = row["revoked_at"]
         let created: Double = row["created_at"] ?? 0
         let updated: Double = row["updated_at"] ?? 0
-        return NativeRuleRecord(id: id, scope: scope, action: action, toolID: row["tool_id"], target: target, effect: effect,
+        return NativeRuleRecord(id: id, scope: scope, action: action, toolID: row["tool_id"], serviceToolName: row["service_tool_name"], target: target, effect: effect,
                                 statement: statement, origin: origin, originConversationID: row["origin_conversation_id"],
                                 originMessageID: row["origin_message_id"], originToolCallID: row["origin_tool_call_id"], quote: row["quote"], reason: row["reason"],
                                 remainingUses: row["remaining_uses"], expiresAt: expires.map(Date.init(timeIntervalSince1970:)),
@@ -657,7 +666,7 @@ struct NativeRuleRecordStore: Sendable {
             .flatMap(decode)
     }
 
-    private static func write(_ db: Database, _ record: NativeRuleRecord, inserting: Bool) throws {
+    private static func write(_ db: Database, _ record: NativeRuleRecord, inserting: Bool, includingToolName: Bool = true) throws {
         let arguments: StatementArguments = [
             record.scope.kind, record.scope.scopeID, record.action?.rawValue, record.toolID, record.target?.kind.rawValue,
             record.target?.value, record.effect.rawValue, record.statement, record.origin.rawValue, record.originConversationID,
@@ -680,6 +689,9 @@ struct NativeRuleRecordStore: Sendable {
                     origin_tool_call_id = ?
                 WHERE id = ?
                 """, arguments: arguments)
+        }
+        if includingToolName {
+            try db.execute(sql: "UPDATE native_rule_records SET service_tool_name = ? WHERE id = ?", arguments: [record.serviceToolName, record.id])
         }
     }
 

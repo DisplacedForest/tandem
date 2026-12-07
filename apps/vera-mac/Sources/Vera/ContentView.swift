@@ -81,6 +81,7 @@ struct ContentView: View {
         .background(WindowButtonsPlacer(fullScreen: $fullScreen))
         .ignoresSafeArea(.container, edges: .top)
         .task { await store.connect() }
+        .onChange(of: store.grantConsentTick) { _, _ in config.enableFolderTools() }
         .modifier(CompanionAttentionWindow())
         .modifier(MessageActionsHost())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
@@ -1519,6 +1520,8 @@ struct ComposerField: View {
 
     private var project: ProjectRecord? { store.selectedID.flatMap(store.projectForConversation) }
 
+    private var projectGrants: [FolderGrant] { project?.grants ?? [] }
+
     var body: some View {
         VStack(spacing: 0) {
             if store.isVeraThread(store.selectedID) {
@@ -1533,7 +1536,7 @@ struct ComposerField: View {
                     }.accessibilityLabel("Edit project \(project.name)").help(project.name)
                     Menu {
                         Button("Add files to this chat", action: pickFiles)
-                        Button("Work in a folder…", action: pickFolder)
+                        Button("Add folder…", action: pickFolder)
                         Button("Manage project files") { managingProjectFiles = project }
                     } label: {
                         Label { Text("Files") } icon: { InterfaceIconView(icon: .document, size: InterfaceIconSize.regular) }
@@ -1583,10 +1586,11 @@ struct ComposerField: View {
                 }
                 .foregroundStyle(Theme.textSecondary)
             }
-            if !store.selectedGrants.isEmpty {
-                FolderGrantChips(grants: store.selectedGrants, unsupported: store.folderToolsUnsupportedReason,
+            if !store.selectedGrants.isEmpty || !projectGrants.isEmpty {
+                FolderGrantChips(grants: store.selectedGrants, projectGrants: projectGrants, projectName: project?.name,
+                                 unsupported: store.folderToolsUnsupportedReason,
                                  onRemove: { store.revokeGrant($0) }, availability: { store.folderState($0) })
-                    .task(id: store.selectedGrants) { store.checkSharedFolders() }
+                    .task(id: store.selectedGrants + projectGrants) { store.checkSharedFolders() }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.checkSharedFolders() }
             }
             ComposerReplyBar()
@@ -1601,7 +1605,7 @@ struct ComposerField: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button("Add files or photos") { pickFiles() }
-                    Button("Work in a folder…") { pickFolder() }
+                    Button("Add folder…") { pickFolder() }
                     if let prompts = try? store.promptLibrary?.reusablePrompts(), !prompts.isEmpty {
                         Divider()
                         ForEach(prompts) { prompt in
@@ -1618,7 +1622,7 @@ struct ComposerField: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 .frame(width: ComposerControlGlyph.sendSize, height: ComposerControlGlyph.sendSize)
                 .contentShape(Rectangle())
-                .help("Add files, share a folder, or insert a saved prompt")
+                .help("Add files, add a folder, or insert a saved prompt")
                 .accessibilityLabel("Add attachments")
                 TextField("Message \(store.conversationAssistantName)", text: draft, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -1683,12 +1687,6 @@ struct ComposerField: View {
         }
         .modifier(CompanionComposerAttention(focused: focused, draft: store.draft))
         .onChange(of: store.focusTick) { _, _ in focused = true }
-        .onChange(of: store.grantConsentTick) { _, _ in
-            let missing = [NativeFolderTools.toolID, NativeCommandTools.toolID].filter { !config.nativeSettings.enabledToolIDs.contains($0) }
-            guard !missing.isEmpty else { return }
-            for id in missing { config.setNativeTool(id, enabled: true) }
-            try? config.save()
-        }
         .confirmationDialog(
             store.pendingSendDecision?.imageLimit == nil
                 ? "This model can't take images" : "Too many images for this model",

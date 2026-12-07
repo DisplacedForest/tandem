@@ -90,13 +90,13 @@ enum RefusalCopy {
             guard why.handsOff || why.choice != nil else { return .literal(asksAnyway(why.trigger, full: full)) }
             return .literal(setTo(why) + triggered(why.trigger, full: full) + ".")
         case .outside:
-            let rule = why.rule.map { RuleRows.sentence($0.record, tools: places.tools) } ?? ""
+            let rule = why.rule.map { RuleRows.sentence($0.record, tools: places.tools, services: places.serviceNames(for: $0.record)) } ?? ""
             let fallback = why.rule?.target?.kind == .commandPrefix ? "this command" : "this"
             let subject = why.subject.map(clean).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
             return .literal("Your rule \(quoted(rule)) doesn't cover \(subject).")
         case .rule:
             guard let rule = why.rule else { return .literal(setTo(why) + ".") }
-            let sentence = RuleRows.sentence(rule.record, tools: places.tools)
+            let sentence = RuleRows.sentence(rule.record, tools: places.tools, services: places.serviceNames(for: rule.record))
             if rule.effect == .handOff {
                 return .parts([.text("Your rule " + quoted(sentence) + " applies ")] + RuleRows.place(rule.scope, places: places).parts + [.text(".")])
             }
@@ -108,7 +108,7 @@ enum RefusalCopy {
             return .literal("This always asks you first, whatever your rules say.")
         case .folder:
             let path = why.subject.map { full ? clean($0) : shortened($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "This"
-            return .literal("\(path) is outside the folders shared with this chat, so share its folder to allow this.")
+            return .literal("\(path) isn't in a folder you've added, so add its folder to allow this.")
         case .unnamed:
             let address = why.subject.map(clean).flatMap { $0.isEmpty ? nil : $0 } ?? "where this is going"
             return .literal("You didn't type \(address) yourself, so this asks you first.")
@@ -125,7 +125,7 @@ enum RefusalCopy {
             return "This action was not run. The user sees: \(shown) Do not attempt it and do not look for another way to do it; tell the user exactly what you would do so they can do it themselves."
         }
         if why.kind == .folder {
-            return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user which folder they would need to share."
+            return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user which folder they would need to add."
         }
         if why.kind == .unnamed {
             return "This action was not run. The user sees: \(shown) Do not attempt it; tell the user where you would send it so they can confirm it in their own words."

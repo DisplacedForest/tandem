@@ -1,14 +1,5 @@
 import Foundation
 
-struct ServiceSettingRow: Equatable, Hashable, Sendable {
-    let tag: String
-    let service: String
-    let toolID: String?
-    let name: String?
-
-    var setting: NativeServiceSetting { NativeServiceSetting(tag: tag, toolID: toolID, allowed: false) }
-}
-
 struct ServiceRuleMove: Equatable, Sendable {
     let recordID: String
     let setting: NativeServiceSetting
@@ -25,27 +16,6 @@ extension ChatStore {
         announceRuleChange()
         return true
     }
-
-    nonisolated static func toolIDs(of server: NativeMCPServerState) -> Set<String> {
-        server.configuration.declaredToolIDs.union(server.tools.map(\.id))
-    }
-
-    nonisolated static func settingRows(_ servers: [NativeMCPServerState]) -> [ServiceSettingRow] {
-        servers.filter { !$0.configuration.locked }.flatMap { server -> [ServiceSettingRow] in
-            let configuration = server.configuration
-            let service = NativeToolRepair.plain(configuration.name)
-            var rows: [ServiceSettingRow] = []
-            if configuration.permissions.all {
-                rows.append(ServiceSettingRow(tag: configuration.ruleTag, service: service, toolID: nil, name: nil))
-            }
-            for name in configuration.permissions.tools.sorted() {
-                rows.append(ServiceSettingRow(tag: configuration.ruleTag, service: service, toolID: configuration.toolID(name), name: name))
-            }
-            return rows
-        }
-    }
-
-    func serviceSettingRows() -> [ServiceSettingRow] { Self.settingRows(nativeMCP?.servers ?? []) }
 
     nonisolated static func pluginsAllows(toolID: String, servers: [NativeMCPServerState]) -> Bool {
         servers.contains { server in
