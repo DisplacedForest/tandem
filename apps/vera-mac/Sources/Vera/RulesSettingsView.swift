@@ -63,16 +63,6 @@ struct SharedFolderRowView: View {
     }
 }
 
-struct SharedFolderInfo: View {
-    var body: some View {
-        Text(SharedFolderRows.info)
-            .font(.system(size: 12))
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(14)
-            .frame(width: 300, alignment: .leading)
-    }
-}
-
 struct SavedRuleRow: View {
     let row: RuleRow
     var onToggle: () -> Void
@@ -155,7 +145,6 @@ struct RulesSettingsTab: View {
     @EnvironmentObject var config: ConfigStore
     @EnvironmentObject var store: ChatStore
     @Environment(\.companionName) private var name
-    @State private var showsSharingInfo = false
     @State private var rows: [RuleRow] = []
     @State private var advanced: RulesAdvancedState
 
@@ -230,21 +219,7 @@ struct RulesSettingsTab: View {
                         SharedFolderRowView(row: row, onStop: { store.stopSharing(row) }, onChoose: { chooseAgain(row) })
                     }
                 } header: {
-                    HStack {
-                        Text(SharedFolderRows.sectionTitle)
-                        Spacer()
-                        Button {
-                            showsSharingInfo.toggle()
-                        } label: {
-                            Image(systemName: "info.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(SharedFolderRows.infoLabel)
-                        .help(SharedFolderRows.infoLabel)
-                        .popover(isPresented: $showsSharingInfo, arrowEdge: .bottom) {
-                            SharedFolderInfo()
-                        }
-                    }
+                    Text(SharedFolderRows.sectionTitle)
                 }
             }
             Section(RulesCopy.floorSectionTitle) {

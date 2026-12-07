@@ -31,8 +31,6 @@ struct SharedFolderRow: Identifiable, Equatable, Sendable {
 
 enum SharedFolderRows {
     static let sectionTitle = "Folders"
-    static let info = "Adding a folder to a project or chat lets files there be read and edited. Commands run there only while Commands in your folders is on. The rules above decide whether you're asked first."
-    static let infoLabel = "What adding a folder means"
     static let stop = "Remove"
     static let readOnlyNote = " Read only."
     static let failed = "That folder is still added. The change couldn't be saved."
@@ -143,7 +141,7 @@ enum SharedFolderRows {
     }
 
     static func screenStrings(_ rows: [SharedFolderRow], name: String?) -> [String] {
-        var strings = [sectionTitle, info, infoLabel, stop, failed, chooseAgain, choosePrompt, notMoved, alreadyShared("Seedlings")]
+        var strings = [sectionTitle, stop, failed, chooseAgain, choosePrompt, notMoved, alreadyShared("Seedlings")]
         strings += FolderAvailability.notes.compactMap(\.rowNote) + FolderAvailability.notes.compactMap { $0.chipNote("Seedlings") }
         for row in rows {
             if row.state.canChooseAgain { strings.append(row.chooseLabel(name: name)) }
