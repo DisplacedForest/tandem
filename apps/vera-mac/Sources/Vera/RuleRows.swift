@@ -410,11 +410,19 @@ enum RuleRows {
         return "\(sentence(record, tools: tools, services: services)), everywhere?"
     }
 
+    static func savedToolName(_ saved: String) -> String {
+        guard let cut = saved.range(of: " in ") else { return saved }
+        let head = String(saved[..<cut.lowerBound])
+        let raw = !head.isEmpty && !head.contains(where: \.isWhitespace)
+            && (head.contains("_") || head.contains("-") || head.range(of: "[a-z0-9][A-Z]", options: .regularExpression) != nil)
+        return raw ? head : saved
+    }
+
     static func serviceToolSentence(_ record: NativeRuleRecord, places: RulePlaces) -> String {
         let lead = lead(record.effect)
         let live = record.toolID.flatMap { places.toolLabels[$0] }
         let titled = live != nil && !places.untitledTools.contains(record.toolID ?? "")
-        let name = live ?? savedParts(record, services: places.serviceNames(for: record))?.tool ?? ""
+        let name = live ?? savedToolName(savedParts(record, services: places.serviceNames(for: record))?.tool ?? "")
         let names = places.serviceNames(for: record)
         let service = names.count == 1 ? names[0] : nil
         let raw = live != nil ? !titled : !name.contains(where: \.isWhitespace)

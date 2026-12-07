@@ -112,6 +112,15 @@ enum ServicePluginRulesSelftest {
         try require(online == "Always allow \u{201C}Set widget\u{201D}" && offline == online,
                     "A raw name reads the same once the service disconnects and only the saved name is left: \(String(describing: online)) then \(String(describing: offline))")
         try require(RuleRows.toolName(raw: "Search", service: nil) == "Search", "A one-word title reads as sent")
+        guard let renamed = store.addRuleRecord(record(server.toolID("SetWidget"), effect: .forbid, tag: server.ruleTag,
+                                                       statement: "Never allow: SetWidget in Synthetic tracker in Studio")) else {
+            throw NativeTaskFixture.Failure.assertion("The rule from before the rename saves")
+        }
+        let afterRename = store.serviceRuleRows(serviceID: server.id).first { $0.id == renamed.id }?.sentence
+        try require(afterRename == "Never allow \u{201C}Set widget\u{201D}",
+                    "A rule saved under the service's old, longer name still names only the tool once disconnected: \(String(describing: afterRename))")
+        try require(RuleRows.savedToolName("Lights in kitchen") == "Lights in kitchen" && RuleRows.savedToolName("set_widget in Hub in Studio") == "set_widget",
+                    "Only a raw-looking name is cut from a longer saved part; a title stays whole")
     }
 
     static func listKnown() throws {
