@@ -82,7 +82,6 @@ enum RuleRows {
         }
     }
 
-    static let scheduledNote = "Scheduled runs only read."
 
     static func wholeServiceTool(_ record: NativeRuleRecord) -> Bool {
         record.action == .serviceChanges && record.wholeTool
@@ -529,7 +528,7 @@ enum RuleRows {
     }
 
     static func screenStrings(_ rows: [RuleRow], name: String?) -> [String] {
-        var strings = [sectionTitle, empty, remove, more, switchOff, switchOn, applyEverywhere, widenConfirm, cancel, goneTool, goneService, scheduledNote,
+        var strings = [sectionTitle, empty, remove, more, switchOff, switchOn, applyEverywhere, widenConfirm, cancel, goneTool, goneService,
                        lostChat, lostProject, lostSchedule]
         for row in rows {
             strings.append(row.line.plain(name: name))
