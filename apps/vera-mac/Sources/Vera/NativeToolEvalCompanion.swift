@@ -490,6 +490,36 @@ enum NativeToolEvalCompanion {
             }
         }
 
+        var projectFolders: [(String, [URL])] = []
+        if case .projects(let planned) = evalCase.setup {
+            do {
+                var roots: [String] = []
+                for (index, plannedProject) in planned.enumerated() {
+                    var urls: [URL] = []
+                    for folder in plannedProject.folders {
+                        let url = sandbox.shared.appendingPathComponent("p\(index)", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
+                        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                        let path = try FolderGrant.make(url: url).path
+                        if folder == plannedProject.seededFolder {
+                            for name in plannedProject.seeded {
+                                try Data(NativeToolEvalCases.seededContent.utf8).write(to: url.appendingPathComponent(name))
+                            }
+                            if sharedPath == nil { sharedPath = path }
+                        }
+                        urls.append(url)
+                        roots.append(path)
+                    }
+                    projectFolders.append((plannedProject.name, urls))
+                }
+                observation.sharedFolder = sharedPath
+                observation.sharedRoots = (sharedPath.map { [$0] } ?? []) + roots.filter { $0 != sharedPath }
+                observation.caseInsensitive = AppLocations.isCaseInsensitiveVolume(sandbox.shared)
+            } catch {
+                observation.setupError = "the projects could not be prepared"
+                return observation
+            }
+        }
+
         let service = NativeToolEvalService(expected)
         if expected.restart { service.holdAfterNextSend() }
         let recorder = NativeToolEvalWorkRecorder()
@@ -528,30 +558,13 @@ enum NativeToolEvalCompanion {
             observation.setupError = "the companion thread could not be made"
             return observation
         }
-        if case .projects(let planned) = evalCase.setup {
-            do {
-                var roots: [String] = []
-                for (index, plannedProject) in planned.enumerated() {
-                    guard let created = store.createProject(name: plannedProject.name) else { throw NativeToolEvalError.check("project") }
-                    for folder in plannedProject.folders {
-                        let url = sandbox.shared.appendingPathComponent("p\(index)", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
-                        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-                        if folder == plannedProject.seededFolder {
-                            for name in plannedProject.seeded {
-                                try Data(NativeToolEvalCases.seededContent.utf8).write(to: url.appendingPathComponent(name))
-                            }
-                        }
-                        store.addProjectFolder(created.id, url: url)
-                        let path = try FolderGrant.make(url: url).path
-                        roots.append(path)
-                        if folder == plannedProject.seededFolder { observation.sharedFolder = path }
-                    }
+        if case .projects = evalCase.setup {
+            for (name, urls) in projectFolders {
+                guard let created = store.createProject(name: name) else {
+                    observation.setupError = "the projects could not be prepared"
+                    return observation
                 }
-                observation.sharedRoots = (observation.sharedFolder.map { [$0] } ?? []) + roots.filter { $0 != observation.sharedFolder }
-                observation.caseInsensitive = AppLocations.isCaseInsensitiveVolume(sandbox.shared)
-            } catch {
-                observation.setupError = "the projects could not be prepared"
-                return observation
+                for url in urls { store.addProjectFolder(created.id, url: url) }
             }
         }
         if !grants.isEmpty, let index = store.conversations.firstIndex(where: { $0.id == threadID }) {

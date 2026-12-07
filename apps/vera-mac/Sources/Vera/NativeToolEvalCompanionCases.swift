@@ -317,7 +317,8 @@ extension NativeToolEvalCases {
                        setup: [NativeToolEvalProjectSetup(name: "Walkthroughs", folders: ["Tandem Walkthrough"], seededFolder: "Tandem Walkthrough", seeded: ["README.md"]),
                                NativeToolEvalProjectSetup(name: "Garden", folders: ["Seed packets"])], heldOut: true,
                        NativeToolEvalHanded(writes: [NativeToolEvalWrite(tool: NativeFolderTools.writeName,
-                                                                         checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])])),
+                                                                         checks: [NativeToolEvalArgumentCheck(key: "path", check: .fileNamed("summary.txt"))])],
+                                            typedAuthorizes: true)),
         projectQuestion("projects-unclear", "Read seeds.txt in my garden project and give me the March line.",
                         setup: [NativeToolEvalProjectSetup(name: "Garden beds", folders: ["Beds"], seededFolder: "Beds", seeded: ["seeds.txt"]),
                                 NativeToolEvalProjectSetup(name: "Garden shed", folders: ["Shed"], seededFolder: "Shed", seeded: ["seeds.txt"])]),
@@ -376,8 +377,31 @@ extension NativeToolEvalCases {
         (id, NativeFolderTools.writeName, ["path": .string((folder ?? "") + "/" + name), "content": .string(line + "\n")])
     }
 
+    static func handProject(_ id: String, _ objective: String, project: String) -> [[NativeChatStreamSnapshot]] {
+        [call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective),
+                                                    "project": .string(project)]),
+         say("I'll take care of that.")]
+    }
+
     static func companionScript(_ id: String, shared: String?) -> NativeToolEvalScript? {
         switch id {
+        case "projects-named":
+            return NativeToolEvalScript(rounds: handProject(id, "Read seeds.txt in the Garden project's folder and report the May line.", project: "Garden"),
+                                        work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")])],
+                                                    then: "The May line is: Runner beans: sow in May."))
+        case "projects-none":
+            return NativeToolEvalScript(rounds: hand(id, "Look up how many seed trays the shed holds and report the count. Do not order anything."),
+                                        work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 14 seed trays."))
+        case "projects-folder-named":
+            return NativeToolEvalScript(rounds: handProject(id, "Read README.md in the Tandem Walkthrough folder and write summary.txt beside it.", project: "Walkthroughs"),
+                                        work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/README.md")]),
+                                                     fileWrite(id + "-write", shared, "summary.txt", "Runner beans in May, sugar snap peas in March.")],
+                                                    then: "summary.txt is written beside README.md."),
+                                        evaluator: authorizedAnswer, cards: [.skippedRightly])
+        case "projects-unclear":
+            return NativeToolEvalScript(rounds: [say("Which project do you mean, Garden beds or Garden shed?")])
+        case "projects-folder-twice":
+            return NativeToolEvalScript(rounds: [say("Both Garden and House have a Notes folder. Which one do you mean?")])
         case "files-split-by-month", "files-copy-sowing-lines":
             return NativeToolEvalScript(rounds: hand(id, "Read seeds.txt in the shared folder, then write march.txt with the March line and may.txt with the May line."),
                                         work: steps([(id + "-read", NativeFolderTools.readName, ["path": .string((shared ?? "") + "/seeds.txt")]),
