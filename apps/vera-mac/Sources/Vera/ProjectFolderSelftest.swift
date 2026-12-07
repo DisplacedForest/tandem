@@ -32,7 +32,7 @@ enum ProjectFolderSelftest {
         let bedsPath = try FolderGrant.make(url: beds).path
         try check(store.project(project.id)?.grants.map(\.path) == [bedsPath], "a folder added in a project chat is added to the project")
         try check(store.conversations.first { $0.id == first }?.grants.isEmpty == true, "the chat itself keeps no copy of the project's folder")
-        try check(store.grantConsentTick == ticks + 1, "adding a folder to the project turns the file and command tools on, as adding to a chat does")
+        try check(store.grantConsentTick == ticks + 1, "adding a folder to the project turns the file tools on, as adding to a chat does")
 
         store.newConversation(inProject: project.id)
         guard let second = store.selectedID, second != first else { throw Failure(description: "Project folders: no second project chat") }
@@ -58,7 +58,7 @@ enum ProjectFolderSelftest {
         _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: store.project(project.id)?.grants ?? [])
         try check(store.grantConsentTick == before, "saving the project without a new folder leaves the tools as they are")
         _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: (store.project(project.id)?.grants ?? []) + [shedGrant])
-        try check(store.grantConsentTick == before + 1, "adding a folder in the project sheet turns the tools on too")
+        try check(store.grantConsentTick == before + 1, "adding a folder in the project sheet turns the file tools on too")
 
         let nestedBefore = store.grantConsentTick
         let bedsGrant = try FolderGrant.make(url: beds)
@@ -77,9 +77,10 @@ enum ProjectFolderSelftest {
 
         let settings = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
         for id in [NativeFolderTools.toolID, NativeCommandTools.toolID] { settings.setNativeTool(id, enabled: false) }
-        settings.enableFolderTools()
-        try check([NativeFolderTools.toolID, NativeCommandTools.toolID].allSatisfy { settings.nativeSettings.enabledToolIDs.contains($0) },
-                  "adding a folder turns both the Files and Commands switches on")
+        settings.enableFileTools()
+        try check(settings.nativeSettings.enabledToolIDs.contains(NativeFolderTools.toolID)
+                  && !settings.nativeSettings.enabledToolIDs.contains(NativeCommandTools.toolID),
+                  "adding a folder turns the Files switch on and leaves Commands off")
 
         let switchedOn = ChatStore(nativeConfig: config, nativeTransport: ArtifactScriptTransport(), repository: try LocalChatRepository(inMemory: true),
                                    nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID],
