@@ -181,7 +181,8 @@ enum NativeMCPInstallSelftest {
         try check(draft.step == .review && disk.writes == 0 && manager.servers.isEmpty, "listing the tools should save nothing")
         try check(draft.offers.map(\.name) == offered.map(\.name), "every tool the server reports should be shown")
         try check(draft.count == "200 tools, 198 write, 2 read", "the count should match the server's, found \(draft.count)")
-        try check(draft.reads.map(\.label) == ["Stub title", "stub_read"] && draft.offers.allSatisfy { $0.detail == "Synthetic." }, "names and descriptions should be the server's own")
+        try check(draft.reads.map(\.label) == ["Stub title", "Stub read"] && draft.offers.allSatisfy { $0.detail == "Synthetic." },
+                  "a title the server sends is shown as sent, a raw name in readable words, and descriptions are the server's own: \(draft.reads.map(\.label))")
         guard let connecting = draft.install(config) else { throw Failure(description: "install was refused: \(draft.error ?? "")") }
         try check(draft.install(config) == nil && disk.writes == 1, "a second press should not install twice")
         await connecting.value
@@ -542,10 +543,8 @@ enum NativeMCPInstallSelftest {
         try harness.config.updateNativeMCPServer(narrowed)
         await harness.config.settleNativeMCP()
         await connection.release()
-        do {
-            _ = try await read.value
-            throw Failure(description: "a read in a removed scope should be refused")
-        } catch is NativeToolError {} catch is CancellationError {}
+        let kept = try await read.value
+        try check(kept.pi("content").pi("reading") == .number(7), "a stored narrower scope list is ignored, so a read in progress finishes")
         try check(harness.manager.servers.first(where: { $0.id == harness.id })?.connected == true, "narrowing should keep the service connected")
         try check(await connection.closeCount() == 0, "narrowing should not close the connection")
         let (focusedRead, _) = try await startRead(harness, scope: try NativeMCPAuthoritySelftest.scope(mode: "focused"))
@@ -640,12 +639,12 @@ enum NativeMCPInstallSelftest {
         var narrowed = row
         narrowed["scopes"] = ["focused"]
         try config.updateNativeMCPServer(narrowed)
-        try check(!access.allowed(record, scope: "worker"), "narrowing should revoke the worker scope before any await")
-        try check(access.allowed(record, scope: "focused"), "narrowing should keep the focused scope")
-        try check(access.snapshot().first?.connected == true, "narrowing should keep the connection")
-        try check(config.nativeSettings.enabledToolIDs.contains(record.id), "narrowing should keep consent")
+        try check(access.allowed(record, scope: "worker") && access.allowed(record, scope: "focused") && access.allowed(record, scope: "assistant"),
+                  "a stored narrower scope list is ignored and the tool stays available everywhere")
+        try check(access.snapshot().first?.connected == true, "an ignored scope change keeps the connection")
+        try check(config.nativeSettings.enabledToolIDs.contains(record.id), "an ignored scope change keeps consent")
         await manager.authority.permissionsChanged()
-        try check(!access.allowed(record, scope: "worker"), "the removed scope should stay revoked")
+        try check(access.allowed(record, scope: "worker"), "the tool stays available after permissions are rechecked")
     }
 
     @MainActor

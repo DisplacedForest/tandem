@@ -62,11 +62,11 @@ enum IntegrationsShotFixture {
     }
 
     static func store(variant: String) -> Seeded {
-        let store = ChatStore()
+        var store = ChatStore()
         store.section = .integrations
         let manage = variant.hasPrefix("integrations-manage")
         let changes = variant == "integrations-changes" || manage
-        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
+        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" || variant == "integrations-manage-rules" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
             [
                 "id": wikiID, "name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp",
                 "read_tools": ["read_wiki_structure", "read_wiki_contents", "ask_question"],
@@ -145,6 +145,23 @@ enum IntegrationsShotFixture {
             manager.authority.access.update(state)
             manager.refresh()
         }
+        if variant == "integrations-manage-rules", let reports = servers.first(where: { $0.id == reportsID }) {
+            store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try? LocalChatRepository(inMemory: true), nativeMCP: manager)
+            store.prepareRuleRecords()
+            let evening = Conversation(id: "rules-evening", title: "Evening lights", messages: [], updatedAt: Date())
+            store.conversations.insert(evening, at: 0)
+            let tag = NativeRuleTarget.make(.service, reports.ruleTag)
+            store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: reports.toolID("update_item"), target: tag, effect: .allow,
+                                                 statement: "Always allow: update_item in Home Assistant", origin: .confirmCard, originConversationID: evening.id))
+            store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("remove_item"), target: tag,
+                                                 effect: .forbid, statement: "Never allow: remove_item in Home Assistant", origin: .confirmCard,
+                                                 originConversationID: evening.id))
+            if let off = store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("update_item"),
+                                                              target: tag, effect: .forbid, statement: "Never allow: update_item in Home Assistant",
+                                                              origin: .confirmCard, originConversationID: evening.id)) {
+                _ = store.disableRuleRecord(id: off.id)
+            }
+        }
         if variant == "integrations-signed-in", var state = manager.authority.access.snapshot().first {
             state.connected = true
             state.status = "Signed in"
@@ -154,7 +171,7 @@ enum IntegrationsShotFixture {
         switch variant {
         case "integrations-reconnecting", "integrations-failed":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: codeID)
-        case "integrations-reports", "integrations-manage-reports", "integrations-signed-in", "integrations-locked":
+        case "integrations-reports", "integrations-manage-reports", "integrations-manage-rules", "integrations-signed-in", "integrations-locked":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: nil)
         case "integrations-public":
             return Seeded(store: store, config: config, tab: .catalogue, search: "", selection: "home-assistant")

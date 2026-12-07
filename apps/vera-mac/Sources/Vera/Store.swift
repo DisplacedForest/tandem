@@ -205,6 +205,7 @@ final class ChatStore: ObservableObject {
     var serviceReports: AnyCancellable?
     let serviceRuleRecovery = NativeServiceRuleRecovery()
     var serviceRuleTags: AnyCancellable?
+    var serviceListKnown: (() -> Bool)?
     private var nativeToolRegistry: NativeToolRegistry
     private var askedSystemAccess: Set<String> = []
     var asksForSystemAccess = false

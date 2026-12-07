@@ -25,24 +25,7 @@ enum IntegrationsText {
     static let companionScopes: Set<String> = [companionScope, ownWorkScope]
     static let scopeKeys = ["focused", companionScope, ownWorkScope]
 
-    static let ownWork = "Work {name} does on its own"
 
-    static func scopeOrder(_ companion: CompanionSubject) -> [(key: String, title: String)] {
-        [("focused", "Focused chats"), ("assistant", companion.leading), (ownWorkScope, CompanionSentence.plain(ownWork, name: companion.name))]
-    }
-
-    static func scopes(_ scopes: Set<String>) -> CompanionLine {
-        let titles = scopeOrder(CompanionSubject(nil)).filter { scopes.contains($0.key) }
-            .map { (scope: (key: String, title: String)) -> String in
-                switch scope.key {
-                case companionScope: return CompanionSentence.placeholder
-                case ownWorkScope: return ownWork
-                default: return scope.title
-                }
-            }
-        let text = titles.joined(separator: ", ")
-        return !scopes.isDisjoint(with: companionScopes) ? .named(text) : .literal(text)
-    }
 
     static func authentication(_ authentication: NativeMCPServerConfiguration.Authentication) -> String {
         switch authentication {
@@ -560,9 +543,6 @@ struct IntegrationsDetailSheet: View {
                     Text("Sign-in lasts up to one hour.").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
-            IntegrationsSection(title: "Available in") {
-                CompanionLineText(line: IntegrationsText.scopes(configuration.scopes)).font(.system(size: 13))
-            }
             if let consentError {
                 IntegrationsNotice(text: consentError)
             }
@@ -844,9 +824,6 @@ struct IntegrationsInstallSheet: View {
         }
         .frame(height: writesOpen || readsOpen ? 360 : 80).clipped()
         NativeMCPPermissionControls(permission: $draft.permissions)
-        IntegrationsField(label: "Available in") {
-            IntegrationsScopeToggles(scopes: $draft.scopes).tint(Theme.accent)
-        }
     }
 
     private static let ruleNote = "Choose which tools can be used and which changes can run without asking."
@@ -910,6 +887,8 @@ struct IntegrationsInstallSheet: View {
 
 struct IntegrationsManageSheet: View {
     @EnvironmentObject var config: ConfigStore
+    @EnvironmentObject var store: ChatStore
+    @State private var rulesChanged = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.renderSafe) private var renderSafe
     let target: IntegrationsManageTarget
@@ -1014,8 +993,15 @@ struct IntegrationsManageSheet: View {
             }
             NativeMCPPermissionControls(permission: $permissions).disabled(changingAddress)
             toolPermissions.disabled(changingAddress)
-            IntegrationsField(label: "Available in") {
-                IntegrationsScopeToggles(scopes: $scopes).tint(Theme.accent)
+            let savedRules = rulesChanged >= 0 ? store.serviceRuleRows(serviceID: target.id) : []
+            if !savedRules.isEmpty {
+                IntegrationsField(label: RuleRows.sectionTitle) {
+                    if savedRules.count <= 4 {
+                        VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) }
+                    } else {
+                        ShotSafeScroll(renderSafe: renderSafe) { VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) } }.frame(height: 240)
+                    }
+                }
             }
             IntegrationsField(label: IntegrationsText.signIn, help: hasSignInDetails ? nil : IntegrationsText.accountSignInNote) {
                 Picker(IntegrationsText.signIn, selection: $authentication) {
@@ -1050,6 +1036,7 @@ struct IntegrationsManageSheet: View {
         }
         .padding(24).frame(width: 520)
         .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in rulesChanged &+= 1 }
         .confirmationDialog(IntegrationsText.removeQuestion(name),
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive, action: remove)
@@ -1060,10 +1047,23 @@ struct IntegrationsManageSheet: View {
     @ViewBuilder private var toolPermissions: some View {
         let server = config.nativeMCP.servers.first { $0.id == target.id }
         if let server, !server.tools.isEmpty {
-            ShotSafeScroll(renderSafe: renderSafe) {
+            if server.tools.count <= 4 {
+                toolRows(server)
+            } else {
+                ShotSafeScroll(renderSafe: renderSafe) { toolRows(server) }.frame(height: 190)
+            }
+        } else {
+            Text("Connect this service to choose individual tools.").font(.callout).foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private func toolRows(_ server: NativeMCPServerState) -> some View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(server.tools) { tool in
-                        let offer = NativeMCPInstallOffer(name: tool.remoteName, label: config.nativeMCP.authority.shown(tool),
+                        let shown = config.nativeMCP.authority.shown(tool)
+                        let titled = !(tool.title ?? "").isEmpty && shown != NativeToolRepair.plain(tool.remoteName)
+                        let offer = NativeMCPInstallOffer(name: tool.remoteName,
+                            label: titled ? shown : RuleRows.toolName(raw: tool.remoteName, service: server.configuration.name),
                             detail: tool.description, change: tool.state == .change, usable: tool.callable)
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -1077,10 +1077,6 @@ struct IntegrationsManageSheet: View {
                         }
                     }
                 }
-            }.frame(maxHeight: 190)
-        } else {
-            Text("Connect this service to choose individual tools.").font(.callout).foregroundStyle(Theme.textSecondary)
-        }
     }
 
     static func fields(_ row: [String: Any]) -> (name: String, endpoint: String, reads: String, acts: String, scopes: Set<String>,
@@ -1251,21 +1247,6 @@ private struct IntegrationsTokenField: View {
         Task {
             await manager.disconnect(id)
             error = saved ? NativeMCPManager.tokenUnremoved : nil
-        }
-    }
-}
-
-private struct IntegrationsScopeToggles: View {
-    @EnvironmentObject var store: ChatStore
-    @Binding var scopes: Set<String>
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(IntegrationsText.scopeOrder(store.companion), id: \.key) { scope in
-                Toggle(scope.title, isOn: Binding(get: { scopes.contains(scope.key) }, set: {
-                    if $0 { scopes.insert(scope.key) } else { scopes.remove(scope.key) }
-                }))
-            }
         }
     }
 }
