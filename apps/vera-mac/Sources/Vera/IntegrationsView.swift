@@ -1043,10 +1043,23 @@ struct IntegrationsManageSheet: View {
     @ViewBuilder private var toolPermissions: some View {
         let server = config.nativeMCP.servers.first { $0.id == target.id }
         if let server, !server.tools.isEmpty {
-            ShotSafeScroll(renderSafe: renderSafe) {
+            if server.tools.count <= 4 {
+                toolRows(server)
+            } else {
+                ShotSafeScroll(renderSafe: renderSafe) { toolRows(server) }.frame(height: 190)
+            }
+        } else {
+            Text("Connect this service to choose individual tools.").font(.callout).foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private func toolRows(_ server: NativeMCPServerState) -> some View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(server.tools) { tool in
-                        let offer = NativeMCPInstallOffer(name: tool.remoteName, label: config.nativeMCP.authority.shown(tool),
+                        let shown = config.nativeMCP.authority.shown(tool)
+                        let titled = !(tool.title ?? "").isEmpty && shown != NativeToolRepair.plain(tool.remoteName)
+                        let offer = NativeMCPInstallOffer(name: tool.remoteName,
+                            label: titled ? shown : RuleRows.toolName(raw: tool.remoteName, service: server.configuration.name),
                             detail: tool.description, change: tool.state == .change, usable: tool.callable)
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -1060,10 +1073,6 @@ struct IntegrationsManageSheet: View {
                         }
                     }
                 }
-            }.frame(maxHeight: 190)
-        } else {
-            Text("Connect this service to choose individual tools.").font(.callout).foregroundStyle(Theme.textSecondary)
-        }
     }
 
     static func fields(_ row: [String: Any]) -> (name: String, endpoint: String, reads: String, acts: String, scopes: Set<String>,

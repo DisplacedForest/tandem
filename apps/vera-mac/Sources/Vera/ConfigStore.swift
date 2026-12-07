@@ -355,7 +355,7 @@ final class ConfigStore: ObservableObject {
 
     var nativeMCPServiceListKnown: Bool {
         guard nativeMCPConfigurationError == nil else { return false }
-        return nativeMCPServiceIDs != nil || (nativeMCPListAbsent && nativeMCPServerRows.isEmpty)
+        return nativeMCPServiceIDs != nil || ((nativeMCPListAbsent || nativeMCPListRead) && nativeMCPServerRows.isEmpty)
     }
 
     var nativeMCPServiceIDs: Set<String>? {

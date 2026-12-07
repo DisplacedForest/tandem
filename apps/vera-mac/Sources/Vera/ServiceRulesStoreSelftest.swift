@@ -103,7 +103,7 @@ enum ServiceRulesStoreSelftest {
         gone.target = try tag(binding)
         try require(row(gone).line.plain(name: nil) == "Never allow \(RuleRows.goneService), everywhere", "A rule whose service can't be named says so")
         let named = record(.forbid, tool: "mcp_gone", statement: "Never allow: set_widget in Fixture hub")
-        try require(row(named).line.plain(name: nil) == "Never allow \u{201C}set widget\u{201D} in Fixture hub, everywhere", "A rule with its saved raw name keeps it, quoted in readable words")
+        try require(row(named).line.plain(name: nil) == "Never allow \u{201C}Set widget\u{201D} in Fixture hub, everywhere", "A rule with its saved raw name keeps it, quoted in readable words")
         let send = record(.forbid, tool: "mcp_gone", target: NativeRuleTarget.make(.recipient, "ana@fixture.example"), action: .networkSends,
                           statement: "Never")
         try require(RuleRows.sentence(send, tools: places.tools).hasSuffix(RuleRows.goneTool), "A send through a missing tool keeps its wording")
@@ -223,7 +223,7 @@ enum ServiceRulesStoreSelftest {
 
         try config.updateNativeMCPServer(moved)
         try require(hubRules.allSatisfy { saved($0)?.status == .revoked }, "Changing the address removes that service's rules, tagged, conditional and by tool")
-        try require(saved(untagged.id)?.status == .revoked, "An untagged rule that no set-up service can own any more is removed too")
+        try require(saved(untagged.id)?.status == .active, "An untagged rule stays while a set-up service hasn't listed its tools at its new address")
         try require(saved(relayRule.id)?.status == .active && saved(send.id)?.status == .active, "Another service's rules and other rules stay")
         try require(!store.ruleRows().contains { hubRules.contains($0.id) }, "Removed rules show nowhere afterwards")
 

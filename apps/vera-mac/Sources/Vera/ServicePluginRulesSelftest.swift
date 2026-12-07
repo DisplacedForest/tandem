@@ -48,6 +48,12 @@ enum ServicePluginRulesSelftest {
         try require(sheet.allSatisfy { !$0.line.plain(name: nil).contains("Synthetic tracker") }, "Rows in a service's own sheet don't repeat the service's name")
         try require(store.serviceRuleRows(serviceID: other.id).compactMap { row -> String? in if case .saved(let id) = row.source { return id }; return nil } == [elsewhere.id],
                     "Another service lists only its own rule")
+        let renamed = try add(record(server.toolID("close_update"), scope: .conversation(chat), tag: server.ruleTag,
+                                     statement: "Always allow: close_update in Old tracker in Studio"))
+        await manager.disconnect(server.id)
+        let offline = store.serviceRuleRows(serviceID: server.id)
+        try require(offline.first { $0.id == renamed.id }?.sentence == "Always allow \u{201C}Close update\u{201D}",
+                    "A disconnected service's rule names its tool from the service's own list, not from a saved name it may have outgrown: \(String(describing: offline.first { $0.id == renamed.id }?.sentence))")
         guard let row = sheet.first(where: { $0.id == untagged.id }) else { throw NativeTaskFixture.Failure.assertion("The never is listed") }
         store.removeRule(row)
         try require(!store.serviceRuleRows(serviceID: server.id).contains { $0.id == untagged.id }, "Remove in the sheet takes the rule back")
@@ -67,8 +73,8 @@ enum ServicePluginRulesSelftest {
         let live = manager.servers
         try require(Set(ChatStore.ownerless(records, servers: live)) == [gone.id, goneNever.id], "A rule a set-up service owns is kept")
         let offline = NativeMCPServerState(configuration: declared)
-        try require(Set(ChatStore.ownerless(records, servers: [offline])) == [gone.id, goneNever.id],
-                    "A disconnected service that declares its tools still owns its rules")
+        try require(ChatStore.ownerless(records, servers: [offline]).isEmpty,
+                    "Nothing is removed while a set-up service isn't connected, even one that declares its tools, since it may offer more than it declares")
         try require(ChatStore.ownerless(records, servers: live + [NativeMCPServerState(configuration: reporting)]).isEmpty,
                     "Nothing is removed while a set-up service hasn't listed its tools")
         let locked = try NativeMCPServerConfiguration(id: UUID().uuidString, name: "Synthetic lock", endpoint: URL(string: "https://lock.example")!,
@@ -94,5 +100,8 @@ enum ServicePluginRulesSelftest {
         let absent = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { ["assistant_name": "Fixture"] },
                                  cleansRetiredKeys: false, writeConfiguration: { _ in })
         try require(absent.nativeMCPServiceListKnown, "A settings file with other settings and no services counts as no services")
+        let empty = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { ["native_mcp_servers": [[String: Any]]()] },
+                                cleansRetiredKeys: false, writeConfiguration: { _ in })
+        try require(empty.nativeMCPServiceListKnown, "A settings file with an empty list of services counts as no services")
     }
 }

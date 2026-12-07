@@ -105,7 +105,8 @@ final class NativeMCPInstallDraft: ObservableObject {
         self.endpoint = endpoint
         offers = state.tools.map { tool in
             let checked = tool.outputSchema == nil || tool.outputValidator != nil
-            return NativeMCPInstallOffer(name: tool.remoteName, label: tool.title ?? tool.remoteName, detail: tool.description.trimmingCharacters(in: .whitespacesAndNewlines),
+            return NativeMCPInstallOffer(name: tool.remoteName, label: (tool.title.map { NativeToolRepair.plain($0) }).flatMap { $0.isEmpty ? nil : $0 }
+                                             ?? RuleRows.toolName(raw: tool.remoteName, service: name), detail: tool.description.trimmingCharacters(in: .whitespacesAndNewlines),
                                          change: tool.state != .read, usable: tool.validator != nil && tool.schema.pi("type") == .string("object") && checked)
         }
         step = .review

@@ -96,12 +96,12 @@ extension SelfTest {
                                              statement: "Always allow: setWidget in Home Assistant", origin: .confirmCard, originConversationID: nil,
                                              remainingUses: nil, expiresAt: nil, status: .active, createdAt: Date())
         let savedLine = RuleRows.sentence(savedSelector, tools: [:])
-        try require(!savedLine.contains("setWidget") && savedLine.contains("\u{201C}set widget\u{201D} in Home Assistant"), "A saved raw name is quoted in readable words: \(savedLine)")
+        try require(!savedLine.contains("setWidget") && savedLine.contains("\u{201C}Set widget\u{201D} in Home Assistant"), "A saved raw name is quoted in readable words: \(savedLine)")
         try require(RuleRows.plainTool(title: "OpenStreetMap", detail: "Looks up places.", service: "Maps") == "OpenStreetMap in Maps",
                     "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
-        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
+        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}Call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
         try require(RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub", titled: true) == "\u{201C}Set_Widget\u{201D} in Hub"
                     && RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub") == "\u{201C}Set Widget\u{201D} in Hub",
                     "A title the service sent is quoted exactly, and only a bare raw name is made readable")
@@ -113,7 +113,7 @@ extension SelfTest {
         var taggedNested = nested
         taggedNested.target = NativeRuleTarget.make(.service, "0a1b2c3d-0000-4000-8000-0000000000aa:binding")
         try require(setUp.serviceNames(for: taggedNested) == ["Tools in Studio"]
-                    && RuleRows.sentence(taggedNested, tools: [:], services: setUp.serviceNames(for: taggedNested)) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+                    && RuleRows.sentence(taggedNested, tools: [:], services: setUp.serviceNames(for: taggedNested)) == "Always allow \u{201C}Set widget\u{201D} in Tools in Studio",
                     "A tagged rule is matched only against its own set-up service")
         var never = taggedNested
         never.effect = .forbid
@@ -122,9 +122,9 @@ extension SelfTest {
         neverPlaces.chats["plain-words-chat"] = "Evening lights"
         neverPlaces.serviceNames = ["0a1b2c3d-0000-4000-8000-0000000000aa": "Tools in Studio"]
         let neverRow = RuleRows.row(never, places: neverPlaces, now: Date(), calendar: .current)
-        try require(neverRow.widenQuestion == "Never allow \u{201C}set widget\u{201D} in Tools in Studio, everywhere?",
+        try require(neverRow.widenQuestion == "Never allow \u{201C}Set widget\u{201D} in Tools in Studio, everywhere?",
                     "Apply everywhere asks with the same service name as the row: \(String(describing: neverRow.widenQuestion))")
-        try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}set widget\u{201D} in Tools in Studio",
+        try require(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]) == "Always allow \u{201C}Set widget\u{201D} in Tools in Studio",
                     "A set-up service whose name holds the word in is matched whole: \(RuleRows.sentence(nested, tools: [:], services: ["Tools in Studio"]))")
         let quotedTool = NativeRuleRecord(scope: .everywhere, action: .otherChanges, toolID: "tool-quoted", target: nil, effect: .allow,
                                           statement: "Always allow: Call HA-MCP Tool", origin: .confirmCard, originConversationID: nil,
@@ -158,7 +158,7 @@ extension SelfTest {
         inSheet.untitledTools = ["mcp-ha-call"]
         inSheet.toolLabels = ["mcp-ha-call": "set_widget"]
         try require(RuleRows.row(savedWithService, places: inSheet, now: now, calendar: .current, inService: true).line.plain(name: nil)
-                    == "Always allow \u{201C}set widget\u{201D}, everywhere", "A tool with no title is quoted in readable words in the sheet")
+                    == "Always allow \u{201C}Set widget\u{201D}, everywhere", "A tool with no title is quoted in readable words in the sheet")
         let savedOnly = RuleRows.row(savedWithService, places: RulePlaces(), now: now, calendar: .current, inService: true)
         try require(savedOnly.line.plain(name: nil) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}, everywhere" && !savedOnly.line.plain(name: nil).contains("Home Assistant"),
                     "A disconnected tool's row in the sheet uses the saved name without the service: \(savedOnly.line.plain(name: nil))")

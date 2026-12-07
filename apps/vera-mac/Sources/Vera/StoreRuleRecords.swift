@@ -194,6 +194,10 @@ extension ChatStore {
         }
         for server in nativeMCP?.servers ?? [] {
             places.serviceNames[server.id] = NativeToolRepair.plain(server.configuration.name)
+            for name in server.configuration.readTools.union(server.configuration.actTools) where places.toolLabels[server.configuration.toolID(name)] == nil {
+                places.toolLabels[server.configuration.toolID(name)] = name
+                places.untitledTools.insert(server.configuration.toolID(name))
+            }
         }
         for (id, service) in places.services {
             entries.removeAll { $0.id == id }

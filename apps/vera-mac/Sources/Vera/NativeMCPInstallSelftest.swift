@@ -181,7 +181,8 @@ enum NativeMCPInstallSelftest {
         try check(draft.step == .review && disk.writes == 0 && manager.servers.isEmpty, "listing the tools should save nothing")
         try check(draft.offers.map(\.name) == offered.map(\.name), "every tool the server reports should be shown")
         try check(draft.count == "200 tools, 198 write, 2 read", "the count should match the server's, found \(draft.count)")
-        try check(draft.reads.map(\.label) == ["Stub title", "stub_read"] && draft.offers.allSatisfy { $0.detail == "Synthetic." }, "names and descriptions should be the server's own")
+        try check(draft.reads.map(\.label) == ["Stub title", "Stub read"] && draft.offers.allSatisfy { $0.detail == "Synthetic." },
+                  "a title the server sends is shown as sent, a raw name in readable words, and descriptions are the server's own: \(draft.reads.map(\.label))")
         guard let connecting = draft.install(config) else { throw Failure(description: "install was refused: \(draft.error ?? "")") }
         try check(draft.install(config) == nil && disk.writes == 1, "a second press should not install twice")
         await connecting.value

@@ -146,15 +146,23 @@ enum RuleRows {
         if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
         if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
-        let shown = quoted(name, verbatim: titled)
+        let shown = quoted(name, verbatim: titled, service: owner.isEmpty ? nil : owner)
         return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
     }
 
-    static func quoted(_ name: String, verbatim: Bool = false) -> String {
+    static func toolName(raw: String, service: String?) -> String {
+        let named = CompanionPermissionText.actionName(raw, service: service)
+        let spaced = named.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: "([A-Za-z0-9])-([A-Za-z0-9])", with: "$1 $2", options: .regularExpression)
+        guard spaced != named, let first = spaced.first else { return named }
+        return first.uppercased() + spaced.dropFirst().lowercased()
+    }
+
+    static func quoted(_ name: String, verbatim: Bool = false, service: String? = nil) -> String {
         let text = plain(name)
         guard !text.isEmpty else { return "" }
         let words = text.split(separator: " ")
-        let shown = !verbatim && words.count == 1 && selectorWord(words[0]) ? readable(text) : text
+        let shown = !verbatim && words.count == 1 && selectorWord(words[0]) ? toolName(raw: text, service: service) : text
         return "\u{201C}\(shown)\u{201D}"
     }
 
@@ -174,7 +182,7 @@ enum RuleRows {
         let live = plain(record.toolID.flatMap { tools[$0] } ?? "")
         guard live.isEmpty else { return "\(lead) \(live)" }
         guard let parts = savedParts(record, services: services) else { return "\(lead) \(record.action == .serviceChanges ? goneService : fallbackTool)" }
-        let tool = titleInternal(parts.tool) ? quoted(parts.tool) : plain(parts.tool)
+        let tool = titleInternal(parts.tool) ? quoted(parts.tool, service: parts.service) : plain(parts.tool)
         let service = plain(parts.service)
         return "\(lead) \(service.isEmpty ? tool : "\(tool) in \(service)")"
     }
@@ -407,7 +415,9 @@ enum RuleRows {
         let live = record.toolID.flatMap { places.toolLabels[$0] }
         let titled = live != nil && !places.untitledTools.contains(record.toolID ?? "")
         let name = live ?? savedParts(record, services: places.serviceNames(for: record))?.tool ?? ""
-        let shown = name.isEmpty ? fallbackTool : quoted(name, verbatim: titled)
+        let names = places.serviceNames(for: record)
+        let service = names.count == 1 ? names[0] : nil
+        let shown = name.isEmpty ? fallbackTool : quoted(name, verbatim: titled, service: service)
         if let target = record.target, target.kind == .conditions { return "\(lead) \(shown)" + conditions(target) }
         return "\(lead) \(shown)"
     }
