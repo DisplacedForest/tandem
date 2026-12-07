@@ -30,6 +30,7 @@ final class ArtifactScriptTransport: NativeChatTransport, @unchecked Sendable {
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let step = withLock { () -> Step in
             captured.append(messages)
             return steps.isEmpty ? .reply("Native reply") : steps.removeFirst()

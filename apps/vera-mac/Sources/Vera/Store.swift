@@ -2644,13 +2644,14 @@ final class ChatStore: ObservableObject {
                                        deadline: instructionCheckTimeout, observe: observe, record: record, room: room)
     }
 
-    func companionPromiseCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
-                               model: String) -> NativeCompanionPromiseCheck? {
-        guard isVeraThread(turn.conversationID), turn.companionEvent == nil else { return nil }
+    func replyClaimCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
+                         model: String) -> NativeCompanionPromiseCheck? {
+        guard turn.companionEvent == nil else { return nil }
         let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
             .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
         guard !started else { return nil }
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        check.startsWork = isVeraThread(turn.conversationID)
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
         check.settle = { [weak self] line in
@@ -2750,7 +2751,7 @@ final class ChatStore: ObservableObject {
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
             contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
-            promise: companionPromiseCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
+            promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile

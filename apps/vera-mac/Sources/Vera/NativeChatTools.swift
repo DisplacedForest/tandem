@@ -863,6 +863,8 @@ struct NativeToolLoop: Sendable {
                     var carriedOn = false
                     var startedForThem = false
                     var changeRetried = false
+                    var workRetried = false
+                    var heldLine: String? = nil
                     var claimedRule: NativeActionClass? = nil
                     var profileChanged = false
                     var quietRounds = 0
@@ -871,7 +873,7 @@ struct NativeToolLoop: Sendable {
                         return promise.unchanged(claimedRule)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
-                        NativeToolTurnSnapshot(content: unsettledChange() == nil ? text : "", activities: shown)
+                        NativeToolTurnSnapshot(content: unsettledChange() == nil && heldLine == nil ? text : "", activities: shown)
                     }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
@@ -947,19 +949,36 @@ struct NativeToolLoop: Sendable {
                             var startForThem = false
                             if let settled = unsettledChange() {
                                 content = settled
+                            } else if let held = heldLine, empty || unfinished {
+                                content = held
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content)
                                 try Task.checkCancellation()
-                                let canStart = definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
+                                let canStart = promise.startsWork && definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
                                     && round < Self.maximumRounds && !startedForThem
                                     && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 switch verdict {
-                                case .promise where !carriedOn && canStart:
+                                case .promise where !carriedOn && (canStart || (!promise.startsWork && !workRetried && round < Self.maximumRounds)):
                                     carriedOn = true
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
                                     content = ""
+                                    if !promise.startsWork {
+                                        heldLine = NativeCompanionPromise.nothingDone
+                                        await promise.settle(heldLine)
+                                        continuation.yield(working(content, activities))
+                                    }
+                                    continue
+                                case .work where !promise.startsWork && !workRetried && !carriedOn && round < Self.maximumRounds:
+                                    workRetried = true
+                                    quietRounds += 1
+                                    history = NativeRequestShape.withOpeningInstruction(
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.workCarryOnNote)
+                                    content = ""
+                                    heldLine = NativeCompanionPromise.nothingDone
+                                    await promise.settle(heldLine)
+                                    continuation.yield(working(content, activities))
                                     continue
                                 case .promise, .work:
                                     var clear = false
@@ -983,7 +1002,7 @@ struct NativeToolLoop: Sendable {
                                 case .change(let rule):
                                     content = promise.unchanged(rule)
                                 case .unknown:
-                                    content = NativeCompanionPromiseCheck.noted(content)
+                                    content = heldLine ?? NativeCompanionPromiseCheck.noted(content)
                                 case .finished:
                                     break
                                 }
@@ -1002,10 +1021,19 @@ struct NativeToolLoop: Sendable {
                                 last = NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")
                                 continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                             } else {
+                                if let held = heldLine, content != held, let promise {
+                                    heldLine = nil
+                                    await promise.settle(nil)
+                                }
                                 continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
                                 continuation.finish()
                                 return
                             }
+                        }
+                        if heldLine != nil, !last.toolCalls.isEmpty, let promise {
+                            content = ""
+                            heldLine = nil
+                            await promise.settle(nil)
                         }
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {

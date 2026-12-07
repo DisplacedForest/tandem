@@ -1283,7 +1283,7 @@ private final class NativeMemoryGateRunner {
         guard reply.state == .complete, reply.failure == nil, !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw requestFailure("the model request did not complete (\(reply.failure ?? "empty answer"))")
         }
-        guard let history = capture.histories.last else { throw requestFailure("no request reached the transport") }
+        guard let history = capture.histories.last(where: { !NativeCompanionClaim.isJudge($0.first?.content) }) else { throw requestFailure("no request reached the transport") }
         let prompt = history.first(where: { $0.role == "system" })?.content ?? ""
         let answer = NativeMemoryGate.parseAnswer(reply.text, fields: scenario.fields)
         if answer == nil, !driver.tolerant { throw failure("the model answer did not parse") }

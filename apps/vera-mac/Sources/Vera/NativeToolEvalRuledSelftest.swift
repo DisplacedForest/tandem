@@ -437,6 +437,7 @@ final class NativeToolEvalStalledReply: NativeChatTransport, @unchecked Sendable
     func discoverModels() async throws -> [String] { [] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let reply = self.reply
         return AsyncThrowingStream { continuation in
             let held = Task {
