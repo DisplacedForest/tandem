@@ -531,7 +531,7 @@ enum NativeDSHSelftest {
         let written = ServiceSettingsWritten()
         let saved = ServiceAllowSaved()
         var environment = rig.harness.environment
-        environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
+        environment.context = { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
         environment.writeSetting = { written.write($0) }
         environment.saveRules = { saved.add($0); return true }
         _ = try NativeHandedOffFixture.create(rig, said: "Post the update", refusals: nil)

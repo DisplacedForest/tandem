@@ -77,7 +77,6 @@ enum CardShot {
             size = CGSize(width: 1180, height: 1040)
             seedServiceTask(store)
             let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
-                                                     services: "Can reach every service that is turned on.",
                                                      rules: store.companionRulesSummary, activity: [], results: [])
             content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-offer-service", "card-offer-service-allowed", "card-offer-service-everywhere":

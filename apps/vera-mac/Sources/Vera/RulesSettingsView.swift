@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 enum RulesCopy {
     static let sectionTemplate = "What \(CompanionSentence.placeholder) may do"

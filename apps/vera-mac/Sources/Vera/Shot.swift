@@ -418,8 +418,8 @@ enum Shot {
             )
         } else if view.hasPrefix("integrations-manage"), let seed = integrationsSeed {
             content = AnyView(
-                IntegrationsManageSheet(target: IntegrationsManageTarget(id: view == "integrations-manage-reports" || view == "integrations-manage-rules" ? IntegrationsShotFixture.reportsID : IntegrationsShotFixture.codeID),
-                                        filled: view == "integrations-manage-reports" || view == "integrations-manage-rules"
+                IntegrationsManageSheet(target: IntegrationsManageTarget(id: ["integrations-manage-reports", "integrations-manage-rules", "integrations-manage-allowed"].contains(view) ? IntegrationsShotFixture.reportsID : IntegrationsShotFixture.codeID),
+                                        filled: ["integrations-manage-reports", "integrations-manage-rules", "integrations-manage-allowed"].contains(view)
                                             ? seed.config.nativeMCPServerRows.first { $0["id"] as? String == IntegrationsShotFixture.reportsID } ?? IntegrationsShotFixture.reportsRow
                                             : IntegrationsShotFixture.codeRow,
                                         advancedOpen: view == "integrations-manage-advanced",

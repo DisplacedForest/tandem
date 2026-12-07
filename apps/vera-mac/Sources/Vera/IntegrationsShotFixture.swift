@@ -66,7 +66,7 @@ enum IntegrationsShotFixture {
         store.section = .integrations
         let manage = variant.hasPrefix("integrations-manage")
         let changes = variant == "integrations-changes" || manage
-        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" || variant == "integrations-manage-rules" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
+        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" || variant == "integrations-manage-rules" || variant == "integrations-manage-allowed" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
             [
                 "id": wikiID, "name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp",
                 "read_tools": ["read_wiki_structure", "read_wiki_contents", "ask_question"],
@@ -145,6 +145,9 @@ enum IntegrationsShotFixture {
             manager.authority.access.update(state)
             manager.refresh()
         }
+        if variant == "integrations-manage-allowed", let reports = servers.first(where: { $0.id == reportsID }) {
+            _ = config.setNativeMCPPermission(NativeServiceSetting(tag: reports.ruleTag, toolID: reports.toolID("remove_item"), allowed: true))
+        }
         if variant == "integrations-manage-rules", let reports = servers.first(where: { $0.id == reportsID }) {
             store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try? LocalChatRepository(inMemory: true), nativeMCP: manager)
             store.prepareRuleRecords()
@@ -171,7 +174,7 @@ enum IntegrationsShotFixture {
         switch variant {
         case "integrations-reconnecting", "integrations-failed":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: codeID)
-        case "integrations-reports", "integrations-manage-reports", "integrations-manage-rules", "integrations-signed-in", "integrations-locked":
+        case "integrations-reports", "integrations-manage-reports", "integrations-manage-rules", "integrations-manage-allowed", "integrations-signed-in", "integrations-locked":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: nil)
         case "integrations-public":
             return Seeded(store: store, config: config, tab: .catalogue, search: "", selection: "home-assistant")
