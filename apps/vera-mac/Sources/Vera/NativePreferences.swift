@@ -57,13 +57,13 @@ struct NativePreferenceCheck: Codable, Equatable, Sendable {
             guard let list = raw as? [Any] else { return nil }
             let strings = list.compactMap { $0 as? String }
             guard strings.count == list.count else { return nil }
-            check.forbidChars = strings
+            if !strings.isEmpty { check.forbidChars = strings }
         }
         if let raw = object["forbidPhrases"], !(raw is NSNull) {
             guard let list = raw as? [Any] else { return nil }
             let strings = list.compactMap { $0 as? String }
             guard strings.count == list.count else { return nil }
-            check.forbidPhrases = strings
+            if !strings.isEmpty { check.forbidPhrases = strings }
         }
         if let raw = object["forbidEmoji"], !(raw is NSNull) {
             guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
@@ -869,8 +869,8 @@ enum NativePreferenceClassifier {
               Set(preference.keys).isSubset(of: ["statement", "kind", "strength", "check"]),
               let statement = preference["statement"] as? String,
               let kindRaw = preference["kind"] as? String, let kind = NativePreferenceKind(rawValue: kindRaw),
-              let strengthRaw = preference["strength"] as? String, let strength = NativePreferenceStrength(rawValue: strengthRaw),
-              let check = NativePreferenceCheck.validated(preference["check"]) else { return nil }
+              let strengthRaw = preference["strength"] as? String, let strength = NativePreferenceStrength(rawValue: strengthRaw) else { return nil }
+        let check = NativePreferenceCheck.validated(preference["check"]) ?? nil
         return NativePreferenceProposal(statement: NativePreferenceRecognizer.named(statement), kind: kind, strength: strength, check: check)
     }
 
