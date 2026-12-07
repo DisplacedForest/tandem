@@ -189,6 +189,7 @@ struct CardSplitButton: View {
                 } label: {
                     InterfaceIconView(icon: .expand, size: InterfaceIconSize.mark).foregroundStyle(ink)
                         .frame(width: Self.caretWidth, height: Self.height)
+                        .accessibilityHidden(false)
                 }
                 .menuStyle(.button)
                 .buttonStyle(CardSegmentStyle())
