@@ -29,7 +29,8 @@ struct NativeCompanionWorkerAuthority: Sendable {
 }
 
 struct NativeCompanionWorkerEnvironment: Sendable {
-    var context: @Sendable (_ mode: String, _ connectedToolIDs: [String]?) async -> NativeCompanionWorkerContext?
+    var context: @Sendable (_ mode: String) async -> NativeCompanionWorkerContext?
+    var unattendedHeld: @Sendable () async -> Bool = { false }
     var authority: @Sendable (_ conversationID: String, _ requestText: String) -> NativeCompanionWorkerAuthority
     var ledger: NativeEffectLedgerStore
     var tasks: NativeTaskStore
@@ -296,7 +297,8 @@ enum NativeCompanionWorker {
         guard let dot = payload.dot else { return .failed(checkpoint: NativeTaskStore.emptyObject, reason: "worker_error") }
         var checkpoint = (try? JSONDecoder().decode(NativeCompanionCheckpoint.self, from: task.checkpoint)) ?? NativeCompanionCheckpoint()
         _ = try environment.ledger.abandonAdmitted(taskID: task.id)
-        guard let context = await environment.context(dot.mode, dot.connectedToolIDs) else {
+        if let held = try await held(dot, environment: environment, &checkpoint) { return held }
+        guard let context = await environment.context(dot.mode) else {
             return try fail(&checkpoint, code: "companion_missing", message: "The companion conversation is unavailable, so this work stopped.")
         }
         if let thread = checkpoint.threadID, thread != context.threadID {
@@ -352,6 +354,14 @@ enum NativeCompanionWorker {
             lines.append("These may already have happened, so check before doing them again:\n" + carried.unsure.map(CompanionTalkTools.quoted).joined(separator: "\n"))
         }
         return "\n\n" + lines.joined(separator: "\n\n")
+    }
+
+    static let heldMessage = "Scheduled work for the companion is paused, so this run stopped. Nothing further was done."
+
+    static func held(_ dot: NativeCompanionTaskPayload, environment: NativeCompanionWorkerEnvironment,
+                     _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        guard dot.mode != "manual", await environment.unattendedHeld() else { return nil }
+        return try fail(&checkpoint, code: "companion_paused", message: heldMessage)
     }
 
     static func fail(_ checkpoint: inout NativeCompanionCheckpoint, code: String, message: String) throws -> NativeTaskStepResult {

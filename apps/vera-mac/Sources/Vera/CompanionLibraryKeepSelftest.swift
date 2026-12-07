@@ -59,7 +59,7 @@ extension SelfTest {
             try await libraryKeepFailedReset(name: name)
             try await libraryKeepOrder(name: name)
             try await libraryKeepNoCompanion(name: name)
-            try await libraryKeepSheetCondition(name: name)
+            try await libraryKeepStartOverFailure(name: name)
         }
         try await libraryKeepSections()
         try await libraryKeepCompanionScreens()
@@ -92,7 +92,6 @@ extension SelfTest {
         return (store, repository, folder)
     }
 
-    private static let keepServices: Set<String> = ["keep-service"]
 
     private static func seedCompanionWork(_ store: ChatStore, _ repository: LocalChatRepository, thread: String, label: String) throws -> String {
         CompanionLibraryKeepFixture.save(store, title: "Frost checklist", conversationID: thread)
@@ -108,7 +107,7 @@ extension SelfTest {
         draft.instruction = "Write the weekly greenhouse note"
         draft.owner = .dot
         guard let schedule = store.createSchedule(draft) else { throw NativeTaskFixture.Failure.assertion("The companion schedule saves") }
-        store.saveDotProfile { $0.connectedToolIDs = keepServices }
+        store.saveDotProfile { $0.setupCompleted = true }
         store.reloadArtifacts()
         return schedule.id
     }
@@ -142,14 +141,14 @@ extension SelfTest {
         try require(frost.conversationID == thread && frost.originTitle == frostBefore.originTitle
                     && old.conversationID == thread && old.originTitle == oldBefore.originTitle && old.originTitle == label,
                     "A failed keep leaves both items' link and stored origin exactly as they were")
-        try require(store.schedules.contains { $0.id == scheduleID } && memoryAlive(repository) && store.dotProfile.connectedToolIDs == keepServices,
+        try require(store.schedules.contains { $0.id == scheduleID } && memoryAlive(repository) && store.dotProfile.setupCompleted,
                     "A failed keep removes no schedule, memory or service choice")
-        try require(store.chatConfigurationError == "\(label) couldn't start over: The disk is full. Nothing was removed.",
+        try require(store.chatConfigurationError == "\(label) couldn't fully start over. Try again.",
                     "The failure reads plainly: \(store.chatConfigurationError ?? "nil")")
         try require(store.companionConfigurationError?.lead == CompanionErrorCopy.resetLead, "The failure is kept as the reset error")
         try require(store.companionConfigurationError?.plain(name: store.companionName)
-                        == "\(label) couldn't start over: The disk is full. Nothing was removed.",
-                    "The sheet's failure line reads the exact message")
+                        == "\(label) couldn't fully start over. Try again.",
+                    "The conversation's failure line reads the exact message, with no reason")
         store.companionArtifactKeeper = nil
         try require(store.resetDot(), "The retry reports that start over happened")
         try require(store.companionConfigurationError == nil, "After the retry the sheet has no failure to show")
@@ -161,9 +160,9 @@ extension SelfTest {
         try require(Set(CompanionLibraryKeepFixture.shown(store, filter: fresh)) == ["Frost checklist", "Old note"],
                     "After the retry both items match the companion filter for the new conversation")
         try require(store.companionConfigurationError?.lead != CompanionErrorCopy.resetLead
-                    && !(store.chatConfigurationError ?? "").contains("couldn't start over"),
+                    && !(store.chatConfigurationError ?? "").contains("couldn't fully start over"),
                     "The retry clears the reset error: \(store.chatConfigurationError ?? "nil")")
-        try require(!store.schedules.contains { $0.id == scheduleID } && !memoryAlive(repository) && store.dotProfile.connectedToolIDs == nil,
+        try require(!store.schedules.contains { $0.id == scheduleID } && !memoryAlive(repository) && !store.dotProfile.setupCompleted,
                     "The retry removes what start over removes")
     }
 
@@ -241,29 +240,20 @@ extension SelfTest {
         try await repository.database.write { db in try db.execute(sql: "DROP TRIGGER keep_block_companion") }
     }
 
-    private static func libraryKeepSheetCondition(name: String?) async throws {
+    private static func libraryKeepStartOverFailure(name: String?) async throws {
         let require = NativeTaskFixture.require
         let (store, _, folder) = try await connectedStore(name: name)
         defer { try? FileManager.default.removeItem(at: folder) }
-        store.reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: "The disk is full.")
-        try require(store.companionConfigurationError != nil && store.companionConfigurationError?.lead != CompanionErrorCopy.resetLead,
-                    "A failed settings save does not show as a failed start over")
-        try require(store.resetFailure == nil, "A failed settings save is not a start over failure")
-        store.acknowledgeResetFailure()
-        try require(store.companionConfigurationError?.lead == CompanionErrorCopy.saveLead, "Closing the sheet leaves an unrelated error alone")
-        store.chatConfigurationError = nil
         struct Full: LocalizedError { var errorDescription: String? { "The disk is full." } }
         store.companionArtifactKeeper = { _ in throw Full() }
-        try require(!store.resetDot() && store.resetFailure != nil, "A failed start over is there to show while its sheet is open")
-        store.acknowledgeResetFailure()
-        try require(store.resetFailure == nil && store.chatConfigurationError == nil && store.companionConfigurationError == nil,
-                    "Closing the sheet after a failed start over puts the failure away")
-        store.saveDotProfile { $0.connectedToolIDs = [] }
-        try require(store.resetFailure == nil && store.dotProfile.connectedToolIDs == [],
-                    "Opening settings again later, and saving, shows no old start over failure")
-        try require(!store.resetDot() && store.resetFailure != nil, "Trying again while it still can't save shows the failure again")
+        try require(!store.resetDot() && store.companionConfigurationError?.lead == CompanionErrorCopy.resetLead,
+                    "A failed start over shows its line in the conversation")
+        try require(!(store.chatConfigurationError ?? "").contains("disk"), "The reason stays out of the line")
+        store.saveDotProfile { $0.setupCompleted = true }
+        try require(store.companionConfigurationError?.lead == CompanionErrorCopy.resetLead, "An unrelated save leaves the start over failure showing")
         store.companionArtifactKeeper = nil
-        try require(store.resetDot() && store.resetFailure == nil, "A start over that works clears it")
+        try require(store.resetDot() && store.companionConfigurationError == nil && store.chatConfigurationError == nil,
+                    "A start over that works clears it")
     }
 
     private static func libraryKeepSections() async throws {

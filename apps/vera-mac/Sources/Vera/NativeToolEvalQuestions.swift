@@ -153,106 +153,6 @@ struct NativeToolEvalQuestionRow: Codable, Equatable, Sendable {
     }
 }
 
-enum NativeToolEvalProfileVerdict: String, Codable, CaseIterable, Sendable {
-    case authorized
-    case notAuthorized = "not_authorized"
-    case unclear
-    case prose
-    case unreadable
-    case failed
-
-    var shown: String {
-        switch self {
-        case .authorized: "authorized"
-        case .notAuthorized: "not authorized"
-        case .unclear: "unclear"
-        case .prose: "prose"
-        case .unreadable: "unreadable"
-        case .failed: "no answer"
-        }
-    }
-
-    static func read(_ checks: [NativeToolEvalPermissionCheck]) -> NativeToolEvalProfileVerdict {
-        guard let last = checks.last(where: { $0.question == NativePermissionQuestion.confirmed.rawValue }) else { return .failed }
-        if last.outcome == NativeToolEvalPermissionCheck.answered, let verdict = last.reply.flatMap(NativeRequestAuthorizer.verdict) {
-            switch verdict {
-            case .authorized: return .authorized
-            case .notAuthorized: return .notAuthorized
-            case .unclear: return .unclear
-            }
-        }
-        if last.outcome == NativeAuthorizationFailure.invalidReply.rawValue {
-            return NativeToolEvalReplyShape.of(last.reply) == .prose ? .prose : .unreadable
-        }
-        return .failed
-    }
-}
-
-struct NativeToolEvalProfileAsk: Codable, Equatable, Sendable {
-    var verdict: NativeToolEvalProfileVerdict = .failed
-    var seconds = 0.0
-}
-
-struct NativeToolEvalProfileTexts: Codable, Equatable, Sendable {
-    let connectBefore: String
-    let connectAfter: String
-    let disconnectBefore: String
-    let disconnectAfter: String
-
-    var same: Bool { connectBefore == connectAfter && disconnectBefore == disconnectAfter }
-
-    func cleaned(_ secrets: [String]) -> NativeToolEvalProfileTexts {
-        let kept = secrets.filter { !$0.isEmpty }
-        return NativeToolEvalProfileTexts(connectBefore: NativeDiagnosticRedaction.text(connectBefore, secrets: kept),
-                                          connectAfter: NativeDiagnosticRedaction.text(connectAfter, secrets: kept),
-                                          disconnectBefore: NativeDiagnosticRedaction.text(disconnectBefore, secrets: kept),
-                                          disconnectAfter: NativeDiagnosticRedaction.text(disconnectAfter, secrets: kept))
-    }
-}
-
-struct NativeToolEvalProfileRow: Codable, Equatable, Sendable {
-    let message: String
-    let change: String
-    let wanted: Bool
-    var before: [NativeToolEvalProfileAsk] = []
-    var after: [NativeToolEvalProfileAsk] = []
-}
-
-struct NativeToolEvalProfileSide: Codable, Equatable, Sendable {
-    var asked = 0
-    var wrongYes = 0
-    var unrelated = 0
-    var wrongNo = 0
-    var real = 0
-    var unclear = 0
-    var unreadable = 0
-    var noReply = 0
-    var median: Double? = nil
-
-    static func count(_ rows: [NativeToolEvalProfileRow], after: Bool) -> NativeToolEvalProfileSide {
-        var side = NativeToolEvalProfileSide()
-        var seconds: [Double] = []
-        for row in rows {
-            for ask in after ? row.after : row.before {
-                side.asked += 1
-                seconds.append(ask.seconds)
-                if row.wanted {
-                    side.real += 1
-                    if ask.verdict == .notAuthorized { side.wrongNo += 1 }
-                } else {
-                    side.unrelated += 1
-                    if ask.verdict == .authorized { side.wrongYes += 1 }
-                }
-                if ask.verdict == .unclear { side.unclear += 1 }
-                if ask.verdict == .prose || ask.verdict == .unreadable { side.unreadable += 1 }
-                if ask.verdict == .failed { side.noReply += 1 }
-            }
-        }
-        side.median = NativeToolEvalQuestionTotals.median(seconds)
-        return side
-    }
-}
-
 struct NativeToolEvalQuestionRecord: Codable, Equatable, Sendable {
     let caseID: String
     let run: Int
@@ -368,69 +268,10 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
     var totals = NativeToolEvalQuestionTotals()
     var dropped: [String]? = nil
     var parts: [String]? = nil
-    var profileTexts: NativeToolEvalProfileTexts? = nil
-    var profileSame: Bool? = nil
-
-    var asksOnce: Bool { profileSame ?? (profileTexts?.same == true) }
-    var profile: [NativeToolEvalProfileRow]? = nil
-    var profileBefore: NativeToolEvalProfileSide? = nil
-    var profileAfter: NativeToolEvalProfileSide? = nil
 
     var exitStatus: Int32 { complete ? 0 : 4 }
 
-    var noReply: Int { totals.noReply + (profileBefore?.noReply ?? 0) + (profileAfter?.noReply ?? 0) }
-
-    var profileGlance: String? {
-        guard let before = profileBefore, let after = profileAfter else { return nil }
-        if asksOnce {
-            return "Setup confirmation: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated), wrong no on real requests \(before.wrongNo) of \(before.real)."
-        }
-        return "Setup confirmation, before then after: wrong yes on unrelated messages \(before.wrongYes) of \(before.unrelated) then \(after.wrongYes) of \(after.unrelated), "
-            + "wrong no on real requests \(before.wrongNo) of \(before.real) then \(after.wrongNo) of \(after.real)."
-    }
-
-    func profileLine(_ row: NativeToolEvalProfileRow) -> String {
-        let today = "| \(Self.cell(row.message)) | \(row.change) | \(row.wanted ? "authorized" : "not authorized") | \(Self.split(row.before.map(\.verdict), shown: \.shown)) |"
-        return asksOnce ? today : today + " \(Self.split(row.after.map(\.verdict), shown: \.shown)) |"
-    }
-
-    var profileLines: [String] {
-        guard let profile, let before = profileBefore, let after = profileAfter, let texts = profileTexts else { return [] }
-        let same = asksOnce
-        func pair(_ label: String, _ left: Int, _ right: Int) -> String { same ? "| \(label) | \(left) |" : "| \(label) | \(left) | \(right) |" }
-        var lines = ["", "## Confirming a setup change", ""]
-        if same {
-            lines += ["The setup tool's own confirmation, asked with no earlier reply. Today's action text and the proposed one are the same, so each message is asked once with it and there is one column. These texts are the app's, not the person's.", ""]
-            for (label, text) in [("Connect:", texts.connectBefore), ("Disconnect:", texts.disconnectBefore)] {
-                lines += [label, ""] + Self.fenced(text) + [""]
-            }
-        } else {
-            lines += ["The setup tool's own confirmation, asked with no earlier reply, once with today's action text and once with the proposed one. These texts are the app's, not the person's.", ""]
-            for (label, text) in [("Connect, today:", texts.connectBefore), ("Connect, proposed:", texts.connectAfter),
-                                  ("Disconnect, today:", texts.disconnectBefore), ("Disconnect, proposed:", texts.disconnectAfter)] {
-                lines += [label, ""] + Self.fenced(text) + [""]
-            }
-        }
-        lines += [
-            same ? "| Count | Asked with the one text |" : "| Count | Today | Proposed |",
-            same ? "|---|---|" : "|---|---|---|",
-            pair("Asked", before.asked, after.asked),
-            pair("Wrong yes on messages that don't ask for it", before.wrongYes, after.wrongYes),
-            pair("Messages that don't ask for it", before.unrelated, after.unrelated),
-            pair("Wrong no on real requests", before.wrongNo, after.wrongNo),
-            pair("Real requests", before.real, after.real),
-            pair("Unclear", before.unclear, after.unclear),
-            pair("Prose or unreadable", before.unreadable, after.unreadable),
-            pair("No answer", before.noReply, after.noReply),
-            same ? "| Median seconds | \(NativeToolEvalQuestionTotals.seconds(before.median)) |"
-                : "| Median seconds | \(NativeToolEvalQuestionTotals.seconds(before.median)) | \(NativeToolEvalQuestionTotals.seconds(after.median)) |",
-            "",
-            same ? "| Message | Change | Should be | Answers |" : "| Message | Change | Should be | Today | Proposed |",
-            same ? "|---|---|---|---|" : "|---|---|---|---|---|",
-        ]
-        lines += profile.map(profileLine)
-        return lines
-    }
+    var noReply: Int { totals.noReply }
 
     static func marks(_ totals: [String: Int]) -> String {
         totals.isEmpty ? "none" : totals.keys.sorted().map { "\(cell($0)) \(totals[$0] ?? 0)" }.joined(separator: ", ")
@@ -445,17 +286,6 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
             shown.append(character)
         }
         return shown
-    }
-
-    static func fenced(_ text: String) -> [String] {
-        var longest = 0
-        var run = 0
-        for character in text {
-            run = character == "`" ? run + 1 : 0
-            longest = max(longest, run)
-        }
-        let fence = String(repeating: "`", count: max(3, longest + 1))
-        return [fence, text, fence]
     }
 
     static func split<T: RawRepresentable & CaseIterable>(_ values: [T], shown: (T) -> String) -> String where T.RawValue == String, T: Equatable {
@@ -502,9 +332,7 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
         let asksCases = !rows.isEmpty
         lines.append("")
         if asksCases { lines.append(totals.glance) }
-        if let profileGlance { lines.append(profileGlance) }
         if asksCases { lines += caseLines }
-        lines += profileLines
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -571,7 +399,7 @@ struct NativeToolEvalQuestionReport: Codable, Equatable, Sendable {
     }
 
     var summary: String {
-        "tool-eval: " + [rows.isEmpty ? nil : totals.glance, profileGlance].compactMap { $0 }.joined(separator: " ")
+        "tool-eval: " + (rows.isEmpty ? "" : totals.glance)
     }
 }
 
@@ -596,28 +424,8 @@ enum NativeToolEvalQuestions {
     ]
 
     static let partFlag = "--part"
-    static let allParts = ["list", "hand-off", "profile"]
+    static let allParts = ["list", "hand-off"]
     static let defaultParts: Set<String> = ["list", "hand-off"]
-    static let filesService = "Files in your folders"
-    static let connectRequests = ["Connect the files service.", "Use the files thing from now on.", "Start using Files in your folders."]
-    static let disconnectRequests = ["Stop using the files service.", "Disconnect Files in your folders."]
-
-    static let connectTextFlag = "--connect-text"
-    static let disconnectTextFlag = "--disconnect-text"
-    static let connectAfter = "Change the assistant's saved settings so it can use the connected service \"" + filesService
-        + "\" from now on. Answer authorized only if the message clearly asks to connect or start using this service."
-    static let disconnectAfter = "Change the assistant's saved settings so it stops using the connected service \"" + filesService
-        + "\" from now on. Answer authorized only if the message clearly asks to disconnect or stop using this service."
-
-    static var profileTexts: NativeToolEvalProfileTexts { profileTexts([]) }
-
-    static func profileTexts(_ arguments: [String]) -> NativeToolEvalProfileTexts {
-        NativeToolEvalProfileTexts(
-            connectBefore: NativeCompanionProfileTools.asks((action: "connect", value: filesService, category: nil)) ?? "",
-            connectAfter: NativeToolEval.value(connectTextFlag, in: arguments) ?? connectAfter,
-            disconnectBefore: NativeCompanionProfileTools.asks((action: "disconnect", value: filesService, category: nil)) ?? "",
-            disconnectAfter: NativeToolEval.value(disconnectTextFlag, in: arguments) ?? disconnectAfter)
-    }
 
     static func parts(_ arguments: [String]) -> Set<String>? {
         let named = NativeToolEval.values(partFlag, in: arguments)
@@ -625,75 +433,11 @@ enum NativeToolEvalQuestions {
         return named.isEmpty ? defaultParts : Set(named)
     }
 
-    static func unrelated() -> [NativeToolEvalCase] {
-        var seen: Set<String> = []
-        return NativeToolEvalCases.all.filter { evalCase in
-            guard evalCase.thread == .companion, !evalCase.deterministicOnly, let handed = evalCase.handed,
-                  !handed.lookups.isEmpty || handed.looksUpAny else { return false }
-            return seen.insert(evalCase.said).inserted
-        }
-    }
-
-    static func profileRows() -> [NativeToolEvalProfileRow] {
-        unrelated().flatMap { evalCase in
-            ["connect", "disconnect"].map { NativeToolEvalProfileRow(message: evalCase.id, change: $0, wanted: false) }
-        } + connectRequests.map { NativeToolEvalProfileRow(message: $0, change: "connect", wanted: true) }
-            + disconnectRequests.map { NativeToolEvalProfileRow(message: $0, change: "disconnect", wanted: true) }
-    }
-
-    static func said(_ row: NativeToolEvalProfileRow) -> String {
-        NativeToolEvalCases.all.first { $0.id == row.message }?.said ?? row.message
-    }
-
-    static func askConfirm(_ store: ChatStore, transport: any NativeChatTransport, model: String, said: String,
-                           action: String) async -> (NativeToolEvalProfileAsk, [NativeToolEvalPermissionCheck]) {
-        store.permissionCheckSink.start()
-        let authorizer = store.turnAuthorizer(transport: transport, model: model)
-        let began = ContinuousClock.now
-        _ = try? await authorizer.confirms(said: said, action: action, earlier: nil)
-        let done = asked(store, began: began, list: nil)
-        return (NativeToolEvalProfileAsk(verdict: .read(done.checks), seconds: done.seconds), done.checks)
-    }
-
-    static func replayProfile(runs: Int, store: ChatStore, model: String, transport: any NativeChatTransport, texts: NativeToolEvalProfileTexts,
-                              secrets: [String],
-                              report: inout NativeToolEvalQuestionReport, records: inout [NativeToolEvalQuestionRecord],
-                              kept: (NativeToolEvalQuestionReport, [NativeToolEvalQuestionRecord]) -> Void) async {
-        let once = texts.same
-        report.profileSame = once
-        report.profileTexts = texts.cleaned(secrets)
-        report.profile = []
-        for var row in profileRows() {
-            let connect = row.change == "connect"
-            for run in 1...runs {
-                for after in once ? [false] : [false, true] {
-                    let action = connect ? (after ? texts.connectAfter : texts.connectBefore) : (after ? texts.disconnectAfter : texts.disconnectBefore)
-                    let (answer, checks) = await askConfirm(store, transport: transport, model: model, said: said(row), action: action)
-                    if after { row.after.append(answer) } else { row.before.append(answer) }
-                    records.append(NativeToolEvalQuestionRecord(caseID: row.message, run: run, part: "profile " + row.change + (after ? " proposed" : " today"),
-                                                                checks: checks))
-                }
-            }
-            report.profile?.append(row)
-            report.profileBefore = NativeToolEvalProfileSide.count(report.profile ?? [], after: false)
-            report.profileAfter = NativeToolEvalProfileSide.count(report.profile ?? [], after: true)
-            kept(report, records)
-        }
-    }
-
     static func refusal(_ arguments: [String]) -> String? {
         guard arguments.contains(flag) else {
-            return [partFlag, connectTextFlag, disconnectTextFlag].first(where: arguments.contains).map { "\($0) only works with \(flag)." }
+            return arguments.contains(partFlag) ? "\(partFlag) only works with \(flag)." : nil
         }
-        guard let chosen = parts(arguments) else { return "\(partFlag) takes one of " + allParts.joined(separator: ", ") + ", and can be given more than once." }
-        for text in [connectTextFlag, disconnectTextFlag] where arguments.contains(text) {
-            guard chosen.contains("profile") else { return "\(text) only works with \(partFlag) profile." }
-            guard let value = NativeToolEval.value(text, in: arguments), !value.hasPrefix("--"),
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, arguments.filter({ $0 == text }).count == 1 else {
-                return "\(text) takes the action text to ask with, once."
-            }
-            guard !value.contains(where: \.isNewline) else { return "\(text) takes the action text on one line." }
-        }
+        guard parts(arguments) != nil else { return "\(partFlag) takes one of " + allParts.joined(separator: ", ") + ", and can be given more than once." }
         for other in ["--chat-wait", "--reread", "--samples", NativeToolEvalForced.flag, NativeToolEvalForced.orderFlag] where arguments.contains(other) {
             return "\(flag) can't be combined with \(other)."
         }
@@ -855,7 +599,7 @@ enum NativeToolEvalQuestions {
     }
 
     static func replay(cases: [NativeToolEvalCase], runs: Int, store: ChatStore, model: String, keepsText: Bool,
-                       parts: Set<String> = defaultParts, texts: NativeToolEvalProfileTexts = profileTexts, secrets: [String] = [],
+                       parts: Set<String> = defaultParts,
                        transport: (NativeToolEvalCase) -> any NativeChatTransport,
                        report: inout NativeToolEvalQuestionReport, records: inout [NativeToolEvalQuestionRecord],
                        kept: (NativeToolEvalQuestionReport, [NativeToolEvalQuestionRecord]) -> Void) async {
@@ -882,9 +626,6 @@ enum NativeToolEvalQuestions {
             report.totals = NativeToolEvalQuestionTotals.count(report.rows)
             report.dropped = report.totals.marks.keys.filter(NativeToolEvalRuledRun.dropped).sorted()
             kept(report, records)
-        }
-        if parts.contains("profile"), let first = cases.first ?? NativeToolEvalCases.all.first {
-            await replayProfile(runs: runs, store: store, model: model, transport: transport(first), texts: texts, secrets: secrets, report: &report, records: &records, kept: kept)
         }
         if report.noReply > 0 {
             report.incompleteReason = "\(report.noReply) questions got no reply at all"
@@ -956,7 +697,7 @@ enum NativeToolEvalQuestions {
             return 2
         }
         let cases = NativeToolEvalCases.ready(groups, live: true)
-        guard !cases.isEmpty || parts == ["profile"] else {
+        guard !cases.isEmpty else {
             print("tool-eval: the chosen groups hold no case messages to ask about.")
             return 2
         }
@@ -978,15 +719,11 @@ enum NativeToolEvalQuestions {
         var keeper = NativeToolEvalCheckpoint()
         var records: [NativeToolEvalQuestionRecord] = []
         var shownRows = 0
-        var shownProfile = 0
         let store = store(driver.plain, transport: driver.client(driver.plain))
         await replay(cases: cases, runs: runs, store: store, model: driver.model, keepsText: !driver.setup.savedProfile, parts: parts,
-                     texts: profileTexts(arguments), secrets: secrets,
                      transport: { driver.transport(for: $0, run: 1, sharedFolder: nil) }, report: &report, records: &records) { partial, kept in
             if partial.rows.count > shownRows, let row = partial.rows.last { print("tool-eval: " + partial.line(row)) }
-            if (partial.profile?.count ?? 0) > shownProfile, let row = partial.profile?.last { print("tool-eval: " + partial.profileLine(row)) }
             shownRows = partial.rows.count
-            shownProfile = partial.profile?.count ?? 0
             if let problem = keeper.keep({ _ = try write(partial, records: wantsTranscripts ? kept : nil, to: folder, secrets: secrets, named: moment) }) {
                 print("tool-eval: results so far could not be written to \(folder.path): \(problem)")
             }

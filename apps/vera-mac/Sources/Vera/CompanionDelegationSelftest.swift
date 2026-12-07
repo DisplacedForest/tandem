@@ -68,12 +68,12 @@ enum CompanionDelegationSelftest {
                 $0.contains(NativeCompanionReach.heading + "\n" + NativeCompanionReach.lead) && $0.contains("\n- \"Check the garden\"\n")
                     && $0.contains(NativeCompanionReach.policyLine) && $0.contains(NativeDotContext.asksHeading) && !$0.contains("garden_status")
             }, "The companion's prompt names what its work can reach without the function name")
-            let reachable = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
+            let reachable = store.companionWorkerContext()?.tools.map(\.title) ?? []
             try NativeTaskFixture.require(reachable.contains("Check the garden") && store.companionReach(said: "Are you still here?")?.others.contains("Check the garden") == true,
                                           "The section and the tools handed-off work gets come from the same list")
             let houseLine = "\n- \"House\": \"get_state\", \"turn_on\"\n"
             let houseTools = Set(manager.servers.flatMap(\.tools).map(\.id))
-            let workTools = Set(store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.id) ?? [])
+            let workTools = Set(store.companionWorkerContext()?.tools.map(\.id) ?? [])
             try NativeTaskFixture.require(houseTools.count == 2 && houseTools.isSubset(of: workTools) && systems.allSatisfy { $0.contains(houseLine) }
                                           && systems.allSatisfy { prompt in houseTools.allSatisfy { !prompt.contains($0) } },
                                           "A connected service the work can use is named in the companion's prompt with its tool titles and no function names")
@@ -83,19 +83,18 @@ enum CompanionDelegationSelftest {
             let sentBefore = transport.records.count
             let afterDisconnect = try await CompanionAskedWorkFixture.send(harness, "Are you still here?")
             let laterSystems = transport.records.dropFirst(sentBefore).filter { $0.messages.first?.content != NativeCompanionPromise.judgePrompt }.compactMap { $0.messages.first(where: { $0.role == "system" })?.content }
-            let laterWork = Set(store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.id) ?? [])
+            let laterWork = Set(store.companionWorkerContext()?.tools.map(\.id) ?? [])
             try NativeTaskFixture.require(afterDisconnect.text == "Yes, I'm here." && !laterSystems.isEmpty
                                           && laterSystems.allSatisfy { !$0.contains("\"House\"") && $0.contains("\n- \"Check the garden\"\n") }
                                           && laterWork.isDisjoint(with: houseTools),
                                           "After the service disconnects, the next turn's prompt and the work's tools both drop it")
-            let connectedBefore = store.dotProfile.connectedToolIDs
             relay.extraTools = []
-            store.dotProfile.connectedToolIDs = []
-            let afterRemoval = store.companionWorkerContext(connectedToolIDs: store.dotProfile.connectedToolIDs?.sorted())?.tools.map(\.title) ?? []
+            store.updateNativeToolConsent([])
+            let afterRemoval = store.companionWorkerContext()?.tools.map(\.title) ?? []
             try NativeTaskFixture.require(!afterRemoval.contains("Check the garden") && store.companionReach(said: "Are you still here?")?.section.contains("Check the garden") == false,
-                                          "Taking a tool away removes it from both on the next turn")
+                                          "Turning a tool off in Settings removes it from both on the next turn")
+            store.updateNativeToolConsent(Set(tools.map(\.id)))
             relay.extraTools = tools
-            store.dotProfile.connectedToolIDs = connectedBefore
             await gate.release()
             try await CompanionTalkControlFixture.eventually("The delegated result is delivered") {
                 ((try? repository.messages(conversationID: thread)) ?? []).contains { $0.text.contains("The garden check is complete.") }
@@ -135,7 +134,7 @@ enum CompanionDelegationSelftest {
         let cases: [(typed: String, listed: Bool)] = [("Show my reminders.", true), (long, true), ("", false), (" \n", false)]
         for sample in cases {
             let request = try await store.companionHandOff(said: sample.typed)("Check my reminders and the weather.")
-            guard let dot = request.dot, let context = store.companionWorkerContext(connectedToolIDs: dot.connectedToolIDs),
+            guard let dot = request.dot, let context = store.companionWorkerContext(),
                   let reach = store.companionReach(said: sample.typed) else {
                 throw NativeTaskFixture.Failure.assertion("The hand-off and its reachable tools are available")
             }

@@ -51,7 +51,6 @@ struct CompanionOverviewModel: Equatable, Sendable {
 
     var name: String
     var mention: String { name == CompanionSubject(nil).leading ? CompanionSubject(nil).inline : name }
-    var services: String
     var rules: String
     var paused: Bool
     var activity: [CompanionActivityItem]
@@ -82,15 +81,6 @@ struct CompanionOverviewModel: Equatable, Sendable {
     }
 
     static func pauseTitle(name: String, paused: Bool) -> String { paused ? "Resume \(name)" : "Pause \(name)" }
-
-    static func servicesLine(options: [NativeDotServiceOption], selected: Set<String>) -> String {
-        let names = options.filter { selected.contains($0.id) }.map(\.name)
-        guard !names.isEmpty else { return options.isEmpty ? "No services turned on yet." : "No services connected." }
-        if names.count == options.count { return "Can reach every service that is turned on." }
-        let shown = names.prefix(3).joined(separator: ", ")
-        let rest = names.count - min(names.count, 3)
-        return rest > 0 ? "Can reach \(shown) and \(rest) more." : "Can reach \(shown)."
-    }
 
     static func taskItem(card: NativeTaskCardPresentation, reference: NativeTaskReference, decision: NativeTaskDecision?,
                          hasArtifact: Bool, date: Date) -> CompanionActivityItem {
@@ -153,10 +143,10 @@ struct CompanionOverviewModel: Equatable, Sendable {
 
     static func hasMore(_ count: Int, limit: Int) -> Bool { count > limit }
 
-    static func build(name: String, profile: NativeDotProfile, services: String, rules: String,
+    static func build(name: String, profile: NativeDotProfile, rules: String,
                       activity: [CompanionActivityItem], results: [CompanionOverviewResult],
-                      schedules: [NativeSchedule] = [], lastMessage: Date? = nil) -> CompanionOverviewModel {
-        CompanionOverviewModel(name: name, services: services, rules: rules, paused: profile.isPaused,
+                      schedules: [NativeSchedule] = [], lastMessage: Date? = nil, paused: Bool? = nil) -> CompanionOverviewModel {
+        CompanionOverviewModel(name: name, rules: rules, paused: paused ?? profile.isPaused,
                                activity: activity, outputs: results.sorted { $0.updatedAt > $1.updatedAt },
                                upcoming: upcoming(schedules), lastActive: lastActive(lastMessage: lastMessage, activity: activity))
     }

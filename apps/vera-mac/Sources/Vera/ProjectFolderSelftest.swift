@@ -85,7 +85,7 @@ enum ProjectFolderSelftest {
                                    nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeCommandTools.toolID],
                                    attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)
         switchedOn.ensureVeraThread()
-        let narrowed = switchedOn.companionWorkerContext(connectedToolIDs: [])?.localAccessNotes ?? ["missing context"]
+        let narrowed = switchedOn.companionWorkerContext()?.localAccessNotes ?? ["missing context"]
         try check(!narrowed.contains(NativeFolderTools.filesOff) && !narrowed.contains(NativeFolderTools.commandsOff),
                   "with both switches on, handed-off work isn't told they're off just because it wasn't given those tools: \(narrowed)")
 

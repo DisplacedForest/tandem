@@ -119,8 +119,7 @@ enum OngoingWorkFixture {
         let conversation = Conversation(id: "aside-work-shot", title: "Companion", messages: [], updatedAt: Date())
         store.conversations.insert(conversation, at: 0)
         store.selectedID = conversation.id
-        let changed = try? ChatStore.companionRequest(changedAssignment, connectedToolIDs: nil,
-                                                      carried: NativeCompanionCarried(request: changedBefore))
+        let changed = try? ChatStore.companionRequest(changedAssignment, carried: NativeCompanionCarried(request: changedBefore))
         let references = [
             try? reference(conversationID: conversation.id, title: "Quiet reading spaces", workerType: "companion", state: "running"),
             try? reference(conversationID: conversation.id, title: "New Fernhollow restaurants", workerType: "companion", state: "paused"),

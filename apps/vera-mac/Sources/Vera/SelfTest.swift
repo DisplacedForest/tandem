@@ -570,6 +570,7 @@ enum SelfTest {
         do { try await runToolSystemAccess() } catch { print("SELFTEST ERROR: tool system access \(error)"); exit(1) }
         do { try await runNativeDot() } catch { print("SELFTEST ERROR: dot \(error)"); exit(1) }
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
+        do { try await runCompanionOneToolList() } catch { print("SELFTEST ERROR: companion one tool list \(error)"); exit(1) }
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }

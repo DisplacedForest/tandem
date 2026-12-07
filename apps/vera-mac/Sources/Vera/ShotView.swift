@@ -39,7 +39,7 @@ struct ShotView: View {
     var width: CGFloat = 1180
 
     /// Which framing the shot renders: the main window, the Veins sheet over Pulse, or a Settings tab.
-    enum ShotChrome: Equatable { case window, veinsSheet, veinBrowse, veinImport, settings(SettingsTab), dotSheet(settings: Bool) }
+    enum ShotChrome: Equatable { case window, veinsSheet, veinBrowse, veinImport, settings(SettingsTab) }
 
     var body: some View {
         Group {
@@ -49,7 +49,6 @@ struct ShotView: View {
             case .veinBrowse: veinBrowseShot
             case .veinImport: veinImportShot
             case .settings(let tab): settingsShot(tab)
-            case .dotSheet(let settings): dotSheetShot(settings: settings)
             }
         }
         .frame(width: width, height: height)
@@ -132,17 +131,6 @@ struct ShotView: View {
             .background(Theme.bg)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func dotSheetShot(settings: Bool) -> some View {
-        ZStack {
-            ShotView(store: store, section: .vera, dotHeader: true).opacity(0.5)
-            Color.black.opacity(0.35)
-            DotSheetShot(settings: settings, options: NativeDotShotFixture.options, selected: NativeDotShotFixture.selected)
-                .environmentObject(store)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)

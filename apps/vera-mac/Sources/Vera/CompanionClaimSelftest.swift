@@ -49,7 +49,6 @@ enum CompanionClaimSelftest {
         try await changeDroppedOnRetry()
         try await changeUnmatchedOnRetry()
         try await changeCutOffOnRetry()
-        try await changeNoOpOnRetry()
         try await changeStoppedOnRetry(reason: "Stopped.", "Stopped by the person")
         try await changeStoppedOnRetry(reason: tooLong, "Stopped at the time limit")
         try await changeStoppedAtSettlement(afterWrite: false, reason: "Stopped.")
@@ -148,29 +147,6 @@ enum CompanionClaimSelftest {
         }
         try require(shown.contains(unchangedLine) && !shown.contains("Trash is now Not allowed"),
                     "A retry that streams a success claim and then fails still shows the unchanged line: \(shown)")
-    }
-
-    static func changeNoOpOnRetry() async throws {
-        let base = try harness({ _, _ in Talk.say("Okay.") }, verdicts: { _ in "{\"kind\": \"outcome\"}" })
-        base.store.conversationTurnLoop?.cancel()
-        guard let service = base.store.dotServiceOptions().first else { throw NativeTaskFixture.Failure.assertion("A service is offered") }
-        let action = base.store.dotSelectedServices(base.store.dotServiceOptions()).contains(service.id) ? "connect" : "disconnect"
-        let said = (action == "connect" ? "Use " : "Stop using ") + service.name + " here."
-        let told = "I " + (action == "connect" ? "connected " : "disconnected ") + service.name + "."
-        let harness = try harness({ _, messages in
-            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"authorized\"}") }
-            if Talk.answered(messages) { return Talk.say(told) }
-            if retried(messages) {
-                return Talk.hand([Talk.call(NativeCompanionProfileTools.name, ["action": .string(action), "value": .string(service.name)])])
-            }
-            return Talk.say(told)
-        }, verdicts: { text in text == told ? "{\"kind\": \"change\"}" : "{\"kind\": \"outcome\"}" })
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let answer = try await CompanionAskedWorkFixture.send(harness, said, typed: true)
-        try require(answer.toolActivities.contains { $0.toolID == NativeCompanionProfileTools.toolID && $0.state == .succeeded },
-                    "The extra turn's call ran and changed nothing: \(answer.toolActivities.map { $0.result ?? "" })")
-        try require(answer.text == NativeCompanionClaim.unchanged(nil, choice: nil),
-                    "A call that ran but changed nothing still ends with the unchanged line: \(answer.text)")
     }
 
     nonisolated static let tooLong = "This answer took too long and was stopped. You can ask a follow-up."

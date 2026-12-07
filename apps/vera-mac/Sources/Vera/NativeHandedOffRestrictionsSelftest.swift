@@ -180,7 +180,7 @@ enum NativeHandedOffFixture {
         let tools = NativeCompanionHarness.tools(harness.service, reconcile: false) + extraTools(harness.service)
         let thread = harness.thread
         let pauses = NativeHandedOffPauses()
-        harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
         harness.environment.pause = { pauses.record($0) }
         return Rig(harness: harness, model: NativeHandedOffModel(harness.model, ordinals: ordinals, list: list, check: check), pauses: pauses, tools: tools)
     }

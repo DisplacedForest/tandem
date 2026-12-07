@@ -38,7 +38,7 @@ enum NativeCompanionProfileTools {
     static func change(_ arguments: [String: NativeJSONValue]) throws -> (action: String, value: String, category: String?) {
         guard Set(arguments.keys).isSubset(of: ["action", "value", "category"]),
               let action = string(arguments["action"]),
-              ["name", "rule", "connect", "disconnect", "note", "finish_setup"].contains(action),
+              ["name", "rule", "note", "finish_setup"].contains(action),
               let value = string(arguments["value"]), value.count <= valueLimit,
               action == "finish_setup" || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NativeToolError.invalidArguments("Supply one supported profile change and a value of at most 2000 characters.")
@@ -56,13 +56,10 @@ enum NativeCompanionProfileTools {
         return (action, value.trimmingCharacters(in: .whitespacesAndNewlines), string(arguments["category"]))
     }
 
-    static let guarded: Set<String> = ["rule", "connect", "disconnect"]
+    static let guarded: Set<String> = ["rule"]
     static let notAsked = "Nothing was changed. The person's message didn't ask to change that, so don't say it changed. Carry on with what they asked."
     static let notFirstRound = "Nothing was changed. This only works straight from what the person typed, before anything else in the reply has come back. If they asked for it, tell them to say it again."
     static let modelSentences: [String] = [notAsked, notFirstRound]
-
-    static let alreadyConnected = "That service is already on for the companion, so nothing was changed. Tell the person that, and don't say you connected it or that it works."
-    static let alreadyOff = "That service is already off for the companion, so nothing was changed. Tell the person that, and don't say you disconnected it."
 
     static func asks(_ change: (action: String, value: String, category: String?)) -> String? {
         switch change.action {
@@ -71,12 +68,6 @@ enum NativeCompanionProfileTools {
                   let choice = NativeRuleChoice(rawValue: change.value) else { return nil }
             return "Change a permission rule in this conversation: set " + CompanionTalkTools.quoted(category.title)
                 + " to " + CompanionTalkTools.quoted(choice.title) + meaning(choice) + "."
-        case "connect":
-            return "Change the assistant's saved settings so it can use the connected service " + CompanionTalkTools.quoted(change.value)
-                + " from now on. Answer authorized only if the message clearly asks to connect or start using this service."
-        case "disconnect":
-            return "Change the assistant's saved settings so it stops using the connected service " + CompanionTalkTools.quoted(change.value)
-                + " from now on. Answer authorized only if the message clearly asks to disconnect or stop using this service."
         default:
             return nil
         }
@@ -104,7 +95,6 @@ enum NativeCompanionProfileTools {
               let data = request.request.data(using: .utf8),
               let arguments = try? NativeJSONValue.piRead(data).piObject,
               let change = try? change(arguments) else { return nil }
-        if change.action == "connect" { return "Allow this companion to use \(change.value)?" }
         if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
            let choice = NativeRuleChoice(rawValue: change.value) {
             return cardPrompt(category, choice)
@@ -119,29 +109,23 @@ extension ChatStore {
         let profile = dotProfile
         let rules = conversationRules(for: turn.conversationID)
         let global = nativeRules
-        let services = dotServiceOptions()
-        let selected = dotSelectedServices(services)
         let generation = dotResetGeneration
-        let serviceNames = services.map(\.name).joined(separator: ", ")
         let asks = NativeCompanionProfileAsks()
         var definition = NativeToolDefinition(id: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name,
             title: "Update companion profile",
-            description: "Changes one thing about the companion in this conversation: its name, a rule for how it handles a kind of action here, which connected services it may use, a lasting preference, or whether first-time setup is finished. When to use: the person wants the companion renamed, wants a kind of action set to Allowed, Ask first or Not allowed, wants a service connected or disconnected, states a preference to keep, or answers or skips setup. When not to use: a question about the current settings, which you answer directly; any other change, which this cannot make; a rule or a service the person's own message did not ask to change, which is refused. Effects: saves that one change; the app asks the person first before connecting a service or making a rule less strict. Inputs by action: name sets the name, up to 80 characters; rule needs category and a value of Allowed, Ask first or Not allowed, and cannot be less strict than the defaults in Settings; connect and disconnect take an exact service name from the list below; note saves value as a memory suggestion for the person to review and needs memory turned on; finish_setup takes an empty value. Returns result, a short sentence; confirm the change in one line. If it says the profile changed, read the current settings and propose the change once more; otherwise tell the person plainly why it could not be done. Services that can be connected or disconnected: " + (serviceNames.isEmpty ? "none" : serviceNames),
+            description: "Changes one thing about the companion in this conversation: its name, a rule for how it handles a kind of action here, a lasting preference, or whether first-time setup is finished. When to use: the person wants the companion renamed, wants a kind of action set to Allowed, Ask first or Not allowed, states a preference to keep, or answers or skips setup. When not to use: a question about the current name or rules, which you answer directly; any other change, which this cannot make; a rule the person's own message did not ask to change, which is refused. Effects: saves that one change; the app asks the person first before making a rule less strict. Inputs by action: name sets the name, up to 80 characters; rule needs category and a value of Allowed, Ask first or Not allowed, and cannot be less strict than the defaults in Settings; note saves value as a memory suggestion for the person to review and needs memory turned on; finish_setup takes an empty value. Returns result, a short sentence; confirm the change in one line. If it says something changed meanwhile, read the current rules and propose the change once more; otherwise tell the person plainly why it could not be done.",
             parameters: .object(["type": .string("object"), "properties": .object([
                 "action": .object(["type": .string("string"), "minLength": .number(1),
-                                   "enum": .array(["name", "rule", "connect", "disconnect", "note", "finish_setup"].map { NativeJSONValue.string($0) }),
+                                   "enum": .array(["name", "rule", "note", "finish_setup"].map { NativeJSONValue.string($0) }),
                                    "description": .string("Which change to make.")]),
                 "value": .object(["type": .string("string"), "minLength": .number(0),
-                                  "description": .string("The new value: the name, the rule choice (Allowed, Ask first or Not allowed), the exact service name, or the preference text. Up to 2000 characters; empty only for finish_setup.")]),
+                                  "description": .string("The new value: the name, the rule choice (Allowed, Ask first or Not allowed), or the preference text. Up to 2000 characters; empty only for finish_setup.")]),
                 "category": .object(["type": .string("string"), "minLength": .number(1),
                                      "enum": .array(NativeActionClass.configurable.map { NativeJSONValue.string($0.rawValue) }),
                                      "description": .string("For rule only: the kind of action the rule covers. Omit for every other action.")]),
             ]), "required": .array([.string("action"), .string("value")]), "additionalProperties": .bool(false)]), confirmation: .none,
             confirmationFor: { arguments in
                 guard let change = try? NativeCompanionProfileTools.change(arguments) else { return true }
-                if change.action == "connect" {
-                    return services.filter { $0.name == change.value }.contains { !selected.contains($0.id) }
-                }
                 if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
                    let choice = NativeRuleChoice(rawValue: change.value) {
                     return choice.strictness < (rules.choices[category] ?? global.choice(for: category)).strictness
@@ -157,9 +141,9 @@ extension ChatStore {
                     guard let self, self.turnOwned(turn), self.dotResetGeneration == generation,
                           self.dotProfile == profile, self.conversationRules(for: turn.conversationID) == rules,
                           self.nativeRules == global else {
-                        throw NativeToolError.failed("The profile changed. Read the current settings and propose the change again.")
+                        throw NativeToolError.failed("Something changed meanwhile. Read the current rules and propose the change again.")
                     }
-                    return try self.applyCompanionProfile(arguments, turn: turn, services: services)
+                    return try self.applyCompanionProfile(arguments, turn: turn)
                 }
             })
         definition.admission = { [weak self] arguments, round in
@@ -192,8 +176,7 @@ extension ChatStore {
         return definition
     }
 
-    func applyCompanionProfile(_ arguments: [String: NativeJSONValue], turn: NativeConversationTurn,
-                               services: [NativeDotServiceOption]) throws -> NativeJSONValue {
+    func applyCompanionProfile(_ arguments: [String: NativeJSONValue], turn: NativeConversationTurn) throws -> NativeJSONValue {
         let change = try NativeCompanionProfileTools.change(arguments)
         guard let profileStore = nativeDotProfileStore else { throw NativeToolError.failed("The profile couldn't be saved.") }
         var profile = dotProfile
@@ -227,21 +210,6 @@ extension ChatStore {
             syncRuleSource()
             settleCompanionChange(nil, turn: turn)
             return .object(["result": .string("Rule updated.")])
-        case "connect", "disconnect":
-            let matches = services.filter { $0.name == change.value }
-            guard matches.count == 1, let service = matches.first,
-                  dotServiceOptions().contains(where: { $0 == service }) else {
-                throw NativeToolError.failed("That service isn't available. Check its connection in Settings.")
-            }
-            var selected = dotSelectedServices(services)
-            let connecting: Bool = change.action == "connect"
-            guard selected.contains(service.id) != connecting else {
-                let sentence: String = connecting ? NativeCompanionProfileTools.alreadyConnected : NativeCompanionProfileTools.alreadyOff
-                return .object(["result": .string(sentence), "changed": .bool(false)])
-            }
-            if connecting { selected.insert(service.id) }
-            else { selected.remove(service.id) }
-            profile.connectedToolIDs = dotConnectedToolIDs(selected: selected, options: services)
         case "note":
             guard nativeMemorySettings.enabled, let memoryRepository = repository as? any NativeMemoryRepository else {
                 throw NativeToolError.failed("Memory is off. Turn it on before saving a preference.")

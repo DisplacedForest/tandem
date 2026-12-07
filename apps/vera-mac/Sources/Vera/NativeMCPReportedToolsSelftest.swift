@@ -151,12 +151,6 @@ enum NativeMCPReportedToolsSelftest {
     }
 
     static func longLists() async throws {
-        let ids = (0..<300).map { "mcp_\($0)" }
-        _ = try NativeCompanionTaskPayload(assignment: "Look around the house", mode: "manual", connectedToolIDs: ids)
-        do {
-            _ = try NativeCompanionTaskPayload(assignment: "Look", mode: "manual", connectedToolIDs: ["a", "a"])
-            throw NativeMCPTransportError.network
-        } catch is NativeTaskError {}
         let long = String(repeating: "x", count: 40_000)
         let connection = NativeMCPChangesConnection([NativeMCPDiscoveredTool(name: "note", description: "Keep a note", inputSchema: .object(["type": .string("object")]))])
         let (manager, _) = make(Disk(["native_mcp_servers": [row]]), connection)

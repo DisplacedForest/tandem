@@ -8,6 +8,12 @@ extension ChatStore {
               let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         do {
             _ = try nativeDotProfileStore?.load()
+        } catch {
+            dotProfileReady = false
+            reportCompanionConfigurationError(CompanionErrorCopy.loadLead, cause: error)
+            return
+        }
+        do {
             let messages = try repository.messages(conversationID: id)
             guard messages.isEmpty else { return }
             guard pendingProfileAvailable else {
@@ -18,13 +24,12 @@ extension ChatStore {
                 companionNameAsk = .firstOpen
                 return
             }
-            let configured = !dotProfile.needsIntroduction && (dotProfile.setupCompleted || dotProfile.connectedToolIDs != nil
-                || companionHasSavedName)
+            let configured = !dotProfile.needsIntroduction && (dotProfile.setupCompleted || companionHasSavedName)
             var event = NativeCompanionEvent(kind: configured ? .welcome : .introduction, key: "opening")
             if !configured, companionName == nil, asksForCompanionName, companionNamePromptDismissed { event.observation = NativeCompanionEvent.nameDeclined }
             try enqueueCompanionEvent(event, conversationIndex: index)
         } catch {
-            chatConfigurationError = "The conversation couldn't open: \(error.localizedDescription)"
+            reportCompanionConfigurationError(CompanionErrorCopy.threadLead, cause: error)
         }
     }
 

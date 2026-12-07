@@ -156,7 +156,7 @@ enum NativeInstructionSpentFixture {
         let grants = chat.grants
         let thread = chat.turn.conversationID
         var made = NativeCompanionWorkerEnvironment(
-            context: { _, _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread, tools: tools) },
+            context: { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread, tools: tools) },
             authority: { conversation, request in
                 NativeCompanionWorkerAuthority(resolver: rules.resolver(for: conversation, requestText: request,
                                                                         typed: NativeTypedWords(typed: request.isEmpty ? nil : request)),

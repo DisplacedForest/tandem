@@ -112,7 +112,7 @@ enum CompanionAskedWorkFixture {
     }
 
     static func harness(name: String? = nil, enabled: Set<String> = [NativeWebTools.researchToolID, notesToolID],
-                        search: Bool = true, connected: Set<String>? = nil,
+                        search: Bool = true,
                         reply: @escaping CompanionAskedWorkTransport.Reply) throws -> Harness {
         let repository = try LocalChatRepository(inMemory: true)
         let transport = CompanionAskedWorkTransport(reply)
@@ -135,7 +135,6 @@ enum CompanionAskedWorkFixture {
             nativeTaskClient: client, nativeSearchAvailable: { search }, artifactPersistenceEnabled: false)
         store.loadDotProfile()
         store.skipDotSetup()
-        store.saveDotProfile { $0.connectedToolIDs = connected }
         store.ensureVeraThread()
         guard let threadID = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion conversation exists") }
         return Harness(store: store, repository: repository, transport: transport, threadID: threadID, posts: posts)
@@ -198,7 +197,7 @@ enum CompanionAskedWorkFixture {
     static func askedInConversation() async throws {
         let require = NativeTaskFixture.require
         for name in [CompanionSavedText.marker, nil] as [String?] {
-            let harness = try harness(name: name, connected: ["notes", "calendar"]) { user, messages, _ in
+            let harness = try harness(name: name) { user, messages, _ in
                 if user == "What is 7 plus 8?" { return CompanionAskedWorkTransport.say("15") }
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say(reply) }
                 if user == library { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(written)]) }
@@ -211,18 +210,17 @@ enum CompanionAskedWorkFixture {
             try require(saved.count == 1, "One piece of work is saved: \(saved.count)")
             let reference = saved[0]
             try require(reference.createRequest.workerType == "companion" && reference.request.dot?.mode == "manual"
-                        && reference.request.dot?.connectedToolIDs == ["calendar", "notes"] && reference.request.scheduleID == nil
+                        && reference.request.scheduleID == nil
                         && reference.request.dot?.scheduleID == nil && reference.request.dot?.assignment == written,
-                        "The work is saved as manual companion work with the connected services and no schedule")
+                        "The work is saved as manual companion work with no schedule")
             try require(reference.origin.conversationID == harness.threadID && reference.origin.assistantMessageID == answer.id
                         && reference.origin.index == nil, "The work is anchored to the reply")
             let result = results(answer).first ?? ""
             try require(result.contains("Saved.") && result.contains("\"started\":true"), "The tool result says it started: \(result)")
             try require(answer.text == reply, "The reply is the model's one line, never empty: \(answer.text)")
-            let box = try NativeCompanionTaskPayload(assignment: written, mode: "manual", connectedToolIDs: ["notes", "calendar"].sorted())
-            try require(reference.request.dot?.connectedToolIDs == box.connectedToolIDs && reference.request.dot?.said == library
+            try require(reference.request.dot?.said == library
                         && reference.request.dot?.typedRequest == library,
-                        "The saved request has the services the panel would have saved, and only the typed message counts as typed")
+                        "Only the typed message counts as typed")
             _ = try await send(harness, ordinary, typed: true)
             _ = try await send(harness, command, typed: true)
             let commanded = try harness.repository.taskReferences(conversationID: nil).filter { $0.request.objective == command }
@@ -609,7 +607,7 @@ enum CompanionAskedWorkFixture {
         }
         let blocker = NativeTaskQueueBlocker()
         let service = NativeTaskHandoffService(repository: repository, client: client) { blocker.base() }
-        let request = try ChatStore.companionRequest(seeds, connectedToolIDs: nil, said: "")
+        let request = try ChatStore.companionRequest(seeds, said: "")
         let holder = try NativeTaskFixture.origin(repository)
         let queued = try NativeTaskFixture.origin(repository)
         blocker.arm()

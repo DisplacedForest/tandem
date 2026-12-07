@@ -202,7 +202,6 @@ struct VeraSidebar: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
     @Environment(\.renderSafe) private var renderSafe
-    @State private var showingCompanionSettings = false
     @State private var expandedProjects: Set<String> = []
     @State private var projectName = ""
     @State private var creatingProject = false
@@ -435,10 +434,6 @@ struct VeraSidebar: View {
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .contextMenu {
             Button(store.isDotPaused ? "Resume" : "Pause") { store.setDotState(store.isDotPaused ? .active : .paused) }
-            Button("Companion settings") { showingCompanionSettings = true }
-        }
-        .sheet(isPresented: $showingCompanionSettings) {
-            DotSettingsView().environmentObject(store).environmentObject(config)
         }
     }
 

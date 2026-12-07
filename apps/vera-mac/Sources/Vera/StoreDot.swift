@@ -2,31 +2,23 @@ import Foundation
 
 struct CompanionConfigurationError: Equatable, Sendable {
     var lead: String
-    var detail: String
 
-    var line: CompanionLine { .namedThenText(lead, detail) }
+    var line: CompanionLine { .named(lead) }
     func plain(name: String?) -> String { line.plain(name: name) }
 }
 
 enum CompanionErrorCopy {
-    static let loadLead = "{name}'s settings couldn't load: "
-    static let loadTail = " Scheduled work is paused and no services are connected until the settings are saved again."
-    static let saveLead = "{name}'s settings couldn't be saved: "
-    static let clearLead = "{name}'s settings couldn't be cleared: "
-    static let threadLead = "{name}'s thread couldn't be created: "
-    static let resetLead = "{name} couldn't start over: "
-    static let resetTail = " Nothing was removed."
-}
-
-struct NativeDotServiceOption: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let detail: String
-    let toolIDs: Set<String>
+    static let loadLead = "Scheduled work for {name} is paused because its saved state couldn't be read."
+    static let pauseLead = "{name} couldn't be paused. Try again."
+    static let resumeLead = "{name} couldn't be resumed. Try again."
+    static let saveLead = "{name} couldn't save that. Try again."
+    static let threadLead = "{name}'s conversation couldn't be opened. Try again."
+    static let resetLead = "{name} couldn't fully start over. Try again."
+    static let all = [loadLead, pauseLead, resumeLead, saveLead, threadLead, resetLead]
 }
 
 extension ChatStore {
-    var isDotPaused: Bool { dotProfile.isPaused }
+    var isDotPaused: Bool { dotProfile.isPaused || !dotProfileReady }
 
     func loadDotProfile() {
         if let local = repository as? LocalChatRepository {
@@ -34,79 +26,38 @@ extension ChatStore {
             nativeDotProfileStore = store
             do {
                 dotProfile = try store.load() ?? NativeDotProfile()
+                dotProfileReady = true
                 resolveCompanionConfigurationError(CompanionErrorCopy.loadLead)
             } catch {
-                dotProfile = NativeDotProfile(connectedToolIDs: [], state: .paused, setupCompleted: true)
-                reportCompanionConfigurationError(CompanionErrorCopy.loadLead, description: error.localizedDescription,
-                                                  tail: CompanionErrorCopy.loadTail)
+                dotProfile = NativeDotProfile(setupCompleted: true)
+                dotProfileReady = false
+                reportCompanionConfigurationError(CompanionErrorCopy.loadLead, cause: error)
             }
         } else {
             nativeDotProfileStore = nil
             dotProfile = NativeDotProfile()
+            dotProfileReady = true
         }
         dotProfileLoaded = true
-        followServiceReports()
     }
 
-    func saveDotProfile(_ mutate: (inout NativeDotProfile) -> Void) {
+    func saveDotProfile(failure: String = CompanionErrorCopy.saveLead, _ mutate: (inout NativeDotProfile) -> Void) {
         var next = dotProfile
         mutate(&next)
         next.updatedAt = Date()
         do {
             try nativeDotProfileStore?.save(next)
         } catch {
-            reportCompanionConfigurationError(CompanionErrorCopy.saveLead, description: error.localizedDescription)
+            reportCompanionConfigurationError(failure, cause: error)
             return
         }
         dotProfile = next
-        resolveCompanionConfigurationError(CompanionErrorCopy.saveLead)
-    }
-
-    func followServiceReports() {
-        serviceReports = nativeMCP?.$servers.sink { [weak self] servers in
-            MainActor.assumeIsolated { self?.connectReportedTools(servers) }
+        if !dotProfileReady {
+            dotProfileReady = true
+            resolveCompanionConfigurationError(CompanionErrorCopy.loadLead)
         }
-    }
-
-    func connectAddedService(_ serverID: String, scopes: Set<String>) {
-        guard !scopes.isDisjoint(with: IntegrationsText.companionScopes),
-              let saved = try? nativeDotProfileStore?.load(), saved.connectedToolIDs != nil else { return }
-        saveDotProfile {
-            $0.connectedToolIDs?.remove(Self.leftMarker(serverID))
-            $0.connectedToolIDs?.insert(Self.serviceMarker(serverID))
-        }
-        connectReportedTools(nativeMCP?.servers ?? [])
-    }
-
-    func connectReportedTools(_ servers: [NativeMCPServerState]) {
-        guard let connected = dotProfile.connectedToolIDs else { return }
-        var joined = connected
-        for server in servers where server.connected && Self.chosen(server, in: connected) {
-            joined.insert(Self.serviceMarker(server.id))
-            joined.formUnion(server.tools.map(\.id))
-        }
-        guard joined != connected else { return }
-        saveDotProfile { $0.connectedToolIDs = joined }
-    }
-
-    private static func serviceMarker(_ id: String) -> String { "service:" + id }
-
-    private static func leftMarker(_ id: String) -> String { "left:" + id }
-
-    private static func ownedToolIDs(_ server: NativeMCPServerState) -> Set<String> {
-        let declared = server.configuration.readTools.union(server.configuration.actTools).map(server.configuration.toolID)
-        return Set(server.tools.map(\.id)).union(declared)
-    }
-
-    private static func chosen(_ server: NativeMCPServerState, in connected: Set<String>) -> Bool {
-        if connected.contains(serviceMarker(server.id)) { return true }
-        return !connected.contains(leftMarker(server.id)) && !connected.isDisjoint(with: ownedToolIDs(server))
-    }
-
-    func completeDotSetup(connectedToolIDs: Set<String>?) {
-        saveDotProfile {
-            $0.connectedToolIDs = connectedToolIDs
-            $0.setupCompleted = true
+        for lead in [CompanionErrorCopy.saveLead, CompanionErrorCopy.pauseLead, CompanionErrorCopy.resumeLead] {
+            resolveCompanionConfigurationError(lead)
         }
     }
 
@@ -115,13 +66,13 @@ extension ChatStore {
     }
 
     func setDotState(_ state: NativeDotState) {
-        guard dotProfile.state != state else { return }
+        guard dotProfile.state != state || !dotProfileReady else { return }
         let now = Date()
-        let resuming = dotProfile.state == .paused && state == .active
+        let resuming = (dotProfile.state == .paused || !dotProfileReady) && state == .active
         if resuming {
             skipMissedDotRuns(now: now)
         }
-        saveDotProfile {
+        saveDotProfile(failure: state == .paused ? CompanionErrorCopy.pauseLead : CompanionErrorCopy.resumeLead) {
             $0.state = state
             if resuming { $0.resumedAt = now }
         }
@@ -164,12 +115,7 @@ extension ChatStore {
     }
 
     func dotToolIDs(base: Set<String>) -> Set<String> {
-        guard let connected = dotProfile.connectedToolIDs else { return base }
-        var allowed = dotProfile.toolIDs(base: base)
-        for server in nativeMCP?.authority.access.snapshot() ?? [] where connected.contains(Self.leftMarker(server.id)) {
-            allowed.subtract(server.tools.map(\.id))
-        }
-        return allowed
+        base
     }
 
     func dotContext(for conversationID: String, requestText: String) -> String? {
@@ -177,73 +123,14 @@ extension ChatStore {
         return NativeDotContext.render(resolver: ruleResolver(for: conversationID, requestText: requestText))
     }
 
-    func dotServiceOptions() -> [NativeDotServiceOption] {
-        let enabled = enabledNativeToolIDs
-        var options = NativeChatToolCatalog.tools(
-            veraAPIConfigured: VeraAPIClient.resolvedBase() != nil,
-            imageConfigured: NativeImageTools.resolvedBase() != nil,
-            searchConfigured: nativeSearchAvailable(),
-            declarations: capabilityDeclarations)
-            .filter { $0.available && enabled.contains($0.id) }
-            .map { NativeDotServiceOption(id: $0.id, name: $0.name, detail: $0.summary, toolIDs: [$0.id]) }
-        for server in nativeMCP?.servers ?? [] {
-            let allowed = server.tools.filter { nativeMCP?.authority.access.allowed($0, scope: "focused") == true }
-            guard !allowed.isEmpty else { continue }
-            let detail = allowed.count == 1 ? "1 tool from this service" : "\(allowed.count) tools from this service"
-            options.append(NativeDotServiceOption(id: "service:" + server.id, name: server.configuration.name, detail: detail,
-                                                  toolIDs: Set(allowed.map(\.id))))
-        }
-        return options
-    }
-
-    func dotSelectedServices(_ options: [NativeDotServiceOption]) -> Set<String> {
-        guard let connected = dotProfile.connectedToolIDs else { return Set(options.map(\.id)) }
-        let left = (nativeMCP?.servers ?? []).filter { connected.contains(Self.leftMarker($0.id)) }.map { Self.serviceMarker($0.id) }
-        return Set(options.filter { connected.contains($0.id) || (!left.contains($0.id) && !$0.toolIDs.isDisjoint(with: connected)) }.map(\.id))
-    }
-
-    func dotConnectedToolIDs(selected: Set<String>, options: [NativeDotServiceOption]) -> Set<String>? {
-        let picked = options.filter { selected.contains($0.id) }
-        let visible = Set(options.map(\.id))
-        let hidden = (nativeMCP?.servers ?? []).filter { !visible.contains(Self.serviceMarker($0.id)) }
-        let saved = dotProfile.connectedToolIDs
-        let kept = hidden.filter { server in saved.map { Self.chosen(server, in: $0) } ?? true }
-        let unresolved = saved.map { saved in
-            hidden.contains { server in
-                !Self.chosen(server, in: saved) && !saved.contains(Self.leftMarker(server.id)) && server.configuration.reportsTools && server.tools.isEmpty
-            }
-        } ?? false
-        if picked.count == options.count, kept.count == hidden.count { return nil }
-        var result = Set<String>()
-        for server in kept {
-            result.insert(Self.serviceMarker(server.id))
-            result.formUnion(Self.ownedToolIDs(server).intersection(saved ?? []))
-        }
-        for server in hidden where saved?.contains(Self.leftMarker(server.id)) == true { result.insert(Self.leftMarker(server.id)) }
-        if !hidden.isEmpty, let saved {
-            var shown = options.reduce(into: Set<String>()) { $0.formUnion($1.toolIDs) }
-            for server in nativeMCP?.servers ?? [] { shown.formUnion(Self.ownedToolIDs(server)) }
-            result.formUnion(saved.subtracting(shown).filter { id in
-                !id.hasPrefix("service:") && !id.hasPrefix("left:") && (unresolved || !id.hasPrefix("mcp_"))
-            })
-        }
-        let servers = nativeMCP?.servers ?? []
-        for option in options where option.id.hasPrefix("service:") && !selected.contains(option.id) {
-            result.insert(Self.leftMarker(String(option.id.dropFirst("service:".count))))
-        }
-        for option in picked {
-            if option.id.hasPrefix("service:") { result.insert(option.id) }
-            result.formUnion(option.toolIDs)
-            if let server = servers.first(where: { Self.serviceMarker($0.id) == option.id }) { result.formUnion(server.tools.map(\.id)) }
-        }
-        return result
-    }
-
     func dotRemovalSummary() -> NativeDotRemovalSummary {
-        var summary = NativeDotRemovalSummary(services: dotProfile.connectedToolIDs != nil)
-        summary.artifacts = veraThreadID.flatMap { try? artifactRepository?.artifactIDs(conversationID: $0).count } ?? 0
+        var summary = NativeDotRemovalSummary()
         summary.schedules = ((try? nativeScheduleStore?.all()) ?? schedules).filter(\.runsAsCompanion).count
         guard let threadID = veraThreadID else { return summary }
+        let conversation = conversations.first { $0.id == threadID }
+        summary.folders = !(conversation?.grants.isEmpty ?? true)
+        summary.rules = !(conversation?.rules.choices.isEmpty ?? true)
+            || ruleRecords.contains { $0.scope == .conversation(threadID) && $0.status != .revoked }
         summary.messages = ((try? repository?.messages(conversationID: threadID)) ?? []).count
         if let memoryRepository = repository as? any NativeMemoryRepository {
             summary.memories = ((try? memoryRepository.allMemories()) ?? [])
@@ -252,16 +139,6 @@ extension ChatStore {
                 .filter { $0.sourceConversationID == threadID }.count
         }
         return summary
-    }
-
-    var resetFailure: CompanionConfigurationError? {
-        companionConfigurationError.flatMap { (error: CompanionConfigurationError) -> CompanionConfigurationError? in
-            error.lead == CompanionErrorCopy.resetLead ? error : nil
-        }
-    }
-
-    func acknowledgeResetFailure() {
-        resolveCompanionConfigurationError(CompanionErrorCopy.resetLead)
     }
 
     func keepCompanionArtifacts(threadID: String) throws {
@@ -278,8 +155,7 @@ extension ChatStore {
                 resolveCompanionConfigurationError(CompanionErrorCopy.resetLead)
             } catch {
                 reloadArtifacts()
-                reportCompanionConfigurationError(CompanionErrorCopy.resetLead, description: error.localizedDescription,
-                                                  tail: CompanionErrorCopy.resetTail)
+                reportCompanionConfigurationError(CompanionErrorCopy.resetLead, cause: error)
                 return false
             }
         }
@@ -316,14 +192,16 @@ extension ChatStore {
         scheduleConversationTurns()
         do {
             try nativeDotProfileStore?.reset()
-            resolveCompanionConfigurationError(CompanionErrorCopy.clearLead)
         } catch {
-            reportCompanionConfigurationError(CompanionErrorCopy.clearLead, description: error.localizedDescription)
+            reportCompanionConfigurationError(CompanionErrorCopy.resetLead, cause: error)
         }
         dotProfile = NativeDotProfile()
         dotProfile.needsIntroduction = true
-        do { try nativeDotProfileStore?.save(dotProfile) }
-        catch { chatConfigurationError = "The fresh profile couldn't save: \(error.localizedDescription)" }
+        do {
+            try nativeDotProfileStore?.save(dotProfile)
+            dotProfileReady = true
+            resolveCompanionConfigurationError(CompanionErrorCopy.loadLead)
+        } catch { reportCompanionConfigurationError(CompanionErrorCopy.resetLead, cause: error) }
         ensureVeraThread()
         syncRuleSource()
         reloadNativeMemory()
