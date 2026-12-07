@@ -492,18 +492,19 @@ extension SelfTest {
                 }
             }
             if let saved {
-                try require(strings[0].contains(saved), "The header names the companion: \(strings[0])")
+                try require(strings[0] == "What \(saved) may do", "The section title names the companion: \(strings[0])")
             } else {
-                try require(strings[0] == "These apply everywhere, including work your companion does without you. A chat can make them stricter, never looser.", "Unnamed header: \(strings[0])")
+                try require(strings[0] == "What your companion may do", "Unnamed section title: \(strings[0])")
             }
-            for choice in NativeRuleChoice.allCases {
-                let line = CompanionSentence.plain(RulesCopy.explanationTemplate(choice), name: named)
-                try require(!line.contains(CompanionSentence.placeholder) && (choice == .ask || line.hasPrefix(saved ?? "Your companion ")), "Explanation starts with the subject: \(line)")
+            for action in NativeActionClass.configurable {
+                let line = CompanionSentence.plain(RulesCopy.lineTemplate(action), name: named)
+                try require(line.hasPrefix("Choose when \(saved ?? "your companion") asks before ") && !line.contains(CompanionSentence.placeholder)
+                            && !line.contains("unless") && !line.contains("except") && !line.contains("\u{2014}") && line.count < 90,
+                            "Each rule row has one short line saying what the picker chooses: \(line)")
             }
         }
-        try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.act), name: nil) == "Your companion does it and shows you what happened.", "Unnamed first line")
-        try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.handOff), name: nil) == "Your companion tells you the step and you do it yourself.", "Unnamed third line")
-        try require(CompanionSentence.plain(RulesCopy.explanationTemplate(.act), name: "Ada") == "Ada does it and shows you what happened.", "Named first line")
+        try require(CompanionSentence.plain(RulesCopy.lineTemplate(.fileEdits), name: "Ada") == "Choose when Ada asks before changing a file",
+                    "The file edits line reads like the model setting")
         try require(NativeRuleChoice.allCases.map(\.title) == ["Allowed", "Ask first", "Not allowed"], "The three choices use plain titles")
         let retired = NativeRuleChoice.retiredAsk
         try require(NativeRuleChoice(rawValue: retired) == nil && NativeRuleChoice.saved(retired) == .ask && NativeRuleChoice.saved("ask") == .ask

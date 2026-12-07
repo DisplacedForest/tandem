@@ -474,7 +474,7 @@ Deleting a chat, project or schedule removes the rules that only applied there. 
 
 Below that, **Folders** lists every folder you've added, and each row says where it is: "In the chat <title>" or "In the project <name>, N chats". Adding a folder is what lets files there be read and edited, and lets commands run there while Commands in your folders is on; the rules above decide whether you're asked first. **Remove** takes a folder out of that one place right away. A folder added in two places shows twice, so you can remove one and keep the other. The section only appears while you have added a folder.
 
-Each default's explanation sits behind the info button on its row. Editing files also covers saving images Tandem generates.
+Each default is one row: the kind of action, one line saying what its picker chooses, and the picker with Allowed, Ask first or Not allowed. Editing files also covers saving images Tandem generates.
 
 #### Why something wasn't done
 
