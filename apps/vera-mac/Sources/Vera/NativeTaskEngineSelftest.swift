@@ -320,8 +320,9 @@ extension SelfTest {
         let deadline = ContinuousClock.now.advanced(by: .seconds(120))
         while await inside.count("entered") == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try require(await inside.count("entered") == 1 && (try store.get(effect.id)).state == .running, "The step is inside its work when it is stopped")
-        await first.stop()
+        let stopped = await first.stop()
         release.finish()
+        try require(stopped, "Stopping cancels the step instead of waiting for it to finish")
         let afterKill = try store.get(effect.id)
         try require(afterKill.state == .queued && afterKill.generation == 2, "Stopping mid-step leaves the task queued for a relaunch")
         try require(try NativeTaskStore.object(afterKill.checkpoint).isEmpty, "An interrupted step commits nothing")
