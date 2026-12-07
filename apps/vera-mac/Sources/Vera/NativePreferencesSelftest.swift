@@ -183,6 +183,7 @@ enum NativePreferencesSelftest {
         try labeledSet(require)
         try migration(require)
         try await writeAndReadBack(require)
+        try await emptyCheckList(require)
         try await failedWrite(require)
         try await noFallback(require)
         try await widerDetection(require)
@@ -338,9 +339,6 @@ enum NativePreferencesSelftest {
             #"{"preference": {"statement": "Be brief", "kind": "tone", "strength": "hard"}}"#,
             #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "always"}}"#,
             #"{"preference": {"statement": "", "kind": "style", "strength": "hard"}}"#,
-            #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "hard", "check": {"forbidChars": ["ab"]}}}"#,
-            #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "hard", "check": {"maxCharacters": "10"}}}"#,
-            #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "hard", "check": {"colour": "red"}}}"#,
             #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "hard", "extra": 1}}"#,
             #"{"preference": {"statement": "Be brief", "kind": "style", "strength": "hard"}, "note": "x"}"#,
             #"{"preference": {"statement": 5, "kind": "style", "strength": "hard"}}"#,
@@ -397,6 +395,49 @@ enum NativePreferencesSelftest {
                                 conversation: String = "c1", previous: String? = nil) -> NativePreferenceCaptureRequest {
         NativePreferenceCaptureRequest(key: NativePreferenceCaptureKey(turnID: turn, conversationID: conversation, userMessageID: message),
                                        previousUserMessageID: previous, text: text)
+    }
+
+    static let emptyCheckReply = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": []}}}"#
+
+    private static func emptyCheckList(_ require: (Bool, String) throws -> Void) async throws {
+        let C = NativePreferenceClassifier.self
+        try require(C.parse(emptyCheckReply) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard, check: nil),
+                    "An empty check list asks for nothing, so the preference is read with no check")
+        let mixed = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": [], "forbidPhrases": ["green"], "forbidEmoji": null, "maxCharacters": null}}}"#
+        try require(C.parse(mixed)?.check == NativePreferenceCheck(forbidPhrases: ["green"]), "An empty list beside a real one keeps only the real one")
+        let both = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": [], "forbidPhrases": []}}}"#
+        try require(C.parse(both) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard, check: nil),
+                    "Two empty lists ask for nothing")
+        let reversed = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": ["~"], "forbidPhrases": []}}}"#
+        try require(C.parse(reversed) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard,
+                                                                    check: NativePreferenceCheck(forbidChars: ["~"])),
+                    "An empty phrase list beside a real character list keeps the characters")
+        let unreadableChecks = [
+            #"{"forbidWords": ["green"]}"#, #"{"forbidWords": ["green", "Green"]}"#, #"{"colour": "red"}"#,
+            #"{"forbidWords": ["green"], "forbidPhrases": ["green"]}"#, #"{"forbidChars": ["ab"]}"#, #"{"forbidChars": [""]}"#,
+            #"{"forbidPhrases": [5]}"#, #"{"maxCharacters": "10"}"#, #"{"forbidEmoji": "yes"}"#, #""no green""#, "[]", "7",
+        ]
+        for check in unreadableChecks {
+            let raw = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": \#(check)}}"#
+            try require(C.parse(raw) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard, check: nil),
+                        "A check that can't be read is dropped and the preference is kept: \(check)")
+            let change = #"{"change": {"from": [1], "statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": \#(check)}}"#
+            guard case .change(let numbers, let proposal) = C.classify(change, savedCount: 1), numbers == [1], proposal.check == nil else {
+                throw NativeTaskFixture.Failure.assertion("A change with a check that can't be read keeps the change and drops the check: \(check)")
+            }
+        }
+        let unknownKept = NativePreferenceStore(database: try tracked().database)
+        let unknown = NativePreferenceClassifierCounter(#"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidWords": ["green"]}}}"#)
+        let kept = await NativePreferenceCapture.run(request("Never mention the color green"), store: unknownKept, classify: unknown.classify)
+        try require(kept == .saved("Never mention the color green in replies.") && (try unknownKept.active()).first?.check == nil,
+                    "A reply whose check uses a key that doesn't exist is saved with no check: \(kept)")
+        let store = NativePreferenceStore(database: try tracked().database)
+        let counter = NativePreferenceClassifierCounter(emptyCheckReply)
+        let outcome = await NativePreferenceCapture.run(request("Never mention the color green"), store: store, classify: counter.classify)
+        try require(outcome == .saved("Never mention the color green in replies."), "A reply with an empty check list is saved, not dropped: \(outcome)")
+        let active = try store.active()
+        try require(active.count == 1 && active[0].statement == "Never mention the color green in replies." && active[0].check?.forbidChars?.isEmpty != true,
+                    "The saved preference carries no empty check")
     }
 
     private static func writeAndReadBack(_ require: (Bool, String) throws -> Void) async throws {
