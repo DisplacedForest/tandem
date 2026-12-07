@@ -40,6 +40,7 @@ enum NativeDocumentOtherSectionSelftest {
     static func run() async throws {
         try parsing()
         try requestsNameTheirSection()
+        try laterHeadingsMustFit()
         try await refusedAndAskedAgain()
         try await wholeCalendarKeepsFebruary()
         try await stillWrongIsNotReady(revising: false)
@@ -147,28 +148,73 @@ enum NativeDocumentOtherSectionSelftest {
     static func requestsNameTheirSection() throws {
         let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
         for index in [0, outline.count / 2, outline.count - 1] {
-            for revising in [false, true] {
+            for stage in ["draft", "revision", "rewrite", "reask", "split"] {
                 var checkpoint = NativeDocumentCheckpoint()
                 checkpoint.outline = outline.map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
                 checkpoint.drafts = outline.map(body)
-                if revising {
+                if stage == "revision" || stage == "rewrite" {
                     checkpoint.phase = NativeDocumentPhase.revise.rawValue
-                    checkpoint.revisions = Array(outline.prefix(index).map(body))
+                    checkpoint.revisions = stage == "rewrite" ? outline.map(body) : Array(outline.prefix(index).map(body))
+                    if stage == "rewrite" { checkpoint.rewrite = [index] }
                 } else {
                     checkpoint.phase = NativeDocumentPhase.draft.rawValue
                     checkpoint.drafts = Array(outline.prefix(index).map(body))
                 }
-                let stage = revising ? "revision" : "draft"
+                if stage == "reask" {
+                    checkpoint.reaskReason = "other_section"
+                    checkpoint.shrinkStep = checkpoint.stepKey
+                }
+                if stage == "split" { checkpoint.splitting = true }
                 try require(checkpoint.sectionIndex == index, "the \(stage) request is for section \(index + 1)")
                 let messages = NativeDocumentWorker.messages(payload: try payload(), checkpoint: checkpoint, identity: identity)
                 let system = messages.first { $0.role == "system" }?.content ?? ""
                 let user = messages.last?.content ?? ""
                 let context = (try? JSONSerialization.jsonObject(with: Data(user.utf8))) as? [String: Any] ?? [:]
-                try require(system.contains(NativeDocumentWorker.sectionNamed(outline[index])),
-                            "the \(stage) request for \(outline[index]) names it as the section to write")
+                try require(system.contains(NativeDocumentWorker.sectionNamed(outline[index])) == (stage != "split"),
+                            "the \(stage) request for \(outline[index]) names it as the section to write unless splitting")
                 try require(context["heading"] as? String == outline[index] && context["section"] as? Int == index + 1,
                             "the \(stage) request for \(outline[index]) carries its heading and its place counted from 1")
+                if stage == "reask" {
+                    try require(system.contains(NativeDocumentWorker.otherSectionReason), "the re-ask includes the refusal reason")
+                }
             }
+        }
+        for phase in [NativeDocumentPhase.outline, .condense] {
+            var checkpoint = NativeDocumentCheckpoint()
+            checkpoint.phase = phase.rawValue
+            if phase == .condense { checkpoint.condenseQueue = ["Garden notes."] }
+            let messages = NativeDocumentWorker.messages(payload: try payload(), checkpoint: checkpoint, identity: identity)
+            let system = messages.first { $0.role == "system" }?.content ?? ""
+            let user = messages.last?.content ?? ""
+            let context = (try? JSONSerialization.jsonObject(with: Data(user.utf8))) as? [String: Any] ?? [:]
+            try require(context["heading"] == nil && !system.contains("The section to write is the one headed"),
+                        "the \(phase.rawValue) request carries neither a section heading nor the sentence naming it")
+        }
+    }
+
+    static func laterHeadingsMustFit() throws {
+        let payload = try payload()
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        for splitting in [false, true] {
+            var checkpoint = NativeDocumentCheckpoint()
+            checkpoint.phase = NativeDocumentPhase.draft.rawValue
+            let headings = (splitting ? ["Earlier"] : []) + ["Short", String(repeating: "Long heading ", count: 100)]
+            checkpoint.outline = headings.map { NativeDocumentSection(heading: $0, instructions: "Cover this part.") }
+            if splitting { checkpoint.drafts = ["Earlier work."] }
+            var later = checkpoint
+            later.drafts.append("")
+            let minimum = NativeDocumentWorker.messages(payload: payload, checkpoint: later, identity: identity, skipCovered: later.drafts.count)
+            let size = NativeResourcePolicy.encodedSize(minimum)
+            let fits: ([NativeTaskGenerationMessage]) -> Bool = { NativeResourcePolicy.encodedSize($0) < size }
+            try require(fits(NativeDocumentWorker.fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: fits)),
+                        "the first section fits just below the later section's minimum request size")
+            try require(!fits(NativeDocumentWorker.fitted(payload: payload, checkpoint: later, identity: identity, fits: fits)),
+                        "the later section cannot fit even with every covered entry dropped")
+            try require(!NativeDocumentWorker.sendable(payload: payload, checkpoint: checkpoint, identity: identity, fits: fits),
+                        "an outline or split is not sendable when a later heading cannot fit")
+            try require(NativeDocumentWorker.sendable(payload: payload, checkpoint: checkpoint, identity: identity) {
+                NativeResourcePolicy.encodedSize($0) <= size
+            }, "an outline or split is sendable when every section's minimum request fits")
         }
     }
 

@@ -563,7 +563,12 @@ enum NativeDocumentWorker {
 
     static func sendable(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint, identity: NativeWorkerIdentity,
                          fits: ([NativeTaskGenerationMessage]) -> Bool) -> Bool {
-        fits(fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: fits))
+        var section = checkpoint
+        while true {
+            guard fits(fitted(payload: payload, checkpoint: section, identity: identity, fits: fits)) else { return false }
+            guard section.drafts.count + 1 < section.outline.count else { return true }
+            section.drafts.append("")
+        }
     }
 
     static func messages(payload: NativeResearchTaskPayload, checkpoint: NativeDocumentCheckpoint,
@@ -884,7 +889,7 @@ enum NativeDocumentWorker {
             planned.phase = NativeDocumentPhase.draft.rawValue
             planned.reaskReason = nil
             planned.splitting = nil
-            guard policy.fits(messages(payload: payload, checkpoint: planned, identity: identity)) else {
+            guard sendable(payload: payload, checkpoint: planned, identity: identity, fits: policy.fits) else {
                 guard canAskAgain(checkpoint) else {
                     return try exhausted(&checkpoint, reason: "too_long", message: NativeTaskWorkerFailures.planTooLongMessage, cause: "plan_too_long")
                 }
