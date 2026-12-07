@@ -305,12 +305,13 @@ enum NativeFolderTools {
 
     static func sharedPlace(_ reachable: [FolderGrant], raws: [String], placeName: (FolderGrant) -> String) -> String? {
         let access = NativeFolderAccess(grants: reachable)
+        let current = reachable.map { grant in (grant: grant, path: grant.current()?.path ?? grant.path) }
         for raw in raws {
-            guard let located = (try? access.locate(raw))?.root,
-                  let owner = reachable.first(where: { $0.id == located.id }) else { continue }
-            let containing = reachable.filter { NativeFolderAccess.contains(root: $0.path, path: owner.path) }
+            guard let located = try? access.locate(raw) else { continue }
+            let target = located.path
+            let containing = current.filter { NativeFolderAccess.contains(root: $0.path, path: target) || $0.grant.id == located.root.id }
                 .sorted { $0.path.count > $1.path.count }
-            if let shared = containing.first(where: { sharesName($0, in: reachable) }) { return placeName(shared) }
+            if let shared = containing.first(where: { sharesName($0.grant, in: reachable) }) { return placeName(shared.grant) }
         }
         return nil
     }

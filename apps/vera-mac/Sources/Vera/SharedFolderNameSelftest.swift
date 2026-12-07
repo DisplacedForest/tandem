@@ -54,6 +54,14 @@ enum SharedFolderNameSelftest {
         let nestedWrite = write([garden, house, inner])
         let intoInner: [String: NativeJSONValue] = ["path": .string(inner.path + "/summary.txt"), "content": .string("x")]
         try check(nestedWrite?.sharedPlace?(intoInner) == "Garden, Notes", "a write inside a separately added child of a same-named folder still asks, naming the outer place")
+        let scratch = base.appendingPathComponent("Scratch/Sprouts", isDirectory: true)
+        try manager.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let sprouts = try FolderGrant.make(url: scratch)
+        try manager.moveItem(at: scratch, to: gardenNotes.appendingPathComponent("Sprouts", isDirectory: true))
+        let movedIn = write([garden, house, sprouts])
+        let movedTarget = try NativeFolderAccess(grants: [garden, house, sprouts]).locate(sprouts.current()?.path ?? sprouts.path).path + "/summary.txt"
+        try check(movedIn?.sharedPlace?(["path": .string(movedTarget), "content": .string("x")]) == "Garden, Notes",
+                  "a folder moved into a same-named folder is checked where it is now")
         let lone = ChatStore.companionCommandDefinitions(grants: { [garden, distinct] }).first { $0.id == NativeCommandTools.toolID }
         try check(lone?.sharedPlace?(commandArguments) == nil, "a command in a folder whose name isn't shared doesn't ask for that")
         let before = base.appendingPathComponent("Ledger", isDirectory: true)
