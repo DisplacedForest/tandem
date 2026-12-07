@@ -406,7 +406,12 @@ enum NativePreferencesSelftest {
         let mixed = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": [], "forbidPhrases": ["green"], "forbidEmoji": null, "maxCharacters": null}}}"#
         try require(C.parse(mixed)?.check == NativePreferenceCheck(forbidPhrases: ["green"]), "An empty list beside a real one keeps only the real one")
         let both = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": [], "forbidPhrases": []}}}"#
-        try require(C.parse(both)?.check == nil, "Two empty lists ask for nothing")
+        try require(C.parse(both) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard, check: nil),
+                    "Two empty lists ask for nothing")
+        let reversed = #"{"preference": {"statement": "Never mention the color green in replies.", "kind": "style", "strength": "hard", "check": {"forbidChars": ["~"], "forbidPhrases": []}}}"#
+        try require(C.parse(reversed) == NativePreferenceProposal(statement: "Never mention the color green in replies.", kind: .style, strength: .hard,
+                                                                    check: NativePreferenceCheck(forbidChars: ["~"])),
+                    "An empty phrase list beside a real character list keeps the characters")
         let unreadableChecks = [
             #"{"forbidWords": ["green"]}"#, #"{"forbidWords": ["green", "Green"]}"#, #"{"colour": "red"}"#,
             #"{"forbidWords": ["green"], "forbidPhrases": ["green"]}"#, #"{"forbidChars": ["ab"]}"#, #"{"forbidChars": [""]}"#,
