@@ -418,11 +418,23 @@ final class NativeRequestRestrictionCache: @unchecked Sendable {
     }
 }
 
+final class NativeRestrictionMemo: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: NativeRefusalList?
+
+    var list: NativeRefusalList? { lock.withLock { kept } }
+
+    func keep(_ list: NativeRefusalList) {
+        lock.withLock { if kept == nil { kept = list } }
+    }
+}
+
 struct NativeRestrictionCheck: Sendable {
     let authorizer: NativeRequestAuthorizer
     let messageID: UUID
     let text: String
     let cache: NativeRequestRestrictionCache
+    var memo = NativeRestrictionMemo()
 
     static let handOffDeadline = Duration.seconds(5)
 
@@ -430,19 +442,25 @@ struct NativeRestrictionCheck: Sendable {
         NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: authorizer.transport, listTransport: authorizer.listTransport,
                                                                    deadline: min(deadline, authorizer.deadline), observe: authorizer.observe,
                                                                    record: authorizer.record, room: authorizer.room, tooLarge: authorizer.tooLarge, sends: authorizer.sends),
-                               messageID: messageID, text: text, cache: cache)
+                               messageID: messageID, text: text, cache: cache, memo: memo)
     }
 
     var known: NativeRefusalList? {
-        cache.list(NativeRequestRestrictionCache.key(messageID, text))
+        memo.list ?? cache.list(NativeRequestRestrictionCache.key(messageID, text))
     }
 
     func refusals() async throws -> NativeRefusalList {
+        if let kept = memo.list { return kept }
         let key = NativeRequestRestrictionCache.key(messageID, text)
-        if let kept = cache.list(key) { return kept }
+        if let kept = cache.list(key) {
+            memo.keep(kept)
+            return memo.list ?? kept
+        }
         let found = try await authorizer.refusals(text)
-        if found.source == .model { cache.keep(found, key) }
-        return found
+        guard found.source == .model else { return found }
+        cache.keep(found, key)
+        memo.keep(found)
+        return memo.list ?? found
     }
 
     func outcome(_ call: NativeProposedCall, refusals: NativeRefusalList) async throws -> NativeRefusalOutcome {

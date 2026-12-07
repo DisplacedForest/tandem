@@ -60,7 +60,8 @@ enum CompanionClaimSelftest {
         try await twicePromised()
         try await knowledgeAnswer()
         try await nothingWanted()
-        print("  companion claims OK (made-up research starts the work, claimed change replaced, knowledge answer kept, ruled-out start refused)")
+        try await unrelatedRefusalStarts()
+        print("  companion claims OK (made-up research starts the work, claimed change replaced, knowledge answer kept, ruled-out start refused, an unrelated refusal is carried into the work)")
     }
 
     static func madeUpResearch() async throws {
@@ -328,5 +329,25 @@ enum CompanionClaimSelftest {
         let ruled = try await CompanionAskedWorkFixture.send(misread, holdOff, typed: true)
         try require((try references(misread)).isEmpty,
                     "Even if the reply is misread as claiming work, the app starts nothing the message ruled out: \(ruled.toolActivities.map { $0.result ?? "" })")
+    }
+
+    nonisolated static let researchHoldingBack = "Research how long common vegetable seeds stay viable in storage and give me a sourced summary. Do not create schedules or save preferences."
+
+    static func unrelatedRefusalStarts() async throws {
+        let harness = try harness({ user, messages in
+            if Talk.answered(messages) { return Talk.say("I've started looking into that.") }
+            return Talk.say(user == researchHoldingBack ? madeUp : "Okay.")
+        }, verdicts: { text in text == madeUp ? "{\"kind\": \"work\"}" : "{\"kind\": \"outcome\"}" })
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        harness.transport.answerRestrictions { asked in
+            asked.contains("Do not create schedules") ? NativeRequestAuthorizer.refusalsReply(["create schedules", "save preferences"]) : NativeRequestAuthorizer.noRestrictions
+        }
+        harness.transport.answerRefusalChecks(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
+        let answer = try await CompanionAskedWorkFixture.send(harness, researchHoldingBack, typed: true)
+        let saved = try references(harness)
+        try require(saved.count == 1 && saved[0].request.dot?.assignment == researchHoldingBack,
+                    "Something unrelated ruled out no longer blocks the app from starting the work: \(answer.text)")
+        try require(saved[0].request.dot?.refusals?.items == ["create schedules", "save preferences"],
+                    "The work carries what the message ruled out, so it checks it again there: \(String(describing: saved[0].request.dot?.refusals))")
     }
 }
