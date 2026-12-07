@@ -33,6 +33,7 @@ final class NativeTurnExecution {
     var finalization: (state: NativeConversationTurn.State, message: Message, ordinal: Int)?
     var checkpoint: Task<Void, Never>?
     var pendingCheckpoint: (message: Message, ordinal: Int)?
+    var settlesTo: String?
     var checkpointFailingSince: Date?
     var completing: NativeConversationTurn.State?
     var answers: [String: NativeCardAnswer] = [:]
@@ -450,6 +451,7 @@ extension ChatStore {
               turn.state == .running || turn.state == .pending,
               let location = turnLocation(turn), let turnRepository else { return }
         var message = conversations[location.conversation].messages[location.reply]
+        if let settled = turnExecutions[turn.id]?.settlesTo { message.text = settled }
         message.state = .interrupted
         message.failure = reason
         if reason == "Stopped.", turn.mayHaveEffect {
@@ -564,7 +566,9 @@ extension ChatStore {
         return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
                                  targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
                                  governed: definition.governed,
-                                 fixed: definition.fixedDestination, phrase: definition.wantsPhrase, alwaysAsks: definition.alwaysAsks, service: definition.service)
+                                 fixed: definition.fixedDestination, phrase: definition.wantsPhrase,
+                                 alwaysAsks: definition.alwaysAsks || definition.sharedPlace?(arguments) != nil, service: definition.service,
+                                 place: definition.sharedPlace?(arguments))
     }
 
     func awaitTurnAnswer(_ activity: NativeToolActivity, turn: NativeConversationTurn, subject: NativeCardSubject?, digest: String) async -> NativeCardAnswer {

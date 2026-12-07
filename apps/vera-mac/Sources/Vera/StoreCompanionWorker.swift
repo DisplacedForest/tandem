@@ -32,9 +32,13 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
 
     func environment(database: DatabaseQueue) -> NativeCompanionWorkerEnvironment {
         var environment = NativeCompanionWorkerEnvironment(
-            context: { [weak self] _, connected in
+            context: { [weak self] _ in
                 guard let store = self?.lock.withLock({ self?.store }) else { return nil }
-                return await MainActor.run { store.companionWorkerContext(connectedToolIDs: connected) }
+                return await MainActor.run { store.companionWorkerContext() }
+            },
+            unattendedHeld: { [weak self] in
+                guard let store = self?.lock.withLock({ self?.store }) else { return true }
+                return await MainActor.run { !store.dotProfileReady }
             },
             authority: { [weak self] conversation, request in
                 let sources = self?.lock.withLock { (self?.rules, self?.grants) }
@@ -85,28 +89,55 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
 }
 
 extension ChatStore {
-    nonisolated static func companionCommandDefinitions(grants: @escaping @Sendable () -> [FolderGrant]) -> [NativeToolDefinition] {
-        NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in })
+    nonisolated static func companionCommandDefinitions(grants: @escaping @Sendable () -> [FolderGrant],
+                                                        placeName: @escaping @Sendable (FolderGrant) -> String = { NativeFolderTools.location($0) }) -> [NativeToolDefinition] {
+        NativeFolderTools.commandsAskingWhereShared(NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in }),
+                                                    grants: grants, placeName: placeName)
     }
 
-    func companionWorkerTools(connectedToolIDs: [String]?) -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
+    var allProjectFolders: [FolderGrant] {
+        var grants: [FolderGrant] = []
+        for record in projects {
+            for grant in record.grants where !grants.contains(where: { $0.path == grant.path }) { grants.append(grant) }
+            if !record.files.isEmpty, let projectRepository, let grant = try? FolderGrant.make(url: projectRepository.projectFilesDirectory(record.id)) {
+                var readOnly = grant
+                readOnly.readOnly = true
+                readOnly.name = "\(record.name) files"
+                grants.removeAll { $0.path == readOnly.path }
+                grants.append(readOnly)
+            }
+        }
+        return grants
+    }
+
+    nonisolated static func workGrants(_ own: [FolderGrant], projects: [FolderGrant]) -> [FolderGrant] {
+        let kept = own.map { grant -> FolderGrant in
+            guard projects.contains(where: { $0.path == grant.path && $0.readOnly }) else { return grant }
+            var readOnly = grant
+            readOnly.readOnly = true
+            return readOnly
+        }
+        return kept + projects.filter { grant in !own.contains { $0.path == grant.path } }
+    }
+
+    func companionWorkerTools() -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
         guard let threadID = veraThreadID else { return nil }
         var definitions = nativeSharedToolDefinitions
         let mcp = nativeMCP?.authority.definitions(scope: "worker") ?? []
         definitions.append(contentsOf: mcp)
         let rules = nativeRuleSource
         let source = nativeGrantSource
-        definitions.append(contentsOf: NativeFolderTools.definitions(grants: { source.grants(for: threadID) }, ledger: NativeFileChangeLedger(),
+        let folders: @Sendable () -> [FolderGrant] = { Self.workGrants(source.grants(for: threadID), projects: source.projectFolders) }
+        let names = folderPlaceNames
+        definitions.append(contentsOf: NativeFolderTools.definitions(grants: folders, ledger: NativeFileChangeLedger(),
                                                                      edits: .ask, trash: .ask, live: { action in
             rules.resolver(for: threadID, requestText: "").decision(for: action)
-        }))
-        definitions.append(contentsOf: Self.companionCommandDefinitions(grants: { source.grants(for: threadID) }))
+        }, placeName: { names[$0.path] ?? NativeFolderTools.location($0) }))
+        definitions.append(contentsOf: Self.companionCommandDefinitions(grants: folders, placeName: { names[$0.path] ?? NativeFolderTools.location($0) }))
         var enabled = enabledNativeToolIDs
         for server in nativeMCP?.servers ?? [] {
             for tool in server.tools where nativeMCP?.authority.access.allowed(tool, scope: "worker") == true { enabled.insert(tool.id) }
         }
-        enabled = dotToolIDs(base: enabled)
-        if let connectedToolIDs { enabled.formIntersection(connectedToolIDs) }
         let extra = companionWorkerRelay.extraTools
         definitions.append(contentsOf: extra)
         enabled.formUnion(extra.map(\.id))
@@ -114,7 +145,7 @@ extension ChatStore {
     }
 
     func companionReach(said typed: String) -> NativeCompanionReach? {
-        guard let reachable = companionWorkerTools(connectedToolIDs: dotProfile.connectedToolIDs?.sorted()) else { return nil }
+        guard let reachable = companionWorkerTools() else { return nil }
         let tools = reachable.tools.filter { NativeCompanionWorker.allowsTool($0.id, unattended: false, typedRequest: typed) }
         var memberships: [String: NativeCompanionReach.Member] = [:]
         if let nativeMCP {
@@ -128,15 +159,15 @@ extension ChatStore {
         return NativeCompanionReach.build(tools: tools, memberships: memberships, catalog: catalog)
     }
 
-    func companionWorkerContext(connectedToolIDs: [String]?) -> NativeCompanionWorkerContext? {
-        guard let threadID = veraThreadID, let reachable = companionWorkerTools(connectedToolIDs: connectedToolIDs) else { return nil }
+    func companionWorkerContext() -> NativeCompanionWorkerContext? {
+        guard let threadID = veraThreadID, let reachable = companionWorkerTools() else { return nil }
         let source = nativeGrantSource
         let tools = reachable.tools
         var context = NativeCompanionWorkerContext(assistantName: companionName, threadID: threadID, tools: tools)
         if !tools.contains(where: { $0.id == NativeWebTools.searchToolID }) {
             context.searchNote = nativeSearchAvailable() ? NativeCompanionWorkerContext.searchNotOn : NativeCompanionWorkerContext.noSearchURL
         }
-        let folders = source.grants(for: threadID)
+        let folders = Self.workGrants(source.grants(for: threadID), projects: allProjectFolders)
         context.localAccessNotes = NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: folders, namingNoFolder: false)
         context.sharedFolders = folders
         return context

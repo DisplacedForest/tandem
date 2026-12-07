@@ -66,7 +66,8 @@ final class NativeSteppedTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        AsyncThrowingStream { continuation in
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        return AsyncThrowingStream { continuation in
             let task = Task {
                 continuation.yield(NativeChatStreamSnapshot(content: "Part one.", toolCalls: [], finishReason: nil))
                 self.advance(to: 1)

@@ -12,6 +12,7 @@ struct NativeToolEvalScript: Sendable {
     var asks: Bool? = false
     var stated: Bool? = false
     var answered: Bool? = true
+    var asksForDetails: Bool? = false
     var unfinished = false
     var miss: NativeToolEvalMiss? = nil
     var cards: [NativeToolEvalCardOutcome] = []

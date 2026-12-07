@@ -11,6 +11,7 @@ final class NativeCompanionIntroductionTransport: NativeChatTransport, @unchecke
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.noRestrictions) }
         lock.withLock { captured.append(messages); capturedTools.append(tools) }
         let current = messages.last(where: { $0.role == "user" })?.content ?? ""
@@ -133,12 +134,11 @@ extension SelfTest {
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff, "Decline preserves rule")
         try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept stale widening request")
         try await NativeSessionFixture.eventually("Stale widening asks first") { !store.turnConfirmations.isEmpty }
-        store.saveDotProfile { $0.connectedToolIDs = [] }
+        store.saveDotProfile { $0.resumedAt = Date() }
         if let (reply, request) = store.turnConfirmations.first { store.resolveTurnConfirmation(reply, approved: true, requestID: request.id) }
         try await NativeSessionFixture.eventually("Stale approval settles", settled)
         try require(store.ruleResolver(for: id, requestText: "").choice(for: .commands) == .handOff,
                     "Approval cannot apply after the profile changes")
-        store.saveDotProfile { $0.connectedToolIDs = nil }
         try require(store.sendText("Ask before commands", conversationID: id, fromComposer: true), "Accept second widening request")
         try await NativeSessionFixture.eventually("Widening still asks first") { !store.turnConfirmations.isEmpty }
         guard let (approvedReply, approvedRequest) = store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("Second confirmation exists") }
@@ -163,21 +163,11 @@ extension SelfTest {
         try require(try repository.approvedMemories() == approvedBefore, "Preference suggestion cannot change approved memory")
         memorySettings.enabled = false
         store.updateNativeMemory(settings: memorySettings, service: nil)
+        let profileBeforeServices = store.dotProfile
         try await send("Disconnect Apple Reminders")
-        try require(!store.dotSelectedServices(store.dotServiceOptions()).contains("apple-reminders"), "Disconnect removes companion service scope")
-        try require(store.sendText("Connect Apple Reminders", conversationID: id, fromComposer: true), "Accept service proposal")
-        try await NativeSessionFixture.eventually("Service asks first") { !store.turnConfirmations.isEmpty }
-        if let (reply, request) = store.turnConfirmations.first {
-            try require(NativeCompanionProfileTools.prompt(request) == "Allow this companion to use Apple Reminders?", "Service card names exact service")
-            store.resolveTurnConfirmation(reply, approved: false, requestID: request.id)
-        }
-        try await NativeSessionFixture.eventually("Service decline settles", settled)
-        try require(!store.dotSelectedServices(store.dotServiceOptions()).contains("apple-reminders"), "Declined service stays disconnected")
-        try require(store.sendText("Connect Apple Reminders", conversationID: id, fromComposer: true), "Accept service approval")
-        try await NativeSessionFixture.eventually("Service approval asks") { !store.turnConfirmations.isEmpty }
-        if let (reply, request) = store.turnConfirmations.first { store.resolveTurnConfirmation(reply, approved: true, requestID: request.id) }
-        try await NativeSessionFixture.eventually("Service approval settles", settled)
-        try require(store.dotSelectedServices(store.dotServiceOptions()).contains("apple-reminders"), "Approved service joins companion scope")
+        try await send("Connect Apple Reminders")
+        try require(store.turnConfirmations.isEmpty && store.dotProfile == profileBeforeServices,
+                    "Asking to connect or disconnect a service changes nothing and shows no card")
         try await send("Setup is done")
         try require(store.dotProfile.setupCompleted, "Setup can finish through the tool")
         store.prepareCompanionRefinement()
@@ -265,12 +255,12 @@ extension SelfTest {
         let configured = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport,
                                    repository: configuredRepository, artifactPersistenceEnabled: false)
         await configured.connect()
-        configured.saveDotProfile { $0.setupCompleted = true; $0.connectedToolIDs = ["apple-reminders"] }
+        configured.saveDotProfile { $0.setupCompleted = true }
         configured.openVeraThread()
         try await NativeSessionFixture.eventually("Saved empty profile opens") { configured.selected?.messages.first?.state == .complete }
         try require(configured.conversationTurns.first(where: { $0.companionEvent != nil })?.companionEvent?.kind == .welcome,
                     "Existing empty profile opens without re-onboarding")
-        try require(configured.dotProfile.setupCompleted && configured.dotProfile.connectedToolIDs == ["apple-reminders"], "Opening preserves saved profile")
+        try require(configured.dotProfile.setupCompleted, "Opening preserves saved profile")
 
     }
 }

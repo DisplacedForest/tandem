@@ -202,7 +202,6 @@ struct VeraSidebar: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
     @Environment(\.renderSafe) private var renderSafe
-    @State private var showingCompanionSettings = false
     @State private var expandedProjects: Set<String> = []
     @State private var projectName = ""
     @State private var creatingProject = false
@@ -403,7 +402,7 @@ struct VeraSidebar: View {
                 }
             }
         } label: {
-            railGlyph(.more, selected: moreSelected)
+            railGlyph(.more, selected: moreSelected).accessibilityHidden(false)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("More").accessibilityLabel("More destinations")
@@ -435,10 +434,6 @@ struct VeraSidebar: View {
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .contextMenu {
             Button(store.isDotPaused ? "Resume" : "Pause") { store.setDotState(store.isDotPaused ? .active : .paused) }
-            Button("Companion settings") { showingCompanionSettings = true }
-        }
-        .sheet(isPresented: $showingCompanionSettings) {
-            DotSettingsView().environmentObject(store).environmentObject(config)
         }
     }
 
@@ -487,15 +482,7 @@ struct VeraSidebar: View {
     }
 
     private func chatRow(_ conversation: Conversation) -> some View {
-        let selected = store.section == .chat && store.selectedID == conversation.id
-        return Button { store.select(conversation.id) } label: {
-            SidebarRow(convo: conversation, onPin: { store.togglePin(conversation.id) },
-                       onRename: { store.renameConversation(conversation.id, title: $0) },
-                       onMemoryExclusion: { store.toggleMemoryExclusion(conversation.id) },
-                       onDelete: { store.deleteConversation(conversation.id) })
-        }
-        .buttonStyle(SidebarRowStyle(selected: selected))
-        .accessibilityLabel(conversation.title).accessibilityAddTraits(selected ? [.isSelected] : [])
+        SidebarChatEntry(convo: conversation, selected: store.section == .chat && store.selectedID == conversation.id)
     }
 }
 
@@ -538,6 +525,7 @@ struct SidebarProjectRow: View {
                 Button("Edit project") { editing = true }
             } label: {
                 InterfaceIconView(icon: .more, size: InterfaceIconSize.small).frame(width: 22, height: 28)
+                    .accessibilityHidden(false)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .opacity(hovering || revealsControls || focused != nil ? 1 : 0)

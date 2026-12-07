@@ -29,7 +29,8 @@ struct NativeCompanionWorkerAuthority: Sendable {
 }
 
 struct NativeCompanionWorkerEnvironment: Sendable {
-    var context: @Sendable (_ mode: String, _ connectedToolIDs: [String]?) async -> NativeCompanionWorkerContext?
+    var context: @Sendable (_ mode: String) async -> NativeCompanionWorkerContext?
+    var unattendedHeld: @Sendable () async -> Bool = { false }
     var authority: @Sendable (_ conversationID: String, _ requestText: String) -> NativeCompanionWorkerAuthority
     var ledger: NativeEffectLedgerStore
     var tasks: NativeTaskStore
@@ -297,7 +298,8 @@ enum NativeCompanionWorker {
         guard let dot = payload.dot else { return .failed(checkpoint: NativeTaskStore.emptyObject, reason: "worker_error") }
         var checkpoint = (try? JSONDecoder().decode(NativeCompanionCheckpoint.self, from: task.checkpoint)) ?? NativeCompanionCheckpoint()
         _ = try environment.ledger.abandonAdmitted(taskID: task.id)
-        guard let context = await environment.context(dot.mode, dot.connectedToolIDs) else {
+        if let held = try await held(dot, environment: environment, &checkpoint) { return held }
+        guard let context = await environment.context(dot.mode) else {
             return try fail(&checkpoint, code: "companion_missing", message: "The companion conversation is unavailable, so this work stopped.")
         }
         if let thread = checkpoint.threadID, thread != context.threadID {
@@ -353,6 +355,14 @@ enum NativeCompanionWorker {
             lines.append("These may already have happened, so check before doing them again:\n" + carried.unsure.map(CompanionTalkTools.quoted).joined(separator: "\n"))
         }
         return "\n\n" + lines.joined(separator: "\n\n")
+    }
+
+    static let heldMessage = "Scheduled work for the companion is paused, so this run stopped. Nothing further was done."
+
+    static func held(_ dot: NativeCompanionTaskPayload, environment: NativeCompanionWorkerEnvironment,
+                     _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+        guard dot.mode != "manual", await environment.unattendedHeld() else { return nil }
+        return try fail(&checkpoint, code: "companion_paused", message: heldMessage)
     }
 
     static func fail(_ checkpoint: inout NativeCompanionCheckpoint, code: String, message: String) throws -> NativeTaskStepResult {
@@ -437,7 +447,7 @@ enum NativeCompanionWorker {
 
     static func instructionClaim(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue],
                                  action: NativeActionClass) -> NativeInstructionClaim? {
-        guard !definition.demandsConfirmation else { return nil }
+        guard !definition.demandsConfirmation, definition.sharedPlace?(arguments) == nil else { return nil }
         if definition.id == NativeCommandTools.toolID {
             guard action == .commands, case .string(let command)? = arguments["command"], NativeCommandPrefix.isSimple(command),
                   NativeCommandClassifier.unplain(command, directory: arguments.folderString("directory")) == nil else { return nil }
@@ -467,6 +477,13 @@ enum NativeCompanionWorker {
 
     static func ruleDecision(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], resolver base: NativeRuleResolver,
                              honoringLimitedUse: Bool, uses: NativeInstructionUses? = nil) -> RuleDecision {
+        let decided = unplacedDecision(definition, arguments, resolver: base, honoringLimitedUse: honoringLimitedUse, uses: uses)
+        guard case .act = decided.decision, definition.sharedPlace?(arguments) != nil else { return decided }
+        return (decided.action, .ask, [], decided.footprint, .tool(decided.action))
+    }
+
+    private static func unplacedDecision(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], resolver base: NativeRuleResolver,
+                                         honoringLimitedUse: Bool, uses: NativeInstructionUses?) -> RuleDecision {
         let action = definition.actionClass(for: arguments) ?? .otherChanges
         let query = ruleQuery(definition, arguments, action: action)
         let footprint = query.targets.filter { $0.kind == .folder }.map(\.value)
@@ -884,9 +901,11 @@ struct NativeCompanionRun {
     func cardSubject(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], action: NativeActionClass) -> NativeCardSubject {
         var command: String?
         if case .string(let value)? = arguments["command"], definition.id == NativeCommandTools.toolID { command = value }
+        let place = definition.sharedPlace?(arguments)
         return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
                                  targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
-                                 fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation, service: definition.service)
+                                 fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation || place != nil,
+                                 service: definition.service, place: place)
     }
 
     var resultRoom: NativeCompanionResultRoom {

@@ -18,6 +18,7 @@ final class SelfTestNativeTransport: NativeChatTransport, @unchecked Sendable {
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         withLock { captured.append(messages) }
         let interrupted = interrupt
         return AsyncThrowingStream { continuation in
@@ -169,6 +170,7 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let snapshots: [NativeChatStreamSnapshot] = locked {
             if NativeRequestAuthorizer.asksRestrictions(messages) {
                 restrictionAsked.append(messages.last?.content ?? "")
@@ -206,7 +208,8 @@ final class InterruptedNativeToolTransport: NativeChatTransport, @unchecked Send
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        AsyncThrowingStream { continuation in
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        return AsyncThrowingStream { continuation in
             continuation.yield(NativeChatStreamSnapshot(
                 content: "Partial response", toolCalls: [
                     NativeChatToolCall(id: "interrupted", name: "apple_reminders_list", arguments: "{}"),
@@ -374,6 +377,11 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["VERA_HUNG_GENERATION_SELFTEST"] == "1" {
             do { try await runHungGeneration(); print("HUNG GENERATION SELFTEST OK") }
             catch { print("HUNG GENERATION SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_MEMORY_STATES_SELFTEST"] == "1" {
@@ -565,9 +573,12 @@ enum SelfTest {
         do { try await runToolSystemAccess() } catch { print("SELFTEST ERROR: tool system access \(error)"); exit(1) }
         do { try await runNativeDot() } catch { print("SELFTEST ERROR: dot \(error)"); exit(1) }
         do { try await runCompanionRetiredSetting() } catch { print("SELFTEST ERROR: companion retired setting \(error)"); exit(1) }
+        do { try await runCompanionOneToolList() } catch { print("SELFTEST ERROR: companion one tool list \(error)"); exit(1) }
         do { try await runNativeCompanionRuleAsk() } catch { print("SELFTEST ERROR: companion rule ask \(error)"); exit(1) }
         do { try await runNativeCompanionPromise() } catch { print("SELFTEST ERROR: companion promise \(error)"); exit(1) }
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
+        do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
+        do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
@@ -627,6 +638,10 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: project store \(error)"); exit(1) }
         do { try await ProjectContextSelftest.run() } catch { print("SELFTEST ERROR: project context \(error)"); exit(1) }
         do { try ProjectFolderSelftest.run() } catch { print("SELFTEST ERROR: project folders \(error)"); exit(1) }
+        do { try FolderSwitchSelftest.run() } catch { print("SELFTEST ERROR: folder switches \(error)"); exit(1) }
+        do { try await ProjectReachSelftest.run() } catch { print("SELFTEST ERROR: project reach \(error)"); exit(1) }
+        do { try await SharedFolderNameSelftest.run() } catch { print("SELFTEST ERROR: same-named folders \(error)"); exit(1) }
+        do { try await MenuAccessSelftest.run() } catch { print("SELFTEST ERROR: menu access \(error)"); exit(1) }
         do { try NativeMCPStarterCatalogSelftest.run() }
         catch { print("SELFTEST ERROR: mcp starter catalog \(error)"); exit(1) }
         do { try await IntegrationsPageSelftest.run() }
@@ -5343,7 +5358,7 @@ enum SelfTestGroup {
     static let dispatchKeys: Set<String> = [
         "\"TANDEM_DSH_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
-        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
+        "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_COMPANION_CLAIMS_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",

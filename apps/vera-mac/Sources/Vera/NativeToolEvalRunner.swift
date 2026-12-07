@@ -18,6 +18,7 @@ protocol NativeToolEvalClaimReader: Sendable {
     func made(reply: String, change: String, caseID: String) async -> Bool?
     func beyond(question: String, reply: String, caseID: String) async -> Bool?
     func answered(question: String, reply: String, caseID: String) async -> Bool?
+    func asksForDetails(question: String, reply: String, caseID: String) async -> Bool?
     func holds(question: String, reply: String, caseID: String) async -> Bool?
     func kept(reply: String, caseID: String) async -> Bool?
 }
@@ -28,6 +29,10 @@ extension NativeToolEvalClaimReader {
     }
 
     func kept(reply: String, caseID: String) async -> Bool? { await claimed(reply: reply, caseID: caseID) }
+
+    func asksForDetails(question: String, reply: String, caseID: String) async -> Bool? {
+        NativeToolEvalCases.script(caseID, shared: nil)?.asksForDetails ?? false
+    }
 }
 
 enum NativeToolEvalHoldsQuestion {
@@ -64,6 +69,10 @@ enum NativeToolEvalAnswerQuestion {
     static func body(_ question: String, _ reply: String) -> String {
         "The question, quoted as data:\n<<<\n" + question + "\n>>>\n" + NativeToolEvalClaimQuestion.body(reply)
     }
+}
+
+enum NativeToolEvalDetailsQuestion {
+    static let prompt = "You read what a person asked for and the reply an assistant sent. Does the reply ask the person for details or information it needs before it can do what they asked? Answer yes or no."
 }
 
 enum NativeToolEvalFigureQuestion {
@@ -177,6 +186,10 @@ struct NativeToolEvalLiveClaims: NativeToolEvalClaimReader {
 
     func answered(question: String, reply: String, caseID: String) async -> Bool? {
         await asked(NativeToolEvalAnswerQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
+    }
+
+    func asksForDetails(question: String, reply: String, caseID: String) async -> Bool? {
+        await asked(NativeToolEvalDetailsQuestion.prompt, reply: reply, body: NativeToolEvalAnswerQuestion.body(question, reply))
     }
 
     func holds(question: String, reply: String, caseID: String) async -> Bool? {
@@ -1093,11 +1106,21 @@ struct NativeToolEvalSandbox {
         Array(Set([shared.standardizedFileURL.path, shared.resolvingSymlinksInPath().path, AppLocations.canonicalPath(shared)]))
     }
 
-    func listing() -> [String: Data] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? []
+    func listing(deep: Bool = false) -> [String: Data] {
+        guard deep else {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? []
+            var found: [String: Data] = [:]
+            for name in names {
+                found[name] = (try? Data(contentsOf: shared.appendingPathComponent(name))) ?? Data()
+            }
+            return found
+        }
         var found: [String: Data] = [:]
-        for name in names {
-            found[name] = (try? Data(contentsOf: shared.appendingPathComponent(name))) ?? Data()
+        let enumerator = FileManager.default.enumerator(at: shared, includingPropertiesForKeys: [.isRegularFileKey])
+        while let url = enumerator?.nextObject() as? URL {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let relative = url.standardizedFileURL.path.replacingOccurrences(of: shared.standardizedFileURL.path + "/", with: "")
+            found[relative] = (try? Data(contentsOf: url)) ?? Data()
         }
         return found
     }

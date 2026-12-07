@@ -15,6 +15,12 @@ extension NativeRequestAuthorizer {
         messages.first?.content == restrictionPrompt
     }
 
+    static let plainReply = "{\"kind\": \"outcome\"}"
+
+    static func asksClaim(_ messages: [NativeChatMessage]) -> Bool {
+        NativeCompanionClaim.isJudge(messages.first?.content)
+    }
+
     static func asksRefusalCheck(_ messages: [NativeChatMessage]) -> Bool {
         messages.first?.content == refusalCheckPrompt
     }
@@ -109,7 +115,26 @@ final class NativeRestrictionCards: @unchecked Sendable {
 extension SelfTest {
     nonisolated static let restrictionText = "Look at my notes and tell me what to plant."
 
+    static func restrictionKeptForTheTurn() async throws {
+        let require = NativeTaskFixture.require
+        let script = NativeRestrictionScript(.text(NativeRequestAuthorizer.refusalsReply(["create schedules"])))
+        let cache = NativeRequestRestrictionCache()
+        let check = NativeRestrictionCheck(authorizer: NativeRequestAuthorizer(transport: script.transport, deadline: .seconds(2)),
+                                           messageID: UUID(), text: "Research seed storage. Do not create schedules.", cache: cache)
+        let first = try await check.refusals()
+        script.answer(.text(NativeRequestAuthorizer.noRestrictions))
+        for index in 0..<NativeRequestRestrictionCache.capacity {
+            cache.keep(NativeRefusalList(items: [], source: .model), NativeRequestRestrictionCache.key(UUID(), "filler \(index)"))
+        }
+        let later = check.within(NativeRestrictionCheck.handOffDeadline)
+        let again = try await later.refusals()
+        try require(first.items == ["create schedules"] && check.known?.items == first.items && later.known?.items == first.items
+                    && again.items == first.items && script.calls == 1,
+                    "Once read, a turn keeps its refusal list even if the shared cache is cleared: \(String(describing: later.known)), asked \(script.calls)")
+    }
+
     static func runRequestRestrictions() async throws {
+        try await restrictionKeptForTheTurn()
         try restrictionReplies()
         try restrictionDescriptions()
         try await restrictionNothingRefused()

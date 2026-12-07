@@ -902,10 +902,9 @@ final class ConfigStore: ObservableObject {
         }
     }
 
-    func enableFolderTools() {
-        let missing = [NativeFolderTools.toolID, NativeCommandTools.toolID].filter { !nativeSettings.enabledToolIDs.contains($0) }
-        guard !missing.isEmpty else { return }
-        for id in missing { setNativeTool(id, enabled: true) }
+    func enableFileTools() {
+        guard !nativeSettings.enabledToolIDs.contains(NativeFolderTools.toolID) else { return }
+        setNativeTool(NativeFolderTools.toolID, enabled: true)
         try? save()
     }
 

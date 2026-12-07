@@ -270,8 +270,6 @@ extension SelfTest {
                 try require(!text.contains("Ver" + "a") && !text.contains(CompanionSentence.placeholder), "Rules screen copy names no default: \(text)")
             }
         }
-        try require(RulesCopy.info(for: .fileEdits, choice: .act).hasSuffix(RulesCopy.imagesNote), "Editing files explains it covers saved images")
-        try require(!RulesCopy.info(for: .commands, choice: .ask).contains(RulesCopy.imagesNote), "Other kinds never mention images")
         try await runRuleRowsLiteral()
         print("  rule rows OK (sentences from targets, places, sources, limits, menus, order, chat rows, left behind, copy, outside text as written)")
     }

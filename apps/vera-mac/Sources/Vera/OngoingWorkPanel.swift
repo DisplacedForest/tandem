@@ -129,18 +129,62 @@ enum OngoingWork {
 }
 
 extension ChatStore {
-    func revealOngoingWork(_ reference: NativeTaskReference) {
+    func revealOngoingWork(_ reference: NativeTaskReference, from pane: UUID? = nil) {
         let target = reference.origin.conversationID
         guard conversations.contains(where: { $0.id == target }) else { return }
-        if revealDeliveredResult(reference.id, conversationID: target) { return }
         taskRevealGeneration &+= 1
+        pendingTaskReveal = nil
+        pendingHighlightMessageID = nil
+        highlightedTaskID = nil
+        if revealDeliveredResult(reference.id, conversationID: target) {
+            if let messageID = deliveredMessageID(for: reference.id) { openDocumentWhenShown(messageID) }
+            ownReveal(pane)
+            return
+        }
         if selectedID != target || !(section == .chat || section == .vera) { select(target) }
         pendingTaskReveal = reference.id.uuidString
+        ownReveal(pane)
     }
 
     func stopOngoingWork(_ item: OngoingWorkItem) {
         guard item.stopTitle != nil else { return }
         cancelNativeTask(item.id)
+    }
+}
+
+struct RevealPaneKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
+extension EnvironmentValues {
+    var revealPane: UUID? {
+        get { self[RevealPaneKey.self] }
+        set { self[RevealPaneKey.self] = newValue }
+    }
+}
+
+struct OpenedWorkDocumentKey: PreferenceKey {
+    static let defaultValue: NativeResearchArtifact? = nil
+    static func reduce(value: inout NativeResearchArtifact?, nextValue: () -> NativeResearchArtifact?) { value = value ?? nextValue() }
+}
+
+struct WorkDocumentSheet: ViewModifier {
+    @Binding var document: NativeResearchArtifact?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $document) { NativeResearchReportView(artifact: $0) }
+            .preference(key: OpenedWorkDocumentKey.self, value: document)
+    }
+}
+
+struct TranscriptHighlight: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(active ? 0.14 : 0)).padding(-8))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(active ? 0.9 : 0), lineWidth: 2).padding(-8))
     }
 }
 
@@ -239,6 +283,7 @@ struct OngoingWorkPanel: View {
     let onSelect: (NativeTaskReference) -> Void
     var onClose: (() -> Void)? = nil
     @State private var showingAll = false
+    @State private var goingTo: NativeTaskReference?
 
     var body: some View {
         let items = OngoingWork.items(store.nativeTaskReferences, conversationID: conversationID, newFlow: store.nativeTaskNewFlowIDs,
@@ -276,10 +321,13 @@ struct OngoingWorkPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.conversationBackground)
-        .sheet(isPresented: $showingAll) {
+        .sheet(isPresented: $showingAll, onDismiss: {
+            if let reference = goingTo { onSelect(reference) }
+            goingTo = nil
+        }) {
             OngoingWorkAllSheet(onGo: { reference in
+                goingTo = reference
                 showingAll = false
-                onSelect(reference)
             })
             .environmentObject(store)
         }

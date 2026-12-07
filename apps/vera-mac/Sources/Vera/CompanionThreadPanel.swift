@@ -96,7 +96,6 @@ struct CompanionThreadPanel: View {
     @State private var model: CompanionOverviewModel
     @State private var selectedID: String?
     @State private var showingAllActivity = false
-    @State private var editingProfile = false
     @State private var editingAppearance = false
     @State private var navigationError: String?
     @State private var scheduleProblem: (id: String, text: String)?
@@ -108,7 +107,7 @@ struct CompanionThreadPanel: View {
         self.width = width
         self.onClose = onClose
         _selectedID = State(initialValue: selectedID)
-        _model = State(initialValue: fixed ?? CompanionOverviewModel(name: "", services: "", rules: "", paused: false, activity: [], outputs: []))
+        _model = State(initialValue: fixed ?? CompanionOverviewModel(name: "", rules: "", paused: false, activity: [], outputs: []))
     }
 
     private var current: CompanionOverviewModel { fixed ?? model }
@@ -132,9 +131,6 @@ struct CompanionThreadPanel: View {
         }
         .onAppear { refresh() }
         .onReceive(store.objectWillChange.debounce(for: .milliseconds(80), scheduler: DispatchQueue.main)) { _ in refresh() }
-        .sheet(isPresented: $editingProfile) {
-            DotSettingsView().environmentObject(store).environmentObject(config)
-        }
         .sheet(isPresented: $editingAppearance) {
             CompanionAppearancePicker(config: config, store: ConfigCompanionAppearanceStore(config: config), chat: store)
         }
@@ -204,8 +200,7 @@ struct CompanionThreadPanel: View {
                     store.setDotState(current.paused ? .active : .paused)
                 }
                 Button("Appearance") { editingAppearance = true }
-                Button("Settings") { editingProfile = true }
-            } label: { moreIcon }
+            } label: { moreIcon.accessibilityHidden(false) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help(CompanionProfileCopy.moreOptions)
             .accessibilityLabel(CompanionProfileCopy.moreOptions)

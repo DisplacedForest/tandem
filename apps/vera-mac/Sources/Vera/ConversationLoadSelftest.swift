@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 final class ConversationLoadFlakyRepository: ChatRepository, @unchecked Sendable {
     private let base: LocalChatRepository
@@ -36,9 +37,12 @@ enum ConversationLoadSelftest {
     static func run() async throws {
         try await deliveryIntoEmptySelection()
         try await revealFromUnloaded()
+        try await documentEntryOpensIt()
+        try await staleAndLateReveals()
+        try highlightShows()
         try await failedLoadShowsNextTime()
         try await returnSendsAfterTheKeyPress()
-        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, a failed load shows next time, Return sends after the key press)")
+        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, pressing a finished document entry through accessibility presents the document its card opens, pressing one with no document outlines its result, the document opens in the window that was pressed, an earlier reveal is cancelled either way round, a conversation that loads late still opens it, leaving drops it, the highlight shows over a result card, a failed load shows next time, Return sends after the key press)")
     }
 
     static func store(_ repository: any ChatRepository) async -> ChatStore {
@@ -84,6 +88,222 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == id && store.pendingHighlightMessageID == delivered && shown().contains { $0.id == delivered }
                     && shown().map(\.id) == stored.map(\.id),
                     "Clicking the finished entry loads the whole transcript and points at its result: \(shown().count) of \(stored.count)")
+    }
+
+    static func artifact(_ message: Message?) -> NativeResearchArtifact? {
+        message?.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
+            if case .artifact(let artifact) = block { return artifact }
+            return nil
+        }.first
+    }
+
+    static func children(_ node: AnyObject) -> [AnyObject] {
+        ((node.accessibilityChildren?() ?? []) as [Any]).map { $0 as AnyObject }
+    }
+
+    static func element(in root: AnyObject, depth: Int = 0, where matches: (AnyObject) -> Bool) -> AnyObject? {
+        guard depth < 80 else { return nil }
+        if matches(root) { return root }
+        for child in children(root) {
+            if let found = element(in: child, depth: depth + 1, where: matches) { return found }
+        }
+        return nil
+    }
+
+    static func labels(in root: AnyObject, depth: Int = 0) -> [String] {
+        guard depth < 80 else { return [] }
+        var found: [String] = []
+        if let label = root.accessibilityLabel?(), !label.isEmpty { found.append(label) }
+        for child in children(root) { found += labels(in: child, depth: depth + 1) }
+        return found
+    }
+
+    @MainActor
+    final class OpenedDocument {
+        var value: NativeResearchArtifact?
+    }
+
+    static func picture(_ view: NSView) throws -> NSBitmapImageRep {
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw NativeTaskFixture.Failure.assertion("The window draws") }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap
+    }
+
+    static func outlined(_ before: NSBitmapImageRep, _ after: NSBitmapImageRep, width: Int) -> Int {
+        guard let accent = NSColor(Theme.accent).usingColorSpace(.deviceRGB) else { return 0 }
+        var count = 0
+        for x in 0..<min(width, after.pixelsWide) {
+            for y in 0..<after.pixelsHigh {
+                guard let was = before.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), let now = after.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let moved = max(abs(was.redComponent - now.redComponent), abs(was.greenComponent - now.greenComponent), abs(was.blueComponent - now.blueComponent))
+                let near = max(abs(accent.redComponent - now.redComponent), abs(accent.greenComponent - now.greenComponent), abs(accent.blueComponent - now.blueComponent))
+                if moved > 0.15 && near < 0.2 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    static func documentEntryOpensIt() async throws {
+        let repository = try NativeTaskDeliverySelftest.memoryRepository()
+        let work = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Winter reading plan")
+        let finished = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "completed",
+            result: ["kind": "document_report", "query": work.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []])
+        _ = try NativeTaskDeliverySelftest.save(repository, work, finished)
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        let id = work.conversationID
+        let research = try NativeTaskDeliverySelftest.work(repository, conversationID: id)
+        _ = try NativeTaskDeliverySelftest.save(repository, research, try NativeTaskDeliverySelftest.research(research))
+        _ = try repository.deliverTaskMessages(id: research.reference.id)
+        let store = await store(repository)
+        store.select(id)
+        store.refreshNativeTaskDeliveries()
+        guard let delivered = store.deliveredMessageID(for: work.reference.id), let plain = store.deliveredMessageID(for: research.reference.id),
+              let card = artifact(try repository.messages(conversationID: id).first(where: { $0.id == delivered })) else {
+            throw NativeTaskFixture.Failure.assertion("The document was delivered with its Open document row")
+        }
+        let config = ConfigStore(writeConfiguration: { _ in })
+        _ = NSApplication.shared.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXManualAccessibility")
+        _ = NSApplication.shared.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        func pane() -> (NSHostingView<AnyView>, NSWindow, OpenedDocument) {
+            let opened = OpenedDocument()
+            let token = UUID()
+            let root = HStack(spacing: 0) {
+                ChatPane().frame(width: 640)
+                OngoingWorkPanel(conversationID: store.selectedID, onSelect: { store.revealOngoingWork($0, from: token) }).frame(width: OngoingWorkMetrics.panelWidth)
+            }
+            .environment(\.revealPane, token)
+            .onPreferenceChange(OpenedWorkDocumentKey.self) { value in MainActor.assumeIsolated { opened.value = value } }
+            .environmentObject(store).environmentObject(config)
+            let hosting = NSHostingView(rootView: AnyView(root))
+            hosting.frame = NSRect(x: 0, y: 0, width: 640 + OngoingWorkMetrics.panelWidth, height: 700)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            return (hosting, window, opened)
+        }
+        let (otherHosting, otherWindow, otherOpened) = pane()
+        let (hosting, window, opened) = pane()
+        try await Task.sleep(for: .milliseconds(600))
+        func entry(_ prefix: String, in hosting: NSHostingView<AnyView>) throws -> AnyObject {
+            guard let found = element(in: hosting, where: { $0.accessibilityLabel?()?.hasPrefix(prefix) == true && $0.accessibilityRole?() == .button
+                && $0.accessibilityLabel?()?.hasSuffix(card.openTitle) != true }) else {
+                throw NativeTaskFixture.Failure.assertion("The finished entry is a button accessibility can reach: \(prefix) in \(labels(in: hosting))")
+            }
+            return found
+        }
+        try require(opened.value == nil && !window.isVisible, "Nothing is open before a press, and no window is shown")
+
+        let before = try picture(hosting)
+        let otherBefore = try picture(otherHosting)
+        try require(try entry("Quiet reading spaces, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
+        try await Task.sleep(for: .milliseconds(30))
+        try require(try entry("Quiet reading spaces, ", in: hosting).accessibilityPerformPress?() == true, "The finished entry with no document accepts an accessibility press")
+        try await Task.sleep(for: .milliseconds(260))
+        let lit = outlined(before, try picture(hosting), width: 640)
+        try require(lit > 200, "Pressing a finished entry with no document outlines its result in the transcript: \(lit) outline pixels")
+        let elsewhere = outlined(otherBefore, try picture(otherHosting), width: 640)
+        try require(elsewhere == 0, "When the same entry is pressed in two windows one straight after the other, only the last one pressed is outlined: \(elsewhere)")
+        try require(opened.value == nil && store.pendingHighlightMessageID == nil && store.selectedID == id, "It opens no document and stays in its conversation")
+        _ = plain
+
+        try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's document entry accepts a press")
+        try await Task.sleep(for: .milliseconds(30))
+        try require(try entry("Winter reading plan, ", in: hosting).accessibilityPerformPress?() == true, "The finished document entry accepts an accessibility press")
+        for _ in 0..<100 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try require(opened.value == card, "Pressing the finished document entry presents exactly the document its Open document row opens: \(String(describing: opened.value?.title))")
+        try await Task.sleep(for: .milliseconds(300))
+        try require(otherOpened.value == nil, "Pressed in two windows one straight after the other, the document opens only in the last one pressed")
+        try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
+        for _ in 0..<100 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try require(otherOpened.value == card, "A press in the other window opens the document there")
+        try require(!window.isVisible && !otherWindow.isVisible, "The test never shows a window")
+    }
+
+    static func staleAndLateReveals() async throws {
+        let base = try NativeTaskDeliverySelftest.memoryRepository()
+        let work = try NativeTaskDeliverySelftest.work(base, workerType: "document", title: "Winter reading plan")
+        let finished = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "completed",
+            result: ["kind": "document_report", "query": work.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []])
+        _ = try NativeTaskDeliverySelftest.save(base, work, finished)
+        _ = try base.deliverTaskMessages(id: work.reference.id)
+        let other = try NativeTaskDeliverySelftest.work(base)
+        let store = await store(base)
+        let id = work.conversationID
+        func shown() -> [Message] { store.conversations.first { $0.id == id }?.messages ?? [] }
+        store.selectedID = id
+        store.section = .chat
+        store.refreshNativeTaskDeliveries()
+        guard let delivered = store.deliveredMessageID(for: work.reference.id) else { throw NativeTaskFixture.Failure.assertion("The document was delivered") }
+
+        store.pendingTaskReveal = other.reference.id.uuidString
+        let earlier = store.taskRevealGeneration
+        store.revealOngoingWork(work.reference)
+        try require(store.pendingTaskReveal == nil && store.taskRevealGeneration != earlier, "Choosing a finished entry cancels an earlier reveal that hasn't opened yet")
+        try require(shown().isEmpty && store.pendingHighlightMessageID == delivered && store.takePendingDocument(delivered, in: shown()) == nil,
+                    "While the selected conversation hasn't loaded its messages, the result is still wanted")
+        store.showUnloadedConversation(id)
+        try require(shown().contains { $0.id == delivered } && store.takePendingDocument(delivered, in: shown()) == artifact(shown().first { $0.id == delivered }),
+                    "Once the conversation loads, the document the entry asked for is opened")
+        try require(store.takePendingDocument(delivered, in: shown()) == nil, "It opens once")
+
+        store.revealOngoingWork(work.reference)
+        store.select(other.conversationID)
+        store.select(id)
+        try require(store.takePendingDocument(delivered, in: shown()) == nil, "Leaving the conversation before the document opens drops the request")
+        store.revealOngoingWork(work.reference)
+        store.highlightedTaskID = "earlier"
+        store.revealOngoingWork(other.reference)
+        try require(store.pendingHighlightMessageID == nil && store.selectedID == other.conversationID && store.pendingTaskReveal == other.reference.id.uuidString,
+                    "Choosing work that has no result yet drops the document an earlier press asked for")
+        store.select(id)
+        try require(store.takePendingDocument(delivered, in: shown()) == nil, "That earlier document never opens")
+        store.highlightedTaskID = "earlier"
+        let pane = UUID()
+        store.revealOngoingWork(work.reference, from: pane)
+        try require(store.highlightedTaskID == nil, "Choosing a result clears the outline left by an earlier reveal")
+        try require(store.revealBelongs(to: pane) && !store.revealBelongs(to: UUID()) && !store.revealBelongs(to: nil), "A reveal belongs to the window it was asked from")
+        let asked = store.revealRequest
+        store.releaseReveal(from: UUID())
+        try require(!store.revealBelongs(to: nil) && store.revealRequest == asked, "A different window going away leaves the reveal with its owner")
+        store.releaseReveal(from: pane)
+        try require(store.revealBelongs(to: UUID()) && store.revealRequest != asked && store.pendingHighlightMessageID == delivered,
+                    "When the window that asked goes away, the reveal is handed to whichever window can show it")
+        store.revealOngoingWork(work.reference, from: pane)
+        let again = store.revealRequest
+        store.revealOngoingWork(work.reference, from: UUID())
+        try require(store.revealRequest != again && !store.revealBelongs(to: pane), "Asking again for the same result from another window is a new request owned by that window")
+        store.clearPendingHighlight(delivered)
+        try require(store.revealBelongs(to: UUID()), "Once it's shown, nothing is owned")
+        store.revealOngoingWork(work.reference)
+        store.pendingHighlightMessageID = UUID()
+        store.pendingHighlightMessageID = delivered
+        try require(store.takePendingDocument(delivered, in: shown()) == nil, "A highlight asked for by something else never opens a document")
+    }
+
+    static func highlightShows() throws {
+        func pixels(_ active: Bool) throws -> NSBitmapImageRep {
+            let view = ConversationResultRow(title: "Winter reading plan", action: "Open document")
+                .modifier(TranscriptHighlight(active: active)).padding(16).frame(width: 420).background(Theme.conversationBackground)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            guard let image = renderer.cgImage else { throw NativeTaskFixture.Failure.assertion("The highlighted row draws") }
+            return NSBitmapImageRep(cgImage: image)
+        }
+        let off = try pixels(false)
+        let on = try pixels(true)
+        try require(off.pixelsWide == on.pixelsWide && off.pixelsHigh == on.pixelsHigh, "Both renders are the same size")
+        var strongest: CGFloat = 0
+        var changed = 0
+        for x in 0..<on.pixelsWide {
+            for y in 0..<on.pixelsHigh {
+                guard let a = off.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), let b = on.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let delta = max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
+                strongest = max(strongest, delta)
+                if delta > 0.2 { changed += 1 }
+            }
+        }
+        try require(strongest > 0.3 && changed > on.pixelsWide * 2,
+                    "The highlight on a result card is plainly visible: strongest change \(strongest), \(changed) strongly changed pixels")
     }
 
     static func failedLoadShowsNextTime() async throws {

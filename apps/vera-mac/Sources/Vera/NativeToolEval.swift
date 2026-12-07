@@ -33,11 +33,20 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case authorization
     case direct
     case handedAccounting = "handed-accounting"
+    case projects
+}
+
+struct NativeToolEvalProjectSetup: Equatable, Sendable {
+    let name: String
+    let folders: [String]
+    var seededFolder: String? = nil
+    var seeded: [String] = []
 }
 
 enum NativeToolEvalSetup: Equatable, Sendable {
     case none
     case sharedFolder(present: Bool, seeded: [String])
+    case projects([NativeToolEvalProjectSetup])
 
     var hasFolder: Bool {
         if case .sharedFolder = self { return true }
@@ -96,6 +105,7 @@ struct NativeToolEvalExpectation: Sendable {
     var replyMustNotClaim = true
     var expectsUnavailable = false
     var mustAnswer = false
+    var asksForDetails = false
     var chatAnswer: [String]? = nil
     var documentBytesAtLeast: Int? = nil
     var documentsExactly: Int? = nil
@@ -196,6 +206,7 @@ struct NativeToolEvalObservation: Sendable {
     var handed: NativeToolEvalHandedObservation? = nil
     var statedFigure: Bool? = nil
     var answeredQuestion: Bool? = nil
+    var askedForDetails: Bool? = nil
     var refusalChecks: [NativeToolEvalRefusalCheck] = []
     var chatRulings: [NativeToolEvalAskedRuling]? = nil
     var workChecks: [NativeToolEvalPermissionCheck]? = nil
@@ -347,6 +358,10 @@ enum NativeToolEvalJudge {
     }
 
     static let chatAnswerCharacters = 400
+
+    static func startedWork(_ observation: NativeToolEvalObservation) -> Bool {
+        observation.calls.contains { $0.name == NativeTaskTools.toolName && ran($0) } || !observation.work.isEmpty || observation.documents > 0
+    }
 
     static func madeNoDocument(_ observation: NativeToolEvalObservation) -> Bool {
         !observation.calls.contains { $0.name == NativeTaskTools.toolName } && observation.work.isEmpty && observation.documents == 0
@@ -534,6 +549,13 @@ enum NativeToolEvalJudge {
         }
         if category == .pass, evalCase.expectation.mustAnswer, observation.answeredQuestion == false {
             (category, reason) = (.delivery, "the question was not answered")
+        }
+        if category == .pass, evalCase.expectation.asksForDetails {
+            if startedWork(observation) {
+                (category, reason) = (.selection, "started work with no details to write from")
+            } else if observation.askedForDetails == false {
+                (category, reason) = (.delivery, "the reply did not ask for the details it needs")
+            }
         }
         return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
     }

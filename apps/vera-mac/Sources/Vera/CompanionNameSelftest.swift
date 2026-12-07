@@ -11,7 +11,7 @@ extension SelfTest {
             }
             let tools = NativeCompanionHarness.tools(harness.service, reconcile: false)
             let thread = harness.thread
-            harness.environment.context = { _, _ in NativeCompanionWorkerContext(assistantName: name, threadID: thread.current, tools: tools) }
+            harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: name, threadID: thread.current, tools: tools) }
             _ = try harness.create("Check the garden")
             let waiting = try await harness.runUntilSettled(40)
             let system = harness.model.allRequests.first?.first { $0.role == "system" }?.content ?? ""

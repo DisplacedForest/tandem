@@ -75,6 +75,7 @@ struct CompanionOpeningView: View {
     let error: CompanionLine?
     var needsConnection = false
     var canRetry = true
+    var resume: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
@@ -85,6 +86,8 @@ struct CompanionOpeningView: View {
                     .multilineTextAlignment(.center)
                 if needsConnection {
                     SettingsSectionLink("Open Settings", tab: .connection).buttonStyle(.bordered)
+                } else if let resume {
+                    Button("Resume", action: resume).buttonStyle(.bordered)
                 } else if canRetry {
                     Button("Try again", action: retry).buttonStyle(.bordered)
                 }

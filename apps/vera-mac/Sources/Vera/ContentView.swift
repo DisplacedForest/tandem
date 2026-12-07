@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var fullScreen = false
     @State private var history = WindowHistory()
     @State private var companionProfile = CompanionProfileState(launchedAt: Date())
+    @State private var revealPane = UUID()
 
     private func select(_ item: AppSection) {
         switch item {
@@ -68,12 +69,14 @@ struct ContentView: View {
                 } else if chatSection, !companionThread, ConversationPresence.showsWorkPanel(
                     references: store.nativeTaskReferences, conversationID: store.selectedID,
                     wide: wideEnoughForWork, canvasOpen: store.showCanvas) {
-                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: store.revealOngoingWork)
+                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: { store.revealOngoingWork($0, from: revealPane) })
                         .frame(width: OngoingWorkMetrics.panelWidth)
                 }
             }
             .background(Theme.ink)
         }
+        .environment(\.revealPane, revealPane)
+        .onDisappear { store.releaseReveal(from: revealPane) }
         .modifier(WindowStripChrome(sidebarWide: sidebarWide, collapsed: sidebarCollapsed, fullScreen: fullScreen,
                                     canGoBack: history.canGoBack, canGoForward: history.canGoForward,
                                     back: { step(forward: false) }, forward: { step(forward: true) }) { sidebarCollapsed.toggle() })
@@ -81,7 +84,7 @@ struct ContentView: View {
         .background(WindowButtonsPlacer(fullScreen: $fullScreen))
         .ignoresSafeArea(.container, edges: .top)
         .task { await store.connect() }
-        .onChange(of: store.grantConsentTick) { _, _ in config.enableFolderTools() }
+        .onChange(of: store.grantConsentTick) { _, _ in config.enableFileTools() }
         .modifier(CompanionAttentionWindow())
         .modifier(MessageActionsHost())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
@@ -139,22 +142,21 @@ struct SidebarRow: View {
     var onMemoryExclusion: () -> Void = {}
     var onDelete: () -> Void = {}
     var revealsOptions = false
-    @State private var hovering = false
+    var optionsBeside = false
+    var hovered: Bool? = nil
+    @State private var pointerOver = false
     @State private var renaming = false
     @State private var renameText = ""
     @State private var editingInstructions = false
 
     static func optionsLabel(_ title: String) -> String { "Options for \(title)" }
 
-    private func beginRename() {
-        renameText = convo.title
-        renaming = true
-    }
-
-    @ViewBuilder private var menuItems: some View {
-        Button("Rename", action: beginRename)
+    @ViewBuilder
+    static func items(_ convo: Conversation, store: ChatStore, rename: @escaping () -> Void, instructions: @escaping () -> Void,
+                      onPin: @escaping () -> Void, onMemoryExclusion: @escaping () -> Void, onDelete: @escaping () -> Void) -> some View {
+        Button("Rename", action: rename)
         Button(convo.pinned ? "Unpin" : "Pin", action: onPin)
-        Button("Instructions…") { editingInstructions = true }
+        Button("Instructions…", action: instructions)
         if !store.projects.isEmpty {
             Menu("Move to project") {
                 ForEach(store.projects) { project in
@@ -172,21 +174,39 @@ struct SidebarRow: View {
         Button("Delete", role: .destructive, action: onDelete)
     }
 
+    static func moreIcon(shown: Bool) -> some View {
+        InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
+            .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
+            .opacity(shown ? 1 : 0)
+            .accessibilityHidden(false)
+    }
+
+    private var hovering: Bool { hovered ?? pointerOver }
+
+    private func beginRename() {
+        renameText = convo.title
+        renaming = true
+    }
+
+    private var menuItems: some View {
+        Self.items(convo, store: store, rename: beginRename, instructions: { editingInstructions = true },
+                   onPin: onPin, onMemoryExclusion: onMemoryExclusion, onDelete: onDelete)
+    }
+
     var body: some View {
         SidebarChatRowLabel(title: convo.title) {
-            if hovering || revealsOptions {
-                Menu { menuItems } label: {
-                    InterfaceIconView(icon: .more, size: InterfaceIconSize.small)
-                        .foregroundStyle(Theme.textSecondary).frame(width: 22, height: 18).contentShape(Rectangle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
+            if hovering && optionsBeside {
+                Self.moreIcon(shown: false).accessibilityHidden(true)
+            } else if hovering || revealsOptions {
+                Menu { menuItems } label: { Self.moreIcon(shown: true) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("Chat options").accessibilityLabel(Self.optionsLabel(convo.title))
             } else if convo.pinned {
                 InterfaceIconView(icon: .pin, size: InterfaceIconSize.mark)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
-        .onHover { hovering = $0 }
+        .onHover { pointerOver = $0 }
         .contextMenu { menuItems }
         .alert("Rename chat", isPresented: $renaming) {
             TextField("Title", text: $renameText)
@@ -195,6 +215,75 @@ struct SidebarRow: View {
         }
         .sheet(isPresented: $editingInstructions) {
             ConversationInstructionsEditor(conversation: convo)
+        }
+    }
+}
+
+struct SidebarRowOptions: View {
+    @EnvironmentObject var store: ChatStore
+    let convo: Conversation
+    var shown = false
+    var onPin: () -> Void = {}
+    var onRename: (String) -> Void = { _ in }
+    var onMemoryExclusion: () -> Void = {}
+    var onDelete: () -> Void = {}
+    @State private var renaming = false
+    @State private var renameText = ""
+    @State private var editingInstructions = false
+
+    var body: some View {
+        Menu {
+            SidebarRow.items(convo, store: store, rename: { renameText = convo.title; renaming = true },
+                             instructions: { editingInstructions = true },
+                             onPin: onPin, onMemoryExclusion: onMemoryExclusion, onDelete: onDelete)
+        } label: { SidebarRow.moreIcon(shown: shown) }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Chat options").accessibilityLabel(SidebarRow.optionsLabel(convo.title))
+        .alert("Rename chat", isPresented: $renaming) {
+            TextField("Title", text: $renameText)
+            Button("Rename") { onRename(renameText) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $editingInstructions) {
+            ConversationInstructionsEditor(conversation: convo)
+        }
+    }
+}
+
+struct SidebarChatEntry: View {
+    @EnvironmentObject var store: ChatStore
+    let convo: Conversation
+    let selected: Bool
+    @State private var overRow: Bool
+    @State private var overOptions = false
+
+    init(convo: Conversation, selected: Bool, hovering: Bool = false) {
+        self.convo = convo
+        self.selected = selected
+        _overRow = State(initialValue: hovering)
+    }
+
+    private var hovering: Bool { overRow || overOptions }
+
+    var body: some View {
+        let id = convo.id
+        Button { store.select(id) } label: {
+            SidebarRow(convo: convo, onPin: { store.togglePin(id) },
+                       onRename: { store.renameConversation(id, title: $0) },
+                       onMemoryExclusion: { store.toggleMemoryExclusion(id) },
+                       onDelete: { store.deleteConversation(id) }, optionsBeside: true, hovered: hovering)
+        }
+        .buttonStyle(SidebarRowStyle(selected: selected))
+        .accessibilityLabel(convo.title).accessibilityAddTraits(selected ? [.isSelected] : [])
+        .onHover { overRow = $0 }
+        .overlay(alignment: .trailing) {
+            SidebarRowOptions(convo: convo, shown: hovering, onPin: { store.togglePin(id) },
+                              onRename: { store.renameConversation(id, title: $0) },
+                              onMemoryExclusion: { store.toggleMemoryExclusion(id) },
+                              onDelete: { store.deleteConversation(id) })
+                .padding(.trailing, SidebarMetrics.inset)
+                .allowsHitTesting(hovering)
+                .onHover { overOptions = $0 }
         }
     }
 }
@@ -219,6 +308,7 @@ struct ChatPane: View {
     @State private var unseenReplies = 0
     @State private var firstUnseenReply: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.revealPane) private var revealPane
 
     private func cancelTaskReveal() {
         revealTask?.cancel()
@@ -308,6 +398,10 @@ struct ChatPane: View {
             if store.pendingTaskReveal != nil { follow(convo.id) { $0.hold() } }
             revealPendingTask(proxy)
         }
+        .onChange(of: store.revealRequest) {
+            revealPendingSource(proxy)
+            revealPendingTask(proxy)
+        }
     }
 
     private func transcriptRows(_ convo: Conversation) -> some View {
@@ -329,10 +423,7 @@ struct ChatPane: View {
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
                                companionThread: store.isVeraThread(convo.id))
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(Theme.accent.opacity(highlightedMessageID == msg.id && highlightVisible ? 0.14 : 0))
-                                .padding(-8))
+                        .modifier(TranscriptHighlight(active: highlightedMessageID == msg.id && highlightVisible))
                         .id(msg.id)
                     if msg.role == .user, let marker = store.preferenceMarker(for: msg, in: convo.id) {
                         TranscriptMarkerRow(marker: marker)
@@ -401,7 +492,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingTask(_ proxy: ScrollViewProxy) {
-        guard let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
+        guard store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
               let reference = store.nativeTaskReferences.first(where: { $0.id.uuidString == taskID }),
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
@@ -446,13 +537,16 @@ struct ChatPane: View {
     }
 
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
-        guard let id = store.pendingHighlightMessageID,
+        guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
+        let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard store.pendingHighlightMessageID == id else { return }
+            guard store.pendingHighlightMessageID == id, store.revealRequest == request, store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
+            if let document { openedWorkReport = document }
             highlightedMessageID = id
             highlightVisible = true
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -490,14 +584,19 @@ struct ChatPane: View {
                 HStack(alignment: .top, spacing: 8) {
                     InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(Theme.textSecondary)
                     CompanionLineText(line: error.line).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
+                    if error.lead == CompanionErrorCopy.loadLead {
+                        Button("Resume") { store.setDotState(.active) }
+                            .font(.system(size: 12))
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
                 .frame(maxWidth: ConversationMetrics.columnWidth)
                 .padding(.horizontal, 28)
                 .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
             }
             if let convo = conversation, !convo.messages.isEmpty {
                 ScrollViewReader { proxy in
@@ -523,7 +622,7 @@ struct ChatPane: View {
                         revealPendingSource(proxy)
                         revealPendingTask(proxy)
                     }
-                    .sheet(item: $openedWorkReport) { NativeResearchReportView(artifact: $0) }
+                    .modifier(WorkDocumentSheet(document: $openedWorkReport))
                 }
                 if convo.isPersisted, store.isPulseConfigured {
                     HStack(spacing: 12) {
@@ -538,7 +637,11 @@ struct ChatPane: View {
             } else if store.section == .vera || store.isVeraThread(conversation?.id) {
                 CompanionOpeningView(error: store.companionOpeningErrorLine,
                                      needsConnection: store.repository != nil && !store.pendingProfileAvailable,
-                                     canRetry: store.repository != nil) {
+                                     canRetry: store.repository != nil,
+                                     resume: store.companionConfigurationError?.lead == CompanionErrorCopy.loadLead ? {
+                                         store.setDotState(.active)
+                                         store.openVeraThread()
+                                     } : nil) {
                     store.chatConfigurationError = nil
                     store.prepareCompanionThread()
                     store.openVeraThread()
@@ -1617,7 +1720,7 @@ struct ComposerField: View {
                         }
                     }
                 } label: {
-                    ComposerControlGlyph(kind: .plus)
+                    ComposerControlGlyph(kind: .plus).accessibilityHidden(false)
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                 .frame(width: ComposerControlGlyph.sendSize, height: ComposerControlGlyph.sendSize)

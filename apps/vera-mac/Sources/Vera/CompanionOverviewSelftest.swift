@@ -75,7 +75,6 @@ enum CompanionOverviewFixture {
         return CompanionOverviewModel.build(
             name: name,
             profile: NativeDotProfile(state: .active, setupCompleted: true),
-            services: "Can reach Web search, Documents and 1 more.",
             rules: "",
             activity: CompanionOverviewModel.activity(tasks: extraTasks + tasks() + extra, runs: [run], schedules: profileSchedules()),
             results: [
@@ -93,7 +92,6 @@ enum CompanionOverviewFixture {
         return CompanionOverviewModel.build(
             name: name,
             profile: NativeDotProfile(state: paused ? .paused : .active, setupCompleted: true),
-            services: "Can reach Web search, Documents and 1 more.",
             rules: "Ask first: commands and Trash. Not allowed: sending.",
             activity: CompanionOverviewModel.activity(tasks: tasks(), runs: runs(), schedules: schedules()),
             results: [
@@ -143,20 +141,7 @@ extension SelfTest {
                     && CompanionOverviewModel.pauseTitle(name: "Ada", paused: true) == "Resume Ada"
                     && CompanionOverviewModel.stopTitle == "Stop", "Global pause and per-task stop name different targets")
 
-        let options = [
-            NativeDotServiceOption(id: "a", name: "Web search", detail: "", toolIDs: ["a"]),
-            NativeDotServiceOption(id: "b", name: "Documents", detail: "", toolIDs: ["b"]),
-            NativeDotServiceOption(id: "c", name: "Images", detail: "", toolIDs: ["c"]),
-            NativeDotServiceOption(id: "d", name: "Calendar", detail: "", toolIDs: ["d"]),
-        ]
-        try require(CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b", "c", "d"]) == "Can reach every service that is turned on."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b"]) == "Can reach Web search, Documents."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: ["a", "b", "c", "d"].dropLast().reduce(into: Set<String>()) { $0.insert($1) }) == "Can reach Web search, Documents, Images."
-                    && CompanionOverviewModel.servicesLine(options: options, selected: []) == "No services connected."
-                    && CompanionOverviewModel.servicesLine(options: [], selected: []) == "No services turned on yet.",
-                    "The services line says what the companion can reach in plain words")
-
-        let emptyModel = CompanionOverviewModel.build(name: "Ada", profile: NativeDotProfile(), services: "No services turned on yet.",
+        let emptyModel = CompanionOverviewModel.build(name: "Ada", profile: NativeDotProfile(),
                                                       rules: "", activity: [], results: [])
         try require(emptyModel.activity.isEmpty && emptyModel.outputs.isEmpty && !emptyModel.paused,
                     "An unset companion has empty sections")
@@ -264,14 +249,28 @@ extension SelfTest {
         let lumber = navigation.companionActivityDetail(lumberItem)
         try require(lumber.outcome == "Planning the research.", "A real progress line still shows: \(lumber.outcome ?? "nil")")
 
-        let libraryCopy = [DotProfileCopy.startOver, NativeDotRemovalSummary(messages: 2, artifacts: 1).sentence,
-                           NativeDotRemovalSummary(messages: 2, artifacts: 4).sentence, ChatStore.libraryMoveLead]
+        let libraryCopy = [NativeDotRemovalSummary(messages: 2).sentence(name: "Ada"),
+                           NativeDotRemovalSummary(messages: 2, memories: 3, schedules: 2).sentence(name: "Ada"), ChatStore.libraryMoveLead]
         try require(libraryCopy.allSatisfy { !$0.contains("Artifact") && !$0.contains("artifact") },
                     "Library copy never names artifacts: \(libraryCopy)")
-        try require(DotProfileCopy.startOver == "Removes the conversation, what {name} remembered from it and its schedules. Your Library is kept.",
-                    "Start over names the Library")
-        try require(NativeDotRemovalSummary(messages: 2, artifacts: 4).sentence == "This removes 2 messages. Your Library is kept.",
-                    "The removal summary keeps the Library in one sentence")
+        let kept = " Ada's name, your Library and your other chats are kept."
+        let cases: [(NativeDotRemovalSummary, String)] = [
+            (NativeDotRemovalSummary(messages: 2, memories: 3, schedules: 2, rules: true, folders: true),
+             "This removes the conversation, the 3 memories and 2 schedules that came from it, and its rules and folders."),
+            (NativeDotRemovalSummary(messages: 2, memories: 1, proposals: 2, schedules: 1, rules: true),
+             "This removes the conversation, the 1 memory, 2 suggested memories and 1 schedule that came from it, and its rules."),
+            (NativeDotRemovalSummary(messages: 2, schedules: 1), "This removes the conversation and the 1 schedule that came from it."),
+            (NativeDotRemovalSummary(messages: 2, folders: true), "This removes the conversation and its folders."),
+            (NativeDotRemovalSummary(messages: 2), "This removes the conversation."),
+            (NativeDotRemovalSummary(rules: true, folders: true), "This removes the conversation and its rules and folders."),
+            (NativeDotRemovalSummary(), "This starts a fresh conversation."),
+        ]
+        for (summary, removed) in cases {
+            try require(summary.sentence(name: "Ada") == removed + kept, "Start over says what goes and what stays: \(summary.sentence(name: "Ada"))")
+        }
+        try require(NativeDotRemovalSummary(messages: 1).sentence(name: "Your companion").hasSuffix(" Your companion's name, your Library and your other chats are kept."),
+                    "An unnamed companion reads plainly")
+        try require(DotProfileCopy.startOverTitle("Ada") == "Start over with Ada?", "The confirmation asks one question")
 
         let focused = CompanionShotFixture.store()
         focused.newConversation()
@@ -315,7 +314,7 @@ extension SelfTest {
         try require(CompanionProfileCopy.toggleTitle(name: "Ada", open: false) == "Open Ada's profile"
                     && CompanionProfileCopy.toggleTitle(name: "Ada", open: true) == "Close Ada's profile",
                     "The profile toggle names the companion")
-        let unnamed = CompanionOverviewModel.build(name: CompanionSubject(nil).leading, profile: NativeDotProfile(), services: "",
+        let unnamed = CompanionOverviewModel.build(name: CompanionSubject(nil).leading, profile: NativeDotProfile(),
                                                    rules: "", activity: [], results: [])
         try require(CompanionProfileCopy.toggleTitle(name: unnamed.mention, open: false) == "Open your companion's profile"
                     && CompanionProfileCopy.toggleTitle(name: unnamed.mention, open: true) == "Close your companion's profile",

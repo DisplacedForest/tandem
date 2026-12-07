@@ -62,7 +62,7 @@ extension SelfTest {
         guard let threadID = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
 
         let resolver = store.ruleResolver(for: threadID, requestText: "")
-        let overview = CompanionOverviewModel.build(name: "Ada", profile: store.dotProfile, services: "Can reach every service that is turned on.",
+        let overview = CompanionOverviewModel.build(name: "Ada", profile: store.dotProfile,
                                                     rules: NativeDotContext.headerSummary(resolver: resolver), activity: [], results: [])
         try requireRetiredFree([String(describing: overview), String(describing: store.companionOverviewModel())], "The panel")
         let context = store.dotContext(for: threadID, requestText: "") ?? ""
@@ -106,8 +106,14 @@ extension SelfTest {
         try requireRetiredFree([tool.name, tool.title, tool.description, String(describing: tool.parameters)], "The profile tool")
         let toolText = tool.description + " " + String(describing: tool.parameters)
         try require(oldRuleChoiceWord(in: toolText) == nil, "The profile tool describes rule choices with the names the user sees: \(oldRuleChoiceWord(in: toolText) ?? "")")
-        try require(["act for Allowed", "ask for Ask first", "hand_off for Not allowed"].allSatisfy { tool.description.contains($0) && String(describing: tool.parameters).contains($0) },
-                    "The profile tool maps each visible choice to its unchanged value")
+        try require(tool.description.contains("Allowed, Ask first or Not allowed") && String(describing: tool.parameters).contains("Allowed, Ask first or Not allowed")
+                    && !toolText.contains("act for") && !toolText.contains("hand_off"),
+                    "The profile tool shows rule choices only by the names on the Rules screen")
+        for choice in NativeRuleChoice.allCases {
+            let shown = try NativeCompanionProfileTools.change(["action": .string("rule"), "category": .string(NativeActionClass.trash.rawValue), "value": .string(choice.title)])
+            let stored = try NativeCompanionProfileTools.change(["action": .string("rule"), "category": .string(NativeActionClass.trash.rawValue), "value": .string(choice.rawValue)])
+            try require(shown.value == choice.rawValue && stored.value == choice.rawValue, "\(choice.title) maps to its unchanged stored value")
+        }
         try require(NativeRuleChoice.allCases.map(\.rawValue) == ["act", "ask", "hand_off"], "The stored and wire values don't change")
         var refused = false
         do { _ = try NativeCompanionProfileTools.change(["action": .string(retiredWord), "value": .string("Grow tomatoes")]) } catch { refused = true }
@@ -117,7 +123,7 @@ extension SelfTest {
         try require(validatorRefused, "The tool's argument check refuses the retired action")
 
         store.adoptAssistantName("Wren")
-        store.saveDotProfile { $0.connectedToolIDs = [] }
+        store.saveDotProfile { $0.setupCompleted = true }
         guard let raw = try await repository.database.read({ db in
             try String.fetchOne(db, sql: "SELECT profile_json FROM native_dot_profile WHERE id = ?", arguments: [NativeDotProfileStore.rowID])
         }) else { throw NativeTaskFixture.Failure.assertion("The profile is stored") }
@@ -195,26 +201,18 @@ extension SelfTest {
         var summaries: [String] = []
         for messages in [0, 1, 3] {
             for schedules in [0, 1] {
-                for services in [false, true] {
-                    for artifacts in [0, 2] {
-                        var summary = NativeDotRemovalSummary(services: services)
-                        summary.messages = messages
-                        summary.memories = messages
-                        summary.proposals = messages
-                        summary.schedules = schedules
-                        summary.artifacts = artifacts
-                        summaries.append(summary.sentence)
-                    }
-                }
+                var summary = NativeDotRemovalSummary()
+                summary.messages = messages
+                summary.memories = messages
+                summary.proposals = messages
+                summary.schedules = schedules
+                summaries.append(summary.sentence(name: "Ada"))
             }
         }
-        summaries.append(store.dotRemovalSummary().sentence)
+        summaries.append(store.dotRemovalSummary().sentence(name: "Ada"))
         try requireRetiredFree(summaries, "Start over")
 
-        var copy = [DotProfileCopy.subtitle, DotProfileCopy.startOver, DotProfileCopy.pausedNote, DotProfileCopy.servicesNote,
-                    DotProfileCopy.rulesNote,
-                    CompanionErrorCopy.loadLead, CompanionErrorCopy.loadTail, CompanionErrorCopy.saveLead, CompanionErrorCopy.clearLead,
-                    CompanionErrorCopy.threadLead, CompanionErrorCopy.resetLead, CompanionErrorCopy.resetTail,
+        var copy = [DotProfileCopy.startOverTitle("Ada"), DotProfileCopy.pausedNote] + CompanionErrorCopy.all + [
                     NativeTaskTools.pausedReply, NativeTaskTools.laterRound,
                     CompanionOverviewModel.noTaskRules, CompanionOverviewModel.selectWorkHint, CompanionOverviewModel.noActivity,
                     CompanionOverviewModel.noOutputs, CompanionOverviewModel.thisMac, CompanionOverviewModel.stopTitle,

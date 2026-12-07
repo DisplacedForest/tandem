@@ -54,7 +54,6 @@ enum NativeCarriedJSON: Codable, Equatable, Hashable, Sendable {
 }
 
 struct NativeDotProfile: Codable, Equatable, Sendable {
-    var connectedToolIDs: Set<String>? = nil
     var state: NativeDotState = .active
     var setupCompleted: Bool = false
     var needsIntroduction: Bool = false
@@ -66,7 +65,7 @@ struct NativeDotProfile: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case goal
-        case connectedToolIDs = "connected_tool_ids"
+        case retiredTools = "connected_tool_ids"
         case state
         case setupCompleted = "setup_completed"
         case needsIntroduction = "needs_introduction"
@@ -74,9 +73,7 @@ struct NativeDotProfile: Codable, Equatable, Sendable {
         case resumedAt = "resumed_at"
     }
 
-    init(connectedToolIDs: Set<String>? = nil, state: NativeDotState = .active,
-         setupCompleted: Bool = false, updatedAt: Date = Date(), resumedAt: Date? = nil) {
-        self.connectedToolIDs = connectedToolIDs
+    init(state: NativeDotState = .active, setupCompleted: Bool = false, updatedAt: Date = Date(), resumedAt: Date? = nil) {
         self.state = state
         self.setupCompleted = setupCompleted
         self.updatedAt = updatedAt
@@ -86,17 +83,12 @@ struct NativeDotProfile: Codable, Equatable, Sendable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         savedGoal = NativeCarriedJSON.carried(container, .goal)
-        if !container.contains(.connectedToolIDs) || ((try? container.decodeNil(forKey: .connectedToolIDs)) ?? false) {
-            connectedToolIDs = nil
-        } else {
-            connectedToolIDs = (try? container.decode([String].self, forKey: .connectedToolIDs)).map(Set.init) ?? []
-        }
         if container.contains(.state) {
             state = ((try? container.decodeIfPresent(String.self, forKey: .state)) ?? nil).flatMap(NativeDotState.init(rawValue:)) ?? .paused
         } else {
             state = .active
         }
-        setupCompleted = (try? container.decodeIfPresent(Bool.self, forKey: .setupCompleted)) ?? false
+        setupCompleted = ((try? container.decodeIfPresent(Bool.self, forKey: .setupCompleted)) ?? false) || container.contains(.retiredTools)
         needsIntroduction = (try? container.decodeIfPresent(Bool.self, forKey: .needsIntroduction)) ?? false
         updatedAt = ((try? container.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? nil).map(Date.init(timeIntervalSince1970:)) ?? Date()
         resumedAt = ((try? container.decodeIfPresent(Double.self, forKey: .resumedAt)) ?? nil).map(Date.init(timeIntervalSince1970:))
@@ -105,17 +97,11 @@ struct NativeDotProfile: Codable, Equatable, Sendable {
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try NativeCarriedJSON.carry(savedGoal, &container, .goal)
-        try container.encodeIfPresent(connectedToolIDs.map { $0.sorted() }, forKey: .connectedToolIDs)
         try container.encode(state.rawValue, forKey: .state)
         try container.encode(setupCompleted, forKey: .setupCompleted)
         try container.encode(needsIntroduction, forKey: .needsIntroduction)
         try container.encode(updatedAt.timeIntervalSince1970, forKey: .updatedAt)
         try container.encodeIfPresent(resumedAt?.timeIntervalSince1970, forKey: .resumedAt)
-    }
-
-    func toolIDs(base: Set<String>) -> Set<String> {
-        guard let connectedToolIDs else { return base }
-        return base.intersection(connectedToolIDs)
     }
 
     func allowsScheduledRun(runsAsCompanion: Bool) -> Bool {
@@ -173,30 +159,33 @@ struct NativeDotRemovalSummary: Equatable, Sendable {
     var memories = 0
     var proposals = 0
     var schedules = 0
-    var artifacts = 0
-    var services = false
+    var rules = false
+    var folders = false
 
     private static func count(_ value: Int, _ one: String, _ many: String) -> String {
         "\(value) \(value == 1 ? one : many)"
     }
 
-    var sentence: String {
-        var parts: [String] = []
-        if messages > 0 { parts.append(Self.count(messages, "message", "messages")) }
-        if memories > 0 { parts.append(Self.count(memories, "memory", "memories")) }
-        if proposals > 0 { parts.append(Self.count(proposals, "suggested memory", "suggested memories")) }
-        if schedules > 0 { parts.append(Self.count(schedules, "schedule", "schedules")) }
-        if services { parts.append("the service choices") }
-        var text: String
-        switch parts.count {
-        case 0: text = "This starts a fresh conversation."
-        case 1: text = "This removes \(parts[0])."
-        default: text = "This removes \(parts.dropLast().joined(separator: ", ")) and \(parts[parts.count - 1])."
+    static func list(_ parts: [String]) -> String {
+        parts.count < 2 ? parts.joined() : "\(parts.dropLast().joined(separator: ", ")) and \(parts[parts.count - 1])"
+    }
+
+    func sentence(name: String) -> String {
+        var counted: [String] = []
+        if memories > 0 { counted.append(Self.count(memories, "memory", "memories")) }
+        if proposals > 0 { counted.append(Self.count(proposals, "suggested memory", "suggested memories")) }
+        if schedules > 0 { counted.append(Self.count(schedules, "schedule", "schedules")) }
+        let kept = " \(name)'s name, your Library and your other chats are kept."
+        let own = rules && folders ? "its rules and folders" : rules ? "its rules" : folders ? "its folders" : nil
+        guard messages > 0 || !counted.isEmpty || own != nil else { return "This starts a fresh conversation." + kept }
+        let removed: String
+        switch (counted.isEmpty, own) {
+        case (true, nil): removed = "This removes the conversation."
+        case (true, let own?): removed = "This removes the conversation and \(own)."
+        case (false, nil): removed = "This removes the conversation and the \(Self.list(counted)) that came from it."
+        case (false, let own?): removed = "This removes the conversation, the \(Self.list(counted)) that came from it, and \(own)."
         }
-        if artifacts > 0 {
-            text += " Your Library is kept."
-        }
-        return text
+        return removed + kept
     }
 }
 

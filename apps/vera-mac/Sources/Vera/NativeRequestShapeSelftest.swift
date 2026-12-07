@@ -18,6 +18,7 @@ final class NativeStrictTemplateTransport: NativeChatTransport, @unchecked Senda
     func discoverModels() async throws -> [String] { try await base.discoverModels() }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let late = NativeRequestShape.lateSystemIndex(messages) != nil
         lock.withLock {
             sent.append(messages)
@@ -56,6 +57,7 @@ final class NativeWrapUpTransport: NativeChatTransport, @unchecked Sendable {
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         if NativeRequestAuthorizer.asksRestrictions(messages) {
             lock.withLock { restrictionAsked.append(messages.last?.content ?? "") }
             return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.refusalsReply(["delete anything"]))
@@ -108,6 +110,7 @@ final class NativeWrapUpStoreTransport: NativeChatTransport, @unchecked Sendable
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let first = messages.first?.content ?? ""
         if first.contains(NativePreferenceClassifier.marker) {
             lock.withLock { bodies.append(messages.last?.content ?? "") }

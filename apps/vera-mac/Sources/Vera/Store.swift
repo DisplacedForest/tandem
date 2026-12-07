@@ -48,7 +48,27 @@ final class ChatStore: ObservableObject {
     private var drainingMemoryQueue = false
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
-    @Published var pendingHighlightMessageID: UUID?
+    @Published var pendingHighlightMessageID: UUID? {
+        didSet {
+            if pendingDocumentMessageID != pendingHighlightMessageID { pendingDocumentMessageID = nil }
+            revealPane = nil
+        }
+    }
+    private(set) var pendingDocumentMessageID: UUID?
+    private(set) var revealPane: UUID?
+    @Published private(set) var revealRequest = 0
+
+    func revealBelongs(to pane: UUID?) -> Bool { revealPane == nil || revealPane == pane }
+
+    func ownReveal(_ pane: UUID?) {
+        revealPane = pane
+        revealRequest &+= 1
+    }
+
+    func releaseReveal(from pane: UUID) {
+        guard revealPane == pane else { return }
+        ownReveal(nil)
+    }
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]
@@ -120,8 +140,9 @@ final class ChatStore: ObservableObject {
         companionError = error.plain(name: companionName)
     }
 
-    func reportCompanionConfigurationError(_ lead: String, description: String, tail: String = "") {
-        let error = CompanionConfigurationError(lead: lead, detail: description + tail)
+    func reportCompanionConfigurationError(_ lead: String, cause: any Error) {
+        Self.companionLog.error("\(lead, privacy: .public) \(String(describing: cause), privacy: .public)")
+        let error = CompanionConfigurationError(lead: lead)
         companionConfigurationError = error
         chatConfigurationError = error.plain(name: companionName)
     }
@@ -142,7 +163,9 @@ final class ChatStore: ObservableObject {
     @Published var pendingConversationDeletion: PendingConversationDeletion?
     var recordedArtifactSourceKeys: Set<String> = []
     var taskPieceIDs: [String: String] = [:]
-    @Published var projects: [ProjectRecord] = []
+    @Published var projects: [ProjectRecord] = [] {
+        didSet { nativeGrantSource.setProjectFolders(allProjectFolders) }
+    }
     @Published var requestedArtifactID: String?
     @Published var pendingLibraryConversationID: String?
 
@@ -169,6 +192,7 @@ final class ChatStore: ObservableObject {
     var preferenceClassifierTimeout: Duration = .seconds(30)
     var instructionCheckTimeout: Duration = NativeRequestAuthorizer.standardDeadline
     var requestAuthorization: NativeRequestAuthorizer.Transport?
+    var companionChangeSettled: (@MainActor (NativeConversationTurn, String?) -> Void)?
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
     nonisolated let permissionCheckSink = NativePermissionCheckSink()
@@ -200,7 +224,6 @@ final class ChatStore: ObservableObject {
     let turnDeclineSource = NativeDeclineSource()
     private(set) var nativeMemoryService: (any NativeMemoryServing)?
     let nativeMCP: NativeMCPManager?
-    var serviceReports: AnyCancellable?
     let serviceRuleRecovery = NativeServiceRuleRecovery()
     var serviceRuleTags: AnyCancellable?
     var serviceListKnown: (() -> Bool)?
@@ -232,7 +255,9 @@ final class ChatStore: ObservableObject {
     nonisolated static let researchReplyRule = "Start longer research when the current request calls for it, and answer a quick question directly. When you start it, reply with one short first-person sentence that says what you'll do in the person's terms, without identifiers, implementation details, or saying where or how the result will arrive; it arrives in this conversation by itself. Report real blockers when relevant. Never wait for its report or claim it is complete."
     var nativeTaskResultDeliveries: [UUID: UUID?] = [:]
     @Published var highlightedTaskID: String?
-    @Published var pendingTaskReveal: String?
+    @Published var pendingTaskReveal: String? {
+        didSet { revealPane = nil }
+    }
     @Published private(set) var composerSend = ComposerSend()
     var taskRevealGeneration = 0
     var revealedCompanionWorkDecisionIDs: Set<String> = []
@@ -251,6 +276,7 @@ final class ChatStore: ObservableObject {
     var nativeScheduleStore: NativeScheduleStore?
     @Published var dotProfile = NativeDotProfile()
     @Published var dotProfileLoaded = false
+    @Published var dotProfileReady = true
     var dotResetGeneration = 0
     var companionNameWriter: ((String) throws -> Void)?
     var serviceSettingWriter: ((NativeServiceSetting) -> Bool)?
@@ -849,7 +875,7 @@ final class ChatStore: ObservableObject {
             resolveCompanionConfigurationError(CompanionErrorCopy.threadLead)
         } catch {
             veraThreadID = nil
-            reportCompanionConfigurationError(CompanionErrorCopy.threadLead, description: error.localizedDescription)
+            reportCompanionConfigurationError(CompanionErrorCopy.threadLead, cause: error)
         }
     }
 
@@ -889,6 +915,7 @@ final class ChatStore: ObservableObject {
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
+        if selectedID != id { pendingDocumentMessageID = nil }
         section = isVeraThread(id) ? .vera : .chat
         selectedID = id
         if !isVeraThread(id) { lastFocusedConversationID = id }
@@ -1304,6 +1331,20 @@ final class ChatStore: ObservableObject {
 
     func clearPendingHighlight(_ id: UUID) {
         if pendingHighlightMessageID == id { pendingHighlightMessageID = nil }
+    }
+
+    func openDocumentWhenShown(_ messageID: UUID) {
+        pendingDocumentMessageID = pendingHighlightMessageID == messageID ? messageID : nil
+    }
+
+    func takePendingDocument(_ messageID: UUID, in messages: [Message]) -> NativeResearchArtifact? {
+        guard pendingDocumentMessageID == messageID, pendingHighlightMessageID == messageID,
+              let message = messages.first(where: { $0.id == messageID }) else { return nil }
+        pendingDocumentMessageID = nil
+        return message.displayBlocks.lazy.compactMap { block -> NativeResearchArtifact? in
+            if case .artifact(let artifact) = block { return artifact }
+            return nil
+        }.first
     }
 
     func proposeDomainRecord(_ entry: NativeDomainEntry, label: String) throws {
@@ -1930,7 +1971,7 @@ final class ChatStore: ObservableObject {
         do {
             try purgeConversation(id)
         } catch {
-            chatConfigurationError = "The conversation couldn't be removed: \(error.localizedDescription)"
+            reportCompanionConfigurationError(CompanionErrorCopy.resetLead, cause: error)
         }
         conversations.removeAll { $0.id == id }
         drafts.removeValue(forKey: id)
@@ -2526,7 +2567,8 @@ final class ChatStore: ObservableObject {
         }
         definitions.append(contentsOf: folderToolDefinitions(for: turn.conversationID, ledger: NativeFileChangeLedger(), alwaysAvailable: true))
         definitions.append(contentsOf: commandToolDefinitions(for: turn, decision: .ask, record: { _ in }, alwaysAvailable: true))
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID)) { definitions.append(scheduleTool) }
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID),
+                                                     projectID: projectForConversation(turn.conversationID)?.id) { definitions.append(scheduleTool) }
         if let profileTool { definitions.append(profileTool) }
         let registry = NativeToolRegistry(definitions: definitions)
         return registry.active(enabledIDs: allowed).contains { $0.id == activity.toolID && $0.name == activity.name }
@@ -2577,7 +2619,7 @@ final class ChatStore: ObservableObject {
                 ])
             }
         }
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id)) {
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id), projectID: projectForConversation(id)?.id) {
             turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [scheduleTool])
         }
         let folderConsented = nativeEnabledToolIDs.contains(NativeFolderTools.toolID)
@@ -2641,13 +2683,31 @@ final class ChatStore: ObservableObject {
                                        deadline: instructionCheckTimeout, observe: observe, record: record, room: room)
     }
 
-    func companionPromiseCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
-                               model: String) -> NativeCompanionPromiseCheck? {
-        guard isVeraThread(turn.conversationID), turn.companionEvent == nil else { return nil }
+    func replyClaimCheck(_ turn: NativeConversationTurn, said: String, transport: any NativeChatTransport,
+                         model: String) -> NativeCompanionPromiseCheck? {
+        guard turn.companionEvent == nil else { return nil }
         let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
             .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
         guard !started else { return nil }
-        return NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        check.startsWork = isVeraThread(turn.conversationID)
+        let resolver = ruleResolver(for: turn.conversationID, requestText: said)
+        check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
+        check.settle = { [weak self] line in
+            await self?.settleCompanionChange(line, turn: turn)
+        }
+        return check
+    }
+
+    func settleCompanionChange(_ line: String?, turn: NativeConversationTurn) {
+        guard turnOwned(turn), let execution = turnExecutions[turn.id], line != nil || execution.settlesTo != nil,
+              let location = turnLocation(turn) else { return }
+        execution.settlesTo = line
+        if line != nil { conversations[location.conversation].messages[location.reply].text = "" }
+        var saved = conversations[location.conversation].messages[location.reply]
+        if let line { saved.text = line }
+        scheduleTurnCheckpoint(turn, message: saved, ordinal: location.reply)
+        companionChangeSettled?(turn, line)
     }
 
     var previewAuthorizer: NativeRequestAuthorizer? {
@@ -2730,7 +2790,7 @@ final class ChatStore: ObservableObject {
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
             contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
-            promise: companionPromiseCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
+            promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
@@ -2897,7 +2957,8 @@ final class ChatStore: ObservableObject {
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread,
-                                                        inProject: projectForConversation(id) != nil),
+                                                        inProject: projectForConversation(id) != nil,
+                                                        projectFolders: companionThread && !allProjectFolders.isEmpty),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
@@ -2940,7 +3001,9 @@ final class ChatStore: ObservableObject {
                             let i = location.conversation
                             let replyIndex = location.reply
                             partialAnswer = snapshot.isPartial
-                            let (afterArt, arts) = Artifact.parse(snapshot.content)
+                            let settled = turnExecutions[turn.id]?.settlesTo
+                            let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
+                            let (afterArt, arts) = Artifact.parse(content)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
                             conversations[i].messages[replyIndex].ask = ask
@@ -2966,8 +3029,10 @@ final class ChatStore: ObservableObject {
                             }
                             setTurnStatus(snapshot.activities.last(where: { $0.state == .pending && $0.toolID != CompanionTalkTools.toolID })
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
-                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 {
-                                scheduleTurnCheckpoint(turn, message: conversations[i].messages[replyIndex], ordinal: replyIndex)
+                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 || settled != nil {
+                                var saved = conversations[i].messages[replyIndex]
+                                if let settled { saved.text = settled }
+                                scheduleTurnCheckpoint(turn, message: saved, ordinal: replyIndex)
                                 recordCanvasArtifacts(arts, conversationID: id,
                                                       messageID: conversations[i].messages[replyIndex].id.uuidString,
                                                       sources: conversations[i].messages[replyIndex].sources,
@@ -3038,6 +3103,7 @@ final class ChatStore: ObservableObject {
                     let i = location.conversation
                     let replyIndex = location.reply
                     let userIndex = location.user
+                    if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
                         ? "This answer stopped before another step could run. Check its settings before retrying."

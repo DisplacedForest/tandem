@@ -365,6 +365,7 @@ final class NativePermissionToolCallChat: NativeChatTransport, @unchecked Sendab
     func discoverModels() async throws -> [String] { ["local-model"] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
         let call = NativeChatToolCall(id: "look", name: "garden_status", arguments: "{}")
         let snapshots: [NativeChatStreamSnapshot] = [
             NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: nil),
