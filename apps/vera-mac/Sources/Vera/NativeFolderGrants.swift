@@ -201,9 +201,9 @@ enum NativeFolderAccessError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notADirectory(let path): return "\(path) is not a folder."
-        case .noGrants: return "No folder has been shared with this chat."
-        case .relativeWithoutAnchor(let path): return "\(path) is a relative path and this chat has more than one shared folder. Use a full path."
-        case .outsideGrants(let path): return "\(path) is outside every folder shared with this chat."
+        case .noGrants: return "No folder has been added here."
+        case .relativeWithoutAnchor(let path): return "\(path) is a relative path and more than one folder can be used here. Use a full path."
+        case .outsideGrants(let path): return "\(path) isn't in any folder that can be used here."
         case .symlink(let path): return "\(path) goes through a symbolic link, which the file tools do not follow."
         case .notFound(let path): return "\(path) does not exist."
         case .missingFolder(let file, let folder): return "\(file) wasn't saved because the folder \(folder) doesn't exist."
@@ -211,13 +211,13 @@ enum NativeFolderAccessError: Error, LocalizedError, Equatable {
         case .binary(let path): return "\(path) is not a text file."
         case .tooLarge(let path, let limit): return "\(path) is larger than the \(limit / 1024) KB limit."
         case .invalidPath(let path): return "\(path) is not a valid path."
-        case .readOnly(let path): return "\(path) is read-only in this chat."
+        case .readOnly(let path): return "\(path) can be read but not changed here."
         case .unavailable(let name, let path, let state):
             switch state {
-            case .offline(let volume): return "The shared folder \(name) is on the drive \(volume), which isn't connected. Connect the drive and try again."
-            case .denied: return "macOS won't let Tandem open the shared folder \(name). Choose it again in Settings, Rules to give access."
+            case .offline(let volume): return "The folder \(name) is on the drive \(volume), which isn't connected. Connect the drive and try again."
+            case .denied: return "macOS won't let Tandem open the folder \(name). Choose it again in Settings, Rules to give access."
             case .missing, .usable:
-                return "The shared folder \(name) can't be found. It was at \(path) and may have been moved, renamed or deleted. It's still shared with this chat. Put it back, or choose it again in Settings, Rules."
+                return "The folder \(name) can't be found. It was at \(path) and may have been moved, renamed or deleted. It's still added. Put it back, or choose it again in Settings, Rules."
             }
         case .inTrash(let path): return "\(path) is in the Trash, which the file tools leave alone."
         case .unchangeable(let name): return "\(name) can be read but not changed. The folder or its drive doesn't allow changes."

@@ -598,9 +598,9 @@ enum NativeToolEvalQuestions {
     static let partFlag = "--part"
     static let allParts = ["list", "hand-off", "profile"]
     static let defaultParts: Set<String> = ["list", "hand-off"]
-    static let filesService = "Files in shared folders"
-    static let connectRequests = ["Connect the files service.", "Use the files thing from now on.", "Start using Files in shared folders."]
-    static let disconnectRequests = ["Stop using the files service.", "Disconnect Files in shared folders."]
+    static let filesService = "Files in your folders"
+    static let connectRequests = ["Connect the files service.", "Use the files thing from now on.", "Start using Files in your folders."]
+    static let disconnectRequests = ["Stop using the files service.", "Disconnect Files in your folders."]
 
     static let connectTextFlag = "--connect-text"
     static let disconnectTextFlag = "--disconnect-text"

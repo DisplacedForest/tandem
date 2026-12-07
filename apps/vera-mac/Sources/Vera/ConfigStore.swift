@@ -876,6 +876,13 @@ final class ConfigStore: ObservableObject {
         }
     }
 
+    func enableFolderTools() {
+        let missing = [NativeFolderTools.toolID, NativeCommandTools.toolID].filter { !nativeSettings.enabledToolIDs.contains($0) }
+        guard !missing.isEmpty else { return }
+        for id in missing { setNativeTool(id, enabled: true) }
+        try? save()
+    }
+
     func visionBridgeBinding(_ keyPath: WritableKeyPath<VisionBridgeSettings, String>) -> Binding<String> {
         Binding(
             get: { self.nativeSettings.visionBridge[keyPath: keyPath] },

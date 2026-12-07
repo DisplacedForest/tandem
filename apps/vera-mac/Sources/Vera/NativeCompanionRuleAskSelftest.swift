@@ -303,7 +303,7 @@ enum NativeCompanionRuleAskFixture {
         try require(harness.check.calls.count == asksBefore + 2, "The card comes up only after the check said yes")
         guard let (reply, request) = harness.store.turnConfirmations.first else { throw NativeTaskFixture.Failure.assertion("The card exists") }
         let prompt = NativeCompanionProfileTools.prompt(request) ?? ""
-        try require(prompt == "Set \"Run commands in shared folders\" to Ask first?", "The card names the change: \(prompt)")
+        try require(prompt == "Set \"Run commands in your folders\" to Ask first?", "The card names the change: \(prompt)")
         try require(choice(harness, .commands) == .handOff, "Nothing changes while the card is up")
         harness.store.resolveTurnConfirmation(reply, approved: true, requestID: request.id)
         try await CompanionTalkControlFixture.eventually("The looser rule settles") {

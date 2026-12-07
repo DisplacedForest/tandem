@@ -20,8 +20,8 @@ enum FilePicker {
         p.canChooseDirectories = true
         p.canChooseFiles = false
         p.canCreateDirectories = true
-        p.message = "Choose a folder this chat may read and change"
-        p.prompt = "Share"
+        p.message = "Choose a folder to add"
+        p.prompt = "Add"
         completion(p.runModal() == .OK ? p.urls.first : nil)
     }
 }
