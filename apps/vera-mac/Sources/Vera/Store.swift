@@ -55,9 +55,20 @@ final class ChatStore: ObservableObject {
         }
     }
     private(set) var pendingDocumentMessageID: UUID?
-    var revealPane: UUID?
+    private(set) var revealPane: UUID?
+    @Published private(set) var revealRequest = 0
 
     func revealBelongs(to pane: UUID?) -> Bool { revealPane == nil || revealPane == pane }
+
+    func ownReveal(_ pane: UUID?) {
+        revealPane = pane
+        revealRequest &+= 1
+    }
+
+    func releaseReveal(from pane: UUID) {
+        guard revealPane == pane else { return }
+        ownReveal(nil)
+    }
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]

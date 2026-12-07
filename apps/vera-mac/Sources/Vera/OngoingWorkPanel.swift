@@ -138,12 +138,12 @@ extension ChatStore {
         highlightedTaskID = nil
         if revealDeliveredResult(reference.id, conversationID: target) {
             if let messageID = deliveredMessageID(for: reference.id) { openDocumentWhenShown(messageID) }
-            revealPane = pane
+            ownReveal(pane)
             return
         }
         if selectedID != target || !(section == .chat || section == .vera) { select(target) }
         pendingTaskReveal = reference.id.uuidString
-        revealPane = pane
+        ownReveal(pane)
     }
 
     func stopOngoingWork(_ item: OngoingWorkItem) {

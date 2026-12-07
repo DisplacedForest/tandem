@@ -76,6 +76,7 @@ struct ContentView: View {
             .background(Theme.ink)
         }
         .environment(\.revealPane, revealPane)
+        .onDisappear { store.releaseReveal(from: revealPane) }
         .modifier(WindowStripChrome(sidebarWide: sidebarWide, collapsed: sidebarCollapsed, fullScreen: fullScreen,
                                     canGoBack: history.canGoBack, canGoForward: history.canGoForward,
                                     back: { step(forward: false) }, forward: { step(forward: true) }) { sidebarCollapsed.toggle() })
@@ -311,6 +312,10 @@ struct ChatPane: View {
             if store.pendingTaskReveal != nil { follow(convo.id) { $0.hold() } }
             revealPendingTask(proxy)
         }
+        .onChange(of: store.revealRequest) {
+            revealPendingSource(proxy)
+            revealPendingTask(proxy)
+        }
     }
 
     private func transcriptRows(_ convo: Conversation) -> some View {
@@ -448,9 +453,10 @@ struct ChatPane: View {
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
         guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
+        let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard store.pendingHighlightMessageID == id else { return }
+            guard store.pendingHighlightMessageID == id, store.revealRequest == request, store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)

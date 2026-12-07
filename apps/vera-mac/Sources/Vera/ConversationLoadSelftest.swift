@@ -195,20 +195,24 @@ enum ConversationLoadSelftest {
 
         let before = try picture(hosting)
         let otherBefore = try picture(otherHosting)
+        try require(try entry("Quiet reading spaces, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
+        try await Task.sleep(for: .milliseconds(30))
         try require(try entry("Quiet reading spaces, ", in: hosting).accessibilityPerformPress?() == true, "The finished entry with no document accepts an accessibility press")
         try await Task.sleep(for: .milliseconds(260))
         let lit = outlined(before, try picture(hosting), width: 640)
         try require(lit > 200, "Pressing a finished entry with no document outlines its result in the transcript: \(lit) outline pixels")
         let elsewhere = outlined(otherBefore, try picture(otherHosting), width: 640)
-        try require(elsewhere == 0, "A second window showing the same conversation isn't outlined by a press in the first: \(elsewhere)")
+        try require(elsewhere == 0, "When the same entry is pressed in two windows one straight after the other, only the last one pressed is outlined: \(elsewhere)")
         try require(opened.value == nil && store.pendingHighlightMessageID == nil && store.selectedID == id, "It opens no document and stays in its conversation")
         _ = plain
 
+        try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's document entry accepts a press")
+        try await Task.sleep(for: .milliseconds(30))
         try require(try entry("Winter reading plan, ", in: hosting).accessibilityPerformPress?() == true, "The finished document entry accepts an accessibility press")
         for _ in 0..<100 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(opened.value == card, "Pressing the finished document entry presents exactly the document its Open document row opens: \(String(describing: opened.value?.title))")
         try await Task.sleep(for: .milliseconds(300))
-        try require(otherOpened.value == nil, "The document opens in the window whose entry was pressed, not in another window on the same conversation")
+        try require(otherOpened.value == nil, "Pressed in two windows one straight after the other, the document opens only in the last one pressed")
         try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
         for _ in 0..<100 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(otherOpened.value == card, "A press in the other window opens the document there")
@@ -258,6 +262,16 @@ enum ConversationLoadSelftest {
         store.revealOngoingWork(work.reference, from: pane)
         try require(store.highlightedTaskID == nil, "Choosing a result clears the outline left by an earlier reveal")
         try require(store.revealBelongs(to: pane) && !store.revealBelongs(to: UUID()) && !store.revealBelongs(to: nil), "A reveal belongs to the window it was asked from")
+        let asked = store.revealRequest
+        store.releaseReveal(from: UUID())
+        try require(!store.revealBelongs(to: nil) && store.revealRequest == asked, "A different window going away leaves the reveal with its owner")
+        store.releaseReveal(from: pane)
+        try require(store.revealBelongs(to: UUID()) && store.revealRequest != asked && store.pendingHighlightMessageID == delivered,
+                    "When the window that asked goes away, the reveal is handed to whichever window can show it")
+        store.revealOngoingWork(work.reference, from: pane)
+        let again = store.revealRequest
+        store.revealOngoingWork(work.reference, from: UUID())
+        try require(store.revealRequest != again && !store.revealBelongs(to: pane), "Asking again for the same result from another window is a new request owned by that window")
         store.clearPendingHighlight(delivered)
         try require(store.revealBelongs(to: UUID()), "Once it's shown, nothing is owned")
         store.revealOngoingWork(work.reference)
