@@ -3,7 +3,20 @@ import Foundation
 final class NativeFolderGrantSource: @unchecked Sendable {
     private let lock = NSLock()
     private var grants: [String: [FolderGrant]] = [:]
+    private var projectFoldersValue: [FolderGrant] = []
     private var revisionValue = 0
+
+    var projectFolders: [FolderGrant] {
+        lock.lock(); defer { lock.unlock() }
+        return projectFoldersValue
+    }
+
+    func setProjectFolders(_ value: [FolderGrant]) {
+        lock.lock(); defer { lock.unlock() }
+        guard projectFoldersValue != value else { return }
+        projectFoldersValue = value
+        revisionValue += 1
+    }
 
     var revision: Int {
         lock.lock(); defer { lock.unlock() }
@@ -97,9 +110,19 @@ extension ChatStore {
                                instruction: (@Sendable (NativeActionClass, [[NativeRuleTarget]], NativeProposedCall) -> NativeInstructionPending?)? = nil,
                                alwaysAvailable: Bool = false) -> [NativeToolDefinition] {
         let source = nativeGrantSource
+        let names = folderPlaceNames
         return NativeFolderTools.definitions(grants: { source.grants(for: conversationID) }, ledger: ledger,
                                              edits: edits, trash: trash, live: live, liveTargets: liveTargets, instruction: instruction,
+                                             placeName: { names[$0.path] ?? NativeFolderTools.location($0) },
                                              alwaysAvailable: alwaysAvailable)
+    }
+
+    var folderPlaceNames: [String: String] {
+        var names: [String: String] = [:]
+        for record in projects {
+            for grant in record.grants { names[grant.path] = record.name + ", " + grant.name }
+        }
+        return names
     }
 
     func commandToolDefinitions(for turn: NativeConversationTurn, decision: NativeRuleDecision,
@@ -116,7 +139,8 @@ extension ChatStore {
         let typed = typedWords(for: turn)
         let uses = turnInstructionUses(for: turn)
         let closures = Self.commandLive(rules, store: records, conversationID: conversationID, requestText: typed.said, typed: typed, uses: uses)
-        return NativeCommandTools.definitions(grants: { source.grants(for: conversationID) }, decision: decision,
+        let names = folderPlaceNames
+        let commands = NativeCommandTools.definitions(grants: { source.grants(for: conversationID) }, decision: decision,
                                               reason: { reasons.reason(for: scope + $0) }, record: record,
                                               live: closures.live, liveTargets: closures.liveTargets,
                                               instruction: { command, action, subjects, call in
@@ -126,6 +150,8 @@ extension ChatStore {
                                               },
                                               declined: { declines.contains($0, turn: turnID) },
                                               alwaysAvailable: alwaysAvailable)
+        return NativeFolderTools.commandsAskingWhereShared(commands, grants: { source.grants(for: conversationID) },
+                                                           placeName: { names[$0.path] ?? NativeFolderTools.location($0) })
     }
 
     nonisolated static func commandResolver(_ rules: NativeRuleSource, conversationID: String, requestText: String, typed: NativeTypedWords,

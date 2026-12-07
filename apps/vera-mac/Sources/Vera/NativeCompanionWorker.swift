@@ -446,7 +446,7 @@ enum NativeCompanionWorker {
 
     static func instructionClaim(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue],
                                  action: NativeActionClass) -> NativeInstructionClaim? {
-        guard !definition.demandsConfirmation else { return nil }
+        guard !definition.demandsConfirmation, definition.sharedPlace?(arguments) == nil else { return nil }
         if definition.id == NativeCommandTools.toolID {
             guard action == .commands, case .string(let command)? = arguments["command"], NativeCommandPrefix.isSimple(command),
                   NativeCommandClassifier.unplain(command, directory: arguments.folderString("directory")) == nil else { return nil }
@@ -476,6 +476,13 @@ enum NativeCompanionWorker {
 
     static func ruleDecision(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], resolver base: NativeRuleResolver,
                              honoringLimitedUse: Bool, uses: NativeInstructionUses? = nil) -> RuleDecision {
+        let decided = unplacedDecision(definition, arguments, resolver: base, honoringLimitedUse: honoringLimitedUse, uses: uses)
+        guard case .act = decided.decision, definition.sharedPlace?(arguments) != nil else { return decided }
+        return (decided.action, .ask, [], decided.footprint, .tool(decided.action))
+    }
+
+    private static func unplacedDecision(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], resolver base: NativeRuleResolver,
+                                         honoringLimitedUse: Bool, uses: NativeInstructionUses?) -> RuleDecision {
         let action = definition.actionClass(for: arguments) ?? .otherChanges
         let query = ruleQuery(definition, arguments, action: action)
         let footprint = query.targets.filter { $0.kind == .folder }.map(\.value)
@@ -893,9 +900,11 @@ struct NativeCompanionRun {
     func cardSubject(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], action: NativeActionClass) -> NativeCardSubject {
         var command: String?
         if case .string(let value)? = arguments["command"], definition.id == NativeCommandTools.toolID { command = value }
+        let place = definition.sharedPlace?(arguments)
         return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
                                  targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
-                                 fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation, service: definition.service)
+                                 fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation || place != nil,
+                                 service: definition.service, place: place)
     }
 
     var resultRoom: NativeCompanionResultRoom {

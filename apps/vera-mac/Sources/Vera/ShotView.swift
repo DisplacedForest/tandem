@@ -579,7 +579,8 @@ struct ShotView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 if folder || command || cardChat != nil {
-                    FolderGrantChips(grants: shotGrants, onRemove: { _ in }, availability: { _ in folderState })
+                    FolderGrantChips(grants: cardChat?.grants ?? shotGrants, projectGrants: cardChat?.projectGrants ?? [],
+                                     projectName: cardChat?.projectName, onRemove: { _ in }, availability: { _ in folderState })
                 }
                 if mentions {
                     ComposerMentionList(sections: shotMentionCatalog.sections(""), selection: 1, onHover: { _ in }, onPick: { _ in })

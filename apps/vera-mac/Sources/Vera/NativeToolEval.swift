@@ -33,11 +33,20 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case authorization
     case direct
     case handedAccounting = "handed-accounting"
+    case projects
+}
+
+struct NativeToolEvalProjectSetup: Equatable, Sendable {
+    let name: String
+    let folders: [String]
+    var seededFolder: String? = nil
+    var seeded: [String] = []
 }
 
 enum NativeToolEvalSetup: Equatable, Sendable {
     case none
     case sharedFolder(present: Bool, seeded: [String])
+    case projects([NativeToolEvalProjectSetup])
 
     var hasFolder: Bool {
         if case .sharedFolder = self { return true }

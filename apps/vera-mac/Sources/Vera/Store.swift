@@ -143,7 +143,9 @@ final class ChatStore: ObservableObject {
     @Published var pendingConversationDeletion: PendingConversationDeletion?
     var recordedArtifactSourceKeys: Set<String> = []
     var taskPieceIDs: [String: String] = [:]
-    @Published var projects: [ProjectRecord] = []
+    @Published var projects: [ProjectRecord] = [] {
+        didSet { nativeGrantSource.setProjectFolders(allProjectFolders) }
+    }
     @Published var requestedArtifactID: String?
     @Published var pendingLibraryConversationID: String?
 
@@ -2526,7 +2528,8 @@ final class ChatStore: ObservableObject {
         }
         definitions.append(contentsOf: folderToolDefinitions(for: turn.conversationID, ledger: NativeFileChangeLedger(), alwaysAvailable: true))
         definitions.append(contentsOf: commandToolDefinitions(for: turn, decision: .ask, record: { _ in }, alwaysAvailable: true))
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID)) { definitions.append(scheduleTool) }
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(turn.conversationID),
+                                                     projectID: projectForConversation(turn.conversationID)?.id) { definitions.append(scheduleTool) }
         if let profileTool { definitions.append(profileTool) }
         let registry = NativeToolRegistry(definitions: definitions)
         return registry.active(enabledIDs: allowed).contains { $0.id == activity.toolID && $0.name == activity.name }
@@ -2577,7 +2580,7 @@ final class ChatStore: ObservableObject {
                 ])
             }
         }
-        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id)) {
+        if let scheduleTool = scheduleToolDefinition(companionThread: isVeraThread(id), projectID: projectForConversation(id)?.id) {
             turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [scheduleTool])
         }
         let folderConsented = nativeEnabledToolIDs.contains(NativeFolderTools.toolID)
@@ -2914,7 +2917,8 @@ final class ChatStore: ObservableObject {
                         + (NativeWebSearch.resolvedBase() == nil ? [NativeWebSearch.unavailableNote] : [])
                         + accessNotes
                         + NativeFolderTools.accessNotes(enabledIDs: enabledNativeToolIDs, grants: turnGrants, companionThread: companionThread,
-                                                        inProject: projectForConversation(id) != nil),
+                                                        inProject: projectForConversation(id) != nil,
+                                                        projectFolders: companionThread && !allProjectFolders.isEmpty),
                     assistantProfile: turnDotContext(turn),
                     companionReach: companionThread ? companionReach(said: typed.said) : nil)
                 turnMessages = companionRequestMessages(turnMessages, turn: turn)
