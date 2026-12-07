@@ -424,6 +424,10 @@ enum NativeDocumentWorker {
     }
 
     static let planRequest = " Plan as many sections as the document needs as {\"sections\":[{\"heading\":\"short heading\",\"instructions\":\"section scope\"}]}."
+    static func sectionNamed(_ heading: String) -> String {
+        " The section to write is the one headed “\(heading)”, given in the heading field. The section field is its place in the outline, counted from 1."
+    }
+
     static let sectionRequest = " Reply with only the body of this section in Markdown, without its heading, and nothing before or after it."
     static let splitRequest = " This section was too long to write in one reply. Replace it with two or more narrower sections that together cover the same scope, in the order they should appear. Do not repeat what the other sections in the outline cover. Return {\"sections\":[{\"heading\":\"short heading\",\"instructions\":\"section scope\"}]}."
     static let notJSONReason = "Your last reply could not be used because it was not the JSON object asked for. Return only the JSON object, with line breaks inside the text written as \\n."
@@ -577,9 +581,12 @@ enum NativeDocumentWorker {
             let index = checkpoint.sectionIndex
             context["outline"] = checkpoint.outline.map { ["heading": $0.heading, "instructions": $0.instructions] }
             context["section"] = index + 1
+            let named = index < checkpoint.outline.count ? checkpoint.outline[index].heading : nil
+            if let named { context["heading"] = named }
             if checkpoint.isSplitting {
                 instruction += splitRequest
             } else {
+                if let named { instruction += sectionNamed(named) }
                 instruction += sectionRequest
                 let earlier = Array(covered(checkpoint).dropFirst(skipCovered))
                 if !earlier.isEmpty { context["covered"] = earlier }

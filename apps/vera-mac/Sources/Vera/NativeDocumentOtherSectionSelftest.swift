@@ -39,6 +39,7 @@ enum NativeDocumentOtherSectionSelftest {
 
     static func run() async throws {
         try parsing()
+        try requestsNameTheirSection()
         try await refusedAndAskedAgain()
         try await wholeCalendarKeepsFebruary()
         try await stillWrongIsNotReady(revising: false)
@@ -141,6 +142,34 @@ enum NativeDocumentOtherSectionSelftest {
         try require(mention.reason == nil, "naming another month in the text is fine")
         try require(NativeDocumentWorker.reaskSentence(payload: payload(), checkpoint: asked("other_section"), identity: .init(assistantName: nil, ownerName: nil))
                     == NativeDocumentWorker.otherSectionReason, "the re-ask says the last reply wrote other sections")
+    }
+
+    static func requestsNameTheirSection() throws {
+        let identity = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+        for index in [0, outline.count / 2, outline.count - 1] {
+            for revising in [false, true] {
+                var checkpoint = NativeDocumentCheckpoint()
+                checkpoint.outline = outline.map { NativeDocumentSection(heading: $0, instructions: "Cover " + $0) }
+                checkpoint.drafts = outline.map(body)
+                if revising {
+                    checkpoint.phase = NativeDocumentPhase.revise.rawValue
+                    checkpoint.revisions = Array(outline.prefix(index).map(body))
+                } else {
+                    checkpoint.phase = NativeDocumentPhase.draft.rawValue
+                    checkpoint.drafts = Array(outline.prefix(index).map(body))
+                }
+                let stage = revising ? "revision" : "draft"
+                try require(checkpoint.sectionIndex == index, "the \(stage) request is for section \(index + 1)")
+                let messages = NativeDocumentWorker.messages(payload: try payload(), checkpoint: checkpoint, identity: identity)
+                let system = messages.first { $0.role == "system" }?.content ?? ""
+                let user = messages.last?.content ?? ""
+                let context = (try? JSONSerialization.jsonObject(with: Data(user.utf8))) as? [String: Any] ?? [:]
+                try require(system.contains(NativeDocumentWorker.sectionNamed(outline[index])),
+                            "the \(stage) request for \(outline[index]) names it as the section to write")
+                try require(context["heading"] as? String == outline[index] && context["section"] as? Int == index + 1,
+                            "the \(stage) request for \(outline[index]) carries its heading and its place counted from 1")
+            }
+        }
     }
 
     static func payload() throws -> NativeResearchTaskPayload {
