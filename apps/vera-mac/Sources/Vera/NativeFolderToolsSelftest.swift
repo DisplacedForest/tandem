@@ -368,6 +368,10 @@ extension SelfTest {
         try require(switchedOff.contains("turned off") && !switchedOff.contains("connect") && !switchedOff.contains("service")
                     && !switchedOff.contains("project") && !switchedOff.contains("add"),
                     "with a folder already there, a switched-off note says only that it's turned off: \(switchedOff)")
+        let summaries = NativeChatToolCatalog.tools(veraAPIConfigured: false, imageConfigured: false, searchConfigured: false)
+            .filter { [NativeFolderTools.toolID, NativeCommandTools.toolID].contains($0.id) }.map { $0.summary.lowercased() }
+        try require(summaries.count == 2 && summaries.allSatisfy { !$0.contains("project") && !$0.contains("share") && !$0.contains("connect") },
+                    "the file and command summaries the companion reads name no project and no sharing: \(summaries)")
         try require(NativeFolderTools.accessNotes(enabledIDs: [NativeFolderTools.toolID], grants: [grant]) == [NativeFolderTools.commandsOff],
                     "a switch that's on gets no note")
         try require(!NativeFolderTools.workNoFolders.lowercased().contains("project") && !NativeFolderTools.workNoFolders.lowercased().contains("share")

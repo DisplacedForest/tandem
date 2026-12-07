@@ -371,7 +371,7 @@ enum NativeChatToolCatalog {
             NativeChatToolDescriptor(
                 id: NativeFolderTools.toolID,
                 name: "Files in your folders",
-                summary: "Reads and edits files in folders added to a project or chat. Nothing is deleted outright.",
+                summary: "Reads and edits files in the folders you've added. Nothing is deleted outright.",
                 available: true,
                 setup: "Add a folder to a project, or to a chat from the message box."),
             NativeChatToolDescriptor(

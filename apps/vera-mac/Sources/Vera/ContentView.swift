@@ -1524,8 +1524,7 @@ struct ComposerField: View {
 
     private var rulesBesideChips: Bool {
         let id = store.selectedID
-        return ConversationRulesButton.besideChips(inProject: project != nil, saved: id.map { id in store.conversations.contains { $0.id == id } } ?? false,
-                                                   companion: store.isVeraThread(id), ownFolders: !store.selectedGrants.isEmpty)
+        return ConversationRulesButton.besideChips(inProject: project != nil, saved: id.map { id in store.conversations.contains { $0.id == id } } ?? false)
     }
 
     var body: some View {

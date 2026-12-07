@@ -60,15 +60,18 @@ enum ProjectFolderSelftest {
         _ = store.saveProjectEdits(project.id, name: "Garden", instructions: "", grants: (store.project(project.id)?.grants ?? []) + [shedGrant])
         try check(store.grantConsentTick == before + 1, "adding a folder in the project sheet turns the tools on too")
 
-        try check(!ConversationRulesButton.besideChips(inProject: true, saved: true, companion: false, ownFolders: false),
+        try check(!ConversationRulesButton.besideChips(inProject: true, saved: true),
                   "in a project chat the rules entry point sits in the project row, not beside folder chips")
-        try check(ConversationRulesButton.besideChips(inProject: false, saved: true, companion: false, ownFolders: false),
+        try check(ConversationRulesButton.besideChips(inProject: false, saved: true),
                   "a chat outside a project shows the rules entry point with no folder chips")
-        try check(!ConversationRulesButton.besideChips(inProject: false, saved: false, companion: false, ownFolders: false),
+        try check(!ConversationRulesButton.besideChips(inProject: false, saved: false),
                   "a chat that isn't saved yet has no rules entry point")
-        try check(!ConversationRulesButton.besideChips(inProject: false, saved: true, companion: true, ownFolders: false)
-                  && ConversationRulesButton.besideChips(inProject: false, saved: true, companion: true, ownFolders: true),
-                  "the companion's conversation shows it only beside its own folders, as before")
+        store.ensureVeraThread()
+        guard let companion = store.veraThreadID else { throw Failure(description: "Project folders: no companion conversation") }
+        try check(store.conversations.first { $0.id == companion }?.grants.isEmpty == true && store.projectForConversation(companion) == nil
+                  && ConversationRulesButton.besideChips(inProject: store.projectForConversation(companion) != nil,
+                                                         saved: store.conversations.contains { $0.id == companion }),
+                  "the companion's conversation with no folder shows the rules entry point too")
         print("  project folders OK (added in a project chat goes to the project, a second chat uses it, nested and repeated folders aren't added twice, a chat outside a project attaches its own, the tools turn on from the chat or the project sheet, the rules entry point shows for every saved chat)")
     }
 }

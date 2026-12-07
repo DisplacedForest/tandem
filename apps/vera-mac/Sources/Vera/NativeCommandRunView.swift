@@ -130,9 +130,8 @@ struct ConversationRulesButton: View {
     @EnvironmentObject private var store: ChatStore
     @State private var open = false
 
-    static func besideChips(inProject: Bool, saved: Bool, companion: Bool, ownFolders: Bool) -> Bool {
-        guard !inProject, saved else { return false }
-        return !companion || ownFolders
+    static func besideChips(inProject: Bool, saved: Bool) -> Bool {
+        !inProject && saved
     }
 
     private var tightened: Bool { !store.selectedConversationRules.isEmpty || !store.approvedCommandRecords(for: store.selectedID).isEmpty }
