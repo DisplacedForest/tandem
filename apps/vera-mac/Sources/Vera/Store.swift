@@ -142,7 +142,9 @@ final class ChatStore: ObservableObject {
     @Published var pendingConversationDeletion: PendingConversationDeletion?
     var recordedArtifactSourceKeys: Set<String> = []
     var taskPieceIDs: [String: String] = [:]
-    @Published var projects: [ProjectRecord] = []
+    @Published var projects: [ProjectRecord] = [] {
+        didSet { nativeGrantSource.setProjectFolders(allProjectFolders) }
+    }
     @Published var requestedArtifactID: String?
     @Published var pendingLibraryConversationID: String?
 

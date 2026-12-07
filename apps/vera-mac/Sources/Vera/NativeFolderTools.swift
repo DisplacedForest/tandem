@@ -92,15 +92,11 @@ enum NativeFolderTools {
         let access: @Sendable () -> NativeFolderAccess = { NativeFolderAccess(grants: grants()) }
         let editConfirmation: NativeToolConfirmation = edits.requiresConfirmation ? .required : .none
         let sharedPlace: @Sendable ([String: NativeJSONValue], [String]) -> String? = { arguments, keys in
-            let reachable = grants()
-            let access = NativeFolderAccess(grants: reachable)
-            for key in keys {
-                guard case .string(let raw)? = arguments[key == creatingKey ? "path" : key],
-                      let owner = (try? access.locate(raw))?.root,
-                      reachable.contains(where: { $0.path != owner.path && $0.name.caseInsensitiveCompare(owner.name) == .orderedSame }) else { continue }
-                return placeName(owner)
+            let raws = keys.compactMap { key -> String? in
+                guard case .string(let raw)? = arguments[key == creatingKey ? "path" : key] else { return nil }
+                return raw
             }
-            return nil
+            return Self.sharedPlace(grants(), raws: raws, placeName: placeName)
         }
         let subjects: @Sendable ([String: NativeJSONValue], [String]) -> [[NativeRuleTarget]] = { arguments, keys in
             ruleTargets(arguments, keys: keys, access: access()).map { [$0] }
@@ -300,6 +296,31 @@ enum NativeFolderTools {
                 }
             }
             return askingWhereShared(targeted)
+        }
+    }
+
+    static func sharedPlace(_ reachable: [FolderGrant], raws: [String], placeName: (FolderGrant) -> String) -> String? {
+        let access = NativeFolderAccess(grants: reachable)
+        for raw in raws {
+            guard let located = (try? access.locate(raw))?.root,
+                  let owner = reachable.first(where: { $0.id == located.id }),
+                  reachable.contains(where: { $0.id != owner.id && $0.name.caseInsensitiveCompare(owner.name) == .orderedSame }) else { continue }
+            return placeName(owner)
+        }
+        return nil
+    }
+
+    static func commandsAskingWhereShared(_ definitions: [NativeToolDefinition], grants: @escaping @Sendable () -> [FolderGrant],
+                                          placeName: @escaping @Sendable (FolderGrant) -> String) -> [NativeToolDefinition] {
+        definitions.map { definition in
+            guard definition.id == NativeCommandTools.toolID, definition.action != nil else { return definition }
+            var placed = definition
+            placed.sharedPlace = { arguments in
+                let reachable = grants()
+                guard let directory = arguments.folderString("directory") ?? (reachable.count == 1 ? reachable[0].path : nil) else { return nil }
+                return sharedPlace(reachable, raws: [directory], placeName: placeName)
+            }
+            return askingWhereShared(placed)
         }
     }
 

@@ -39,6 +39,28 @@ enum SharedFolderNameSelftest {
         let reading = tools([garden, house]).first { $0.name == NativeFolderTools.readName }
         try check(reading?.sharedPlace == nil, "reads never ask because of a shared name")
 
+        let commands = ChatStore.companionCommandDefinitions(grants: { [garden, house] }, placeName: { names[$0.path] ?? NativeFolderTools.location($0) })
+        let commandArguments: [String: NativeJSONValue] = ["command": .string("mkdir seedlings"), "directory": .string(garden.path)]
+        guard let command = commands.first(where: { $0.id == NativeCommandTools.toolID }) else { throw Failure(description: "Same-named folders: the command tool is offered") }
+        try check(command.sharedPlace?(commandArguments) == "Garden, Notes" && command.confirmationFor?(commandArguments) == true,
+                  "a command run in one of two same-named folders asks, with the place in full")
+        let lone = ChatStore.companionCommandDefinitions(grants: { [garden, distinct] }).first { $0.id == NativeCommandTools.toolID }
+        try check(lone?.sharedPlace?(commandArguments) == nil, "a command in a folder whose name isn't shared doesn't ask for that")
+        let before = base.appendingPathComponent("Ledger", isDirectory: true)
+        let after = base.appendingPathComponent("Ledger moved", isDirectory: true)
+        try manager.createDirectory(at: before, withIntermediateDirectories: true)
+        let moving = try FolderGrant.make(url: before)
+        try manager.moveItem(at: before, to: after)
+        let movedWrite = write([moving])
+        let located = try? NativeFolderAccess(grants: [moving]).locate("summary.txt")
+        try check(located.map { $0.root.path != moving.path } == true, "the moved folder is found at its new place: \(String(describing: located?.root.path))")
+        try check(movedWrite?.sharedPlace?(["path": .string("summary.txt"), "content": .string("x")]) == nil,
+                  "a single moved folder is never mistaken for a second one with its own name")
+        var readOnlyFiles = distinct
+        readOnlyFiles.readOnly = true
+        let merged = ChatStore.workGrants([distinct], projects: [readOnlyFiles])
+        try check(merged.count == 1 && merged[0].readOnly, "a project's read-only files folder stays read-only when the companion also has it")
+
         let resolver = NativeRuleResolver(global: NativeRules(choices: [.fileEdits: .act]), conversation: NativeConversationRules(),
                                           requestText: "write summary.txt beside the README", revision: 1)
         try check(NativeCompanionWorker.ruleDecision(shared, into, resolver: resolver, honoringLimitedUse: true).decision == .ask,

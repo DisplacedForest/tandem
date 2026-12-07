@@ -58,6 +58,14 @@ enum ProjectReachSelftest {
         let journalPath = try FolderGrant.make(url: journal).path
         let work = store.companionWorkerContext(connectedToolIDs: nil)?.sharedFolders.map(\.path) ?? []
         try check(Set(work) == [bedsPath, shedPath, journalPath], "handed-off work gets every project's folders and the companion's own: \(work)")
+        let before = store.nativeGrantSource.revision
+        try check(Set(store.nativeGrantSource.projectFolders.map(\.path)) == [bedsPath, shedPath], "the live list holds every project folder")
+        _ = store.saveProjectEdits(house.id, name: "House", instructions: "", grants: [])
+        try check(!store.nativeGrantSource.projectFolders.contains { $0.path == shedPath } && store.nativeGrantSource.revision > before,
+                  "removing a project folder reaches work already running, and changes the revision it checks")
+        let afterRemoval = store.companionWorkerContext(connectedToolIDs: nil)?.sharedFolders.map(\.path) ?? []
+        try check(!afterRemoval.contains(shedPath), "work started after the removal doesn't get the folder")
+        store.addProjectFolder(house.id, url: shed)
         let tools = store.companionWorkerTools(connectedToolIDs: nil)?.tools ?? []
         try check(tools.contains { $0.name == NativeFolderTools.readName }, "handed-off work has the file tools to use them")
         let preview = store.fullPromptPreview(companion: true, now: Date(), timeZone: .current).text

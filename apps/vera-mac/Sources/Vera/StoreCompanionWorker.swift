@@ -81,8 +81,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
 }
 
 extension ChatStore {
-    nonisolated static func companionCommandDefinitions(grants: @escaping @Sendable () -> [FolderGrant]) -> [NativeToolDefinition] {
-        NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in })
+    nonisolated static func companionCommandDefinitions(grants: @escaping @Sendable () -> [FolderGrant],
+                                                        placeName: @escaping @Sendable (FolderGrant) -> String = { NativeFolderTools.location($0) }) -> [NativeToolDefinition] {
+        NativeFolderTools.commandsAskingWhereShared(NativeCommandTools.definitions(grants: grants, decision: .ask, reason: { _ in .rule }, record: { _ in }),
+                                                    grants: grants, placeName: placeName)
     }
 
     var allProjectFolders: [FolderGrant] {
@@ -101,7 +103,13 @@ extension ChatStore {
     }
 
     nonisolated static func workGrants(_ own: [FolderGrant], projects: [FolderGrant]) -> [FolderGrant] {
-        own + projects.filter { grant in !own.contains { $0.path == grant.path } }
+        let kept = own.map { grant -> FolderGrant in
+            guard projects.contains(where: { $0.path == grant.path && $0.readOnly }) else { return grant }
+            var readOnly = grant
+            readOnly.readOnly = true
+            return readOnly
+        }
+        return kept + projects.filter { grant in !own.contains { $0.path == grant.path } }
     }
 
     func companionWorkerTools(connectedToolIDs: [String]?) -> (tools: [NativeToolDefinition], enabled: Set<String>)? {
@@ -111,14 +119,13 @@ extension ChatStore {
         definitions.append(contentsOf: mcp)
         let rules = nativeRuleSource
         let source = nativeGrantSource
-        let projectFolders = allProjectFolders
-        let folders: @Sendable () -> [FolderGrant] = { Self.workGrants(source.grants(for: threadID), projects: projectFolders) }
+        let folders: @Sendable () -> [FolderGrant] = { Self.workGrants(source.grants(for: threadID), projects: source.projectFolders) }
         let names = folderPlaceNames
         definitions.append(contentsOf: NativeFolderTools.definitions(grants: folders, ledger: NativeFileChangeLedger(),
                                                                      edits: .ask, trash: .ask, live: { action in
             rules.resolver(for: threadID, requestText: "").decision(for: action)
         }, placeName: { names[$0.path] ?? NativeFolderTools.location($0) }))
-        definitions.append(contentsOf: Self.companionCommandDefinitions(grants: folders))
+        definitions.append(contentsOf: Self.companionCommandDefinitions(grants: folders, placeName: { names[$0.path] ?? NativeFolderTools.location($0) }))
         var enabled = enabledNativeToolIDs
         for server in nativeMCP?.servers ?? [] {
             for tool in server.tools where nativeMCP?.authority.access.allowed(tool, scope: "worker") == true { enabled.insert(tool.id) }
