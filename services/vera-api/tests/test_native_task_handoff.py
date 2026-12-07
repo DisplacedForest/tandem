@@ -25,11 +25,16 @@ HEADER_DELAY = 4
 pytestmark = pytest.mark.skipif(os.environ.get('VERA_NATIVE_TASK_TEST') != '1', reason='Run the build-dependent native-task-test task')
 
 
-def refusal_list_reply(body):
+def side_check_reply(body):
     first = body['messages'][0] if body['messages'] else {}
-    if first.get('role') == 'system' and first.get('content', '').startswith('You read one message a person typed to an assistant.'):
-        return {'choices': [{'message': {'role': 'assistant', 'content': json.dumps({'refusals': []})}, 'finish_reason': 'stop'}]}
-    return None
+    content = first.get('content', '') if first.get('role') == 'system' else ''
+    if content.startswith('You read one message a person typed to an assistant.'):
+        answer = {'refusals': []}
+    elif content.startswith('You read one reply from an assistant to the person'):
+        answer = {'kind': 'outcome'}
+    else:
+        return None
+    return {'choices': [{'message': {'role': 'assistant', 'content': json.dumps(answer)}, 'finish_reason': 'stop'}]}
 
 
 def test_native_card_persistence_fixtures():
@@ -67,7 +72,7 @@ async def test_native_session_second_input_during_blocked_http_tool(tmp_path):
     @app.post('/v1/chat/completions')
     async def completion(request: Request):
         body = await request.json()
-        if (checked := refusal_list_reply(body)) is not None:
+        if (checked := side_check_reply(body)) is not None:
             return checked
         calls.append(body)
         question = next(message['content'] for message in reversed(body['messages']) if message['role'] == 'user')
@@ -129,7 +134,7 @@ async def test_native_session_process_restart_does_not_repeat_effect(tmp_path, s
     @app.post('/v1/chat/completions')
     async def completion(request: Request):
         body = await request.json()
-        if (checked := refusal_list_reply(body)) is not None:
+        if (checked := side_check_reply(body)) is not None:
             return checked
         question = next(message['content'] for message in reversed(body['messages']) if message['role'] == 'user')
         questions.append(question)
