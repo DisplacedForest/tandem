@@ -81,6 +81,7 @@ extension ChatStore {
     func ruleOfferStillAsks(_ subject: RuleOfferSubject, conversationID: String) -> Bool {
         ruleOfferStillAsks(subject.action, conversationID: conversationID)
             && !RuleOffer.settled(subject, records: ruleRecords, conversationID: conversationID)
+            && !(subject.toolID.map { pluginsAllows(toolID: $0) } ?? false)
     }
 
     func ruleOfferWaiting(in conversationID: String) -> Bool {
@@ -152,10 +153,10 @@ extension ChatStore {
         case .allowEverywhere:
             if let service = subject.service {
                 guard ServiceAllowConfirm.tool(service).accepts(confirmed) else { return }
-                let wide = RuleOffer.record(subject, conversationID: conversationID, everywhere: true, tag: tag)
-                let kept = ruleRecords.contains { RuleOffer.same($0, wide) }
+                guard let toolID = subject.toolID, let tag else { show(.closed); return }
+                let kept = pluginsAllows(toolID: toolID)
                 guard kept || held != nil || ruleOfferStillAsks(subject, conversationID: conversationID) else { settle(.closed); return }
-                guard kept || addRuleRecord(wide) != nil else { show(.waiting, failed: true); return }
+                guard writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { show(.waiting, failed: true); return }
                 guard withdrawn() else { return }
                 settle(.allowedEverywhere)
                 return

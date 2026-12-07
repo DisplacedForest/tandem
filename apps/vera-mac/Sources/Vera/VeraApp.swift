@@ -86,6 +86,7 @@ struct VeraApp: App {
             artifactPersistenceEnabled: fixture == nil)
         storeInstance.followSavedCompanionName(of: configInstance)
         storeInstance.followServiceRemovals(of: configInstance)
+        storeInstance.followServiceSettings(of: configInstance)
         storeInstance.asksForCompanionName = fixture == nil
         storeInstance.asksForSystemAccess = fixture == nil
         storeInstance.companionNameResolver = { configInstance.suppliedAssistantName }

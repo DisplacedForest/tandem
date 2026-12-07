@@ -52,23 +52,29 @@ enum ServiceAllowSelftest {
         for place in [chat, work] {
             let offered = NativeCardChoices.offered(subject(), place: place)
             try require(offered.map(\.kind) == [.decline, .never, .allowAlways, .allowOnce], "A service change offers one standing allow: \(place)")
-            try require(offered[1].title == "Never allow post_update \(place.neverWords)" && offered[2].title == "Always allow post_update everywhere", "The choices name the tool: \(offered)")
+            try require(offered[1].title == "Never allow \u{201C}Post update\u{201D} \(place.neverWords)" && offered[2].title == "Always allow \u{201C}Post update\u{201D} everywhere", "The choices name the tool: \(offered)")
             let records = NativeCardChoices.records(.allowAlways, subject: subject(), place: place, originMessageID: nil)
-            try require(records.count == 1 && records[0].scope == .everywhere && records[0].toolID == "mcp_one" && records[0].statement == "Always allow: post_update in Synthetic tracker",
-                        "Always allow saves one rule for the tool: \(records)")
+            var tagged = subject()
+            tagged.targets = [NativeRuleTarget.make(.service, "tag:one")].compactMap { $0 }
+            try require(records.isEmpty && NativeCardChoices.records(.allowAlways, subject: tagged, place: place, originMessageID: nil).isEmpty,
+                        "Always allow everywhere saves no rule record: \(records)")
+            try require(NativeCardChoices.setting(.allowAlways, subject: tagged) == NativeServiceSetting(tag: "tag:one", toolID: "mcp_one", allowed: true)
+                        && NativeCardChoices.setting(.allowAlways, subject: subject()) == nil && NativeCardChoices.setting(.never, subject: tagged) == nil,
+                        "Always allow everywhere sets that one tool in the service's settings")
+            try require(NativeCardChoices.records(.never, subject: tagged, place: place, originMessageID: nil).count == 1, "A never is still a saved rule")
         }
         var request = NativeToolConfirmationRequest(activity: NativeToolActivity(id: "a", toolID: "mcp_one", name: "mcp_one", title: "x", round: 1, request: "{}", result: nil,
                                                                                  state: .pending, confirmationRequired: true))
         request.subject = subject()
         request.choices = NativeCardChoices.offered(subject(), place: chat)
         let shown = CardAnswers.chat(request)
-        try require(shown.allowMenu.map(\.title) == ["Always allow post_update everywhere"] && shown.allowMenu[0].note == "Everything it can do in Synthetic tracker"
-                    && shown.declineMenu.map(\.title) == ["Never allow post_update in this chat"], "The chat menus hold one item each: \(shown)")
+        try require(shown.allowMenu.map(\.title) == ["Always allow \u{201C}Post update\u{201D} everywhere"] && shown.allowMenu[0].note == "Everything it can do in Synthetic tracker"
+                    && shown.declineMenu.map(\.title) == ["Never allow \u{201C}Post update\u{201D} in this chat"], "The chat menus hold one item each: \(shown)")
         let wires = NativeCardChoices.offered(subject(), place: work).map { NativeCardChoices.wire($0, subject: subject()) }
         try require(wires == ["decline", "never", NativeCardChoices.serviceAlways, "approve"] && NativeCardChoices.kind(wire: NativeCardChoices.serviceAlways) == .allowAlways,
                     "Handed-off work uses an answer an earlier version can't read: \(wires)")
         let task = CardAnswers.task(choices: wires, covers: NativeCardChoices.scope(subject()), neverTitle: "Never allow post_update for this", service: first)
-        try require(task.allowMenu == [CardMenuItem(id: NativeCardChoices.serviceAlways, title: "Always allow post_update everywhere", note: "Everything it can do in Synthetic tracker")],
+        try require(task.allowMenu == [CardMenuItem(id: NativeCardChoices.serviceAlways, title: "Always allow \u{201C}Post update\u{201D} everywhere", note: "Everything it can do in Synthetic tracker")],
                     "The handed-off menu holds the same item: \(task.allowMenu)")
         for text in (shown.allowMenu + task.allowMenu).map(\.spoken) {
             try require(!text.contains("in this chat") && !text.contains("for this"), "An allow never names the chat: \(text)")
@@ -82,7 +88,7 @@ enum ServiceAllowSelftest {
 
     static func confirm() throws {
         let asked = ServiceAllowConfirm.tool(NativeServiceTool(tool: "HassSynthetic", service: "Den", detail: " Opens the vent.\nFor gates, this unlatches. "))
-        try require(asked.question == "Allow everything HassSynthetic can do in Den without asking?" && asked.quotes.map(\.text) == ["Opens the vent.\nFor gates, this unlatches."],
+        try require(asked.question == "Allow everything \u{201C}HassSynthetic\u{201D} can do in Den without asking?" && asked.quotes.map(\.text) == ["Opens the vent.\nFor gates, this unlatches."],
                     "The confirm shows the server's own words: \(asked)")
         try require(ServiceAllowConfirm.tool(NativeServiceTool(tool: "x", service: "Den", detail: " ")).quotes.map(\.text) == ["Den doesn't describe it."], "A tool with no description says so")
         let answers = CardAnswers.task(choices: [NativeCardChoices.serviceAlways, "never"], covers: nil, neverTitle: "Never", service: first)
@@ -132,8 +138,10 @@ enum ServiceAllowSelftest {
             return (harness, connection, id, server.ruleTag)
         }
         let saving = ServiceAllowSaved()
+        let written = ServiceSettingsWritten()
         var (asked, connection, id, binding) = try await harness()
         asked.environment.saveRules = { drafts in saving.add(drafts); return true }
+        asked.environment.writeSetting = { setting in written.write(setting) }
         _ = try asked.create("Post the update")
         let paused = try await asked.runUntilSettled()
         let decision = try asked.decision(paused)
@@ -153,11 +161,45 @@ enum ServiceAllowSelftest {
         try require(!decisionValue.accepts(NativeCardChoices.serviceAlways) && decisionValue.accepts(NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(shown).confirmed))
                     && !decisionValue.accepts(NativeCardChoices.confirmedWire(ServiceAllowConfirmed(digest: "wrong"))) && decisionValue.accepts("approve"),
                     "The wide answer is sent only with its confirm")
+        written.failing = true
         try asked.reply(wrong, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(shown).confirmed), digest: try asked.decision(wrong)["digest"] as? String)
+        let unsaved = try await asked.runUntilSettled()
+        let waitingAgain = try asked.decision(unsaved)
+        try require(unsaved.state == .needsDecision && connection.count("post_update") == 0 && saving.all.isEmpty && written.all.isEmpty
+                    && waitingAgain["notice"] as? String == NativeCardChoices.notSaved && waitingAgain["choices"] as? [String] == decision["choices"] as? [String],
+                    "A failed settings write leaves the card waiting with its line, runs nothing and saves nothing: \(waitingAgain)")
+        written.failing = false
+        try asked.reply(unsaved, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(shown).confirmed), digest: waitingAgain["digest"] as? String)
         let done = try await asked.runUntilSettled()
-        try require(done.state == .completed && connection.count("post_update") == 1 && saving.all.map(\.scope) == [.everywhere] && saving.all.map(\.toolID) == [id],
-                    "The confirmed answer saves the tool and runs it: \(saving.all)")
-        try require(saving.all.allSatisfy { $0.target == NativeRuleTarget.make(.service, binding) }, "The handed-off answer saves the service's binding")
+        try require(done.state == .completed && connection.count("post_update") == 1 && saving.all.isEmpty
+                    && written.all == [NativeServiceSetting(tag: binding, toolID: id, allowed: true)],
+                    "The confirmed answer sets the tool in the service's settings, saves no rule and runs it: \(saving.all) \(written.all)")
+
+        let late = ServiceSettingsWritten()
+        var (expiring, lateConnection, _, _) = try await harness()
+        expiring.environment.writeSetting = { late.write($0) }
+        _ = try expiring.create("Post the update")
+        let lateCard = try await expiring.runUntilSettled()
+        let lateDecision = try expiring.decision(lateCard)
+        let lateShown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: lateDecision["service"] ?? [:]))
+        expiring.clock.advance(NativeEffectProposal.lifetime + 60)
+        try expiring.reply(lateCard, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(lateShown).confirmed), digest: lateDecision["digest"] as? String)
+        _ = try await expiring.runUntilSettled()
+        try require(lateConnection.count("post_update") == 0 && late.all.isEmpty, "An approval that expired saves nothing and runs nothing: \(late.all)")
+
+        let stopped = ServiceSettingsWritten()
+        var (refusing, stoppedConnection, _, _) = try await harness()
+        refusing.environment.writeSetting = { stopped.write($0) }
+        _ = try refusing.create("Post the update")
+        let stopCard = try await refusing.runUntilSettled()
+        let stopDecision = try refusing.decision(stopCard)
+        let stopShown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: stopDecision["service"] ?? [:]))
+        var notAllowed = NativeRules.defaults
+        notAllowed.set(.handOff, for: .serviceChanges)
+        refusing.rules.setGlobal(notAllowed)
+        try refusing.reply(stopCard, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(stopShown).confirmed), digest: stopDecision["digest"] as? String)
+        _ = try await refusing.runUntilSettled()
+        try require(stoppedConnection.count("post_update") == 0 && stopped.all.isEmpty, "With service changes not allowed, the wide answer saves nothing and runs nothing: \(stopped.all)")
 
         let earlier = ServiceAllowSaved()
         var (waiting, held, _, heldBinding) = try await harness()
@@ -178,6 +220,8 @@ enum ServiceAllowSelftest {
         let store = ChatStore(nativeConfig: config, nativeTransport: ServiceAllowTransport(ids), repository: try LocalChatRepository(inMemory: true),
                               nativeEnabledToolIDs: Set(ids.values), nativeMCP: manager, artifactPersistenceEnabled: false)
         await store.connect()
+        let (_, disk) = ServiceSettingSelftest.wire(store, manager, server)
+        func allowed(_ name: String) -> Bool { manager.servers.first?.configuration.permissions.allows(name) == true }
         guard let offerStore = store.ruleOfferStore else { throw NativeTaskFixture.Failure.assertion("The offer store opens") }
         func turn(_ name: String) async throws -> Bool {
             guard let id = store.selectedID else { throw NativeTaskFixture.Failure.assertion("A chat is selected") }
@@ -222,7 +266,7 @@ enum ServiceAllowSelftest {
 
         let (here, message, offer) = try await reach("post_update")
         guard let subject = offer.subject, subject.toolID == ids["post_update"] else { throw NativeTaskFixture.Failure.assertion("The offer covers the tool: \(offer)") }
-        try require(offer.action == nil && offer.actionName == RuleOfferSubject.toolName && RuleOfferCopy.question(subject) == "Stop asking before post_update in Synthetic tracker in this chat?",
+        try require(offer.action == nil && offer.actionName == RuleOfferSubject.toolName && RuleOfferCopy.question(subject) == "Stop asking before \u{201C}Post update\u{201D} in Synthetic tracker in this chat?",
                     "The offer names the tool and an earlier version can't read it as every service")
         let round = try JSONDecoder().decode(NativeRuleOffer.self, from: JSONEncoder().encode(offer))
         try require(round == offer, "The offer survives a save")
@@ -241,10 +285,11 @@ enum ServiceAllowSelftest {
         try require(shown(wide).first?.1.state == .waiting && store.ruleRecords.count == before, "Allow everywhere without its confirm saves nothing and leaves the offer")
         guard let wideService = wideOffer.service else { throw NativeTaskFixture.Failure.assertion("The offer carries the tool") }
         store.answerRuleOffer(.allowEverywhere, messageID: wideMessage, blockID: wideOffer.blockID, confirmed: ServiceAllowConfirm.tool(wideService).confirmed, everywhere: { _ in true })
-        try require(shown(wide).first?.1.state == .allowedEverywhere && store.ruleRecords.contains { $0.scope == .everywhere && $0.toolID == ids["close_update"] }
-                    && store.nativeRules.choice(for: .serviceChanges) == .ask, "Allow everywhere covers that tool and leaves the setting")
-        try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["close_update"] }.allSatisfy { $0.target == tag },
-                    "The offer's wide allow carries the service's binding")
+        try require(shown(wide).first?.1.state == .allowedEverywhere && !store.ruleRecords.contains { $0.toolID == ids["close_update"] && $0.status != .revoked }
+                    && allowed("close_update") && !allowed("post_update") && store.nativeRules.choice(for: .serviceChanges) == .ask,
+                    "Allow everywhere on the offer sets that one tool in the service's settings, saves no rule and leaves the Rules setting")
+        _ = try chat()
+        try require(!(try await turn("close_update")), "The tool allowed from the offer runs with no card in another chat")
 
         let (stale, staleMessage, staleOffer) = try await reach("post_update")
         let servers = manager.servers.map(\.configuration)
@@ -265,6 +310,21 @@ enum ServiceAllowSelftest {
         try require(try offerStore.turnedOff(RuleOfferSubject.toolName + ":other"), "An earlier don't offer again for services covers every tool")
 
         _ = try chat()
+        try require(store.sendText("Please use (post_update) now"), "The message sends")
+        for _ in 0..<1000 where store.turnConfirmations.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        guard let (stopMessage, stopCard) = store.turnConfirmations.first.map({ ($0.key, $0.value) }), let stopService = stopCard.subject?.service else {
+            throw NativeTaskFixture.Failure.assertion("The card waits")
+        }
+        var notAllowed = NativeRules.defaults
+        notAllowed.set(.handOff, for: .serviceChanges)
+        store.nativeRuleSource.setGlobal(notAllowed)
+        store.resolveTurnConfirmation(stopMessage, decision: .allowAlways, requestID: stopCard.id, token: store.turnConfirmationTokens[stopMessage],
+                                      confirmed: ServiceAllowConfirm.tool(stopService).confirmed)
+        for _ in 0..<1000 where !store.turnExecutions.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        store.nativeRuleSource.setGlobal(store.nativeRules)
+        try require(!allowed("post_update"), "With service changes not allowed, the wide answer on a chat card saves nothing")
+
+        _ = try chat()
         try require(store.sendText("Please use (move_update) now"), "The message sends")
         for _ in 0..<1000 where store.turnConfirmations.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         guard let (cardMessage, card) = store.turnConfirmations.first.map({ ($0.key, $0.value) }), let cardService = card.subject?.service else {
@@ -273,26 +333,58 @@ enum ServiceAllowSelftest {
         let kept = store.ruleRecords.count
         for given in [nil, ServiceAllowConfirmed(digest: "wrong"), ServiceAllowConfirm.tool(first).confirmed] {
             store.resolveTurnConfirmation(cardMessage, decision: .allowAlways, requestID: card.id, token: store.turnConfirmationTokens[cardMessage], confirmed: given)
-            try require(store.turnConfirmations[cardMessage]?.id == card.id && store.ruleRecords.count == kept, "The wide answer without its own confirm saves nothing and the card waits")
+            try require(store.turnConfirmations[cardMessage]?.id == card.id && store.ruleRecords.count == kept && !allowed("move_update"),
+                        "The wide answer without its own confirm saves nothing and the card waits")
         }
+        disk.failing = { _ in true }
+        store.resolveTurnConfirmation(cardMessage, decision: .allowAlways, requestID: card.id, token: store.turnConfirmationTokens[cardMessage],
+                                      confirmed: ServiceAllowConfirm.tool(cardService).confirmed)
+        try require(store.turnConfirmations[cardMessage]?.id == card.id && store.turnConfirmations[cardMessage]?.notice == NativeCardChoices.notSaved
+                    && store.ruleRecords.count == kept && !allowed("move_update") && store.rulesNotice == nil,
+                    "A failed settings write leaves the card waiting with its line and saves nothing")
+        disk.failing = nil
         store.resolveTurnConfirmation(cardMessage, decision: .allowAlways, requestID: card.id, token: store.turnConfirmationTokens[cardMessage],
                                       confirmed: ServiceAllowConfirm.tool(cardService).confirmed)
         for _ in 0..<1000 where !store.turnExecutions.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
-        try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["move_update"] }.count == 1, "The confirmed answer saves the tool")
-        try require(store.ruleRecords.filter { $0.scope == .everywhere && $0.toolID == ids["move_update"] }.allSatisfy { $0.target == tag },
-                    "The chat card's wide allow carries the service's binding")
+        try require(allowed("move_update") && store.ruleRecords.count == kept && store.rulesNotice == nil,
+                    "The confirmed answer sets the tool in the service's settings and saves no rule")
 
-        guard let narrow = store.addRuleRecord(NativeRuleRecord(scope: .conversation(mixed), action: .serviceChanges, toolID: ids["move_update"], effect: .allow, statement: "Always allow: move_update")),
+        guard let narrow = store.addRuleRecord(NativeRuleRecord(scope: .conversation(mixed), action: .serviceChanges, toolID: ids["post_update"], target: tag,
+                                                                effect: .allow, statement: "Always allow: post_update")),
               let narrowRow = store.serviceRuleRows(serviceID: server.id).first(where: { $0.id == narrow.id }), let needed = narrowRow.confirm else { throw NativeTaskFixture.Failure.assertion("The row can be widened") }
-        try require(narrowRow.sentence == "Always allow \u{201C}Move update\u{201D}" && !narrowRow.sentence.contains("_"),
+        try require(narrowRow.sentence == "Always allow \u{201C}Post update\u{201D}" && !narrowRow.sentence.contains("_"),
                     "A connected service's row names the tool in plain words through the live service: \(narrowRow.sentence)")
         try require(needed.question == "Allow everything this tool can do in Synthetic tracker without asking?", "Its widening question is plain too: \(needed.question)")
         try require(!store.widenRule(narrowRow) && !store.widenRule(narrowRow, confirmed: ServiceAllowConfirmed(digest: "wrong"))
-                    && store.ruleRecords.first { $0.id == narrow.id }?.scope == .conversation(mixed), "Apply everywhere without its confirm saves nothing")
-        try require(store.widenRule(narrowRow, confirmed: needed.confirmed) && store.ruleRecords.first { $0.id == narrow.id }?.scope == .everywhere, "Apply everywhere saves once confirmed")
+                    && store.ruleRecords.first { $0.id == narrow.id }?.scope == .conversation(mixed) && !allowed("post_update"), "Apply everywhere without its confirm saves nothing")
+        disk.failing = { _ in true }
+        try require(!store.widenRule(narrowRow, confirmed: needed.confirmed) && store.ruleRecords.first { $0.id == narrow.id }?.status == .active && !allowed("post_update"),
+                    "Apply everywhere whose settings write fails keeps the chat's rule")
+        disk.failing = nil
+        try require(store.widenRule(narrowRow, confirmed: needed.confirmed) && allowed("post_update")
+                    && store.ruleRecords.first { $0.id == narrow.id }.map { $0.status == .revoked } ?? true,
+                    "Apply everywhere sets the tool in the service's settings and withdraws the chat's rule")
 
         let old = NativeRuleOffer(id: "old", action: .serviceChanges)
         try require(!old.open && old.subject == .action(.serviceChanges) && NativeRuleOffer(id: "kept", action: .commands).open, "A waiting offer for every service is closed")
+    }
+}
+
+final class ServiceSettingsWritten: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [NativeServiceSetting] = []
+    private var refusing = false
+    var all: [NativeServiceSetting] { lock.withLock { held } }
+    var failing: Bool {
+        get { lock.withLock { refusing } }
+        set { lock.withLock { refusing = newValue } }
+    }
+    func write(_ setting: NativeServiceSetting) -> Bool {
+        lock.withLock {
+            guard !refusing else { return false }
+            held.append(setting)
+            return true
+        }
     }
 }
 

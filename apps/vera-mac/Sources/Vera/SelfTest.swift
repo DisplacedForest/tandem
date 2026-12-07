@@ -658,6 +658,7 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: mcp address book \(error)"); exit(1) }
         do { try await ServiceAllowSelftest.run() } catch { print("SELFTEST ERROR: service allow \(error)"); exit(1) }
         do { try await ServiceRulesSelftest.run() } catch { print("SELFTEST ERROR: service rules \(error)"); exit(1) }
+        do { try await ServiceSettingSelftest.run() } catch { print("SELFTEST ERROR: service settings \(error)"); exit(1) }
         do { try await ServicePluginRulesSelftest.run() } catch { print("SELFTEST ERROR: service plugin rules \(error)"); exit(1) }
         do { try await ServiceRulesStoreSelftest.run() } catch { print("SELFTEST ERROR: service rules store \(error)"); exit(1) }
         do { try await NativeMCPChangesSelftest.run() }

@@ -160,9 +160,13 @@ enum RuleRows {
     static func quoted(_ name: String, verbatim: Bool = false, service: String? = nil) -> String {
         let text = plain(name)
         guard !text.isEmpty else { return "" }
+        return "\u{201C}\(verbatim ? text : readableTool(text, service: service))\u{201D}"
+    }
+
+    static func readableTool(_ name: String, service: String?) -> String {
+        let text = plain(name)
         let words = text.split(separator: " ")
-        let shown = !verbatim && words.count == 1 && selectorWord(words[0]) ? toolName(raw: text, service: service) : text
-        return "\u{201C}\(shown)\u{201D}"
+        return words.count == 1 && selectorWord(words[0]) ? toolName(raw: text, service: service) : text
     }
 
     static func savedParts(_ record: NativeRuleRecord, services: [String] = []) -> (tool: String, service: String)? {

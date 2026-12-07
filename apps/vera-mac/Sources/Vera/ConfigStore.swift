@@ -260,6 +260,25 @@ final class ConfigStore: ObservableObject {
         do { try commitNativeMCPServers(rows, pruning: []); return true } catch { return false }
     }
 
+    func setNativeMCPPermission(_ setting: NativeServiceSetting) -> Bool {
+        var rows = nativeMCPServerRows
+        let servers = rows.map { NativeMCPServerConfiguration.load(["native_mcp_servers": [$0]]).0.first }
+        guard let index = servers.firstIndex(where: { $0.map { !$0.locked && $0.ruleTag == setting.tag } ?? false }),
+              let server = servers[index], !NativeMCPAddressBook.unresolved(rows[index]) else { return false }
+        var name: String?
+        if let toolID = setting.toolID {
+            let known = Array(server.readTools) + Array(server.actTools) + server.permissions.tools
+                + nativeMCP.servers.filter { $0.id == server.id }.flatMap { $0.tools.map(\.remoteName) }
+            guard let found = known.first(where: { server.toolID($0) == toolID }) else { return false }
+            name = found
+        }
+        let next = server.permissions.setting(name, allowed: setting.allowed)
+        guard NSDictionary(dictionary: readConfiguration()).isEqual(to: nativeMCPAddresses.stripped(raw)) else { return false }
+        guard next != server.permissions else { return true }
+        rows[index] = next.applying(to: rows[index])
+        do { try commitNativeMCPServers(rows, pruning: []); return true } catch { return false }
+    }
+
     func setNativeMCPTool(_ record: NativeMCPToolRecord, enabled: Bool) throws {
         var rows = nativeMCPServerRows
         guard let index = rows.firstIndex(where: { ($0["id"] as? String)?.lowercased() == record.server.id }) else {
