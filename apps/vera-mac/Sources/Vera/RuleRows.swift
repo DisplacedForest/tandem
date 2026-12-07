@@ -140,13 +140,13 @@ enum RuleRows {
         return keepCase ? first : lead.lowercased() + first.dropFirst()
     }
 
-    static func plainTool(title: String, detail: String?, service: String?, titled: Bool = false) -> String {
+    static func plainTool(title: String, detail: String?, service: String?, titled: Bool = true) -> String {
         let name = plain(title)
         let owner = plain(service ?? "")
-        if !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
+        if titled, !name.isEmpty, !titleInternal(name) { return owner.isEmpty ? name : "\(name) in \(owner)" }
         let what = doesWhat(detail)
         if !what.isEmpty, !readsInternal(what), !holdsSelector(what) { return owner.isEmpty ? what : "\(owner) (\(what))" }
-        let shown = quoted(name, verbatim: titled, service: owner.isEmpty ? nil : owner)
+        let shown = titled ? quoted(name, verbatim: true) : quoted(toolName(raw: name, service: owner.isEmpty ? nil : owner), verbatim: true)
         return owner.isEmpty || shown.isEmpty ? shown : "\(shown) in \(owner)"
     }
 
@@ -417,7 +417,8 @@ enum RuleRows {
         let name = live ?? savedParts(record, services: places.serviceNames(for: record))?.tool ?? ""
         let names = places.serviceNames(for: record)
         let service = names.count == 1 ? names[0] : nil
-        let shown = name.isEmpty ? fallbackTool : quoted(name, verbatim: titled, service: service)
+        let raw = live != nil && !titled
+        let shown = name.isEmpty ? fallbackTool : raw ? quoted(toolName(raw: name, service: service), verbatim: true) : quoted(name, verbatim: titled, service: service)
         if let target = record.target, target.kind == .conditions { return "\(lead) \(shown)" + conditions(target) }
         return "\(lead) \(shown)"
     }

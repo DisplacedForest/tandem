@@ -77,6 +77,10 @@ enum ServicePluginRulesSelftest {
                     "Nothing is removed while a set-up service isn't connected, even one that declares its tools, since it may offer more than it declares")
         try require(ChatStore.ownerless(records, servers: live + [NativeMCPServerState(configuration: reporting)]).isEmpty,
                     "Nothing is removed while a set-up service hasn't listed its tools")
+        var listedNone = NativeMCPServerState(configuration: reporting)
+        listedNone.connected = true
+        try require(Set(ChatStore.ownerless(records, servers: live + [listedNone])) == [gone.id, goneNever.id],
+                    "A service that connected and listed no tools has a known, empty list, so it doesn't hold the cleanup back")
         let locked = try NativeMCPServerConfiguration(id: UUID().uuidString, name: "Synthetic lock", endpoint: URL(string: "https://lock.example")!,
                                                       readTools: [], actTools: ["x_item"], locked: true)
         try require(ChatStore.ownerless(records, servers: [NativeMCPServerState(configuration: locked)]).isEmpty,

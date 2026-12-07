@@ -101,9 +101,10 @@ extension SelfTest {
                     "A product name stays as written")
         try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: "Calls a Home Assistant tool.", service: nil) == "calls a Home Assistant tool",
                     "A tool file with an internal title uses what it does")
-        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil) == "\u{201C}Call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
+        try require(RuleRows.plainTool(title: "call_ha_mcp_tool", detail: nil, service: nil, titled: false) == "\u{201C}Call ha mcp tool\u{201D}", "With nothing else a raw name is quoted in readable words")
         try require(RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub", titled: true) == "\u{201C}Set_Widget\u{201D} in Hub"
-                    && RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub") == "\u{201C}Set Widget\u{201D} in Hub",
+                    && RuleRows.plainTool(title: "Set_Widget", detail: nil, service: "Hub", titled: false) == "\u{201C}Set Widget\u{201D} in Hub"
+                    && RuleRows.plainTool(title: "SetWidget", detail: nil, service: "Hub", titled: false) == "\u{201C}Set widget\u{201D} in Hub",
                     "A title the service sent is quoted exactly, and only a bare raw name is made readable")
         let nested = NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: "mcp-nested", target: nil, effect: .allow,
                                       statement: "Always allow: set_widget in Tools in Studio", origin: .confirmCard, originConversationID: nil,
@@ -159,6 +160,9 @@ extension SelfTest {
         inSheet.toolLabels = ["mcp-ha-call": "set_widget"]
         try require(RuleRows.row(savedWithService, places: inSheet, now: now, calendar: .current, inService: true).line.plain(name: nil)
                     == "Always allow \u{201C}Set widget\u{201D}, everywhere", "A tool with no title is quoted in readable words in the sheet")
+        inSheet.toolLabels = ["mcp-ha-call": "SetWidget"]
+        try require(RuleRows.row(savedWithService, places: inSheet, now: now, calendar: .current, inService: true).line.plain(name: nil)
+                    == "Always allow \u{201C}Set widget\u{201D}, everywhere", "A capitalised raw name with no title reads the same way as in the tool list")
         let savedOnly = RuleRows.row(savedWithService, places: RulePlaces(), now: now, calendar: .current, inService: true)
         try require(savedOnly.line.plain(name: nil) == "Always allow \u{201C}Call HA-MCP Tool\u{201D}, everywhere" && !savedOnly.line.plain(name: nil).contains("Home Assistant"),
                     "A disconnected tool's row in the sheet uses the saved name without the service: \(savedOnly.line.plain(name: nil))")

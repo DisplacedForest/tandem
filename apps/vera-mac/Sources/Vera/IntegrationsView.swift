@@ -996,7 +996,11 @@ struct IntegrationsManageSheet: View {
             let savedRules = rulesChanged >= 0 ? store.serviceRuleRows(serviceID: target.id) : []
             if !savedRules.isEmpty {
                 IntegrationsField(label: RuleRows.sectionTitle) {
-                    VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) }
+                    if savedRules.count <= 4 {
+                        VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) }
+                    } else {
+                        ShotSafeScroll(renderSafe: renderSafe) { VStack(alignment: .leading, spacing: 6) { SavedRuleList(rows: savedRules) } }.frame(height: 240)
+                    }
                 }
             }
             IntegrationsField(label: IntegrationsText.signIn, help: hasSignInDetails ? nil : IntegrationsText.accountSignInNote) {

@@ -132,7 +132,7 @@ extension ChatStore {
     }
 
     nonisolated static func inventoryKnown(_ server: NativeMCPServerState) -> Bool {
-        !server.configuration.locked && server.connected && !server.tools.isEmpty
+        !server.configuration.locked && server.connected
     }
 
     nonisolated static func ownerless(_ records: [NativeRuleRecord], servers: [NativeMCPServerState]) -> [String] {
