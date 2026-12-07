@@ -1002,7 +1002,7 @@ struct NativeToolLoop: Sendable {
                                 case .change(let rule):
                                     content = promise.unchanged(rule)
                                 case .unknown:
-                                    content = NativeCompanionPromiseCheck.noted(content)
+                                    content = heldLine ?? NativeCompanionPromiseCheck.noted(content)
                                 case .finished:
                                     break
                                 }
@@ -1031,6 +1031,7 @@ struct NativeToolLoop: Sendable {
                             }
                         }
                         if heldLine != nil, !last.toolCalls.isEmpty, let promise {
+                            content = ""
                             heldLine = nil
                             await promise.settle(nil)
                         }

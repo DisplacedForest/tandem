@@ -50,6 +50,8 @@ enum ReplyClaimEveryChatSelftest {
             try await mixedRetry(place, first: falseSave, then: willSave)
             try await mixedRetry(place, first: willSave, then: falseSave)
             try await retryFailsAfterClaiming(place)
+            try await retryClaimsBesideATool(place)
+            try await retryUnreadable(place)
             try await realChange(place)
             try await plainAnswer(place)
             try await claimedRule(place)
@@ -122,6 +124,36 @@ enum ReplyClaimEveryChatSelftest {
         }
         try require(shown == NativeCompanionPromise.nothingDone && !shown.contains(falseSave),
                     "In \(place.rawValue), a retry that streams the claim again and then fails keeps the held line: \(shown)")
+    }
+
+    nonisolated static let couldNot = "I couldn't save it: the folder refused the write."
+
+    static func retryClaimsBesideATool(_ place: Place) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: kind) { _, messages in
+            if Talk.answered(messages) { return Talk.say(couldNot) }
+            if workRetried(messages) {
+                return NativeChatStreamSnapshot(content: falseSave, toolCalls: [Talk.call("write_nowhere", [:])], finishReason: "tool_calls")
+            }
+            return Talk.say(falseSave)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
+        try require(!answer.text.contains(falseSave) && answer.text.contains(couldNot),
+                    "In \(place.rawValue), text sent beside a retry's tool call isn't shown, only what follows the tool's result: \(answer.text)")
+    }
+
+    static func retryUnreadable(_ place: Place) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: { _ in judged.value == 1 ? "{\"kind\": \"work\"}" : "not json" }) { _, _ in
+            Talk.say(falseSave)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
+        try require(answer.text == NativeCompanionPromise.nothingDone,
+                    "In \(place.rawValue), an unreadable verdict on the retry keeps the held line: \(answer.text)")
     }
 
     static func realChange(_ place: Place) async throws {
