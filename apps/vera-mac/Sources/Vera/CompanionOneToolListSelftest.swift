@@ -111,8 +111,15 @@ extension SelfTest {
                     && line == CompanionSentence.plain(CompanionErrorCopy.loadLead, name: store.companionName),
                     "The notice says what is paused and why, with no reason text: \(line)")
         try require(!line.lowercased().contains("setting") && !line.lowercased().contains("service"), "The notice names no settings or services")
+        var missed = try NativeSchedule(owner: .dot, workerType: "research", title: "Morning check", instruction: "Check the trays",
+                                        cadence: .daily(minuteOfDay: 420), timeZone: TimeZone(identifier: "UTC")!)
+        missed.nextRunAt = Date().addingTimeInterval(-60)
+        try store.nativeScheduleStore?.save(missed)
         store.setDotState(.active)
         try require(store.dotProfileReady && !store.isDotPaused && store.companionConfigurationError == nil, "Resume saves a fresh state and clears the notice")
+        let after = try store.nativeScheduleStore?.all().first { $0.id == missed.id }
+        try require((after?.nextRunAt ?? .distantPast) > Date() && store.dotProfile.resumedAt != nil,
+                    "A run that came due while the state couldn't be read is skipped on Resume, not caught up")
         try require(store.turnConsentedToolIDs(conversationID: threadID, mentions: []) == enabled, "Resuming restores only what Settings allows")
         try require(store.companionWorkerTools()?.enabled.isSubset(of: enabled.union(store.companionWorkerRelay.extraTools.map(\.id))) == true,
                     "Handed-off work gets only what Settings allows")

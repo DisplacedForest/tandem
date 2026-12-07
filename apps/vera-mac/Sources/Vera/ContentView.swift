@@ -542,7 +542,11 @@ struct ChatPane: View {
             } else if store.section == .vera || store.isVeraThread(conversation?.id) {
                 CompanionOpeningView(error: store.companionOpeningErrorLine,
                                      needsConnection: store.repository != nil && !store.pendingProfileAvailable,
-                                     canRetry: store.repository != nil) {
+                                     canRetry: store.repository != nil,
+                                     resume: store.companionConfigurationError?.lead == CompanionErrorCopy.loadLead ? {
+                                         store.setDotState(.active)
+                                         store.openVeraThread()
+                                     } : nil) {
                     store.chatConfigurationError = nil
                     store.prepareCompanionThread()
                     store.openVeraThread()

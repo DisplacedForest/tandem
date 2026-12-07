@@ -68,7 +68,7 @@ extension ChatStore {
     func setDotState(_ state: NativeDotState) {
         guard dotProfile.state != state || !dotProfileReady else { return }
         let now = Date()
-        let resuming = dotProfile.state == .paused && state == .active
+        let resuming = (dotProfile.state == .paused || !dotProfileReady) && state == .active
         if resuming {
             skipMissedDotRuns(now: now)
         }
