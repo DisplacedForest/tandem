@@ -306,15 +306,22 @@ extension SelfTest {
         await dispatcher.stop()
 
         let effect = try store.create(workerType: "effect", payload: payload, idempotencyKey: "effect")
+        let inside = NativeTaskEngineCounter()
+        let (held, release) = AsyncStream<Void>.makeStream()
         let first = NativeTaskDispatcher(store: store, workers: [
-            "effect": NativeTaskWorker(timeoutSeconds: 5) { task in
-                try await Task.sleep(for: .milliseconds(150))
+            "effect": NativeTaskWorker(timeoutSeconds: 120) { task in
+                await inside.bump("entered")
+                for await _ in held { break }
+                try Task.checkCancellation()
                 return NativeTaskStepResult(state: .queued, checkpoint: try NativeTaskStore.canonical(["effects": 1]))
             },
-        ], pollSeconds: 0.02, graceSeconds: 0.5)
+        ], pollSeconds: 0.02, graceSeconds: 5)
         try await first.start()
-        _ = try await poll(seconds: 120) { try store.get(effect.id).state == .running }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        while await inside.count("entered") == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try require(await inside.count("entered") == 1 && (try store.get(effect.id)).state == .running, "The step is inside its work when it is stopped")
         await first.stop()
+        release.finish()
         let afterKill = try store.get(effect.id)
         try require(afterKill.state == .queued && afterKill.generation == 2, "Stopping mid-step leaves the task queued for a relaunch")
         try require(try NativeTaskStore.object(afterKill.checkpoint).isEmpty, "An interrupted step commits nothing")
