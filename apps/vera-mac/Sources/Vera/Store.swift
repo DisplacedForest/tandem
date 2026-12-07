@@ -169,6 +169,7 @@ final class ChatStore: ObservableObject {
     var preferenceClassifierTimeout: Duration = .seconds(30)
     var instructionCheckTimeout: Duration = NativeRequestAuthorizer.standardDeadline
     var requestAuthorization: NativeRequestAuthorizer.Transport?
+    var companionChangeSettled: (@MainActor (NativeConversationTurn, String?) -> Void)?
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
     nonisolated let permissionCheckSink = NativePermissionCheckSink()
@@ -2645,7 +2646,24 @@ final class ChatStore: ObservableObject {
         let started = (try? nativeTaskRepository?.taskReferences(conversationID: turn.conversationID))??
             .contains { $0.origin.userMessageID == turn.userMessageID } ?? false
         guard !started else { return nil }
-        return NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
+        let resolver = ruleResolver(for: turn.conversationID, requestText: said)
+        check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
+        check.settle = { [weak self] line in
+            await self?.settleCompanionChange(line, turn: turn)
+        }
+        return check
+    }
+
+    func settleCompanionChange(_ line: String?, turn: NativeConversationTurn) {
+        guard turnOwned(turn), let execution = turnExecutions[turn.id], line != nil || execution.settlesTo != nil,
+              let location = turnLocation(turn) else { return }
+        execution.settlesTo = line
+        if line != nil { conversations[location.conversation].messages[location.reply].text = "" }
+        var saved = conversations[location.conversation].messages[location.reply]
+        if let line { saved.text = line }
+        scheduleTurnCheckpoint(turn, message: saved, ordinal: location.reply)
+        companionChangeSettled?(turn, line)
     }
 
     var previewAuthorizer: NativeRequestAuthorizer? {
@@ -2938,7 +2956,9 @@ final class ChatStore: ObservableObject {
                             let i = location.conversation
                             let replyIndex = location.reply
                             partialAnswer = snapshot.isPartial
-                            let (afterArt, arts) = Artifact.parse(snapshot.content)
+                            let settled = turnExecutions[turn.id]?.settlesTo
+                            let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
+                            let (afterArt, arts) = Artifact.parse(content)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
                             conversations[i].messages[replyIndex].ask = ask
@@ -2964,8 +2984,10 @@ final class ChatStore: ObservableObject {
                             }
                             setTurnStatus(snapshot.activities.last(where: { $0.state == .pending && $0.toolID != CompanionTalkTools.toolID })
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
-                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 {
-                                scheduleTurnCheckpoint(turn, message: conversations[i].messages[replyIndex], ordinal: replyIndex)
+                            if Date().timeIntervalSince(lastCheckpoint) >= 0.25 || settled != nil {
+                                var saved = conversations[i].messages[replyIndex]
+                                if let settled { saved.text = settled }
+                                scheduleTurnCheckpoint(turn, message: saved, ordinal: replyIndex)
                                 recordCanvasArtifacts(arts, conversationID: id,
                                                       messageID: conversations[i].messages[replyIndex].id.uuidString,
                                                       sources: conversations[i].messages[replyIndex].sources,
@@ -3036,6 +3058,7 @@ final class ChatStore: ObservableObject {
                     let i = location.conversation
                     let replyIndex = location.reply
                     let userIndex = location.user
+                    if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
                         ? "This answer stopped before another step could run. Check its settings before retrying."

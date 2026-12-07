@@ -30,6 +30,11 @@ enum NativeCompanionProfileTools {
         return nil
     }
 
+    static func shownChoice(_ value: String) -> NativeRuleChoice? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NativeRuleChoice.allCases.first { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame } ?? NativeRuleChoice(rawValue: trimmed)
+    }
+
     static func change(_ arguments: [String: NativeJSONValue]) throws -> (action: String, value: String, category: String?) {
         guard Set(arguments.keys).isSubset(of: ["action", "value", "category"]),
               let action = string(arguments["action"]),
@@ -41,9 +46,10 @@ enum NativeCompanionProfileTools {
         if action == "name" && value.count > 80 { throw NativeToolError.invalidArguments("Use a name of at most 80 characters.") }
         if action == "rule" {
             guard let category = string(arguments["category"]), let actionClass = NativeActionClass(rawValue: category),
-                  NativeActionClass.configurable.contains(actionClass), NativeRuleChoice(rawValue: value) != nil else {
+                  NativeActionClass.configurable.contains(actionClass), let choice = shownChoice(value) else {
                 throw NativeToolError.invalidArguments("Choose a configurable rule and a supported choice.")
             }
+            return (action, choice.rawValue, category)
         } else if arguments["category"] != nil {
             throw NativeToolError.invalidArguments("Only a rule change accepts a category.")
         }
@@ -120,13 +126,13 @@ extension ChatStore {
         let asks = NativeCompanionProfileAsks()
         var definition = NativeToolDefinition(id: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name,
             title: "Update companion profile",
-            description: "Changes one thing about the companion in this conversation: its name, a rule for how it handles a kind of action here, which connected services it may use, a lasting preference, or whether first-time setup is finished. When to use: the person wants the companion renamed, wants a kind of action set to Allowed, Ask first or Not allowed, wants a service connected or disconnected, states a preference to keep, or answers or skips setup. When not to use: a question about the current settings, which you answer directly; any other change, which this cannot make; a rule or a service the person's own message did not ask to change, which is refused. Effects: saves that one change; the app asks the person first before connecting a service or making a rule less strict. Inputs by action: name sets the name, up to 80 characters; rule needs category and a value of act for Allowed, ask for Ask first or hand_off for Not allowed, and cannot be less strict than the defaults in Settings; connect and disconnect take an exact service name from the list below; note saves value as a memory suggestion for the person to review and needs memory turned on; finish_setup takes an empty value. Returns result, a short sentence; confirm the change in one line. If it says the profile changed, read the current settings and propose the change once more; otherwise tell the person plainly why it could not be done. Services that can be connected or disconnected: " + (serviceNames.isEmpty ? "none" : serviceNames),
+            description: "Changes one thing about the companion in this conversation: its name, a rule for how it handles a kind of action here, which connected services it may use, a lasting preference, or whether first-time setup is finished. When to use: the person wants the companion renamed, wants a kind of action set to Allowed, Ask first or Not allowed, wants a service connected or disconnected, states a preference to keep, or answers or skips setup. When not to use: a question about the current settings, which you answer directly; any other change, which this cannot make; a rule or a service the person's own message did not ask to change, which is refused. Effects: saves that one change; the app asks the person first before connecting a service or making a rule less strict. Inputs by action: name sets the name, up to 80 characters; rule needs category and a value of Allowed, Ask first or Not allowed, and cannot be less strict than the defaults in Settings; connect and disconnect take an exact service name from the list below; note saves value as a memory suggestion for the person to review and needs memory turned on; finish_setup takes an empty value. Returns result, a short sentence; confirm the change in one line. If it says the profile changed, read the current settings and propose the change once more; otherwise tell the person plainly why it could not be done. Services that can be connected or disconnected: " + (serviceNames.isEmpty ? "none" : serviceNames),
             parameters: .object(["type": .string("object"), "properties": .object([
                 "action": .object(["type": .string("string"), "minLength": .number(1),
                                    "enum": .array(["name", "rule", "connect", "disconnect", "note", "finish_setup"].map { NativeJSONValue.string($0) }),
                                    "description": .string("Which change to make.")]),
                 "value": .object(["type": .string("string"), "minLength": .number(0),
-                                  "description": .string("The new value: the name, the rule choice (act for Allowed, ask for Ask first, hand_off for Not allowed), the exact service name, or the preference text. Up to 2000 characters; empty only for finish_setup.")]),
+                                  "description": .string("The new value: the name, the rule choice (Allowed, Ask first or Not allowed), the exact service name, or the preference text. Up to 2000 characters; empty only for finish_setup.")]),
                 "category": .object(["type": .string("string"), "minLength": .number(1),
                                      "enum": .array(NativeActionClass.configurable.map { NativeJSONValue.string($0.rawValue) }),
                                      "description": .string("For rule only: the kind of action the rule covers. Omit for every other action.")]),
@@ -198,6 +204,7 @@ extension ChatStore {
             try companionNameWriter(change.value)
             let effective = companionNameResolver.map { $0() } ?? change.value
             adoptAssistantName(effective)
+            settleCompanionChange(nil, turn: turn)
             guard CompanionSubject(effective).name == CompanionSubject(change.value).name else {
                 return .object(["result": .string("The name was saved, but a setting outside Tandem fixes the name, so it stays \(CompanionSubject(effective).inline). Tell the user that plainly.")])
             }
@@ -218,6 +225,7 @@ extension ChatStore {
             try repository.saveConversation(conversation)
             conversations[index] = conversation
             syncRuleSource()
+            settleCompanionChange(nil, turn: turn)
             return .object(["result": .string("Rule updated.")])
         case "connect", "disconnect":
             let matches = services.filter { $0.name == change.value }
@@ -246,6 +254,7 @@ extension ChatStore {
             NativeToolCallContext.effectStarts()
             try memoryRepository.saveProposal(proposal)
             reloadNativeMemory()
+            settleCompanionChange(nil, turn: turn)
             return .object(["result": .string("Preference saved as a memory suggestion for review.")])
         default: throw NativeToolError.invalidArguments("Unsupported profile change.")
         }
@@ -253,6 +262,7 @@ extension ChatStore {
         NativeToolCallContext.effectStarts()
         try profileStore.save(profile)
         dotProfile = profile
+        settleCompanionChange(nil, turn: turn)
         return .object(["result": .string("Profile updated.")])
     }
 }

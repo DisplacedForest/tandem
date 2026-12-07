@@ -33,6 +33,7 @@ final class NativeTurnExecution {
     var finalization: (state: NativeConversationTurn.State, message: Message, ordinal: Int)?
     var checkpoint: Task<Void, Never>?
     var pendingCheckpoint: (message: Message, ordinal: Int)?
+    var settlesTo: String?
     var checkpointFailingSince: Date?
     var completing: NativeConversationTurn.State?
     var answers: [String: NativeCardAnswer] = [:]
@@ -450,6 +451,7 @@ extension ChatStore {
               turn.state == .running || turn.state == .pending,
               let location = turnLocation(turn), let turnRepository else { return }
         var message = conversations[location.conversation].messages[location.reply]
+        if let settled = turnExecutions[turn.id]?.settlesTo { message.text = settled }
         message.state = .interrupted
         message.failure = reason
         if reason == "Stopped.", turn.mayHaveEffect {

@@ -106,8 +106,14 @@ extension SelfTest {
         try requireRetiredFree([tool.name, tool.title, tool.description, String(describing: tool.parameters)], "The profile tool")
         let toolText = tool.description + " " + String(describing: tool.parameters)
         try require(oldRuleChoiceWord(in: toolText) == nil, "The profile tool describes rule choices with the names the user sees: \(oldRuleChoiceWord(in: toolText) ?? "")")
-        try require(["act for Allowed", "ask for Ask first", "hand_off for Not allowed"].allSatisfy { tool.description.contains($0) && String(describing: tool.parameters).contains($0) },
-                    "The profile tool maps each visible choice to its unchanged value")
+        try require(tool.description.contains("Allowed, Ask first or Not allowed") && String(describing: tool.parameters).contains("Allowed, Ask first or Not allowed")
+                    && !toolText.contains("act for") && !toolText.contains("hand_off"),
+                    "The profile tool shows rule choices only by the names on the Rules screen")
+        for choice in NativeRuleChoice.allCases {
+            let shown = try NativeCompanionProfileTools.change(["action": .string("rule"), "category": .string(NativeActionClass.trash.rawValue), "value": .string(choice.title)])
+            let stored = try NativeCompanionProfileTools.change(["action": .string("rule"), "category": .string(NativeActionClass.trash.rawValue), "value": .string(choice.rawValue)])
+            try require(shown.value == choice.rawValue && stored.value == choice.rawValue, "\(choice.title) maps to its unchanged stored value")
+        }
         try require(NativeRuleChoice.allCases.map(\.rawValue) == ["act", "ask", "hand_off"], "The stored and wire values don't change")
         var refused = false
         do { _ = try NativeCompanionProfileTools.change(["action": .string(retiredWord), "value": .string("Grow tomatoes")]) } catch { refused = true }
