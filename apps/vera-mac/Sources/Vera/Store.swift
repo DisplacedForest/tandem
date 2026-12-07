@@ -49,9 +49,15 @@ final class ChatStore: ObservableObject {
     private(set) var memoryProbeGeneration = 0
     static let queuedMemoryTurnLimit = 20
     @Published var pendingHighlightMessageID: UUID? {
-        didSet { if pendingDocumentMessageID != pendingHighlightMessageID { pendingDocumentMessageID = nil } }
+        didSet {
+            if pendingDocumentMessageID != pendingHighlightMessageID { pendingDocumentMessageID = nil }
+            revealPane = nil
+        }
     }
     private(set) var pendingDocumentMessageID: UUID?
+    var revealPane: UUID?
+
+    func revealBelongs(to pane: UUID?) -> Bool { revealPane == nil || revealPane == pane }
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
     @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]
@@ -238,7 +244,9 @@ final class ChatStore: ObservableObject {
     nonisolated static let researchReplyRule = "Start longer research when the current request calls for it, and answer a quick question directly. When you start it, reply with one short first-person sentence that says what you'll do in the person's terms, without identifiers, implementation details, or saying where or how the result will arrive; it arrives in this conversation by itself. Report real blockers when relevant. Never wait for its report or claim it is complete."
     var nativeTaskResultDeliveries: [UUID: UUID?] = [:]
     @Published var highlightedTaskID: String?
-    @Published var pendingTaskReveal: String?
+    @Published var pendingTaskReveal: String? {
+        didSet { revealPane = nil }
+    }
     @Published private(set) var composerSend = ComposerSend()
     var taskRevealGeneration = 0
     var revealedCompanionWorkDecisionIDs: Set<String> = []

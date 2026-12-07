@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var fullScreen = false
     @State private var history = WindowHistory()
     @State private var companionProfile = CompanionProfileState(launchedAt: Date())
+    @State private var revealPane = UUID()
 
     private func select(_ item: AppSection) {
         switch item {
@@ -68,12 +69,13 @@ struct ContentView: View {
                 } else if chatSection, !companionThread, ConversationPresence.showsWorkPanel(
                     references: store.nativeTaskReferences, conversationID: store.selectedID,
                     wide: wideEnoughForWork, canvasOpen: store.showCanvas) {
-                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: store.revealOngoingWork)
+                    OngoingWorkPanel(conversationID: store.selectedID, onSelect: { store.revealOngoingWork($0, from: revealPane) })
                         .frame(width: OngoingWorkMetrics.panelWidth)
                 }
             }
             .background(Theme.ink)
         }
+        .environment(\.revealPane, revealPane)
         .modifier(WindowStripChrome(sidebarWide: sidebarWide, collapsed: sidebarCollapsed, fullScreen: fullScreen,
                                     canGoBack: history.canGoBack, canGoForward: history.canGoForward,
                                     back: { step(forward: false) }, forward: { step(forward: true) }) { sidebarCollapsed.toggle() })
@@ -219,6 +221,7 @@ struct ChatPane: View {
     @State private var unseenReplies = 0
     @State private var firstUnseenReply: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.revealPane) private var revealPane
 
     private func cancelTaskReveal() {
         revealTask?.cancel()
@@ -398,7 +401,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingTask(_ proxy: ScrollViewProxy) {
-        guard let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
+        guard store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
               let reference = store.nativeTaskReferences.first(where: { $0.id.uuidString == taskID }),
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
@@ -443,7 +446,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
-        guard let id = store.pendingHighlightMessageID,
+        guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)

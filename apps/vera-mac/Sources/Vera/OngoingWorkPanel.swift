@@ -129,22 +129,37 @@ enum OngoingWork {
 }
 
 extension ChatStore {
-    func revealOngoingWork(_ reference: NativeTaskReference) {
+    func revealOngoingWork(_ reference: NativeTaskReference, from pane: UUID? = nil) {
         let target = reference.origin.conversationID
         guard conversations.contains(where: { $0.id == target }) else { return }
         taskRevealGeneration &+= 1
         pendingTaskReveal = nil
+        pendingHighlightMessageID = nil
+        highlightedTaskID = nil
         if revealDeliveredResult(reference.id, conversationID: target) {
             if let messageID = deliveredMessageID(for: reference.id) { openDocumentWhenShown(messageID) }
+            revealPane = pane
             return
         }
         if selectedID != target || !(section == .chat || section == .vera) { select(target) }
         pendingTaskReveal = reference.id.uuidString
+        revealPane = pane
     }
 
     func stopOngoingWork(_ item: OngoingWorkItem) {
         guard item.stopTitle != nil else { return }
         cancelNativeTask(item.id)
+    }
+}
+
+struct RevealPaneKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
+extension EnvironmentValues {
+    var revealPane: UUID? {
+        get { self[RevealPaneKey.self] }
+        set { self[RevealPaneKey.self] = newValue }
     }
 }
 
