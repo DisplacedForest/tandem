@@ -31,7 +31,7 @@ struct SharedFolderRow: Identifiable, Equatable, Sendable {
 
 enum SharedFolderRows {
     static let sectionTitle = "Folders"
-    static let info = "Adding a folder to a project or chat lets files there be edited and commands run there. The rules above decide whether you're asked first."
+    static let info = "Adding a folder to a project or chat lets files there be read and edited. Commands run there only while Commands in your folders is on. The rules above decide whether you're asked first."
     static let infoLabel = "What adding a folder means"
     static let stop = "Remove"
     static let readOnlyNote = " Read only."
