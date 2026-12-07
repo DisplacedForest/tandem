@@ -340,8 +340,14 @@ enum NativeCardChoices {
     }
 
     static func condition(_ subject: NativeCardSubject, free: [String]) -> NativeRuleTarget? {
-        guard let call = call(subject) else { return nil }
-        return condition(binding: call.binding, arguments: call.arguments, free: free)
+        guard let call = call(subject), let target = condition(binding: call.binding, arguments: call.arguments, free: free),
+              whenStatement(subject, target: target) != nil else { return nil }
+        return target
+    }
+
+    static func whenStatement(_ subject: NativeCardSubject, target: NativeRuleTarget) -> String? {
+        let statement = "Always allow: \(subject.service?.words ?? subject.toolTitle)" + RuleRows.conditions(target)
+        return statement.count <= NativeRuleRecord.maximumStatementCharacters ? statement : nil
     }
 
     static func whenShown(_ subject: NativeCardSubject) -> Bool {
@@ -385,9 +391,8 @@ enum NativeCardChoices {
                              reason: "You chose this on a confirmation card.", createdAt: now)
         }
         if kind == .allowWhen {
-            guard let free, let target = condition(subject, free: free) else { return [] }
-            return [record(subject.action, tool: subject.toolID, target: target,
-                           statement: "\(lead(kind, place: place)): \(subject.service?.words ?? subject.toolTitle)")]
+            guard let free, let target = condition(subject, free: free), let statement = whenStatement(subject, target: target) else { return [] }
+            return [record(subject.action, tool: subject.toolID, target: target, statement: statement)]
         }
         let covered = coverage(subject)
         if kind == .never {

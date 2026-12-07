@@ -229,7 +229,12 @@ enum RuleRows {
 
     static func toolName(_ record: NativeRuleRecord) -> String {
         guard let range = record.statement.range(of: ": ") else { return fallbackTool }
-        let name = plain(String(record.statement[range.upperBound...]))
+        var saved = String(record.statement[range.upperBound...])
+        if let target = record.target, target.kind == .conditions {
+            let detail = conditions(target)
+            if !detail.isEmpty, saved.hasSuffix(detail) { saved = String(saved.dropLast(detail.count)) }
+        }
+        let name = plain(saved)
         return name.isEmpty ? fallbackTool : name
     }
 

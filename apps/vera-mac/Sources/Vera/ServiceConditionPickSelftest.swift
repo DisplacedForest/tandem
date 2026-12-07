@@ -69,6 +69,7 @@ enum ServiceConditionPickSelftest {
         try condition()
         try picker()
         try matching()
+        try statements()
         try valueTypes()
         try order()
         try await scheduled()
@@ -76,6 +77,7 @@ enum ServiceConditionPickSelftest {
         try talk()
         try await chatStore()
         try await handedOff()
+        try await olderWaitingCard()
         try await savedName()
         print("  service condition pick OK (offered only for a call with showable arguments, one pure check, picker keeps one ticked, saved conditions match only their call, a never wins, stricter settings treat it like a whole tool allow, chat and handed-off saves after admission, names the tool)")
     }
@@ -164,7 +166,7 @@ enum ServiceConditionPickSelftest {
         let records = NativeCardChoices.records(.allowWhen, subject: made, place: place, originMessageID: nil, free: ["name"])
         try require(records.count == 1 && records[0].target == one && records[0].scope == .everywhere && records[0].effect == .allow
                     && records[0].action == .serviceChanges && records[0].toolID == ServiceRulesSelftest.toolA && records[0].origin == .confirmCard
-                    && records[0].statement == "Always allow: post_update in Synthetic tracker", "Allow when saves one conditions record: \(records)")
+                    && records[0].statement == "Always allow: post_update in Synthetic tracker when Area is Porch, Domain is light, with any Name", "Allow when saves one conditions record: \(records)")
         try require(NativeCardChoices.records(.allowWhen, subject: made, place: place, originMessageID: nil).isEmpty
                     && NativeCardChoices.records(.allowWhen, subject: made, place: place, originMessageID: nil, free: ["colour"]).isEmpty
                     && NativeCardChoices.records(.allowWhen, subject: subject(three, alwaysAsks: true), place: place, originMessageID: nil, free: ["name"]).isEmpty,
@@ -192,6 +194,61 @@ enum ServiceConditionPickSelftest {
         single.toggle("name")
         try require(single.lines.count == 1 && single.lines[0].ticked && single.free.isEmpty && single.locked("name"), "A call with one argument shows one ticked line that stays ticked")
         try require(ServiceConditionPicker(service: service, arguments: [:]) == nil, "No arguments, no picker")
+    }
+
+    static func statements() throws {
+        let words = "post_update in Synthetic tracker"
+        let rule = try saved(["domain": .string("light"), "name": .string("Porch light")], free: ["name"])
+        let said = "Always allow: \(words) when Domain is light, with any Name"
+        try require(rule.statement == said, "The saved statement names the conditions: \(rule.statement)")
+        let lines = NativeRulePrompt.statements([rule], context: NativeRuleContext(conversationID: "fixture-chat"), now: ServiceRulesSelftest.start.addingTimeInterval(10))
+        try require(lines == [said], "The model reads the conditions, not the whole tool: \(lines)")
+
+        let expected = "Always allow \u{201C}Post update\u{201D} when Domain is light, with any Name"
+        let places = RulePlaces()
+        let unnamed = RuleRows.serviceToolSentence(rule, places: places)
+        try require(unnamed == expected && unnamed.components(separatedBy: " when ").count == 2 && unnamed.components(separatedBy: "Post update").count == 2,
+                    "With no saved tool name the row names the tool once and the conditions once: \(unnamed)")
+        let settings = RuleRows.sentence(rule, services: ["Synthetic tracker"])
+        try require(settings == "Always allow \u{201C}Post update\u{201D} in Synthetic tracker when Domain is light, with any Name",
+                    "The Settings row names the tool and service once and the conditions once: \(settings)")
+        var named = rule
+        named.serviceToolName = "Post update"
+        try require(RuleRows.serviceToolSentence(named, places: places) == expected, "With a saved tool name the sentence is unchanged")
+        try require(RuleRows.toolName(rule) == words, "The saved tool words come back without the conditions: \(RuleRows.toolName(rule))")
+
+        let back = try saved(["area": .string("Room in back"), "domain": .string("light"), "name": .string("Porch light")], free: ["name"])
+        let backRow = RuleRows.serviceToolSentence(back, places: RulePlaces())
+        try require(RuleRows.toolName(back) == words && backRow == "Always allow \u{201C}Post update\u{201D} when Area is Room in back, Domain is light, with any Name",
+                    "A value holding in or when still leaves the right tool name: \(backRow)")
+        let whenValue = try saved(["area": .string("Porch when dark"), "name": .string("Porch light")], free: ["name"])
+        try require(RuleRows.toolName(whenValue) == words, "A value holding when still leaves the right tool name: \(RuleRows.toolName(whenValue))")
+
+        let long = Dictionary(uniqueKeysWithValues: (1...3).map { ("field_\($0)", NativeJSONValue.string(String(repeating: "x", count: 80))) })
+        let longCall = subject(long)
+        guard let call = NativeCardChoices.call(longCall),
+              let pinnedAll = NativeCardChoices.condition(binding: call.binding, arguments: call.arguments, free: []) else {
+            throw NativeTaskFixture.Failure.assertion("The long call makes a rule")
+        }
+        try require(CardAnswers.shown(RuleRows.conditions(pinnedAll)) != nil
+                    && ("Always allow: \(words)" + RuleRows.conditions(pinnedAll)).count > NativeRuleRecord.maximumStatementCharacters,
+                    "The fixture fits on the card but not in a saved statement")
+        try require(NativeCardChoices.condition(longCall, free: []) == nil && !NativeCardChoices.offered(longCall, place: place).contains { $0.kind == .allowWhen },
+                    "A call whose statement can't be saved doesn't offer allow when")
+
+        var found: (NativeCardSubject, String)?
+        for length in 1...NativeRuleRecord.maximumStatementCharacters where found == nil {
+            let key = String(repeating: "l", count: length)
+            let made = subject(["a": .string("b"), key: .string("x")])
+            if NativeCardChoices.condition(made, free: []) != nil, NativeCardChoices.condition(made, free: [key]) == nil { found = (made, key) }
+        }
+        guard let (edge, key) = found else { throw NativeTaskFixture.Failure.assertion("A call that fits only with everything pinned exists") }
+        try require(NativeCardChoices.offered(edge, place: place).contains { $0.kind == .allowWhen },
+                    "A call that fits with everything pinned is offered")
+        try require(NativeCardChoices.records(.allowWhen, subject: edge, place: place, originMessageID: nil, free: [key]).isEmpty,
+                    "Freeing an argument whose statement no longer fits saves nothing")
+        try require(NativeCardChoices.records(.allowWhen, subject: edge, place: place, originMessageID: nil, free: []).first.map {
+            $0.statement.count <= NativeRuleRecord.maximumStatementCharacters } == true, "Everything pinned still saves within the limit")
     }
 
     static func matching() throws {
@@ -421,6 +478,56 @@ enum ServiceConditionPickSelftest {
         let finished = try await waiting.runUntilSettled()
         try require(finished.state == .completed && kept.count("post_update") == 1 && earlier.all.map(\.scope) == [.task(workID)],
                     "A card from before keeps its narrow answer")
+    }
+
+    static func olderCard(_ store: NativeTaskStore, _ record: NativeTaskRecord) throws -> NativeTaskRecord {
+        var checkpoint = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: record.checkpoint)
+        guard checkpoint.pending?.kind == "approval", checkpoint.pending?.picks == true else {
+            throw NativeTaskFixture.Failure.assertion("The new card remembers it offered allow when")
+        }
+        checkpoint.pending?.picks = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let saved = try NativeTaskStore.canonical(try encoder.encode(checkpoint))
+        guard let raw = record.decision else { throw NativeTaskFixture.Failure.assertion("A decision is waiting") }
+        var decision = try NativeTaskStore.object(raw)
+        decision["choices"] = (decision["choices"] as? [String] ?? []).filter { $0 != NativeCardChoices.serviceWhen }
+        decision.removeValue(forKey: "arguments")
+        let shown = try NativeTaskStore.canonical(decision)
+        try store.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ?, decision = ? WHERE id = ?",
+                           arguments: [String(decoding: saved, as: UTF8.self), String(decoding: shown, as: UTF8.self), record.id])
+        }
+        return try store.get(record.id)
+    }
+
+    static func olderWaitingCard() async throws {
+        let saves = ServiceConditionSaves()
+        let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
+        let id = server.toolID("post_update")
+        var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
+            NativeCompanionScriptedModel.toolResults(messages).isEmpty
+                ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
+        }
+        let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
+        let thread = harness.thread
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.environment.saveRules = { saves.add($0, state: nil); return true }
+        _ = try harness.create("Post the update")
+        let older = try olderCard(harness.store, try await harness.runUntilSettled())
+        let shown = try harness.decision(older)
+        try require((shown["choices"] as? [String])?.contains("allow_when") == false && shown["arguments"] == nil, "The card looks like one an older build left waiting")
+        try harness.reply(older, NativeCardChoices.whenWire(["name"]), digest: shown["digest"] as? String)
+        let again = try await harness.runUntilSettled()
+        try require(again.state == .needsDecision && saves.all.isEmpty && connection.count("post_update") == 0,
+                    "A picked answer to a card that never offered it saves nothing and runs nothing")
+        let fresh = try harness.decision(again)
+        try require((fresh["choices"] as? [String])?.contains("allow_when") == true && fresh["arguments"] as? String == "{\"domain\":\"light\",\"name\":\"Porch light\"}",
+                    "The card asked again offers allow when with the call's arguments")
+        try harness.reply(again, NativeCardChoices.whenWire(["name"]), digest: fresh["digest"] as? String)
+        let done = try await harness.runUntilSettled()
+        try require(done.state == .completed && saves.all.count == 1 && saves.all[0].target?.kind == .conditions && connection.count("post_update") == 1,
+                    "The same answer to the new card saves one conditions record and runs once")
     }
 
     static func savedName() async throws {
