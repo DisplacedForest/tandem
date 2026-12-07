@@ -97,9 +97,19 @@ extension ChatStore {
                                instruction: (@Sendable (NativeActionClass, [[NativeRuleTarget]], NativeProposedCall) -> NativeInstructionPending?)? = nil,
                                alwaysAvailable: Bool = false) -> [NativeToolDefinition] {
         let source = nativeGrantSource
+        let names = folderPlaceNames
         return NativeFolderTools.definitions(grants: { source.grants(for: conversationID) }, ledger: ledger,
                                              edits: edits, trash: trash, live: live, liveTargets: liveTargets, instruction: instruction,
+                                             placeName: { names[$0.path] ?? NativeFolderTools.location($0) },
                                              alwaysAvailable: alwaysAvailable)
+    }
+
+    var folderPlaceNames: [String: String] {
+        var names: [String: String] = [:]
+        for record in projects {
+            for grant in record.grants { names[grant.path] = record.name + ", " + grant.name }
+        }
+        return names
     }
 
     func commandToolDefinitions(for turn: NativeConversationTurn, decision: NativeRuleDecision,

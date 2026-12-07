@@ -80,6 +80,7 @@ struct NativeCardSubject: Equatable, Hashable, Sendable {
     var phrase: String? = nil
     var alwaysAsks = false
     var service: NativeServiceTool? = nil
+    var place: String? = nil
 }
 
 enum NativeCardCoverage: Equatable, Sendable {

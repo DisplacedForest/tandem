@@ -237,6 +237,7 @@ struct NativeToolDefinition: Sendable {
     var preflight: (@Sendable ([String: NativeJSONValue]) throws -> Void)? = nil
     var instructionFor: (@Sendable ([String: NativeJSONValue]) -> NativeInstructionPending?)? = nil
     var chatDecision: (@Sendable ([String: NativeJSONValue]) -> NativeChatDecision)? = nil
+    var sharedPlace: (@Sendable ([String: NativeJSONValue]) -> String?)? = nil
     var marksEffect = false
     var outputSchema: NativeJSONValue? = nil
     var checksOwnResult = false

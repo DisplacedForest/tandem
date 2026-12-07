@@ -113,10 +113,11 @@ extension ChatStore {
         let source = nativeGrantSource
         let projectFolders = allProjectFolders
         let folders: @Sendable () -> [FolderGrant] = { Self.workGrants(source.grants(for: threadID), projects: projectFolders) }
+        let names = folderPlaceNames
         definitions.append(contentsOf: NativeFolderTools.definitions(grants: folders, ledger: NativeFileChangeLedger(),
                                                                      edits: .ask, trash: .ask, live: { action in
             rules.resolver(for: threadID, requestText: "").decision(for: action)
-        }))
+        }, placeName: { names[$0.path] ?? NativeFolderTools.location($0) }))
         definitions.append(contentsOf: Self.companionCommandDefinitions(grants: folders))
         var enabled = enabledNativeToolIDs
         for server in nativeMCP?.servers ?? [] {

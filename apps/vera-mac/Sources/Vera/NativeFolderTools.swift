@@ -86,10 +86,22 @@ enum NativeFolderTools {
                             live: @escaping @Sendable (NativeActionClass) -> NativeRuleDecision? = { _ in nil },
                             liveTargets: (@Sendable (NativeActionClass, [[NativeRuleTarget]]) -> NativeRuleVerdict?)? = nil,
                             instruction: (@Sendable (NativeActionClass, [[NativeRuleTarget]], NativeProposedCall) -> NativeInstructionPending?)? = nil,
+                            placeName: @escaping @Sendable (FolderGrant) -> String = { NativeFolderTools.location($0) },
                             alwaysAvailable: Bool = false) -> [NativeToolDefinition] {
         let available: @Sendable () -> Bool = { alwaysAvailable || !grants().isEmpty }
         let access: @Sendable () -> NativeFolderAccess = { NativeFolderAccess(grants: grants()) }
         let editConfirmation: NativeToolConfirmation = edits.requiresConfirmation ? .required : .none
+        let sharedPlace: @Sendable ([String: NativeJSONValue], [String]) -> String? = { arguments, keys in
+            let reachable = grants()
+            let access = NativeFolderAccess(grants: reachable)
+            for key in keys {
+                guard case .string(let raw)? = arguments[key == creatingKey ? "path" : key],
+                      let owner = (try? access.locate(raw))?.root,
+                      reachable.contains(where: { $0.path != owner.path && $0.name.caseInsensitiveCompare(owner.name) == .orderedSame }) else { continue }
+                return placeName(owner)
+            }
+            return nil
+        }
         let subjects: @Sendable ([String: NativeJSONValue], [String]) -> [[NativeRuleTarget]] = { arguments, keys in
             ruleTargets(arguments, keys: keys, access: access()).map { [$0] }
         }
@@ -269,6 +281,9 @@ enum NativeFolderTools {
                     return NativeChatDecision(action: action, decision: decision)
                 }
             }
+            if definition.action != nil {
+                targeted.sharedPlace = { arguments in sharedPlace(arguments, paths) }
+            }
             if let liveTargets, let action = definition.action {
                 let fallback = definition.confirmation == .required
                 let subjectsFor = declared(paths)
@@ -284,8 +299,31 @@ enum NativeFolderTools {
                     }
                 }
             }
-            return targeted
+            return askingWhereShared(targeted)
         }
+    }
+
+    static func askingWhereShared(_ definition: NativeToolDefinition) -> NativeToolDefinition {
+        guard let placed = definition.sharedPlace else { return definition }
+        var asking = definition
+        let confirmed = definition.confirmationFor
+        let fallback = definition.confirmation == .required
+        asking.confirmationFor = { arguments in placed(arguments) != nil || (confirmed?(arguments) ?? fallback) }
+        if let instructed = definition.instructionFor {
+            asking.instructionFor = { arguments in placed(arguments) != nil ? nil : instructed(arguments) }
+        }
+        if let decided = definition.chatDecision {
+            asking.chatDecision = { arguments in
+                let result = decided(arguments)
+                guard case .act = result.decision, placed(arguments) != nil else { return result }
+                return NativeChatDecision(action: result.action, decision: .ask)
+            }
+        }
+        return asking
+    }
+
+    static func location(_ grant: FolderGrant) -> String {
+        (grant.path as NSString).abbreviatingWithTildeInPath
     }
 
     static func refusingOutside(_ definition: NativeToolDefinition, grants: @escaping @Sendable () -> [FolderGrant]) -> NativeToolDefinition {

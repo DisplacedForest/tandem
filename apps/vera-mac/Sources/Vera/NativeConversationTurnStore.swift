@@ -564,7 +564,9 @@ extension ChatStore {
         return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
                                  targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
                                  governed: definition.governed,
-                                 fixed: definition.fixedDestination, phrase: definition.wantsPhrase, alwaysAsks: definition.alwaysAsks, service: definition.service)
+                                 fixed: definition.fixedDestination, phrase: definition.wantsPhrase,
+                                 alwaysAsks: definition.alwaysAsks || definition.sharedPlace?(arguments) != nil, service: definition.service,
+                                 place: definition.sharedPlace?(arguments))
     }
 
     func awaitTurnAnswer(_ activity: NativeToolActivity, turn: NativeConversationTurn, subject: NativeCardSubject?, digest: String) async -> NativeCardAnswer {
