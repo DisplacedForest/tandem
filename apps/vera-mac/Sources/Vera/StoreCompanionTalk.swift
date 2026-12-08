@@ -77,7 +77,7 @@ extension ChatStore {
         guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot, connectionNote: connectionNote) else { return nil }
         let card = display.card
         let workerType = CompanionCurrentWork.shownWorkerType(reference)
-        let title = CompanionTalkTools.clipped(card.title, CompanionTalkTools.titleLimit)
+        let title = CompanionTalkTools.clipped(reference.request.instructionTitle ?? card.title, CompanionTalkTools.titleLimit)
         let what = CompanionCurrentWork.words(workerType: workerType, phase: snapshot?.checkpoint.phase, title: title)
         let phase = Self.companionTalkPhase(card.status, snapshot: snapshot)
         var spoken: [String: String] = [:]

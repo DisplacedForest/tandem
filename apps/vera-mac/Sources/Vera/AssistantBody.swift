@@ -34,7 +34,9 @@ struct AssistantBody: View {
         showsActionRow(companionThread: companionThread) && state != .streaming
     }
 
-    private var parsed: (clean: String, calls: [ToolCall]) { ToolCallParser.parse(message.text) }
+    static func writtenText(_ message: Message) -> String { NativeTaskDelivery.showsOnlyDocument(message) ? "" : message.text }
+
+    private var parsed: (clean: String, calls: [ToolCall]) { ToolCallParser.parse(Self.writtenText(message)) }
 
     private struct ReplyCitations {
         let body: String
@@ -54,12 +56,12 @@ struct AssistantBody: View {
     }
 
     static func copiedText(_ message: Message) -> String {
-        let clean = ToolCallParser.parse(message.text).clean
+        let clean = ToolCallParser.parse(writtenText(message)).clean
         return CitationResolver.exportText(clean, sources: replyCitations(clean, of: message)?.sources ?? [])
     }
 
     static func shownText(_ message: Message) -> String {
-        let clean = ToolCallParser.parse(message.text).clean
+        let clean = ToolCallParser.parse(writtenText(message)).clean
         return replyCitations(clean, of: message)?.body ?? clean
     }
 

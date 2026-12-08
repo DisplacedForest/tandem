@@ -81,7 +81,7 @@ enum OngoingWork {
         let shown = presentation(status: status, document: document, hasArtifact: artifact != nil, title: display?.card.statusTitle)
         let offered = display.map { NativeDisplayBlocksView.displayed($0.card, connected: connected?.contains(reference.id.uuidString) ?? true).card }
         let line = display.map { $0.card.asksRetry ? waitingRetry : $0.card.listState(shown.state) } ?? shown.state
-        return OngoingWorkItem(reference: reference, title: reference.request.displayTitle,
+        return OngoingWorkItem(reference: reference, title: NativeTaskDelivery.workTitle(reference, snapshot: reference.snapshot),
                                state: line, glyph: display?.card.listGlyph ?? shown.glyph, artifact: artifact,
                                stopTitle: offered.flatMap { $0.canCancel && [.preparing, .queued, .working].contains($0.status) ? $0.stopTitle : nil })
     }
