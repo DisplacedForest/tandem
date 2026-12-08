@@ -87,7 +87,11 @@ struct ShotView: View {
                                                        selectedID: companionSelection) { conversationColumn }
                             } else {
                                 VStack(spacing: 0) {
-                                    ConversationTopBar(conversation: emptyChat ? nil : store.selected)
+                                    if section == .vera, store.openWorkDocument != nil {
+                                        ConversationTopBar(profile: .constant(shotProfileState))
+                                    } else {
+                                        ConversationTopBar(conversation: emptyChat ? nil : store.selected)
+                                    }
                                     conversationColumn
                                 }
                             }
@@ -583,7 +587,7 @@ struct ShotView: View {
                 if jumpToLatest { JumpToLatestButton(action: {}).padding(.bottom, 8) }
             }
             if section == .vera {
-                CompanionWorkingLine(work: store.companionBackgroundWork.current)
+                CompanionWorkingLine(work: store.companionBackgroundWork.conversationLine)
                     .padding(.horizontal, 38).padding(.top, 6)
                     .frame(maxWidth: ConversationMetrics.columnWidth)
             }
