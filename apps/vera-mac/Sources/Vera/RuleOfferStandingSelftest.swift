@@ -148,6 +148,7 @@ extension SelfTest {
                     "Only a message with nothing else to show is left out when its offer hides")
 
         try await wholeServiceOffers()
+        try hiddenRowAnchors(store, repository: repository)
         print("  rule offer standing OK (allowed here, switched off and back on, removed, older offers, allowed everywhere, service tools, waiting offers untouched)")
     }
 
@@ -197,5 +198,73 @@ extension SelfTest {
         manager.authority.access.replaceServers([])
         manager.refresh()
         try require(!store.ruleOfferInForce(tagged, messageID: message.id), "A removed service no longer keeps the line")
+    }
+
+    static func hiddenRowAnchors(_ store: ChatStore, repository: LocalChatRepository) throws {
+        let require = NativeTaskFixture.require
+        func build() throws -> (id: String, offer: UUID, rule: String) {
+            let id = UUID().uuidString
+            var conversation = Conversation(id: id, title: "Anchors", messages: [], updatedAt: Date())
+            try repository.saveConversation(conversation)
+            conversation.isPersisted = true
+            guard let rule = store.addRuleRecord(RuleOffer.record(.action(.commands), conversationID: id)) else {
+                throw NativeTaskFixture.Failure.assertion("The anchor chat's rule saves")
+            }
+            var settled = NativeRuleOffer(subject: .action(.commands), state: .allowedHere)
+            settled.ruleID = rule.id
+            let asked = Message(role: .user, text: "Run it.")
+            let answered = Message(role: .assistant, text: "It ran.")
+            var only = Message(role: .assistant, text: "")
+            only.displayBlocks = [.ruleOffer(settled)]
+            for (ordinal, message) in [asked, answered, only].enumerated() { try repository.saveMessage(message, conversationID: id, ordinal: ordinal) }
+            conversation.messages = [asked, answered]
+            store.conversations.insert(conversation, at: 0)
+            return (id, only.id, rule.id)
+        }
+        func messages(_ id: String) -> [Message] { store.conversations.first { $0.id == id }?.messages ?? [] }
+        func arrive(_ id: String, _ offer: UUID) throws {
+            guard let index = store.conversations.firstIndex(where: { $0.id == id }),
+                  let stored = try repository.messages(conversationID: id).first(where: { $0.id == offer }) else {
+                throw NativeTaskFixture.Failure.assertion("The offer-only reply is stored")
+            }
+            store.conversations[index].messages.append(stored)
+        }
+
+        for hides in [true, false] {
+            let chat = try build()
+            var follow = TranscriptFollow()
+            follow.scope(chat.id, sends: 0)
+            follow.replies(store.transcriptReplies(messages(chat.id)), rows: store.transcriptIDs(messages(chat.id)))
+            follow.hold()
+            try arrive(chat.id, chat.offer)
+            follow.replies(store.transcriptReplies(messages(chat.id)), rows: store.transcriptIDs(messages(chat.id)))
+            try require(follow.unseenReplies(store.transcriptReplies(messages(chat.id))) == [chat.offer],
+                        "An offer-only reply that arrives while the reader is scrolled up is a new reply")
+            if hides { try require(store.revokeRuleRecord(id: chat.rule), "The anchor chat's rule is removed") }
+            let replies = store.transcriptReplies(messages(chat.id))
+            follow.replies(replies, rows: store.transcriptIDs(messages(chat.id)))
+            let waiting = follow.unseenReplies(replies)
+            if hides {
+                try require(waiting.isEmpty && !replies.contains(chat.offer),
+                            "A new reply that becomes hidden leaves the unread count and is no jump target")
+            } else {
+                try require(waiting == [chat.offer], "With nothing hidden, the new reply stays unread as before")
+            }
+
+            let defaults = AppLocations.scratchPreferences()
+            let continuity = CompanionTranscriptContinuity(defaults: defaults)
+            _ = continuity.begin(conversationID: chat.id, messages: store.transcriptIDs(messages(chat.id)) + (hides ? [chat.offer] : []))
+            continuity.finishRestoring(conversationID: chat.id)
+            continuity.scrollPhaseChanged(.interacting)
+            continuity.observe(visible: [chat.offer], ordered: [chat.offer], conversationID: chat.id)
+            continuity.observe(nearBottom: false, conversationID: chat.id)
+            let reopened = CompanionTranscriptContinuity(defaults: defaults)
+            let anchor = reopened.begin(conversationID: chat.id, messages: store.transcriptIDs(messages(chat.id)))
+            if hides {
+                try require(anchor == nil, "A saved reading position on a message that is now hidden falls back to the bottom")
+            } else {
+                try require(anchor == chat.offer, "With nothing hidden, the saved reading position is restored as before")
+            }
+        }
     }
 }

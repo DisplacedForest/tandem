@@ -406,7 +406,7 @@ struct ChatPane: View {
         }
         .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0) { visible in
             if store.isVeraThread(convo.id) {
-                transcriptContinuity.observe(visible: visible, ordered: convo.messages.map(\.id), conversationID: convo.id)
+                transcriptContinuity.observe(visible: visible, ordered: store.transcriptIDs(convo.messages), conversationID: convo.id)
             }
         }
     }
@@ -520,11 +520,11 @@ struct ChatPane: View {
     }
 
     private func answeredReplies(_ convo: Conversation) -> [UUID] {
-        convo.messages.filter(NewReplyMarker.counts).map(\.id)
+        store.transcriptReplies(convo.messages)
     }
 
     private func noteReplies(_ conversationID: String, _ replies: [UUID]) {
-        let rows = conversation?.messages.map(\.id) ?? []
+        let rows = store.transcriptIDs(conversation?.messages ?? [])
         followBox.replies = replies
         follow(conversationID) { $0.replies(replies, rows: rows, covered: !enabled) }
     }
@@ -543,7 +543,7 @@ struct ChatPane: View {
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
         guard let owner = OngoingWork.owningMessageID(taskID: taskID, fallback: reference.origin.assistantMessageID,
-                                                      in: convo.messages) else { return }
+                                                      in: store.transcriptMessages(convo.messages)) else { return }
         let artifact = OngoingWork.item(reference, newFlow: store.nativeTaskNewFlowIDs).artifact
         let origin = convo.id
         let generation = store.taskRevealGeneration
@@ -599,7 +599,7 @@ struct ChatPane: View {
 
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
         guard showsItsSection, store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
-              conversation?.messages.contains(where: { $0.id == id }) == true else { return }
+              store.transcriptIDs(conversation?.messages ?? []).contains(id) else { return }
         let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(for: TranscriptRevealTiming.delay)
@@ -669,7 +669,7 @@ struct ChatPane: View {
                     .task(id: convo.id) {
                         store.refreshPreferenceMarkers(conversationID: convo.id)
                         let companion = store.isVeraThread(convo.id)
-                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: convo.messages.map(\.id)) : nil
+                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: store.transcriptIDs(convo.messages)) : nil
                         follow(convo.id) {
                             if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil { $0.hold() }
                         }

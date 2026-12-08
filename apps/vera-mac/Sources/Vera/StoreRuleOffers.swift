@@ -200,6 +200,14 @@ extension ChatStore {
         messages.filter { message in TranscriptVisibility.shows(message) { ruleOfferInForce($0, messageID: message.id) } }
     }
 
+    func transcriptIDs(_ messages: [Message]) -> [UUID] {
+        transcriptMessages(messages).map(\.id)
+    }
+
+    func transcriptReplies(_ messages: [Message]) -> [UUID] {
+        transcriptMessages(messages).filter(NewReplyMarker.counts).map(\.id)
+    }
+
     func updateRuleOffer(_ offer: NativeRuleOffer, messageID: UUID) {
         let block = NativeDisplayBlock.ruleOffer(offer)
         let stored = try? (repository as? LocalChatRepository)?.replaceDisplayBlock(block, messageID: messageID)
