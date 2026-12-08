@@ -20,6 +20,10 @@ extension ServiceConditionPickSelftest {
             ("hidden", "a braille blank in a value", ["name": .string("Porch\u{2800}light"), "domain": .string("light")]),
             ("joiner", "a value holding the free lead", ["name": .string("x, with any Area"), "domain": .string("light")]),
             ("joiner", "a value starting another condition", ["name": .string("Porch, Domain is fan"), "domain": .string("light")]),
+            ("nested", "a nested list holding the free lead", ["name": .array([.array([.string("Porch, with any Area")])])]),
+            ("nested", "a nested list starting another condition", ["name": .array([.array([.string("Porch, Domain is fan")])]), "domain": .string("light")]),
+            ("joiner", "a long value with the free lead before the cut", ["name": .string("Porch, with any Area " + String(repeating: "lamp ", count: 20)), "domain": .string("light")]),
+            ("joiner", "a long value with the free lead after the cut", ["name": .string(String(repeating: "lamp ", count: 20) + "Porch, with any Area"), "domain": .string("light")]),
             ("joiner", "a list item starting another condition", ["name": .array([.string("a"), .string("b, Name is c")]), "domain": .string("light")]),
         ]
         for (check, label, arguments) in cases {
@@ -41,7 +45,9 @@ extension ServiceConditionPickSelftest {
         let values: [NativeJSONValue] = [.string("Milk, eggs and bread"), .string("This is fine"), .string("Caf\u{E9} au lait"), .string("\u{706F}"),
                                          .string("\u{1F337} bed"), .string("Porch, Hall"), .string("Kitchen or porch"), .string("50% off, A+B"),
                                          .string("Done \u{2713}"), .string("72\u{B0}"), .string("Acme\u{2122}"), .string("\u{A9} 2026"),
-                                         .array([.string("Porch"), .string("Hall, back")]), .string("x, Colour is red")]
+                                         .array([.string("Porch"), .string("Hall, back")]), .string("x, Colour is red"),
+                                         .array([.array([.string("Porch")])]), .array([.array([.string("Porch"), .string("Hall")]), .string("Back")]),
+                                         .string(String(repeating: "lamp, ", count: 20))]
         for value in values {
             for (where_, at) in places {
                 let made = subject(["name": value, "domain": .string("light")])
@@ -106,5 +112,66 @@ extension ServiceConditionPickSelftest {
         _ = try await harness.runUntilSettled()
         try require(saves.all.allSatisfy { $0.target?.kind != .conditions } && connection.count("post_update") == 0,
                     "hidden: a crafted handed-off answer picking it saves nothing and runs nothing: \(saves.all)")
+    }
+
+    static func storedPicker() throws {
+        let tool = NativeServiceTool(tool: "post_update", service: "Synthetic tracker", detail: "Synthetic post_update")
+        let choices = ["decline", "never", NativeCardChoices.serviceWhen, NativeCardChoices.serviceAlways, "approve"]
+        let misleading = "{\"domain\":\"light\",\"name\":[[\"Porch, with any Area\"]]}"
+        let ordinary = "{\"domain\":\"light\",\"name\":\"Porch light\"}"
+        let refused = CardAnswers.task(choices: choices, covers: nil, neverTitle: nil, service: tool, arguments: misleading)
+        let kept = CardAnswers.task(choices: choices, covers: nil, neverTitle: nil, service: tool, arguments: ordinary)
+        try require(refused.picks.isEmpty && !refused.allowMenu.contains { $0.id == NativeCardChoices.serviceWhen },
+                    "stored: a waiting card carrying allow when for arguments this build refuses shows no Always allow when and no picker")
+        try require(refused.allowMenu.map(\.id) == kept.allowMenu.map(\.id).filter { $0 != NativeCardChoices.serviceWhen }
+                    && refused.confirms.keys.sorted() == kept.confirms.keys.sorted() && refused.declineMenu == kept.declineMenu,
+                    "stored: the rest of that card's choices are unchanged")
+        try require(kept.picks[NativeCardChoices.serviceWhen] != nil && kept.allowMenu.contains { $0.id == NativeCardChoices.serviceWhen },
+                    "stored: the same stored card with ordinary arguments still shows Always allow when")
+    }
+
+    static func pickedCard(_ store: NativeTaskStore, _ record: NativeTaskRecord, arguments: String) throws -> NativeTaskRecord {
+        var checkpoint = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: record.checkpoint)
+        guard checkpoint.pending?.kind == "approval" else { throw NativeTaskFixture.Failure.assertion("An approval is waiting") }
+        checkpoint.pending?.picks = true
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let saved = try NativeTaskStore.canonical(try encoder.encode(checkpoint))
+        guard let raw = record.decision else { throw NativeTaskFixture.Failure.assertion("A decision is waiting") }
+        var decision = try NativeTaskStore.object(raw)
+        var choices = decision["choices"] as? [String] ?? []
+        if !choices.contains(NativeCardChoices.serviceWhen) { choices.insert(NativeCardChoices.serviceWhen, at: min(2, choices.count)) }
+        decision["choices"] = choices
+        decision["arguments"] = arguments
+        let shown = try NativeTaskStore.canonical(decision)
+        try store.database.write { db in
+            try db.execute(sql: "UPDATE native_engine_tasks SET checkpoint = ?, decision = ? WHERE id = ?",
+                           arguments: [String(decoding: saved, as: UTF8.self), String(decoding: shown, as: UTF8.self), record.id])
+        }
+        return try store.get(record.id)
+    }
+
+    static func olderPickedMisleading() async throws {
+        let arguments = "{\"domain\":\"light\",\"name\":\"Porch, Domain is fan\"}"
+        let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
+        let id = server.toolID("post_update")
+        var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
+            NativeCompanionScriptedModel.toolResults(messages).isEmpty
+                ? NativeCompanionScriptedModel.call(id, arguments) : NativeCompanionScriptedModel.text("Finished.")
+        }
+        let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
+        let thread = harness.thread
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        let saves = ServiceConditionSaves()
+        harness.environment.saveRules = { saves.add($0, state: nil); return true }
+        _ = try harness.create("Post the update")
+        let older = try pickedCard(harness.store, try await harness.runUntilSettled(), arguments: arguments)
+        let shown = try harness.decision(older)
+        try require((shown["choices"] as? [String])?.contains(NativeCardChoices.serviceWhen) == true,
+                    "older: the card looks like one an older build left offering allow when for these arguments")
+        try harness.reply(older, NativeCardChoices.whenWire(["name"]), digest: shown["digest"] as? String)
+        _ = try await harness.runUntilSettled()
+        try require(saves.all.allSatisfy { $0.target?.kind != .conditions } && connection.count("post_update") == 0,
+                    "older: a picked answer on an older card for misleading arguments saves nothing and runs nothing: \(saves.all)")
     }
 }

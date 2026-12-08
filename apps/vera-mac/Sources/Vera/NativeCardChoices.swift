@@ -354,12 +354,7 @@ enum NativeCardChoices {
         guard names.allSatisfy(RuleRows.visible), arguments.values.flatMap(texts).allSatisfy(RuleRows.visible) else { return false }
         let starts = shown.map { RuleRows.conditionJoiner + $0 + RuleRows.valueJoiner }
         for value in arguments.values {
-            let read: [String]
-            switch value {
-            case .string(let text): read = [text]
-            case .array(let items): read = items.compactMap(\.piString)
-            default: read = []
-            }
+            let read = [RuleRows.shownValue(value)] + texts(value)
             for text in read where text.contains(RuleRows.freeLead) || starts.contains(where: text.contains) { return false }
         }
         return true
