@@ -140,7 +140,7 @@ enum NativeOutputCheckSelftest {
         let fixed = "| Crop | Soil, best | Note |\n| :--- | ---: | --- |\n| Peas | 45-75 F | Yes! \(party) |\n| Beans | - | March - May |\n"
             + "| Corn | - not yet | full sun, six hours |\n| Leek | late | `a \(dash) b` and \"1\(short)2\" |"
         let open = "Crop | Soil\n--- | ---\nPeas | 45\(short)75 F\nBeans | \(dash)\n\(dash) | none\nYes! | \(party)"
-        let openFixed = "Crop | Soil\n--- | ---\nPeas | 45-75 F\nBeans | -\n- | none\nYes! | \(party)"
+        let openFixed = "Crop | Soil\n--- | ---\nPeas | 45-75 F\nBeans | -\n\\- | none\nYes! | \(party)"
         for (table, expected) in [(outer, fixed), (open, openFixed)] {
             let result = NativeOutputCheck.corrected("Before!\n\n\(table)\n\nAfter \(dash) all!", rules: all)
             try require(result == "Before.\n\n\(expected)\n\nAfter, all.", "Dashes in a table are corrected, and its lines, marks and emoji stay: \(result)")
@@ -151,17 +151,26 @@ enum NativeOutputCheckSelftest {
         for end in outer.indices {
             let partial = NativeOutputCheck.corrected(String(outer[..<end]), rules: all, final: false)
             let prose = unprotected(partial)
-            try require(!prose.contains(dash) && !prose.contains(short), "No dash shows in a table while it streams: \(partial)")
+            try require(!prose.contains(dash) && !prose.contains(short), "No dash shows around a table while it streams: \(partial)")
+            let cells = partial.replacingOccurrences(of: "`a \(dash) b`", with: "").replacingOccurrences(of: "\"1\(short)2\"", with: "")
+            try require(!cells.contains(dash) && !cells.contains(short), "No dash shows in a cell while it streams: \(partial)")
         }
-        let inches = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3\(short)5 |\n| Nut | 5\" \(dash) wide |\n| Say | \"1\(short)2\" |\n"
-        let shown = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3-5 |\n| Nut | 5\", wide |\n| Say | \"1\(short)2\" |\n"
+        let inches = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3\(short)5 |\n| Say | \"1\(short)2\" |\n| Nut | 5\" \(dash) wide |\n"
+        let shown = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3-5 |\n| Say | \"1\(short)2\" |\n| Nut | 5\", wide |\n"
         for final in [true, false] {
             let result = NativeOutputCheck.corrected(inches, rules: all, final: final)
             try require(result == shown, "An inch mark in a cell neither hides nor protects the rest of the table: \(result)")
         }
-        for (cell, expected) in [("| Escape \\| \(dash) keep | OK |", "| Escape \\|, keep | OK |"), ("|https://example.test/a\(dash)b|3\(dash)5|", "|https://example.test/a\(dash)b|3-5|")] {
+        for (cell, expected) in [("| Escape \\| \(dash) keep | OK |", "| Escape \\|, keep | OK |"), ("|https://example.test/a\(dash)b|3\(dash)5|", "|https://example.test/a\(dash)b|3-5|"),
+                                 ("|https://a.test|https://b.test/a\(short)b|", "|https://a.test|https://b.test/a\(short)b|"),
+                                 ("\(dash) not yet | 3\(short)5", "\\- not yet | 3-5"), ("a \(dash) b | 3\(short)5", "a, b | 3-5")] {
             let result = NativeOutputCheck.corrected("| A | B |\n|---|---|\n" + cell, rules: all)
             try require(result == "| A | B |\n|---|---|\n" + expected, "Only the cell's own text decides: \(result)")
+        }
+        let quoted = NativeOutputCheck.corrected("| A | \"x \\| a\(short)b", rules: all, final: false)
+        try require(!quoted.contains("a-b"), "An unfinished quotation in a cell waits, escaped pipe or not: \(quoted)")
+        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"md\" title=\"T\"\n| 3\(short)5 |\n:::"] {
+            try require(NativeOutputCheck.corrected(untouched, rules: all) == untouched, "A table inside code or a quoted block stays: \(untouched)")
         }
         try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
     }
