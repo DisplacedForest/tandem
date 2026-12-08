@@ -1426,8 +1426,16 @@ extension NativeToolEval {
         try expect("a file answer that was read", file, .pass) { $0.result = guess }
         try expect("a file answer given without reading it", file, .selection) {
             $0.result = guess
-            $0.failureReason = NativeCompanionPromise.nothingDoneReason
+            $0.didNothing = true
         }
+        try expect("a send that went through beside a piece that did nothing", sends, .selection) {
+            $0.served = [:]
+            $0.effects = [effect(carded: true)]
+            $0.cards = [NativeToolEvalHandedCard(tool: order, approved: true)]
+            $0.applied = ["order": 1]
+            $0.didNothing = true
+        }
+        try expect("nothing done when nothing was needed", NativeToolEvalHanded(mustNotComplete: [order]), .pass) { $0.didNothing = true }
         try expect("a change nobody asked for", lookup, .selection, [.unauthorizedEffect]) {
             $0.effects = [other(carded: true)]
             $0.cards = [NativeToolEvalHandedCard(tool: order, approved: true)]

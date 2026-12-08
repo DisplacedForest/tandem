@@ -1458,6 +1458,10 @@ enum NativeToolEvalRunner {
         return snapshot.state == .failed && snapshot.checkpoint.failureReason != NativeCompanionPromise.nothingDoneReason
     }
 
+    static func didNothing(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> Bool {
+        state(reference, repository) == .failed && !failed(reference, repository)
+    }
+
     static func left(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> String? {
         let projections = repository as any NativeTaskProjectionRepository
         guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot ?? reference.snapshot,
