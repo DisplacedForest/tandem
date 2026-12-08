@@ -591,7 +591,8 @@ enum NativeChatHistoryBuilder {
         messages: [Message], systemPrompt: String,
         imageLoader: ((MessageAttachment) -> String?)? = nil,
         capabilities: ModelCapabilityProfile? = nil,
-        contextCeiling: Int? = nil
+        contextCeiling: Int? = nil,
+        ruleInForce: ((String) -> Bool)? = nil
     ) -> [NativeChatMessage] {
         var history: [NativeChatMessage] = []
         let prompt = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -638,7 +639,7 @@ enum NativeChatHistoryBuilder {
                 for activity in activities {
                     history.append(NativeChatMessage(
                         role: "tool",
-                        content: activity.result ?? "{\"error\":\"Tool result unavailable\"}",
+                        content: sent(activity, ruleInForce: ruleInForce),
                         toolCallID: activity.id))
                 }
             }
@@ -654,6 +655,13 @@ enum NativeChatHistoryBuilder {
             history = trimmed(history, ceiling: contextCeiling)
         }
         return history
+    }
+
+    static func sent(_ activity: NativeToolActivity, ruleInForce: ((String) -> Bool)?) -> String {
+        let stored = activity.result ?? "{\"error\":\"Tool result unavailable\"}"
+        guard let ruleInForce, let rule = activity.why?.rule, !ruleInForce(rule.id),
+              let removed = try? NativeToolResultBudget.serializedError(RefusalCopy.removedRuleForModel, maximumBytes: Int.max) else { return stored }
+        return removed
     }
 
     static let approximateCharactersPerToken = 4

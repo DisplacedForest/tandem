@@ -99,6 +99,7 @@ enum NativeRulePromptSelftest {
         try await companionWorkerWaiting()
         try await companionRequestSize()
         try workerRequestSize()
+        try await withdrawnRules()
     }
 
     static func renderer() throws {

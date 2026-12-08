@@ -11,6 +11,7 @@ struct RulePlaces: Equatable, Sendable {
     var toolLabels: [String: String] = [:]
     var serviceNames: [String: String] = [:]
     var untitledTools: Set<String> = []
+    var current: Set<NativeRuleScope> = []
 
     func serviceNames(for record: NativeRuleRecord) -> [String] {
         guard let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) else { return Array(serviceNames.values) }
@@ -242,6 +243,8 @@ enum RuleRows {
     static let goneService = "a service that's no longer here"
     static let goneTool = "a tool that's no longer here"
     static let lostChat = "in a chat that couldn't be loaded"
+    static let thisChat = "in this chat"
+    static let thisProject = "in this project"
     static let lostProject = "in a project that couldn't be loaded"
     static let lostSchedule = "for a schedule that couldn't be loaded"
 
@@ -327,10 +330,12 @@ enum RuleRows {
         switch scope {
         case .everywhere: return .literal(everywhere)
         case .conversation(let id):
+            if places.current.contains(scope) { return .literal(thisChat) }
             if id == places.companionThreadID { return .parts([.text("in "), .name, .text("'s thread")]) }
             let title = plain(places.chats[id] ?? "")
             return .literal(title.isEmpty ? lostChat : "in \(title)")
         case .project(let id):
+            if places.current.contains(scope) { return .literal(thisProject) }
             let name = plain(places.projects[id] ?? "")
             return .literal(name.isEmpty ? lostProject : "in the \(name) project")
         case .schedule(let id):
