@@ -226,11 +226,14 @@ enum NativeTaskDelivery {
     static func firstHeading(_ report: String) -> String? {
         let ns = report as NSString
         let hidden = protectedRanges(ns).filter { ns.substring(with: $0).contains("\n") }
-        guard let expression = try? NSRegularExpression(pattern: "(?m)^ {0,3}#{1,6}[ \\t]+(.*?)[ \\t]*#*[ \\t]*$") else { return nil }
+        let marked = "^ {0,3}#{1,6}[ \\t]+(.*?)(?:[ \\t]+#+)?[ \\t]*$"
+        let underlined = "^(?! {0,3}(?:[-*+>#|]|\\d+[.)])) {0,3}(\\S.*?)[ \\t]*\\n {0,3}(?:=+|-{2,})[ \\t]*$"
+        guard let expression = try? NSRegularExpression(pattern: marked + "|" + underlined, options: .anchorsMatchLines) else { return nil }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         for match in expression.matches(in: report, range: NSRange(location: 0, length: ns.length))
         where !hidden.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-            let written = ns.substring(with: match.range(at: 1))
+            let words = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
+            let written = ns.substring(with: words)
             let plain = (try? AttributedString(markdown: written, options: options)).map { String($0.characters) } ?? written
             if let title = NativeResearchTaskRequest.shortTitle(plain.trimmingCharacters(in: .whitespaces)) { return title }
         }

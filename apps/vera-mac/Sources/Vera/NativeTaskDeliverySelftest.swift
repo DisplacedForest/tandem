@@ -980,6 +980,11 @@ enum NativeTaskDeliverySelftest {
             try require(message?.text.contains("the user's") == false && message?.delivery?.title.contains("the user's") == false
                         && (!keep || message?.delivery?.title == expected), "The delivered message never shows the instruction: \(message?.text ?? "-")")
         }
+        let headings: [(String, String?)] = [("# Learning C#\n\nStart here.", "Learning C#"), ("# Learning C ##", "Learning C"), ("Intro.\n\nBulb inventory\n====\n\n# Later", "Bulb inventory"),
+                                             ("Beds\n---\n\n# Later", "Beds"), ("- item\n---\n\nText", nil), ("Text.\n\n---\n\nMore", nil), ("#hashtag\n\n#\n\n## `make` and [links](https://a.test)", "make and links")]
+        for (report, expected) in headings {
+            try require(NativeTaskDelivery.firstHeading(report) == expected, "The first heading is read as it's shown: \(report) gave \(NativeTaskDelivery.firstHeading(report) ?? "none")")
+        }
         let long = String(repeating: "word ", count: 80)
         let cut = try ChatStore.companionRequest(instruction, said: said).titled(long)
         try require((cut.title ?? "").unicodeScalars.count <= 200 && cut.title?.hasPrefix("word word") == true && cut.dot == (try ChatStore.companionRequest(instruction, said: said)).dot,
