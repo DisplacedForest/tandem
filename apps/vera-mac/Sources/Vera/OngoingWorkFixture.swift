@@ -57,7 +57,7 @@ enum OngoingWorkFixture {
     static func noToolReferences(conversationID: String) throws -> [NativeTaskReference] {
         let checkpoint = NativeCompanionCheckpoint()
         let refused = try NativeCompanionPromise.undone(try NativeCompanionWorker.report(checkpoint, assignment: refusedTitle,
-            text: NativeCompanionPromise.nothingDone + "\n\n" + refusedReply, keep: false))
+            text: NativeCompanionPromise.nothingHappened + "\n\n" + refusedReply, keep: false), message: NativeCompanionPromise.nothingHappened)
         let written = try NativeCompanionWorker.report(checkpoint, assignment: writtenTitle, text: writtenReply, keep: true)
         return try [(refusedTitle, refused), (writtenTitle, written)].map { title, step in
             try reference(conversationID: conversationID, title: title, workerType: "companion", state: step.state.rawValue,

@@ -108,7 +108,7 @@ enum NativeCompanionPromiseFixture {
     static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String?) throws {
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
-        let expected = NativeCompanionPromise.nothingDone + (reply.map { "\n\n" + $0 } ?? "")
+        let expected = reply.map { "Nothing was looked up or changed.\n\n" + $0 } ?? NativeCompanionPromise.nothingDone
         try require(record.state == .failed && text == expected
                     && checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason,
                     "\(label): nothing done ends as not finished, with the sentence and then the reply: \(record.state) \(text)")

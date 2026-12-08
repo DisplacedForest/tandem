@@ -25,7 +25,9 @@ enum NativeCompanionPromise {
         return finished
     }
 
-    static func undone(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
+    static let nothingHappened = "Nothing was looked up or changed."
+
+    static func undone(_ result: NativeTaskStepResult, message: String = nothingDone) throws -> NativeTaskStepResult {
         guard result.state == .completed else { return result }
         var checkpoint = try NativeDSHWorker.restored(result.checkpoint)
         checkpoint.failureReason = nothingDoneReason
@@ -33,7 +35,7 @@ enum NativeCompanionPromise {
         changed.state = .failed
         changed.event = "failed"
         changed.checkpoint = try checkpoint.encoded()
-        changed.data = try NativeTaskStore.canonical(["message": nothingDone, "reason": "worker_error"])
+        changed.data = try NativeTaskStore.canonical(["message": message, "reason": "worker_error"])
         return changed
     }
 
@@ -126,9 +128,10 @@ extension NativeCompanionRun {
         return try progress(checkpoint)
     }
 
-    func undone(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
+    func undone(_ checkpoint: inout NativeCompanionCheckpoint, line: String, reply: String? = nil) async throws -> NativeTaskStepResult {
         checkpoint.keep = false
-        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: text))
+        let text = [line, reply].compactMap { $0 }.joined(separator: "\n\n")
+        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: text), message: line)
     }
 
     func promised(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> Bool {
@@ -156,10 +159,10 @@ extension NativeCompanionRun {
         if origin.unattended {
             guard !offered.isEmpty, NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.answer,
                   try await promised(checkpoint, text: text) else { return try await conclude(&checkpoint, text: text) }
-            return checkpoint.carriedOn == true ? try await undone(&checkpoint, text: NativeCompanionPromise.nothingDone) : try carryOn(&checkpoint)
+            return checkpoint.carriedOn == true ? try await undone(&checkpoint, line: NativeCompanionPromise.nothingDone) : try carryOn(&checkpoint)
         }
         if try await written(&checkpoint, text: text) { return try await conclude(&checkpoint, text: text) }
         if checkpoint.carriedOn != true, !offered.isEmpty { return try carryOn(&checkpoint) }
-        return try await undone(&checkpoint, text: NativeCompanionPromise.nothingDone + "\n\n" + text)
+        return try await undone(&checkpoint, line: NativeCompanionPromise.nothingHappened, reply: text)
     }
 }
