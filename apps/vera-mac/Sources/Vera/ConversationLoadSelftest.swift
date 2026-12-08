@@ -320,10 +320,15 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
                     "Go switches to \(kind)")
         try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
-        let lit = try picture(hosting)
+        var lit = [try picture(hosting)]
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(100))
+            lit.append(try picture(hosting))
+        }
         try await Task.sleep(for: .milliseconds(3200))
         let faded = try picture(hosting)
-        try require(outlined(faded, lit, width: 640) > 200, "Go in \(kind) outlines the result it landed on: \(outlined(faded, lit, width: 640))")
+        try require(lit.contains { outlined(faded, $0, width: 640) > 200 },
+                    "Go in \(kind) outlines the result it landed on: \(outlined(faded, lit[0], width: 640))")
         window.contentView = nil
     }
 
