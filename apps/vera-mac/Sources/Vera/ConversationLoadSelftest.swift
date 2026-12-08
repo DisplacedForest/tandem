@@ -208,11 +208,23 @@ enum ConversationLoadSelftest {
         }
         try require(opened.value == nil && !window.isVisible, "Nothing is open before a press, and no window is shown")
 
-        let before = try picture(hosting)
-        let otherBefore = try picture(otherHosting)
-        try require(try entry("Quiet reading spaces, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
-        try await Task.sleep(for: .milliseconds(30))
-        try require(try entry("Quiet reading spaces, ", in: hosting).accessibilityPerformPress?() == true, "The finished entry with no document accepts an accessibility press")
+        var before = try picture(hosting)
+        var otherBefore = try picture(otherHosting)
+        var together = false
+        for attempt in 0..<10 where !together {
+            if attempt > 0 {
+                try await Task.sleep(for: .milliseconds(2_600))
+                before = try picture(hosting)
+                otherBefore = try picture(otherHosting)
+            }
+            let other = try entry("Quiet reading spaces, ", in: otherHosting)
+            let started = ContinuousClock.now
+            try require(other.accessibilityPerformPress?() == true, "The other window's entry accepts a press")
+            try await Task.sleep(for: .milliseconds(30))
+            try require(try entry("Quiet reading spaces, ", in: hosting).accessibilityPerformPress?() == true, "The finished entry with no document accepts an accessibility press")
+            together = started.duration(to: .now) < .milliseconds(80)
+        }
+        try require(together, "The second press lands before the first one is due to be outlined")
         try await Task.sleep(for: .milliseconds(260))
         let lit = outlined(before, try picture(hosting), width: 640)
         try require(lit > 200, "Pressing a finished entry with no document outlines its result in the transcript: \(lit) outline pixels")
