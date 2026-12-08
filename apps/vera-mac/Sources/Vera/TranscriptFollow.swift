@@ -35,7 +35,7 @@ struct TranscriptFollow: Equatable {
         following ? [] : replies.filter { unseen.contains($0) }
     }
 
-    mutating func replies(_ replies: [UUID], rows: [UUID]) {
+    mutating func replies(_ replies: [UUID], rows: [UUID], covered: Bool = false) {
         defer {
             knownRows = (knownRows ?? []).union(rows)
             lastRow = rows.last
@@ -49,7 +49,8 @@ struct TranscriptFollow: Equatable {
         for id in replies where !seen.contains(id) && !unseen.contains(id) {
             let answeredPlaceholder = knownRows.contains(id)
             let appended = (position[id] ?? -1) > lastIndex
-            if !following, answeredPlaceholder || appended {
+            if !following || covered, answeredPlaceholder || appended {
+                if covered { following = false }
                 unseen.insert(id)
             } else {
                 seen.insert(id)

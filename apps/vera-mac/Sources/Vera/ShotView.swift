@@ -55,6 +55,10 @@ struct ShotView: View {
         .foregroundStyle(Theme.textPrimary)
     }
 
+    private var documentWidth: CGFloat? {
+        WorkDocumentMetrics.paneWidth(available: width - (collapsedSidebar ? VeraSidebar.collapsedWidth : VeraSidebar.expandedWidth) - 1)
+    }
+
     private var windowBody: some View {
         HStack(spacing: 0) {
             shellChrome
@@ -72,7 +76,9 @@ struct ShotView: View {
                     IntegrationsView(initialTab: integrationsSeed?.tab ?? .personal,
                                      initialSearch: integrationsSeed?.search ?? "")
                 case .vera, .chat:
-                    if emptyChat, companionPanel == nil, section != .vera {
+                    if let document = store.shownWorkDocument, documentWidth == nil {
+                        WorkDocumentPane(document: document, fills: true, onClose: {})
+                    } else if emptyChat, companionPanel == nil, section != .vera {
                         VStack(spacing: 0) { ConversationTopBar(); emptyChatShot }
                     } else {
                         HStack(alignment: .top, spacing: 0) {
@@ -88,6 +94,10 @@ struct ShotView: View {
                             if workColumn {
                                 OngoingWorkPanel(conversationID: store.selectedID, onSelect: { _ in })
                                     .frame(width: OngoingWorkMetrics.panelWidth)
+                            }
+                            if let document = store.shownWorkDocument, let paneWidth = documentWidth {
+                                Divider()
+                                WorkDocumentPane(document: document, onClose: {}).frame(width: paneWidth)
                             }
                         }
                     }
@@ -336,7 +346,7 @@ struct ShotView: View {
     private var shotMessages: [Message] {
         if let cardChat { return cardChat.messages }
         if let transcript { return transcript.filter(TranscriptVisibility.shows) }
-        if dotHeader || companionPanel != nil { return store.selected?.messages ?? [] }
+        if dotHeader || companionPanel != nil || store.openWorkDocument != nil { return store.selected?.messages ?? [] }
         if schedule { return scheduleMessages }
         if command { return commandMessages }
         if folder { return folderMessages }
