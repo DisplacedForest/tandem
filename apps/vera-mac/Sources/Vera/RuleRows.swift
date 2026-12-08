@@ -251,19 +251,25 @@ enum RuleRows {
         }
     }
 
+    static let conditionLead = " when "
+    static let valueJoiner = " is "
+    static let conditionJoiner = ", "
+    static let freeLead = ", with any "
+    static let eitherJoiner = " or "
+
     static func either(_ names: [String]) -> String {
         guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " or " + last
+        return names.dropLast().joined(separator: conditionJoiner) + eitherJoiner + last
     }
 
     static func conditions(_ target: NativeRuleTarget) -> String {
         guard target.kind == .conditions, let rule = NativeServiceConditions.rule(target.value) else { return "" }
         let pinned = rule.pinned.keys.sorted().compactMap { name in
-            rule.pinned[name].map { "\(argumentName(name)) is \(shownValue($0))" }
+            rule.pinned[name].map { argumentName(name) + valueJoiner + shownValue($0) }
         }
         let free = rule.free.sorted().map(argumentName)
-        let any = free.isEmpty ? "" : ", with any " + either(free)
-        return " when " + pinned.joined(separator: ", ") + any
+        let any = free.isEmpty ? "" : freeLead + either(free)
+        return conditionLead + pinned.joined(separator: conditionJoiner) + any
     }
 
     static func toolName(_ record: NativeRuleRecord) -> String {

@@ -121,10 +121,11 @@ enum NativeServiceGrantCopy {
     static let reason = "You said this in a chat."
     static let saidLead = "You said: "
     static let savedLead = "Saved: "
+    static let questionEnding = ", everywhere?"
 
     static func question(_ candidate: NativeServiceGrantCandidate) -> String? {
         guard let target = candidate.target else { return nil }
-        return CardAnswers.shown("Always allow \(candidate.tool.quotedTool) in \(candidate.service)" + RuleRows.conditions(target) + ", everywhere?")
+        return CardAnswers.shown("Always allow \(candidate.tool.quotedTool) in \(candidate.service)" + RuleRows.conditions(target) + questionEnding)
     }
 
     static func said(_ words: String) -> String? {
@@ -257,13 +258,15 @@ enum NativeServiceGrants {
 
     static func spoken(_ value: NativeJSONValue, as name: String, in validator: NativeMCPJSONSchema) -> Bool {
         func plainText(_ item: NativeJSONValue) -> String? {
-            guard case .string(let text) = item, RuleRows.showsWhole(item), RuleRows.visible(text) else { return nil }
+            guard case .string(let text) = item, RuleRows.showsWhole(item), RuleRows.visible(text), text != RuleRows.emptyValue else { return nil }
+            let separators = [RuleRows.conditionLead, RuleRows.valueJoiner, RuleRows.conditionJoiner, RuleRows.freeLead,
+                              RuleRows.eitherJoiner, RuleRows.listJoiner, NativeServiceGrantCopy.questionEnding]
+            guard !separators.contains(where: text.contains) else { return nil }
             return text
         }
         switch validator.textShape(name) {
-        case .text(let nullable)?:
-            guard let text = plainText(value) else { return false }
-            return !(nullable && text == RuleRows.emptyValue)
+        case .text?:
+            return plainText(value) != nil
         case .list?:
             guard case .array(let items) = value, !items.isEmpty, RuleRows.showsWhole(value) else { return false }
             let texts = items.compactMap(plainText)
@@ -301,6 +304,12 @@ enum NativeServiceGrants {
         guard proposal.pinned.values.allSatisfy(RuleRows.showsWhole) else { return nil }
         guard proposal.pinned.allSatisfy({ spoken($0.value, as: $0.key, in: tool.validator) }) else { return nil }
         guard proposal.pinned.keys.allSatisfy(RuleRows.visible), proposal.free.allSatisfy(RuleRows.visible) else { return nil }
+        let names = Array(proposal.pinned.keys) + proposal.free
+        guard names.allSatisfy({ name in
+            !tool.validator.declaredNames.contains { other in
+                !name.utf8.elementsEqual(other.utf8) && NativeMCPAuthority.sameName(RuleRows.argumentName(name), RuleRows.argumentName(other))
+            }
+        }) else { return nil }
         var made = NativeServiceGrantCandidate(tag: service.tag, toolID: tool.id, tool: tool.tool, pinned: proposal.pinned, free: proposal.free)
         let everyone = peers ?? services.map { NativeServiceGrantPeer(tag: $0.tag, name: $0.name, host: $0.host) }
         let namesakes = everyone.filter { $0.tag != service.tag && NativeMCPAuthority.sameName($0.name, service.name) }

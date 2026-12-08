@@ -181,6 +181,7 @@ enum ServiceGrantSelftest {
         try await revalidation()
         try await namesakesAnywhere()
         try await textRule()
+        try await displayAmbiguity()
         try await settledByRule()
         try await saveFailure()
         try await replay()
@@ -784,8 +785,9 @@ enum ServiceGrantSelftest {
                                           services: services)
         }
         try require(proposed(["target": .string("empty")]) == nil && proposed(["target": .null]) == nil && proposed(["target": .string("Porch")]) != nil
-                    && proposed(["name": .string("empty")]) != nil,
-                    "The empty word is refused only where the argument also takes null")
+                    && proposed(["name": .string(RuleRows.emptyValue)]) == nil
+                    && proposed(["names": .array([.string(RuleRows.emptyValue)])]) == nil,
+                    "The empty word is refused on plain text, nullable text and list items")
         let notText: [(String, NativeJSONValue)] = [("where", .object(["level": .number(2)])), ("flags", .array([.bool(true), .bool(false)])),
                                                     ("flags", .array([.string("true"), .string("false")])), ("either", .string("true and false")),
                                                     ("either", .array([.bool(true), .bool(false)]))]
@@ -807,6 +809,45 @@ enum ServiceGrantSelftest {
                         "An invisible character in a pinned or free name makes no card")
         }
         try require(proposed(["name": .string("Caf\u{E9} K\u{FC}che \u{706F}")]) != nil, "Accented and non-Latin text still makes a card")
+    }
+
+    static func displayAmbiguity() async throws {
+        let manager = try await connected()
+        let store = try await store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: manager)
+        let services = store.serviceGrantServices()
+        let original = services[2].tools.first { $0.remoteName == modeName }!
+        func proposed(_ pinned: [String: NativeJSONValue], _ free: [String] = [],
+                      declared: [String] = ["a", "b", "scope"]) throws -> NativeServiceGrantCandidate? {
+            let properties = Dictionary(uniqueKeysWithValues: declared.map { ($0, NativeJSONValue.object(["type": .string("string")])) })
+            let validator = try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(properties)]))
+            var fixtures = services
+            fixtures[2] = NativeServiceGrantService(tag: services[2].tag, name: services[2].name, host: services[2].host,
+                tools: [NativeServiceGrantTool(id: original.id, remoteName: original.remoteName, description: original.description,
+                                              validator: validator, tool: original.tool)])
+            return NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: pinned, free: free), services: fixtures)
+        }
+        for (name, other) in [("scope", "Scope"), ("scope", "scópe"), ("scope", "ｓｃｏｐｅ"), ("scope_name", "scope name")] {
+            let declared = ["a", name, other]
+            try require(try proposed([name: .string("x")], [other], declared: declared) == nil
+                        && proposed([other: .string("x")], [name], declared: declared) == nil,
+                        "Swapping a pinned and free name with the same display makes no card")
+            try require(try proposed([name: .string("x")], declared: declared) == nil
+                        && proposed(["a": .string("x")], [name], declared: declared) == nil,
+                        "A collision with an unused declared name makes no card for a pinned or free name")
+        }
+        try require(try proposed(["scope": .string("x")]) != nil && proposed(["a": .string("x")], ["scope"]) != nil,
+                    "Removing the colliding declaration allows both pinned and free names")
+        try require(try proposed(["a": .string("x, B is y"), "b": .string("z")]) == nil
+                    && proposed(["a": .string("x"), "b": .string("y, B is z")]) == nil,
+                    "Both ways of hiding a condition separator in a value make no card")
+        try require(try proposed(["a": .string("x"), "b": .string("z")], ["scope"]) != nil,
+                    "Ordinary values with the same names still make a card")
+        for separator in [" when ", " is ", ", ", ", with any ", " or ", " and ", ", everywhere?"] {
+            let value = NativeJSONValue.string("x" + separator + "y")
+            try require(try proposed(["a": value]) == nil, "A sentence separator in pinned text makes no card")
+            let list = NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["names": .array([value])], free: [])
+            try require(NativeServiceGrants.candidate(list, services: services) == nil, "A sentence separator in a list item makes no card")
+        }
     }
 
     static func settledByRule() async throws {
