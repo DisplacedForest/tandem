@@ -2996,6 +2996,8 @@ final class ChatStore: ObservableObject {
                     imageLoader: imageLoader, capabilities: capabilityProfile,
                     contextCeiling: nativeConfig.options.contextCeiling)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
+                let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
+                var written: String?
                 var transientRetries = 0
                 var streamedAny = false
                 while true {
@@ -3011,7 +3013,9 @@ final class ChatStore: ObservableObject {
                             partialAnswer = snapshot.isPartial
                             let settled = turnExecutions[turn.id]?.settlesTo
                             let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
-                            let (afterArt, arts) = Artifact.parse(content)
+                            written = settled == nil ? content : nil
+                            let shown = settled == nil ? NativeOutputCheck.corrected(content, rules: outputRules, final: false) : content
+                            let (afterArt, arts) = Artifact.parse(shown)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
                             conversations[i].messages[replyIndex].ask = ask
@@ -3063,6 +3067,15 @@ final class ChatStore: ObservableObject {
                 try await ensureTurnCurrent(turn)
                 setTurnStatus(nil, turn: turn)
                 if let location = turnLocation(turn) {
+                    let latestRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
+                    if let written, !outputRules.isEmpty || !latestRules.isEmpty {
+                        let (afterArt, arts) = Artifact.parse(NativeOutputCheck.corrected(written, rules: latestRules))
+                        let (clean, ask) = VeraAsk.parse(afterArt)
+                        conversations[location.conversation].messages[location.reply].text = clean
+                        conversations[location.conversation].messages[location.reply].ask = ask
+                        markAnsweredAsk(conversation: location.conversation, reply: location.reply)
+                        conversations[location.conversation].messages[location.reply].artifacts = arts
+                    }
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
                     conversations[location.conversation].messages[location.reply].failure = partialAnswer
                         ? "This answer is unfinished. You can ask a follow-up or retry the answer." : nil

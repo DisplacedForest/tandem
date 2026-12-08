@@ -541,7 +541,8 @@ extension LocalChatRepository {
                 guard let text = NativeTaskDelivery.acceptedNote(snapshot.checkpoint.note, reply: reply,
                         earlier: lines.map { $0["content"] as String }, lastMessageAt: times.max() ?? 0,
                         count: claimed) else { return [] }
-                message = NativeTaskDelivery.lineMessage(referenceID: id, text: text, now: now)
+                let rules = NativeOutputRules((try? NativePreferenceStore.active(db)) ?? [])
+                message = NativeTaskDelivery.lineMessage(referenceID: id, text: NativeOutputCheck.corrected(text, rules: rules), now: now)
                 kind = "line:\(claimed + 1)"
             }
             guard try NativeTaskDelivery.claim(db, referenceID: id, kind: kind, messageID: message.id,

@@ -758,14 +758,14 @@ enum NativeDocumentWorker {
         }
     }
 
-    static func assemble(title: String, checkpoint: NativeDocumentCheckpoint) -> String {
+    static func assemble(title: String, checkpoint: NativeDocumentCheckpoint, rules: NativeOutputRules = NativeOutputRules()) -> String {
         let body: String
         if checkpoint.bulletCount != nil, let list = checkpoint.revisions.first {
             body = list
         } else {
             body = zip(checkpoint.outline, checkpoint.revisions).map { "## \($0.heading)\n\n\($1)" }.joined(separator: "\n\n")
         }
-        return "# \(title)\n\n\(body)\n"
+        return "# \(title)\n\n\(NativeOutputCheck.corrected(body, rules: rules))\n"
     }
 
     private static func data(_ checkpoint: NativeDocumentCheckpoint) -> [String: Any] {
@@ -1021,7 +1021,7 @@ enum NativeDocumentWorker {
                 return try pause(&checkpoint, sectionsMissingMessage(empty.map { checkpoint.outline[$0].heading }), cause: "section_empty")
             }
             let documentTitle = title(for: payload)
-            let markdown = assemble(title: documentTitle, checkpoint: checkpoint)
+            let markdown = assemble(title: documentTitle, checkpoint: checkpoint, rules: identity.outputRules())
             var fields: [String: Any] = ["kind": "document_report", "query": payload.query, "title": documentTitle, "report": markdown, "sources": []]
             if !checkpoint.unrevised.isEmpty { fields["unrevised_sections"] = checkpoint.unrevised.count }
             guard let result = try? NativeTaskStore.canonical(fields, limit: NativeTaskStore.maximumResultBytes) else {
