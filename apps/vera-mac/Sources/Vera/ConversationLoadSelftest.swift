@@ -208,15 +208,16 @@ enum ConversationLoadSelftest {
         }
         try require(opened.value == nil && !window.isVisible, "Nothing is open before a press, and no window is shown")
 
-        let usualDelay = ChatPane.revealDelay
-        ChatPane.revealDelay = .seconds(4)
-        defer { ChatPane.revealDelay = usualDelay }
+        let usual = (delay: TranscriptRevealTiming.delay, hold: TranscriptRevealTiming.hold)
+        TranscriptRevealTiming.delay = .seconds(4)
+        TranscriptRevealTiming.hold = .seconds(12)
+        defer { (TranscriptRevealTiming.delay, TranscriptRevealTiming.hold) = usual }
         func pressBoth(_ prefix: String) async throws {
             let started = ContinuousClock.now
             try require(try entry(prefix, in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press: \(prefix)")
             try await Task.sleep(for: .milliseconds(30))
             try require(try entry(prefix, in: hosting).accessibilityPerformPress?() == true, "The finished entry accepts an accessibility press: \(prefix)")
-            try require(started.duration(to: .now) < ChatPane.revealDelay, "The second press lands before the first one is due: \(started.duration(to: .now))")
+            try require(started.duration(to: .now) < TranscriptRevealTiming.delay, "The second press lands before the first one is due: \(started.duration(to: .now))")
         }
         let before = try picture(hosting)
         let otherBefore = try picture(otherHosting)
