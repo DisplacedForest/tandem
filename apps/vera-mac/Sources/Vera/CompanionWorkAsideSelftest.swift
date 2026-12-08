@@ -732,7 +732,7 @@ enum CompanionWorkAsideFixture {
                         entered.value = true
                         do { while true { try await Task.sleep(for: .milliseconds(20)) } } catch { stopped.value = true; throw error }
                     }
-                    return .text("The garden has three beds.")
+                    return NativeCompanionScriptedModel.looked("The garden has three beds.")(job.messages)
                 }
             try await harness.start()
             let reference = try await harness.submitDot("Check the garden")

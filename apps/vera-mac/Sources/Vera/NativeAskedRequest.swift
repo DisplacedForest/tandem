@@ -87,6 +87,6 @@ extension NativeCompanionRun {
     }
 
     func assignmentText(_ checkpoint: NativeCompanionCheckpoint) -> String {
-        "Assignment:\n" + dot.assignment + askedSection + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint)
+        "Assignment:\n" + dot.assignment + askedSection + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint, unattended: origin.unattended)
     }
 }

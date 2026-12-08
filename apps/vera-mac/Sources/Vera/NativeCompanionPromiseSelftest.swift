@@ -19,6 +19,10 @@ enum NativeCompanionPromiseFixture {
     nonisolated static let plain = "Yes, it's Tuesday."
     nonisolated static let assignment = "How many beds are in the garden?"
     nonisolated static let finished = "{\"finished\": false}"
+    nonisolated static let schedule = "8D1C4A52-6E0B-4B7E-9E63-2F5B1D0A7C11"
+    nonisolated static let refusal = "I can't reach the garden service, so I couldn't do this."
+    nonisolated static let question = "Which garden do you mean?"
+    nonisolated static let invented = "I checked the garden. There are 12 beds."
 
     static let require = NativeTaskFixture.require
 
@@ -30,15 +34,21 @@ enum NativeCompanionPromiseFixture {
         try await writtenPieceThenLookup()
         for way in Way.allCases {
             try await promiseThenLookup(way)
-            try await onlyPromises(way)
-            try await plainAnswer(way)
-            try await wrongOnce(way)
+            for reply in [promise, refusal, question, invented, plain] { try await usesNoTool(way, reply) }
+            try await noTools(way)
             try await usedTool(way)
             try await written(way)
             try await restart(way)
+            try await scheduledPromiseThenLookup(way)
+            try await scheduledOnlyPromises(way)
+            try await scheduledPlainAnswer(way)
+            try await scheduledWrongOnce(way)
+            try await scheduledWritten(way)
+            try await scheduledUsedTool(way)
+            try await scheduledRestart(way)
         }
         try oldCheckpoint()
-        print("  companion promise OK (words, instructions, later hand-off, carry on, nothing done, plain answers, wrong once, written pieces, tools used, restart, old progress)")
+        print("  companion promise OK (words, instructions, later hand-off, carry on, work that used no tool, work with no tools, written pieces, tools used, restart, schedules as before, old progress)")
     }
 
     nonisolated static func hasTool(_ messages: [NativeTaskGenerationMessage]) -> Bool {
@@ -46,6 +56,10 @@ enum NativeCompanionPromiseFixture {
     }
 
     nonisolated static func carried(_ messages: [NativeTaskGenerationMessage]) -> Bool {
+        messages.contains { $0.role == "user" && $0.content.contains(NativeCompanionPromise.noToolNote) }
+    }
+
+    nonisolated static func carriedPromise(_ messages: [NativeTaskGenerationMessage]) -> Bool {
         messages.contains { $0.role == "user" && $0.content.contains(NativeCompanionPromise.carryOnNote) }
     }
 
@@ -80,26 +94,28 @@ enum NativeCompanionPromiseFixture {
         try harness.store.events(taskID: record.id, limit: 1000).filter { ["completed", "failed"].contains($0.kind) }.count
     }
 
-    static func shown(_ record: NativeTaskRecord) throws -> (heading: String, line: String, message: String?) {
+    static func shown(_ record: NativeTaskRecord) throws -> (heading: String, line: String, message: String?, phase: CompanionTalkPhase, finished: Bool) {
         let result: [String: Any] = try NativeTaskStore.object(record.result ?? Data())
         let checkpoint: [String: Any] = try NativeTaskStore.object(record.checkpoint)
-        let reference = try OngoingWorkFixture.reference(conversationID: "promise", title: assignment, workerType: "companion",
+        let reference = try OngoingWorkFixture.reference(conversationID: "promise", title: result["query"] as? String ?? assignment, workerType: "companion",
                                                          state: record.state.rawValue, result: result, checkpoint: checkpoint)
         guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The work has a snapshot") }
         let card = try NativeTaskProjection.display(reference: reference, snapshot: snapshot).card
         let message: Message? = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)
-        return (card.statusTitle, card.milestone, message?.text)
+        return (card.statusTitle, card.milestone, message?.text, ChatStore.companionTalkPhase(card.status, snapshot: snapshot), message?.delivery?.finished == true)
     }
 
-    static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String) throws {
+    static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String?) throws {
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
-        try require(record.state == .failed && text == NativeCompanionPromise.nothingDone
+        let expected = NativeCompanionPromise.nothingDone + (reply.map { "\n\n" + $0 } ?? "")
+        try require(record.state == .failed && text == expected
                     && checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason,
-                    "\(label): nothing done ends as not finished with the sentence as its report: \(record.state) \(text)")
+                    "\(label): nothing done ends as not finished, with the sentence and then the reply: \(record.state) \(text)")
         try require(try delivered(harness, record) == 1, "\(label): one result says nothing was done")
         let shown = try shown(record)
-        try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the conversation gets exactly the sentence: \(shown.message ?? "-")")
+        try require(shown.message == expected, "\(label): the conversation gets the sentence and then the reply: \(shown.message ?? "-")")
+        try require(shown.phase == .couldNotFinish && !shown.finished, "\(label): the work list and the delivered result say it wasn't finished: \(shown.phase)")
         try require(shown.heading == "Couldn't finish" && shown.line == "I couldn't finish this.",
                     "\(label): the card reads as not finished: \(shown.heading) / \(shown.line)")
     }
@@ -206,7 +222,6 @@ enum NativeCompanionPromiseFixture {
             if carried(messages) { return NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") }
             return .text(promise)
         }
-        harness.model.judge { .text(finished) }
         _ = try harness.create(assignment)
         let done = try await settle(harness, way)
         let text: String = try report(done.record)
@@ -215,89 +230,71 @@ enum NativeCompanionPromiseFixture {
                     "\(way.rawValue): a promise is carried on and the lookup's answer is delivered: \(text)")
         try require(requests.count == 3 && !carried(requests[0]) && carried(requests[1]) && harness.service.count("garden_status") == 1,
                     "\(way.rawValue): the next request carries the note and the lookup runs once: \(requests.count)")
-        try require(harness.model.judgeCalls.count == 1, "\(way.rawValue): only the toolless promise is judged")
         try require(try delivered(harness, done.record) == 1, "\(way.rawValue): exactly one result is delivered")
     }
 
-    static func onlyPromises(_ way: Way) async throws {
-        let harness = try harness { _ in .text(promise) }
-        harness.model.judge { .text(finished) }
+    static func usesNoTool(_ way: Way, _ reply: String) async throws {
+        let harness = try harness { _ in .text(reply) }
         _ = try harness.create(assignment)
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, way.rawValue)
-        try require(harness.model.callCount == 2 && harness.model.judgeCalls.count == 2,
-                    "\(way.rawValue): the work is asked twice and no more: \(harness.model.callCount)")
-        let judged: [String] = harness.model.judgeCalls.map { $0.phase + "|" + $0.attempt }
-        try require(Set(judged).count == 2, "\(way.rawValue): the two judgements are separate requests: \(judged)")
-        let kept: Int = harness.model.classifierCalls.count
-        try require(kept == 0, "\(way.rawValue): nothing more is asked of the model once the second judgement is in: \(kept)")
-    }
-
-    static func plainAnswer(_ way: Way) async throws {
-        let replies: [@Sendable () throws -> NativeTaskGenerationCompletion] = [
-            { .text("{\"finished\": true}") },
-            { .text("maybe") },
-            { throw NativeChatClient.ClientError.http(500, "") }
-        ]
-        for (index, reply) in replies.enumerated() {
-            let harness = try harness { _ in .text(plain) }
-            harness.model.judge(reply)
-            _ = try harness.create("What day is it?")
-            let done = try await settle(harness, way)
-            let text: String = try report(done.record)
-            try require(done.record.state == .completed && text == plain && harness.model.callCount == 1,
-                        "\(way.rawValue) \(index): a plain answer is delivered unchanged after one request: \(text)")
-            try require(harness.model.judgeCalls.count == 1, "\(way.rawValue) \(index): a toolless reply is judged once")
-        }
-    }
-
-    static func wrongOnce(_ way: Way) async throws {
-        let harness = try harness { _ in .text(plain) }
-        let judged = NativeChatRulesCounter()
-        harness.model.judge {
-            judged.hit()
-            return .text(judged.count == 1 ? finished : "{\"finished\": true}")
-        }
-        _ = try harness.create("What day is it?")
-        let done = try await settle(harness, way)
-        let text: String = try report(done.record)
+        let label = way.rawValue + " " + reply
+        try nothingShown(harness, done.record, label, reply: reply)
         let requests: [[NativeTaskGenerationMessage]] = harness.model.allRequests
-        try require(done.record.state == .completed && text == plain && (try delivered(harness, done.record)) == 1,
-                    "\(way.rawValue): a real answer wrongly judged once is still delivered unchanged: \(text)")
-        try require(requests.count == 2 && carried(requests[1]) && harness.model.judgeCalls.count == 2,
-                    "\(way.rawValue): the work runs once more with the note and is judged again: \(requests.count)")
+        try require(requests.count == 2 && !carried(requests[0]) && carried(requests[1]) && harness.model.classifierCalls.isEmpty && harness.model.judgeCalls.isEmpty,
+                    "\(label): it's asked once more with the note, and nothing else is asked of the model: \(requests.count) \(harness.model.classifierCalls)")
+    }
+
+    static func noTools(_ way: Way) async throws {
+        var harness = try harness { _ in .text(refusal) }
+        let thread = harness.thread
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: []) }
+        _ = try harness.create(assignment)
+        let done = try await settle(harness, way)
+        try nothingShown(harness, done.record, way.rawValue + " no tools", reply: refusal)
+        try require(harness.model.callCount == 1 && harness.model.allOffered.allSatisfy(\.isEmpty),
+                    "\(way.rawValue): work that gets no tools isn't asked again: \(harness.model.callCount) \(harness.model.allOffered)")
     }
 
     static func written(_ way: Way) async throws {
         let long: String = String(repeating: "The north bed gets morning sun and the south bed stays shaded. ", count: 32).trimmingCharacters(in: .whitespaces)
-        let headed: String = "# Plan\n\nI'll water the north bed."
+        let headed: String = "# Plan\n\nWater the north bed first."
         for reply in [long, headed] {
-            let harness = try harness { _ in .text(reply) }
-            harness.model.judge { .text(finished) }
-            _ = try harness.create("Write a watering plan for the garden.")
-            let done = try await settle(harness, way)
-            let text: String = try report(done.record)
-            let unchanged: Bool = text == reply && harness.model.callCount == 1
-            try require(done.record.state == .completed && unchanged && harness.model.judgeCalls.isEmpty,
-                        "\(way.rawValue): a written piece is delivered unchanged and never judged: \(text.prefix(80))")
+            for keep in [true, false] {
+                let harness = try harness { _ in .text(reply) }
+                harness.model.classifier { .text("{\"keep\": \(keep)}") }
+                _ = try harness.create("Write a watering plan for the garden.")
+                let done = try await settle(harness, way)
+                let label = "\(way.rawValue) \(keep) \(reply.prefix(20))"
+                try require(harness.model.classifierCalls.count == 1, "\(label): what was asked for is read once: \(harness.model.classifierCalls.count)")
+                guard keep else {
+                    try nothingShown(harness, done.record, label, reply: reply)
+                    continue
+                }
+                let text: String = try report(done.record)
+                let shown = try shown(done.record)
+                try require(done.record.state == .completed && text == reply && harness.model.callCount == 1 && shown.phase == .finished && shown.finished,
+                            "\(label): a written piece that was asked for is finished and delivered unchanged: \(text.prefix(80))")
+            }
         }
+        let refused = try harness { _ in .text(refusal) }
+        refused.model.classifier { .text("{\"keep\": true}") }
+        _ = try refused.create("Write a watering plan for the garden.")
+        try nothingShown(refused, try await settle(refused, way).record, way.rawValue + " refused piece", reply: refusal)
     }
 
     static func usedTool(_ way: Way) async throws {
         let harness = try harness { messages in
             hasTool(messages) ? .text(promise) : NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
         }
-        harness.model.judge { .text(finished) }
         _ = try harness.create(assignment)
         let done = try await settle(harness, way)
         let text: String = try report(done.record)
-        try require(done.record.state == .completed && text == promise && harness.model.judgeCalls.isEmpty,
-                    "\(way.rawValue): work that used a tool is never judged: \(text)")
+        try require(done.record.state == .completed && text == promise && harness.model.callCount == 2,
+                    "\(way.rawValue): work that used a tool ends as before: \(text)")
     }
 
     static func restart(_ way: Way) async throws {
         let harness = try harness { _ in .text(promise) }
-        harness.model.judge { .text(finished) }
         _ = try harness.create(assignment)
         let first = try await step(harness, way)
         let checkpoint = try saved(first)
@@ -308,7 +305,120 @@ enum NativeCompanionPromiseFixture {
         let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
         try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, way.rawValue + " restart")
+        try nothingShown(harness, done.record, way.rawValue + " restart", reply: promise)
+        try require(harness.model.callCount == 2,
+                    "\(way.rawValue): after a restart there is still only one carry-on: \(harness.model.callCount)")
+    }
+
+    static func scheduledPromiseThenLookup(_ way: Way) async throws {
+        let harness = try harness { messages in
+            if hasTool(messages) { return .text(answered) }
+            if carriedPromise(messages) { return NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1") }
+            return .text(promise)
+        }
+        harness.model.judge { .text(finished) }
+        _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)
+        let done = try await settle(harness, way)
+        let text: String = try report(done.record)
+        let requests: [[NativeTaskGenerationMessage]] = harness.model.allRequests
+        try require(done.record.state == .completed && text.contains(answered) && !text.contains(promise),
+                    "\(way.rawValue): a promise is carried on and the lookup's answer is delivered: \(text)")
+        try require(requests.count == 3 && !carriedPromise(requests[0]) && carriedPromise(requests[1]) && harness.service.count("garden_status") == 1,
+                    "\(way.rawValue): the next request carries the note and the lookup runs once: \(requests.count)")
+        try require(harness.model.judgeCalls.count == 1, "\(way.rawValue): only the toolless promise is judged")
+        try require(try delivered(harness, done.record) == 1, "\(way.rawValue): exactly one result is delivered")
+    }
+
+    static func scheduledOnlyPromises(_ way: Way) async throws {
+        let harness = try harness { _ in .text(promise) }
+        harness.model.judge { .text(finished) }
+        _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)
+        let done = try await settle(harness, way)
+        try nothingShown(harness, done.record, "scheduled " + way.rawValue, reply: nil)
+        try require(harness.model.callCount == 2 && harness.model.judgeCalls.count == 2,
+                    "\(way.rawValue): the work is asked twice and no more: \(harness.model.callCount)")
+        let judged: [String] = harness.model.judgeCalls.map { $0.phase + "|" + $0.attempt }
+        try require(Set(judged).count == 2, "\(way.rawValue): the two judgements are separate requests: \(judged)")
+        let kept: Int = harness.model.classifierCalls.count
+        try require(kept == 0, "\(way.rawValue): nothing more is asked of the model once the second judgement is in: \(kept)")
+    }
+
+    static func scheduledPlainAnswer(_ way: Way) async throws {
+        let replies: [@Sendable () throws -> NativeTaskGenerationCompletion] = [
+            { .text("{\"finished\": true}") },
+            { .text("maybe") },
+            { throw NativeChatClient.ClientError.http(500, "") }
+        ]
+        for (index, reply) in replies.enumerated() {
+            let harness = try harness { _ in .text(plain) }
+            harness.model.judge(reply)
+            _ = try harness.create("What day is it?", mode: "scheduled", scheduleID: schedule)
+            let done = try await settle(harness, way)
+            let text: String = try report(done.record)
+            try require(done.record.state == .completed && text == plain && harness.model.callCount == 1,
+                        "\(way.rawValue) \(index): a plain answer is delivered unchanged after one request: \(text)")
+            try require(harness.model.judgeCalls.count == 1, "\(way.rawValue) \(index): a toolless reply is judged once")
+        }
+    }
+
+    static func scheduledWrongOnce(_ way: Way) async throws {
+        let harness = try harness { _ in .text(plain) }
+        let judged = NativeChatRulesCounter()
+        harness.model.judge {
+            judged.hit()
+            return .text(judged.count == 1 ? finished : "{\"finished\": true}")
+        }
+        _ = try harness.create("What day is it?", mode: "scheduled", scheduleID: schedule)
+        let done = try await settle(harness, way)
+        let text: String = try report(done.record)
+        let requests: [[NativeTaskGenerationMessage]] = harness.model.allRequests
+        try require(done.record.state == .completed && text == plain && (try delivered(harness, done.record)) == 1,
+                    "\(way.rawValue): a real answer wrongly judged once is still delivered unchanged: \(text)")
+        try require(requests.count == 2 && carriedPromise(requests[1]) && harness.model.judgeCalls.count == 2,
+                    "\(way.rawValue): the work runs once more with the note and is judged again: \(requests.count)")
+    }
+
+    static func scheduledWritten(_ way: Way) async throws {
+        let long: String = String(repeating: "The north bed gets morning sun and the south bed stays shaded. ", count: 32).trimmingCharacters(in: .whitespaces)
+        let headed: String = "# Plan\n\nI'll water the north bed."
+        for reply in [long, headed] {
+            let harness = try harness { _ in .text(reply) }
+            harness.model.judge { .text(finished) }
+            _ = try harness.create("Write a watering plan for the garden.", mode: "scheduled", scheduleID: schedule)
+            let done = try await settle(harness, way)
+            let text: String = try report(done.record)
+            let unchanged: Bool = text == reply && harness.model.callCount == 1
+            try require(done.record.state == .completed && unchanged && harness.model.judgeCalls.isEmpty,
+                        "\(way.rawValue): a written piece is delivered unchanged and never judged: \(text.prefix(80))")
+        }
+    }
+
+    static func scheduledUsedTool(_ way: Way) async throws {
+        let harness = try harness { messages in
+            hasTool(messages) ? .text(promise) : NativeCompanionScriptedModel.call("garden_status", "{}", id: "look-1")
+        }
+        harness.model.judge { .text(finished) }
+        _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)
+        let done = try await settle(harness, way)
+        let text: String = try report(done.record)
+        try require(done.record.state == .completed && text == promise && harness.model.judgeCalls.isEmpty,
+                    "\(way.rawValue): work that used a tool is never judged: \(text)")
+    }
+
+    static func scheduledRestart(_ way: Way) async throws {
+        let harness = try harness { _ in .text(promise) }
+        harness.model.judge { .text(finished) }
+        _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)
+        let first = try await step(harness, way)
+        let checkpoint = try saved(first)
+        let fresh: Bool = checkpoint.transcript.isEmpty && checkpoint.dshRevision == nil
+        try require(first?.state == .queued && checkpoint.carriedOn == true && fresh && first?.result == nil,
+                    "\(way.rawValue): the carry-on is saved and nothing is delivered yet")
+        if way == .dsh { try require(checkpoint.dsh == true, "The carry-on stays on the same way") }
+        let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
+        try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
+        let done = try await settle(harness, way)
+        try nothingShown(harness, done.record, "scheduled " + way.rawValue + " restart", reply: nil)
         try require(harness.model.callCount == 2 && harness.model.judgeCalls.count == 2,
                     "\(way.rawValue): after a restart there is still only one carry-on: \(harness.model.callCount)")
     }

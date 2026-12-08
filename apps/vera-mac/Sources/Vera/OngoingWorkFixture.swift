@@ -49,6 +49,22 @@ enum OngoingWorkFixture {
         }
     }
 
+    static let refusedTitle = "Ask the nursery when the plum trees arrive"
+    static let refusedReply = "I can't reach the nursery's ordering service, so I couldn't find out when the plum trees arrive."
+    static let writtenTitle = "Write a watering plan for the garden"
+    static let writtenReply = "# Watering plan\n\nWater the north bed on Mondays and Thursdays, early in the morning.\n\n## South bed\n\nOnce a week is enough, because it stays shaded."
+
+    static func noToolReferences(conversationID: String) throws -> [NativeTaskReference] {
+        let checkpoint = NativeCompanionCheckpoint()
+        let refused = try NativeCompanionPromise.undone(try NativeCompanionWorker.report(checkpoint, assignment: refusedTitle,
+            text: NativeCompanionPromise.nothingDone + "\n\n" + refusedReply, keep: false))
+        let written = try NativeCompanionWorker.report(checkpoint, assignment: writtenTitle, text: writtenReply, keep: true)
+        return try [(refusedTitle, refused), (writtenTitle, written)].map { title, step in
+            try reference(conversationID: conversationID, title: title, workerType: "companion", state: step.state.rawValue,
+                          result: try NativeTaskStore.object(step.result ?? Data()), checkpoint: try NativeTaskStore.object(step.checkpoint))
+        }
+    }
+
     static func documentResult(_ title: String) -> [String: Any] {
         ["kind": "document_report", "query": title, "report": "# \(title)\n\nThe plan is ready to read.", "sources": []]
     }

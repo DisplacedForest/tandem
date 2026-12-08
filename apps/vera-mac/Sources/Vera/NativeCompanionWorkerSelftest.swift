@@ -101,6 +101,10 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
 
     static func text(_ text: String) -> NativeTaskGenerationCompletion { .text(text) }
 
+    static func looked(_ text: String) -> @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion {
+        { toolResults($0).isEmpty ? call("garden_status", "{}") : .text(text) }
+    }
+
     static func toolResults(_ messages: [NativeTaskGenerationMessage]) -> [String] {
         messages.filter { $0.role == "tool" }.map(\.content)
     }
@@ -382,7 +386,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         func run(_ assignment: String, text: String, classifier: (@Sendable () throws -> NativeTaskGenerationCompletion)?,
                  keep: Bool? = nil) async throws -> (shape: String?, calls: [String], checkpoint: NativeCompanionCheckpoint) {
-            let harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text(text) }
+            let harness = try NativeCompanionHarness(rules: [:], script: NativeCompanionScriptedModel.looked(text))
             if let classifier { harness.model.classifier(classifier) }
             let id = try harness.create(assignment)
             if let keep {
