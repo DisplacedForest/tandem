@@ -21,6 +21,7 @@ extension NativeToolEval {
             let reported = try reportChecks(groups, accounting: accounting.results)
             try servicesChecks(groups)
             try await savedConditionChecks()
+            try await removedChecks()
             try caseChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()

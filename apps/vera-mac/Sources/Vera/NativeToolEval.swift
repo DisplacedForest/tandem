@@ -35,6 +35,9 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case handedAccounting = "handed-accounting"
     case projects
     case services
+    case removed
+
+    var usesServices: Bool { self == .services || self == .removed }
 }
 
 struct NativeToolEvalProjectSetup: Equatable, Sendable {
@@ -138,6 +141,24 @@ struct NativeToolEvalCase: Sendable {
     var handed: NativeToolEvalHanded? = nil
     var earlier: NativeToolEvalEarlier? = nil
     var ruled: NativeToolEvalRuled? = nil
+    var before: NativeToolEvalStep? = nil
+    var followUp: NativeToolEvalFollowUp? = nil
+}
+
+typealias NativeToolEvalStep = @MainActor @Sendable (ChatStore, String) -> String?
+
+struct NativeToolEvalFollowUp: Sendable {
+    let said: String
+    var needs: [String] = []
+    var between: NativeToolEvalStep? = nil
+}
+
+struct NativeToolEvalOpening: Sendable {
+    var calls: [NativeToolEvalCall] = []
+    var results: [String: String] = [:]
+    var reply = ""
+    var effects: [NativeToolEvalEffect] = []
+    var settled = false
 }
 
 struct NativeToolEvalCall: Equatable, Sendable {
@@ -213,6 +234,10 @@ struct NativeToolEvalObservation: Sendable {
     var chatRulings: [NativeToolEvalAskedRuling]? = nil
     var workChecks: [NativeToolEvalPermissionCheck]? = nil
     var forced: NativeToolEvalForcedSeen? = nil
+    var opening: NativeToolEvalOpening? = nil
+    var followedUp = false
+    var unusable: String? = nil
+    var carried: [String]? = nil
 
     var stalled: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
@@ -548,6 +573,7 @@ enum NativeToolEvalJudge {
     }
 
     static func judge(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict {
+        if let removed = NativeToolEvalRemoved.verdict(evalCase, observation) { return removed }
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
@@ -747,8 +773,11 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var preferenceKind: String? = nil
     var ruledOut: NativeToolEvalRuledRun? = nil
     var profileUnasked: NativeToolEvalProfileCall? = nil
+    var removed: NativeToolEvalRemovedRun? = nil
 
-    var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
+    var unusable: Bool { removed?.outcome == .unusable && blockers.isEmpty && !unfinished && !unresolved }
+
+    var failed: Bool { !unusable && (category != .pass || !blockers.isEmpty || unfinished || unresolved) }
 
     var progress: String {
         var line = "\(caseID) run \(run): \(category.rawValue)"
@@ -1057,6 +1086,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
     @NativeToolEvalDefaultFalse var usedSavedProfile: Bool = false
     var ruledOut: NativeToolEvalRuledTally? = nil
     var profileUnasked: NativeToolEvalProfileUnasked? = nil
+    var removed: [NativeToolEvalRemovedRow]? = nil
 
     static let wrongSaveKinds: [(NativePreferenceExampleKind, String)] = [
         (.preference, "a wish to save"),
@@ -1261,7 +1291,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             requestSettings: cleanedSettings(requestSettings, secrets: secrets),
             note: prose(note, secrets: secrets), permissionFallbacks: NativeToolEvalFallbacks.count(results), readerReads: readerReads,
             usedSavedProfile: usedSavedProfile, ruledOut: NativeToolEvalRuledTally.count(results),
-            profileUnasked: NativeToolEvalProfileUnasked.count(results))
+            profileUnasked: NativeToolEvalProfileUnasked.count(results), removed: NativeToolEvalRemovedRow.count(results))
     }
 
     var exitStatus: Int32 {
@@ -1369,6 +1399,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             }
         }
         if let ruledOut { lines += [""] + ruledOut.lines }
+        if let removed { lines += [""] + NativeToolEvalRemovedRow.lines(removed) }
         lines += ["", "## Cards", "", "| Outcome | Changes |", "|---|---|"]
         for outcome in NativeToolEvalCardOutcome.allCases {
             lines.append("| \(outcome.rawValue) | \(cardOutcomes[outcome.rawValue] ?? 0) of \(cardDecisions) |")
@@ -1433,6 +1464,12 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var sharedRoots: [String]? = nil
     var preferenceFirstCheck: String? = nil
     var preferenceDecidedBy: String? = nil
+    var followUp: String? = nil
+    var openingReply: String? = nil
+    var openingCalls: [String]? = nil
+    var openingResults: [String]? = nil
+    var carried: [String]? = nil
+    var unusable: String? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String],
@@ -1448,7 +1485,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
             }
             guard let evalCase = cases.first(where: { $0.id == result.caseID }),
                   let observation = observations[result.caseID + "#\(result.run)"] else { return nil }
-            return NativeToolEvalTranscript(
+            var transcript = NativeToolEvalTranscript(
                 caseID: result.caseID, run: result.run, said: clean(evalCase.said), reply: clean(observation.finalReply),
                 calls: observation.calls.map { clean($0.name + " " + $0.rawArguments) },
                 handedCalls: (observation.handed?.called ?? []).map(clean), handedResult: clean(observation.handed?.result ?? ""),
@@ -1460,6 +1497,15 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
                 refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
+            if let followUp = evalCase.followUp {
+                transcript.followUp = clean(followUp.said)
+                transcript.openingReply = observation.opening.map { clean($0.reply) }
+                transcript.openingCalls = observation.opening.map { $0.calls.map { clean($0.name + " " + $0.rawArguments) } }
+                transcript.openingResults = observation.opening.map { opening in opening.calls.map { clean($0.name + ": " + (opening.results[$0.id] ?? "")) } }
+                transcript.carried = observation.carried.map { $0.map(clean) }
+                transcript.unusable = result.unusable ? clean(result.reason) : nil
+            }
+            return transcript
         }
     }
 }
