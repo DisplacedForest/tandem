@@ -723,6 +723,7 @@ struct NativeResearchTaskResult: Codable, Equatable, Hashable, Sendable {
     var keep: Bool? = nil
     var weatherResult: String? = nil
     var leftUndone: Bool? = nil
+    var usedNoTool: Bool? = nil
 }
 
 struct NativeTaskStop: Codable, Equatable, Hashable, Sendable {

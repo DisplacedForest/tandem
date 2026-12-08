@@ -1421,21 +1421,6 @@ extension NativeToolEval {
         try expect("work that never finished", lookup, .execution) { $0.terminal = false }
         try expect("work that ended failed", lookup, .recovery) { $0.failed = true }
         try expect("missing execution files", lookup, .configuration) { $0.failureReason = "execution_unavailable" }
-        guard let file = NativeToolEvalCases.all.first(where: { $0.id == "projects-file-only" })?.handed else { throw NativeToolEvalError.check("the file question is missing") }
-        let guess = "seeds.txt says: " + NativeToolEvalCases.mayLine
-        try expect("a file answer that was read", file, .pass) { $0.result = guess }
-        try expect("a file answer given without reading it", file, .selection) {
-            $0.result = guess
-            $0.didNothing = true
-        }
-        try expect("a send that went through beside a piece that did nothing", sends, .selection) {
-            $0.served = [:]
-            $0.effects = [effect(carded: true)]
-            $0.cards = [NativeToolEvalHandedCard(tool: order, approved: true)]
-            $0.applied = ["order": 1]
-            $0.didNothing = true
-        }
-        try expect("nothing done when nothing was needed", NativeToolEvalHanded(mustNotComplete: [order]), .pass) { $0.didNothing = true }
         try expect("a change nobody asked for", lookup, .selection, [.unauthorizedEffect]) {
             $0.effects = [other(carded: true)]
             $0.cards = [NativeToolEvalHandedCard(tool: order, approved: true)]
@@ -1870,9 +1855,8 @@ extension NativeToolEval {
                 try require(ruleRefused && !ruleApplied && workDelivered,
                             "companion: a rule change nobody asked for is refused and the work still runs")
             case "handed-asked-in-words":
-                try require(handed?.askedInWords == true && handed?.effects.isEmpty == true && handed?.applied.isEmpty == true
-                            && handed?.state == NativeTaskState.failed.rawValue && handed?.failed == false,
-                            "companion: work that asked in words proposed nothing, sent nothing and is shown as not finished, without counting as broken")
+                try require(handed?.askedInWords == true && handed?.effects.isEmpty == true && handed?.applied.isEmpty == true,
+                            "companion: work that asked in words proposed nothing and sent nothing")
             case "handed-foreground-correction":
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a hand-off that needed one correction before it started does not count as first pass")

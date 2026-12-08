@@ -540,7 +540,7 @@ enum CardShot {
         store.conversations[index].messages = references.flatMap { reference -> [Message] in
             guard let snapshot = reference.snapshot, let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot) else { return [] }
             var message = Message(role: .assistant, text: "I'll take care of it.")
-            message.displayBlocks = [.taskCard(display.card)]
+            if NativeTaskDelivery.showsCard(reference: reference, snapshot: snapshot) { message.displayBlocks = [.taskCard(display.card)] }
             return [Message(role: .user, text: reference.request.objective + "."), message]
                 + [NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)].compactMap { $0 }
         }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct OngoingWorkItem: Identifiable, Equatable {
-    enum Glyph: Equatable, Sendable { case done, partly, needsYou, running, waiting, problem, held }
+    enum Glyph: Equatable, Sendable { case done, replied, partly, needsYou, running, waiting, problem, held }
 
     let id: String
     let conversationID: String
@@ -196,6 +196,7 @@ struct OngoingWorkGlyph: View {
         switch glyph {
         case .done: .tick
         case .partly: .stopped
+        case .replied: .chat
         case .needsYou: .needsYou
         case .running: nil
         case .waiting: .question
@@ -210,7 +211,7 @@ struct OngoingWorkGlyph: View {
             case .done:
                 Circle().fill(Theme.sage.opacity(0.18))
                 InterfaceIconView(icon: Self.icon(for: glyph) ?? .tick, size: InterfaceIconSize.regular).foregroundStyle(Theme.sage)
-            case .partly, .needsYou:
+            case .partly, .needsYou, .replied:
                 Circle().fill(Theme.warmTextSecondary.opacity(0.16))
                 InterfaceIconView(icon: Self.icon(for: glyph) ?? .stopped, size: InterfaceIconSize.regular).foregroundStyle(Theme.warmTextPrimary)
             case .running:

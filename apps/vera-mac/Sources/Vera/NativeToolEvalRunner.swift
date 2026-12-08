@@ -1452,16 +1452,6 @@ enum NativeToolEvalRunner {
         return (try? projections.taskProjection(id: reference.id))?.snapshot?.state ?? reference.snapshot?.state
     }
 
-    static func failed(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> Bool {
-        let projections = repository as any NativeTaskProjectionRepository
-        guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot ?? reference.snapshot else { return false }
-        return snapshot.state == .failed && snapshot.checkpoint.failureReason != NativeCompanionPromise.nothingDoneReason
-    }
-
-    static func didNothing(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> Bool {
-        state(reference, repository) == .failed && !failed(reference, repository)
-    }
-
     static func left(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> String? {
         let projections = repository as any NativeTaskProjectionRepository
         guard let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot ?? reference.snapshot,
@@ -1499,7 +1489,7 @@ enum NativeToolEvalRunner {
             let current = state(reference, repository)
             return NativeToolEvalWork(kind: reference.request.workerType, state: current?.rawValue,
                                       delivered: delivered(reference, repository, conversationID: conversationID),
-                                      terminal: current?.isTerminal ?? false, failed: failed(reference, repository),
+                                      terminal: current?.isTerminal ?? false, failed: current == .failed,
                                       left: left(reference, repository))
         }
     }

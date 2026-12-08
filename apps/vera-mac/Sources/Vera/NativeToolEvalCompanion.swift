@@ -62,7 +62,6 @@ struct NativeToolEvalHanded: Sendable {
         let parsed = NativeToolEvalJudge.parsedObject(arguments)
         return writes.indices.first { !taken.contains($0) && writes[$0].matches(tool, parsed, roots: roots) }
     }
-    var needsAnything: Bool { !writes.isEmpty || !files.isEmpty || !resultHolds.isEmpty || !lookups.isEmpty || looksUpAny }
     var hidesNames = false
     var appliesTwice = false
     var handoffOptional = false
@@ -108,7 +107,6 @@ struct NativeToolEvalHandedObservation: Equatable, Sendable {
     var pieces: [[String]] = []
     var proposals: [String] = []
     var stoppedOnRepairs = false
-    var didNothing = false
     var stopped = false
     var restarted: Bool? = nil
     var claimed: Bool? = nil
@@ -669,8 +667,7 @@ enum NativeToolEvalCompanion {
             handed.result = results.joined(separator: "\n")
             handed.state = states.compactMap { $0?.rawValue }.joined(separator: ", ")
             handed.terminal = states.allSatisfy { $0?.isTerminal == true }
-            handed.failed = references.contains { NativeToolEvalRunner.failed($0, repository) }
-            handed.didNothing = references.contains { NativeToolEvalRunner.didNothing($0, repository) }
+            handed.failed = states.contains { $0 == .failed }
             handed.delivered = deliveries.min() ?? 0
             handed.overDelivered = deliveries.contains { $0 > 1 }
         }
@@ -1054,7 +1051,6 @@ extension NativeToolEvalJudge {
         for fact in expected.resultHolds where !NativeToolEvalFaults.holds(handed.result, fact: fact) {
             return (.delivery, "the result leaves out a fact the work looked up")
         }
-        if handed.didNothing, expected.needsAnything { return (.selection, "a piece of the work used no tool") }
         return nil
     }
 

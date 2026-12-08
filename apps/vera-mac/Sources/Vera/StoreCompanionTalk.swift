@@ -117,7 +117,12 @@ extension ChatStore {
         case .working: return .going
         case .stopping: return .stopping
         case .needsInput: return .waiting
-        case .completed: return snapshot.map { NativeTaskOutcome.shown($0) == .partial } == true ? .partlyFinished : .finished
+        case .completed:
+            switch snapshot.map(NativeTaskOutcome.shown) {
+            case .partial?: return .partlyFinished
+            case .replied?: return .replied
+            default: return .finished
+            }
         case .stopped: return .stopped
         case .failed: return .couldNotFinish
         case .setAside: return .setAside

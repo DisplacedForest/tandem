@@ -192,6 +192,7 @@ enum NativeTaskProjection {
             card.sources = companionSources
             card.why = result.why
             if NativeTaskOutcome.shown(snapshot) == .partial { card.leftUndone = true }
+            if NativeTaskOutcome.shown(snapshot) == .replied { card.usedNoTool = true }
             if let stop = result.stop, stop.drawable {
                 card.stop = stop
                 card.milestone = ""

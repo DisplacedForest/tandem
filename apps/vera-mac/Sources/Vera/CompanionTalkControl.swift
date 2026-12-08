@@ -1,7 +1,7 @@
 import Foundation
 
 enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
-    case starting, going, waitingToContinue, stopping, waiting, finished, partlyFinished, stopped, couldNotFinish, setAside, newer
+    case starting, going, waitingToContinue, stopping, waiting, finished, replied, partlyFinished, stopped, couldNotFinish, setAside, newer
 
     var words: String {
         switch self {
@@ -11,6 +11,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
         case .stopping: return "stopping"
         case .waiting: return "waiting for an answer"
         case .finished: return "finished"
+        case .replied: return "replied without looking anything up or changing anything"
         case .partlyFinished: return "partly finished, with something left undone"
         case .stopped: return "stopped"
         case .couldNotFinish: return "couldn't finish"
@@ -22,7 +23,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
     var ongoing: Bool {
         switch self {
         case .starting, .going, .waitingToContinue, .stopping, .waiting, .setAside, .newer: return true
-        case .finished, .partlyFinished, .stopped, .couldNotFinish: return false
+        case .finished, .replied, .partlyFinished, .stopped, .couldNotFinish: return false
         }
     }
 }
@@ -179,7 +180,7 @@ enum CompanionTalkTools {
         switch phase {
         case .stopping?: return CompanionTalkCopy.alreadyStopping
         case .finished?: return CompanionTalkCopy.alreadyFinished
-        case .partlyFinished?, .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
+        case .replied?, .partlyFinished?, .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
         default: return CompanionTalkCopy.notGoing
         }
     }

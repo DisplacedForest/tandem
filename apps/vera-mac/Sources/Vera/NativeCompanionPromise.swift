@@ -27,7 +27,7 @@ enum NativeCompanionPromise {
 
     static let nothingHappened = "Nothing was looked up or changed."
 
-    static func undone(_ result: NativeTaskStepResult, message: String = nothingDone) throws -> NativeTaskStepResult {
+    static func undone(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
         guard result.state == .completed else { return result }
         var checkpoint = try NativeDSHWorker.restored(result.checkpoint)
         checkpoint.failureReason = nothingDoneReason
@@ -35,7 +35,7 @@ enum NativeCompanionPromise {
         changed.state = .failed
         changed.event = "failed"
         changed.checkpoint = try checkpoint.encoded()
-        changed.data = try NativeTaskStore.canonical(["message": message, "reason": "worker_error"])
+        changed.data = try NativeTaskStore.canonical(["message": nothingDone, "reason": "worker_error"])
         return changed
     }
 
@@ -115,12 +115,6 @@ extension NativeCompanionRun {
         return !checkpoint.transcript.contains { $0.role == "tool" }
     }
 
-    func written(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> Bool {
-        guard NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.document else { return false }
-        if checkpoint.keep == nil { checkpoint.keep = try await classify(checkpoint) }
-        return checkpoint.keep == true
-    }
-
     func carryOn(_ checkpoint: inout NativeCompanionCheckpoint) throws -> NativeTaskStepResult {
         checkpoint.carriedOn = true
         checkpoint.transcript = []
@@ -128,10 +122,9 @@ extension NativeCompanionRun {
         return try progress(checkpoint)
     }
 
-    func undone(_ checkpoint: inout NativeCompanionCheckpoint, line: String, reply: String? = nil) async throws -> NativeTaskStepResult {
+    func undone(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult {
         checkpoint.keep = false
-        let text = [line, reply].compactMap { $0 }.joined(separator: "\n\n")
-        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: text), message: line)
+        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: NativeCompanionPromise.nothingDone))
     }
 
     func promised(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> Bool {
@@ -155,15 +148,15 @@ extension NativeCompanionRun {
     }
 
     func settle(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
-        guard untouched(checkpoint) else { return try await conclude(&checkpoint, text: text) }
-        if origin.unattended {
-            guard !offered.isEmpty, NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.answer,
-                  try await promised(checkpoint, text: text) else { return try await conclude(&checkpoint, text: text) }
-            return checkpoint.carriedOn == true ? try await undone(&checkpoint, line: NativeCompanionPromise.nothingDone) : try carryOn(&checkpoint)
+        guard untouched(checkpoint), NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.answer else {
+            return try await conclude(&checkpoint, text: text)
         }
-        if try await written(&checkpoint, text: text) { return try await conclude(&checkpoint, text: text) }
+        if origin.unattended {
+            guard !offered.isEmpty, try await promised(checkpoint, text: text) else { return try await conclude(&checkpoint, text: text) }
+            return checkpoint.carriedOn == true ? try await undone(&checkpoint) : try carryOn(&checkpoint)
+        }
         checkpoint.note = nil
         if checkpoint.carriedOn != true, !offered.isEmpty { return try carryOn(&checkpoint) }
-        return try await undone(&checkpoint, line: NativeCompanionPromise.nothingHappened, reply: text)
+        return try await conclude(&checkpoint, text: text, usedNoTool: true)
     }
 }

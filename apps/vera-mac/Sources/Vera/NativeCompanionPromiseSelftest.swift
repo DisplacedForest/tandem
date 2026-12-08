@@ -94,31 +94,50 @@ enum NativeCompanionPromiseFixture {
         try harness.store.events(taskID: record.id, limit: 1000).filter { ["completed", "failed"].contains($0.kind) }.count
     }
 
-    static func shown(_ record: NativeTaskRecord) throws -> (heading: String, line: String, message: String?, phase: CompanionTalkPhase, finished: Bool) {
+    static func shown(_ record: NativeTaskRecord) throws -> (card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?, message: String?, phase: CompanionTalkPhase, finished: Bool) {
         let result: [String: Any] = try NativeTaskStore.object(record.result ?? Data())
         let checkpoint: [String: Any] = try NativeTaskStore.object(record.checkpoint)
         let reference = try OngoingWorkFixture.reference(conversationID: "promise", title: result["query"] as? String ?? assignment, workerType: "companion",
                                                          state: record.state.rawValue, result: result, checkpoint: checkpoint)
         guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The work has a snapshot") }
-        let card = try NativeTaskProjection.display(reference: reference, snapshot: snapshot).card
+        let (card, artifact) = try NativeTaskProjection.display(reference: reference, snapshot: snapshot)
         let message: Message? = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)
-        return (card.statusTitle, card.milestone, message?.text, ChatStore.companionTalkPhase(card.status, snapshot: snapshot), message?.delivery?.finished == true)
+        return (card, artifact, message?.text, ChatStore.companionTalkPhase(card.status, snapshot: snapshot), message?.delivery?.finished == true)
     }
 
-    static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String?) throws {
+    static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String) throws {
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
-        let expected = reply.map { "Nothing was looked up or changed.\n\n" + $0 } ?? NativeCompanionPromise.nothingDone
-        try require(record.state == .failed && text == expected
+        try require(record.state == .failed && text == NativeCompanionPromise.nothingDone
                     && checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason,
-                    "\(label): nothing done ends as not finished, with the sentence and then the reply: \(record.state) \(text)")
+                    "\(label): nothing done ends as not finished with the sentence as its report: \(record.state) \(text)")
         try require(try delivered(harness, record) == 1, "\(label): one result says nothing was done")
-        if reply != nil { try require(checkpoint.note == nil, "\(label): the reply isn't kept as the work's latest note: \(checkpoint.note?.text ?? "-")") }
         let shown = try shown(record)
-        try require(shown.message == expected, "\(label): the conversation gets the sentence and then the reply: \(shown.message ?? "-")")
-        try require(shown.phase == .couldNotFinish && !shown.finished, "\(label): the work list and the delivered result say it wasn't finished: \(shown.phase)")
-        try require(shown.heading == "Couldn't finish" && shown.line == "I couldn't finish this.",
-                    "\(label): the card reads as not finished: \(shown.heading) / \(shown.line)")
+        try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the conversation gets exactly the sentence: \(shown.message ?? "-")")
+        try require(shown.card.statusTitle == "Couldn't finish" && shown.card.milestone == "I couldn't finish this.",
+                    "\(label): the card reads as not finished: \(shown.card.statusTitle) / \(shown.card.milestone)")
+    }
+
+    static func repliedShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String) throws {
+        let expected = "Nothing was looked up or changed.\n\n" + reply
+        let text: String = try report(record)
+        let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
+        try require(record.state == .completed && text == expected && checkpoint.failureReason == nil && checkpoint.note == nil,
+                    "\(label): it ends with the sentence and then the reply, and keeps no note of it: \(record.state) \(text) \(checkpoint.note?.text ?? "-")")
+        try require(try delivered(harness, record) == 1, "\(label): one result is delivered")
+        let shown = try shown(record)
+        try require(shown.message?.hasSuffix(expected) == true && !shown.finished, "\(label): the conversation gets the sentence and then the reply: \(shown.message ?? "-")")
+        try require(shown.card.statusTitle == "Replied" && shown.card.statusIcon == .chat && shown.card.listGlyph == .replied && shown.card.listState("Ready to open") == "Replied"
+                    && shown.card.answer == expected && shown.card.milestone.isEmpty && shown.artifact == nil,
+                    "\(label): the card and the list say it replied, with no checkmark, no failure and no document: \(shown.card.statusTitle) \(shown.card.answer ?? "-")")
+        try require(shown.phase == .replied && shown.phase.words == "replied without looking anything up or changing anything" && !shown.phase.ongoing,
+                    "\(label): the companion is told what it did: \(shown.phase.words)")
+    }
+
+    static func finishedShown(_ record: NativeTaskRecord, _ label: String, document: Bool) throws {
+        let shown = try shown(record)
+        try require(record.state == .completed && shown.phase == .finished && shown.finished && shown.card.completion == .done && (shown.artifact != nil) == document,
+                    "\(label): it's finished as before: \(shown.card.statusTitle) \(shown.phase)")
     }
 
     static func saved(_ record: NativeTaskRecord?) throws -> NativeCompanionCheckpoint {
@@ -239,10 +258,10 @@ enum NativeCompanionPromiseFixture {
         _ = try harness.create(assignment)
         let done = try await settle(harness, way)
         let label = way.rawValue + " " + reply
-        try nothingShown(harness, done.record, label, reply: reply)
+        try repliedShown(harness, done.record, label, reply: reply)
         let requests: [[NativeTaskGenerationMessage]] = harness.model.allRequests
-        try require(requests.count == 2 && !carried(requests[0]) && carried(requests[1]) && harness.model.classifierCalls.isEmpty && harness.model.judgeCalls.isEmpty,
-                    "\(label): it's asked once more with the note, and nothing else is asked of the model: \(requests.count) \(harness.model.classifierCalls)")
+        try require(requests.count == 2 && !carried(requests[0]) && carried(requests[1]) && harness.model.classifierCalls.count == 1 && harness.model.judgeCalls.isEmpty,
+                    "\(label): it's asked once more with the note, and only the document question is asked, as for any result: \(requests.count) \(harness.model.classifierCalls)")
     }
 
     static func noTools(_ way: Way) async throws {
@@ -251,7 +270,7 @@ enum NativeCompanionPromiseFixture {
         harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: []) }
         _ = try harness.create(assignment)
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, way.rawValue + " no tools", reply: refusal)
+        try repliedShown(harness, done.record, way.rawValue + " no tools", reply: refusal)
         try require(harness.model.callCount == 1 && harness.model.allOffered.allSatisfy(\.isEmpty),
                     "\(way.rawValue): work that gets no tools isn't asked again: \(harness.model.callCount) \(harness.model.allOffered)")
     }
@@ -259,28 +278,23 @@ enum NativeCompanionPromiseFixture {
     static func written(_ way: Way) async throws {
         let long: String = String(repeating: "The north bed gets morning sun and the south bed stays shaded. ", count: 32).trimmingCharacters(in: .whitespaces)
         let headed: String = "# Plan\n\nWater the north bed first."
-        for reply in [long, headed] {
-            for keep in [true, false] {
+        let short = "Water the north bed on Monday."
+        for reply in [long, headed, short] {
+            for keep in [true, false] where keep || reply != short {
                 let harness = try harness { _ in .text(reply) }
-                harness.model.classifier { .text("{\"keep\": \(keep)}") }
+                harness.model.classifier { .text("```json\n{\"keep\": \(keep)}\n```") }
                 _ = try harness.create("Write a watering plan for the garden.")
                 let done = try await settle(harness, way)
                 let label = "\(way.rawValue) \(keep) \(reply.prefix(20))"
-                try require(harness.model.classifierCalls.count == 1, "\(label): what was asked for is read once: \(harness.model.classifierCalls.count)")
-                guard keep else {
-                    try nothingShown(harness, done.record, label, reply: reply)
-                    continue
-                }
+                try finishedShown(done.record, label, document: true)
                 let text: String = try report(done.record)
-                let shown = try shown(done.record)
-                try require(done.record.state == .completed && text == reply && harness.model.callCount == 1 && shown.phase == .finished && shown.finished,
-                            "\(label): a written piece that was asked for is finished and delivered unchanged: \(text.prefix(80))")
+                try require(text == reply && harness.model.callCount == (reply == short ? 2 : 1), "\(label): what becomes a document is delivered unchanged: \(text.prefix(80))")
             }
         }
-        let refused = try harness { _ in .text(refusal) }
-        refused.model.classifier { .text("{\"keep\": true}") }
-        _ = try refused.create("Write a watering plan for the garden.")
-        try nothingShown(refused, try await settle(refused, way).record, way.rawValue + " refused piece", reply: refusal)
+        let edge = String(repeating: "a", count: NativeCompanionShape.inlineLimit)
+        let full = try harness { _ in .text(edge) }
+        _ = try full.create(assignment)
+        try repliedShown(full, try await settle(full, way).record, way.rawValue + " longest answer", reply: edge)
     }
 
     static func usedTool(_ way: Way) async throws {
@@ -292,6 +306,7 @@ enum NativeCompanionPromiseFixture {
         let text: String = try report(done.record)
         try require(done.record.state == .completed && text == promise && harness.model.callCount == 2,
                     "\(way.rawValue): work that used a tool ends as before: \(text)")
+        try finishedShown(done.record, way.rawValue + " used a tool", document: false)
     }
 
     static func restart(_ way: Way) async throws {
@@ -307,7 +322,7 @@ enum NativeCompanionPromiseFixture {
         let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
         try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, way.rawValue + " restart", reply: promise)
+        try repliedShown(harness, done.record, way.rawValue + " restart", reply: promise)
         try require(harness.model.callCount == 2,
                     "\(way.rawValue): after a restart there is still only one carry-on: \(harness.model.callCount)")
     }
@@ -336,7 +351,7 @@ enum NativeCompanionPromiseFixture {
         harness.model.judge { .text(finished) }
         _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, "scheduled " + way.rawValue, reply: nil)
+        try nothingShown(harness, done.record, "scheduled " + way.rawValue)
         try require(harness.model.callCount == 2 && harness.model.judgeCalls.count == 2,
                     "\(way.rawValue): the work is asked twice and no more: \(harness.model.callCount)")
         let judged: [String] = harness.model.judgeCalls.map { $0.phase + "|" + $0.attempt }
@@ -421,7 +436,7 @@ enum NativeCompanionPromiseFixture {
         let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
         try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
         let done = try await settle(harness, way)
-        try nothingShown(harness, done.record, "scheduled " + way.rawValue + " restart", reply: nil)
+        try nothingShown(harness, done.record, "scheduled " + way.rawValue + " restart")
         try require(harness.model.callCount == 2 && harness.model.judgeCalls.count == 2,
                     "\(way.rawValue): after a restart there is still only one carry-on: \(harness.model.callCount)")
     }
