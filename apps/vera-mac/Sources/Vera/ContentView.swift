@@ -565,7 +565,7 @@ struct ChatPane: View {
 
     private func open(_ artifact: NativeResearchArtifact) {
         if artifact.isDocument, !store.isVeraThread(conversation?.id) {
-            store.openWorkDocument(artifact, in: revealPane)
+            store.openWorkDocument(artifact, in: store.windowInUse ?? revealPane)
         } else {
             openedWorkReport = artifact
         }

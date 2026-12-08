@@ -131,6 +131,10 @@ enum WorkDocumentSelftest {
         try check(store.shownWorkDocument(in: there) != nil && store.shownWorkDocument(in: UUID()) == nil,
                   "an open that lands after its window closed goes to the window in use, and only that one")
         store.closeWorkDocument()
+        try check(store.windowInUse == there, "the window in use is the one last made active")
+        store.releaseWorkDocument(from: there)
+        try check(store.windowInUse == nil, "a closed window is never the window in use")
+        store.closedWindows.remove(there)
 
         let known = Set([first.id])
         let scheduled = try OngoingWorkFixture.reference(
