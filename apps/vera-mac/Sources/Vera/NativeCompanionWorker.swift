@@ -39,6 +39,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var budget: NativeCompanionWorkerBudget = .standard
     var defaultToolSeconds: Double = 20
     var preferences: @Sendable () -> [String] = { [] }
+    var outputRules: @Sendable () -> NativeOutputRules = { NativeOutputRules() }
     var recordsChanged: @Sendable () -> Void = {}
     var saveRules: @Sendable ([NativeRuleRecord]) async -> Bool = { _ in false }
     var writeSetting: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
@@ -1184,7 +1185,7 @@ struct NativeCompanionRun {
         checkpoint.rounds += 1
         checkpoint.automaticRetryRound = nil
         if completion.toolCalls.isEmpty {
-            return try await settle(&checkpoint, text: completion.content)
+            return try await settle(&checkpoint, text: NativeOutputCheck.corrected(completion.content, rules: environment.outputRules()))
         }
         let ceiling = NativeTaskStore.maximumCheckpointBytes - NativeResourcePolicy.companionReplyReserveBytes
         func recordable(_ message: NativeTaskGenerationMessage) throws -> Bool {
@@ -1229,7 +1230,8 @@ struct NativeCompanionRun {
             checkpoint.rounds += 1
             if completion.toolCalls.isEmpty, !completion.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let lead = checkpoint.stoppedOnRepairs ? "" : NativeCompanionWorker.outOfRoomLead + "\n\n"
-                return try await conclude(&checkpoint, text: lead + completion.content, correction: try await correction(checkpoint, text: completion.content))
+                let reply = NativeOutputCheck.corrected(completion.content, rules: environment.outputRules())
+                return try await conclude(&checkpoint, text: lead + reply, correction: try await correction(checkpoint, text: reply))
             }
         }
         let fallback = NativeCompanionWorker.fallbackReport(checkpoint)

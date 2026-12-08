@@ -268,11 +268,17 @@ struct NativePreferenceStore: Sendable {
 
     private static let columns = "id, quote, source_turn_id, statement, kind, strength, check_spec, status, created_at, updated_at, checked_count, caught_count"
 
+    static func active(_ db: Database) throws -> [NativePreference] {
+        try Row.fetchAll(db, sql: "SELECT \(columns) FROM native_preferences WHERE status = 'active' ORDER BY created_at, id")
+            .compactMap(decode)
+    }
+
     func active() throws -> [NativePreference] {
-        try database.read { db in
-            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM native_preferences WHERE status = 'active' ORDER BY created_at, id")
-                .compactMap(Self.decode)
-        }
+        try database.read(Self.active)
+    }
+
+    func outputRules() -> NativeOutputRules {
+        NativeOutputRules((try? active()) ?? [])
     }
 
     func activeStatements() -> [String] {

@@ -68,6 +68,7 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             return await MainActor.run { store.typedMessageText(conversationID: conversation, messageID: message) }
         }
         environment.preferences = { NativePreferenceStore(database: database).activeStatements() }
+        environment.outputRules = { NativePreferenceStore(database: database).outputRules() }
         environment.saveRules = { [weak self] records in
             let chat = self?.lock.withLock { self?.store }
             let named: [NativeRuleRecord] = if let chat { await MainActor.run { records.map { chat.namedRuleRecord($0) } } } else { records }
