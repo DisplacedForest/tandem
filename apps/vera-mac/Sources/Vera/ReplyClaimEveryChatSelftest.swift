@@ -42,6 +42,35 @@ struct CutOffSummaryTransport: NativeChatTransport {
     }
 }
 
+final class SilentRetryTransport: NativeChatTransport, @unchecked Sendable {
+    enum End: CaseIterable { case empty, drops, waits }
+    let end: End
+    private let tried = NativeChatRulesCounter()
+    var retries: Int { tried.count }
+    init(end: End) { self.end = end }
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let judge = NativeCompanionClaim.isJudge(messages.first?.content)
+        let again = !judge && ReplyClaimEveryChatSelftest.workRetried(messages)
+        if again { tried.hit() }
+        return AsyncThrowingStream { continuation in
+            guard again else {
+                continuation.yield(NativeChatStreamSnapshot(content: judge ? "{\"kind\": \"work\"}" : ReplyClaimEveryChatSelftest.falseSave, toolCalls: [], finishReason: "stop"))
+                continuation.finish()
+                return
+            }
+            continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil))
+            switch end {
+            case .waits: return
+            case .drops: continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped."))
+            case .empty:
+                continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: "stop"))
+                continuation.finish()
+            }
+        }
+    }
+}
+
 struct DocumentThenNothingTransport: NativeChatTransport {
     enum End: CaseIterable { case empty, drops, length, waits }
     let end: End
@@ -130,6 +159,7 @@ enum ReplyClaimEveryChatSelftest {
             try await retryFailsAfterClaiming(place)
             try await retryClaimsBesideATool(place)
             try await retryUnreadable(place)
+            for end in SilentRetryTransport.End.allCases { try await retryBringsNothing(place, end) }
             try await realChange(place)
             try await plainAnswer(place)
             try await claimedRule(place)
@@ -143,7 +173,7 @@ enum ReplyClaimEveryChatSelftest {
         for end in DocumentThenNothingTransport.End.allCases { try await documentThenNothing(end) }
         try await openings()
         try await cutOffSummary()
-        print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
+        print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one quiet retry in all, then the model's own reply is shown, the first one if the retry brings nothing, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
     }
 
     nonisolated static let letterBody = "# Welcome\n\nWe meet at nine."
@@ -229,14 +259,13 @@ enum ReplyClaimEveryChatSelftest {
         store.newConversation()
         try require(store.sendText("Write a read me as a document.", fromComposer: true), "The message sends")
         if stopped {
-            try await NativeSessionFixture.eventually("The line is held") { store.turnExecutions.values.contains { $0.settlesTo != nil } }
-            try await Task.sleep(for: .milliseconds(100))
+            try await NativeSessionFixture.eventually("The second try arrives") { store.selected?.messages.last?.text.hasPrefix("I've emailed") == true }
             if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
         }
         try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.text.isEmpty == false }
         let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
-        try require(saved == NativeCompanionPromise.nothingDone && store.activeArtifact == nil,
-                    "A document that isn't whole yet releases nothing at \(stopped ? "a stop" : "a lost connection"): \(saved)")
+        try require(saved.hasPrefix("I've emailed it to everyone.") && saved.hasSuffix("# Site") && store.activeArtifact == nil,
+                    "A document that isn't whole yet stays as written and doesn't open at \(stopped ? "a stop" : "a lost connection"): \(saved)")
     }
 
     static func documentThenNothing(_ end: DocumentThenNothingTransport.End) async throws {
@@ -338,8 +367,8 @@ enum ReplyClaimEveryChatSelftest {
         defer { harness.store.conversationTurnLoop?.cancel() }
         let id = try chat(harness, place)
         let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(answer.text == NativeCompanionPromise.nothingDone && answer.toolActivities.isEmpty,
-                    "In \(place.rawValue), a claim that's still false after one retry shows the companion's line: \(answer.text)")
+        try require(answer.text == falseSave && answer.toolActivities.isEmpty,
+                    "In \(place.rawValue), after one retry the model's own reply is shown: \(answer.text)")
         try require(judged.value == 2 && (try CompanionClaimSelftest.references(harness)).isEmpty,
                     "In \(place.rawValue), it retries once, then stops, and starts nothing: judged \(judged.value)")
     }
@@ -358,7 +387,7 @@ enum ReplyClaimEveryChatSelftest {
         let id = try chat(harness, place)
         let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
         let turns = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == save }
-        try require(answer.text == NativeCompanionPromise.nothingDone && judged.value == 2 && turns.count == 2,
+        try require(answer.text == then && judged.value == 2 && turns.count == 2,
                     "In \(place.rawValue), a claim then a promise, or the other way round, gets one retry in all: \(answer.text), \(turns.count) turns")
         try require(try CompanionClaimSelftest.references(harness).isEmpty, "In \(place.rawValue), nothing is started after the mixed retry")
     }
@@ -377,8 +406,8 @@ enum ReplyClaimEveryChatSelftest {
             shown = last.text
             return true
         }
-        try require(shown == NativeCompanionPromise.nothingDone && !shown.contains(falseSave),
-                    "In \(place.rawValue), a retry that streams the claim again and then fails keeps the held line: \(shown)")
+        try require(shown == falseSave,
+                    "In \(place.rawValue), a retry that fails after some text shows that text and nothing of the app's own: \(shown)")
     }
 
     nonisolated static let couldNot = "I couldn't save it: the folder refused the write."
@@ -395,8 +424,8 @@ enum ReplyClaimEveryChatSelftest {
         defer { harness.store.conversationTurnLoop?.cancel() }
         let id = try chat(harness, place)
         let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(!answer.text.contains(falseSave) && answer.text.contains(couldNot),
-                    "In \(place.rawValue), text sent beside a retry's tool call isn't shown, only what follows the tool's result: \(answer.text)")
+        try require(answer.text == falseSave + "\n\n" + couldNot,
+                    "In \(place.rawValue), text beside a retry's tool call is shown like any other: \(answer.text)")
     }
 
     static func retryUnreadable(_ place: Place) async throws {
@@ -407,8 +436,33 @@ enum ReplyClaimEveryChatSelftest {
         defer { harness.store.conversationTurnLoop?.cancel() }
         let id = try chat(harness, place)
         let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(answer.text == NativeCompanionPromise.nothingDone,
-                    "In \(place.rawValue), an unreadable verdict on the retry keeps the held line: \(answer.text)")
+        try require(answer.text == falseSave,
+                    "In \(place.rawValue), an unreadable verdict on the retry leaves the reply as it is: \(answer.text)")
+    }
+
+    static func retryBringsNothing(_ place: Place, _ end: SilentRetryTransport.End) async throws {
+        let transport = SilentRetryTransport(end: end)
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository, artifactPersistenceEnabled: false)
+        defer { store.conversationTurnLoop?.cancel() }
+        if place == .project {
+            guard let project = store.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("The project is made") }
+            store.newConversation(inProject: project.id)
+        } else {
+            store.newConversation()
+        }
+        try require(store.sendText(save, fromComposer: true), "The message sends")
+        try await NativeSessionFixture.eventually("The second try begins") { transport.retries == 1 }
+        if end == .waits {
+            try await Task.sleep(for: .milliseconds(100))
+            try require(store.selected?.messages.last?.text == falseSave, "The first reply stays on screen meanwhile: \(store.selected?.messages.last?.text ?? "-")")
+            if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
+        }
+        try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.state != .streaming }
+        let shown = store.selected?.messages.last
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last
+        try require(shown?.text == falseSave && saved?.text == falseSave && transport.retries == 1 && (end == .waits || (saved?.state == .complete && saved?.failure == nil)),
+                    "In \(place.rawValue), a second try that brings nothing (\(end)) leaves the first reply: \(saved?.text ?? "-") \(saved?.failure ?? "")")
     }
 
     static func realChange(_ place: Place) async throws {

@@ -872,7 +872,7 @@ struct NativeToolLoop: Sendable {
                     var startedForThem = false
                     var changeRetried = false
                     var workRetried = false
-                    var heldLine: String? = nil
+                    var firstReply: String? = nil
                     var claimedRule: NativeActionClass? = nil
                     let kept = await promise?.kept()
                     var profileChanged = false
@@ -882,11 +882,11 @@ struct NativeToolLoop: Sendable {
                         return promise.unchanged(claimedRule, kept: kept)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
-                        NativeToolTurnSnapshot(content: unsettledChange() == nil && heldLine == nil ? text : "", activities: shown)
+                        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        return NativeToolTurnSnapshot(content: unsettledChange() != nil ? "" : blank ? firstReply ?? text : text, activities: shown)
                     }
                     func release(_ text: String) async {
-                        guard heldLine != nil || changeRetried, let promise, NativeCompanionPromiseCheck.holdsDocument(text) else { return }
-                        heldLine = nil
+                        guard changeRetried, let promise, NativeCompanionPromiseCheck.holdsDocument(text) else { return }
                         changeRetried = false
                         await promise.settle(nil)
                     }
@@ -947,6 +947,12 @@ struct NativeToolLoop: Sendable {
                                 throw CancellationError()
                             } catch {
                                 content = Self.arrived(content, last)
+                                if let firstReply, last.toolCalls.isEmpty, content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    try Task.checkCancellation()
+                                    continuation.yield(NativeToolTurnSnapshot(content: firstReply, activities: activities))
+                                    continuation.finish()
+                                    return
+                                }
                                 let hasResults = activities.contains { $0.result != nil }
                                 Self.failPending(in: &activities, message: error.localizedDescription)
                                 if hasResults {
@@ -965,8 +971,9 @@ struct NativeToolLoop: Sendable {
                         content = last.finishReason == nil ? Self.join(content, last.content) : Self.arrived(content, last)
                         if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
-                            if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
+                            let original = empty ? firstReply : nil
+                            let unfinished = original == nil && (empty || (last.finishReason != nil && last.finishReason != "stop"))
+                            if empty { content = original ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
                                 await release(content)
@@ -976,8 +983,6 @@ struct NativeToolLoop: Sendable {
                                 }
                             } else if let settled = unsettledChange() {
                                 content = settled
-                            } else if let held = heldLine, empty || unfinished {
-                                content = held
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
                                 let verdict = try await promise.verdict(last.content, kept: kept)
                                 try Task.checkCancellation()
@@ -988,24 +993,18 @@ struct NativeToolLoop: Sendable {
                                 case .promise where !carriedOn && (canStart || (!promise.startsWork && !workRetried && round < Self.maximumRounds)):
                                     carriedOn = true
                                     quietRounds += 1
+                                    firstReply = content
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionPromise.carryOnNote, kept: kept))
                                     content = ""
-                                    if !promise.startsWork {
-                                        heldLine = NativeCompanionClaim.nothingDone(kept: kept)
-                                        await promise.settle(heldLine)
-                                        continuation.yield(working(content, activities))
-                                    }
                                     continue
                                 case .work where !promise.startsWork && !workRetried && !carriedOn && round < Self.maximumRounds:
                                     workRetried = true
                                     quietRounds += 1
+                                    firstReply = content
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionClaim.workCarryOnNote, kept: kept))
                                     content = ""
-                                    heldLine = NativeCompanionClaim.nothingDone(kept: kept)
-                                    await promise.settle(heldLine)
-                                    continuation.yield(working(content, activities))
                                     continue
                                 case .promise, .work:
                                     var clear = false
@@ -1022,10 +1021,11 @@ struct NativeToolLoop: Sendable {
                                         }
                                         try Task.checkCancellation()
                                     }
-                                    if clear { startForThem = true } else { content = NativeCompanionClaim.nothingDone(kept: kept) }
+                                    startForThem = clear
                                 case .change(let rule) where round < Self.maximumRounds && definitions[NativeCompanionProfileTools.name] != nil:
                                     changeRetried = true
                                     claimedRule = rule
+                                    firstReply = nil
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionClaim.changeCarryOnNote, kept: kept))
@@ -1041,9 +1041,7 @@ struct NativeToolLoop: Sendable {
                                     content = NativeCompanionClaim.preferenceNotSaved
                                 case .unremovedPreference:
                                     content = NativeCompanionClaim.unchangedLead
-                                case .unknown:
-                                    content = heldLine ?? NativeCompanionPromiseCheck.noted(content, kept: kept)
-                                case .finished:
+                                case .unknown, .finished:
                                     break
                                 }
                             } else if !empty, !activities.isEmpty {
@@ -1064,20 +1062,12 @@ struct NativeToolLoop: Sendable {
                                 last = NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")
                                 continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                             } else {
-                                if let held = heldLine, content != held, let promise {
-                                    heldLine = nil
-                                    await promise.settle(nil)
-                                }
                                 continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities, isPartial: unfinished))
                                 continuation.finish()
                                 return
                             }
                         }
-                        if heldLine != nil, !last.toolCalls.isEmpty, let promise {
-                            content = ""
-                            heldLine = nil
-                            await promise.settle(nil)
-                        }
+                        firstReply = nil
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")

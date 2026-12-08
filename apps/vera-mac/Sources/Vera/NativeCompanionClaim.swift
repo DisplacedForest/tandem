@@ -114,12 +114,6 @@ enum NativeCompanionClaim {
 
     static let preferenceNotSaved = "Your preference wasn't saved. You can add it in Settings, Persona."
 
-    static let restNotDone = "I didn't get to the rest. Ask me again and I'll try once more."
-
-    static func nothingDone(kept: String?) -> String {
-        kept.map { $0 + " " + restNotDone } ?? NativeCompanionPromise.nothingDone
-    }
-
     static func carryOn(_ note: String, kept: String?) -> String {
         guard let kept else { return note }
         return note + " One thing is done and true: before your reply the app did this for the person: " + kept + " Don't say that part wasn't done."

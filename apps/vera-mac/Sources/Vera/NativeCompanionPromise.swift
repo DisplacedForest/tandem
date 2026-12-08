@@ -54,8 +54,6 @@ struct NativeCompanionPromiseCheck: Sendable {
         case unremovedPreference
     }
 
-    static let unjudgedLine = "Nothing was started."
-
     let assignment: String
     let judge: NativeRequestAuthorizer.Transport
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
@@ -65,14 +63,6 @@ struct NativeCompanionPromiseCheck: Sendable {
 
     func unchanged(_ rule: NativeActionClass?, kept: String?) -> String {
         NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
-    }
-
-    static func noted(_ content: String, kept: String? = nil) -> String {
-        let line = kept.map { $0 + " " + unjudgedLine } ?? unjudgedLine
-        let appended = content + "\n\n" + line
-        let shown = VeraAsk.parse(Artifact.parse(appended).clean).clean
-        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(line) else { return line + "\n\n" + content }
-        return appended
     }
 
     static func holdsDocument(_ reply: String) -> Bool { !Artifact.parse(reply).artifacts.isEmpty }
