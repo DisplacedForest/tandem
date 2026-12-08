@@ -23,7 +23,7 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil,
-                     asks: Bool = true) throws -> (harness: Harness, id: String) {
+                     asks: Bool = true, synthesis: String? = nil) throws -> (harness: Harness, id: String) {
         let tool = NativeToolDefinition(id: toolID, name: "switch_off", title: "Switch off a device", description: "Switch a device off",
             parameters: .object(["type": .string("object"), "properties": .object(["device": .object(["type": .string("string")])])]),
             confirmation: asks ? .required : .none, timeout: .seconds(10), effect: .write, isAvailable: { true },
@@ -40,6 +40,7 @@ enum ReplyMatchesWhatRanSelftest {
             default:
                 if CompanionClaimSelftest.judged(messages) { return Talk.say(#"{"kind": "outcome"}"#) }
                 if Talk.answered(messages) { return Talk.say(script.reply) }
+                if let synthesis, messages.contains(where: { $0.content.contains(NativeToolLoop.wrapUpInstruction) }) { return Talk.say(synthesis) }
                 return Talk.hand(script.calls)
             }
         }
@@ -86,6 +87,7 @@ enum ReplyMatchesWhatRanSelftest {
             try await everythingRan(place)
             try await unknownThenLookup(place)
             try await declinedRepeat(place)
+            try await rejectedTogether(place)
         }
         try await startedAfterAFalseRule()
         try await handedOff(dsh: false)
@@ -163,6 +165,17 @@ enum ReplyMatchesWhatRanSelftest {
         })
         try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
                     "In \(place.rawValue), a declined repeat of a call that ran is still checked: \(text)")
+    }
+
+    static func rejectedTogether(_ place: Place) async throws {
+        let calls = ["desk lamp", "porch light"].map { NativeChatToolCall(id: "same", name: "switch_off", arguments: "{\"device\":\"\($0)\"}") }
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let (harness, id) = try open(place, Script(calls: calls), seen: seen, synthesis: "The porch light is off.")
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let text = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true).text
+        let lists = CompanionMatchFields.lists(seen.all.first)
+        try require(text == nothing && lists.notDone == ["Switch off a device\nDevice: desk lamp", "Switch off a device\nDevice: porch light"],
+                    "In \(place.rawValue), every call of a rejected batch counts as not done: \(text) \(lists)")
     }
 
     static func startedAfterAFalseRule() async throws {

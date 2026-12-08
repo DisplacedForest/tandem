@@ -1062,7 +1062,8 @@ struct NativeToolLoop: Sendable {
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
                             for call in last.toolCalls where definitions[call.name].map(NativeToolTurnRecord.makesChange) ?? true {
-                                turnRecord.miss(call.name, NativeToolRepair.described(definitions[call.name], raw: call.arguments))
+                                turnRecord.miss(call.name + "\u{0}" + call.arguments,
+                                                NativeReplyMatch.named(definitions[call.name]?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments))
                             }
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
