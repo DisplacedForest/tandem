@@ -162,6 +162,11 @@ enum SavedRunShotSelftest {
                   "the picture is written to the same place that was checked")
         try check(SavedRunShot.replaces(output: folder.appendingPathComponent("no-such-folder/picture.png").path, store: saved.file.path),
                   "a picture in a folder that doesn't exist is refused")
+        let throughLink = try SavedRunShot.request(view: SavedRunShot.chat, arguments: ["--store", around])
+        try check(throughLink.stores.first.map { SavedRunShot.identity($0) == SavedRunShot.identity(inner.path) } == true,
+                  "a saved file named through a link and back up is the one that's read")
+        try check(SavedRunShot.replaces(output: inner.path, store: around) && !SavedRunShot.replaces(output: inner.path, store: saved.file.path),
+                  "the saved file is judged by where its path really leads")
         let configured = AppLocations.resolve(environment: [AppLocations.settingName: scratchStorage.path], home: home,
                                               applicationSupport: folder.appendingPathComponent("support", isDirectory: true), headlessRoot: nil)
         let exported = folder.appendingPathComponent("exported.sqlite")
@@ -169,6 +174,22 @@ enum SavedRunShotSelftest {
         try check(SavedRunShot.refusal(exported.path, locations: configured, headless: nil) == .realData,
                   "a second name for the database the app is set to use is refused")
         try check(SavedRunShot.refusal(exported.path) == nil, "the same file is accepted when the app isn't set to use it")
+        try check(SavedRunShot.refusesPicture(scratchDatabase.path, locations: configured, headless: nil)
+                  && SavedRunShot.refusesPicture(scratchStorage.appendingPathComponent("picture.png").path, locations: configured, headless: nil)
+                  && SavedRunShot.refusesPicture(exported.path, locations: configured, headless: nil),
+                  "a picture is never written into the folder the app is set to use, or over a second name for its database")
+        try check(SavedRunShot.refusesPicture(config.appendingPathComponent("picture.png").path)
+                  && SavedRunShot.refusesPicture(linkedFolder.appendingPathComponent("picture.png").path)
+                  && !SavedRunShot.refusesPicture(folder.appendingPathComponent("picture.png").path),
+                  "a picture is never written into the real settings folder, and a scratch place is fine")
+        let sidecar = folder.appendingPathComponent("sidecar.sqlite")
+        try manager.copyItem(at: saved.file, to: sidecar)
+        try Data("x".utf8).write(to: URL(fileURLWithPath: scratchDatabase.path + "-wal"))
+        try manager.linkItem(atPath: scratchDatabase.path + "-wal", toPath: sidecar.path + "-wal")
+        try check(SavedRunShot.refusal(sidecar.path, locations: configured, headless: nil) == .realData,
+                  "a saved file whose side file is a second name for the app's own is refused")
+        try manager.removeItem(atPath: sidecar.path + "-wal")
+        try manager.removeItem(atPath: scratchDatabase.path + "-wal")
         try check(!SavedRunShot.replaces(output: folder.appendingPathComponent("picture.png").path, store: saved.file.path),
                   "a picture beside the saved file is fine")
         do {

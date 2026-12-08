@@ -7,7 +7,7 @@ enum NativeToolEvalKeptStore {
 
     static func refuses(_ folder: URL, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
                         headless: URL? = AppLocations.headlessRoot) -> Bool {
-        SavedRunShot.touchesRealData(NativeToolEvalFiles.absolute(folder), home: home)
+        SavedRunShot.touchesRealData(folder.path, home: home)
             || NativeToolEvalFiles.refusesOutput(folder, locations: locations, headless: headless)
             || NativeToolEvalFiles.holdsAppStorage(folder)
     }

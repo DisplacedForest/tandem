@@ -45,36 +45,23 @@ enum SavedRunShot {
         let scratch: URL
     }
 
-    static func touchesRealData(_ url: URL, home: URL?) -> Bool {
-        guard let home, let starts = NativeToolEvalFiles.ancestries(url) else { return true }
-        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
+    static func written(_ path: String) -> String {
+        path.hasPrefix("/") ? path : (FileManager.default.currentDirectoryPath as NSString).appendingPathComponent(path)
+    }
+
+    static func resolved(_ path: String) -> String? {
+        guard let whole = realpath(written(path), nil) else { return nil }
+        defer { free(whole) }
+        return String(cString: whole)
+    }
+
+    static func touchesRealData(_ path: String, home: URL?) -> Bool {
+        guard let home, let starts = NativeToolEvalFiles.ancestries(URL(fileURLWithPath: written(path))) else { return true }
+        let settled = resolved(path).map { [URL(fileURLWithPath: $0)] } ?? []
         let standIn = AppLocations.standInHome
-        return (starts + [resolved]).contains { start in
+        return (starts + settled).contains { start in
             AppLocations.touchesRealFiles(start, home: home) || standIn.map { AppLocations.touchesRealFiles(start, home: $0) } == true
         }
-    }
-
-    static func configuredDatabase(_ path: String, locations: AppLocations) -> Bool {
-        let configured = [locations.database.path, locations.configDirectory.appendingPathComponent(AppLocations.databaseName).path]
-        return AppLocations.databaseSiblingSuffixes.contains { suffix in
-            guard let given = identity(path + suffix) else { return false }
-            return configured.contains { real in
-                AppLocations.databaseSiblingSuffixes.contains { identity(real + $0) == given }
-            }
-        }
-    }
-
-    static func refusal(_ path: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
-                        headless: URL? = AppLocations.headlessRoot) -> Refusal? {
-        guard !path.isEmpty else { return .notAFile }
-        let url = NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))
-        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
-        if touchesRealData(url, home: home) || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless)
-            || configuredDatabase(resolved.path, locations: locations) {
-            return .realData
-        }
-        guard AppLocations.fileType(resolved.path) == S_IFREG else { return .notAFile }
-        return nil
     }
 
     static func identity(_ path: String) -> [UInt64]? {
@@ -83,8 +70,39 @@ enum SavedRunShot {
         return [UInt64(info.st_dev), UInt64(info.st_ino)]
     }
 
+    static func protected(home: URL?, locations: AppLocations) -> [String] {
+        let homes = [home, AppLocations.standInHome].compactMap { $0 }
+        let settingsName = AppLocations.realSettingsFile(home: URL(fileURLWithPath: "/", isDirectory: true)).lastPathComponent
+        let databases = [locations.database.path, locations.configDirectory.appendingPathComponent(AppLocations.databaseName).path]
+            + homes.map { AppLocations.realDatabase(home: $0).path }
+        let settings = [locations.configDirectory.appendingPathComponent(settingsName).path]
+            + homes.map { AppLocations.realSettingsFile(home: $0).path }
+        return databases.flatMap { database in AppLocations.databaseSiblingSuffixes.map { database + $0 } } + settings
+    }
+
+    static func sharesProtected(_ path: String, home: URL?, locations: AppLocations) -> Bool {
+        guard let given = identity(path) else { return false }
+        return protected(home: home, locations: locations).contains { identity($0) == given }
+    }
+
+    static func refusal(_ path: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
+                        headless: URL? = AppLocations.headlessRoot) -> Refusal? {
+        guard !path.isEmpty else { return .notAFile }
+        let asWritten = URL(fileURLWithPath: written(path))
+        if touchesRealData(path, home: home) || NativeToolEvalFiles.refusesOutput(asWritten, locations: locations, headless: headless) {
+            return .realData
+        }
+        guard let source = resolved(path) else { return .notAFile }
+        if NativeToolEvalFiles.refusesOutput(URL(fileURLWithPath: source), locations: locations, headless: headless)
+            || AppLocations.databaseSiblingSuffixes.contains(where: { sharesProtected(source + $0, home: home, locations: locations) }) {
+            return .realData
+        }
+        guard AppLocations.fileType(source) == S_IFREG else { return .notAFile }
+        return nil
+    }
+
     static func destination(_ output: String) -> String? {
-        let raw = output.hasPrefix("/") ? output : FileManager.default.currentDirectoryPath + "/" + output
+        let raw = written(output)
         let name = (raw as NSString).lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", name != "/" else { return nil }
         guard let parent = realpath((raw as NSString).deletingLastPathComponent, nil) else { return nil }
@@ -97,14 +115,21 @@ enum SavedRunShot {
     }
 
     static func replaces(output: String, store: String) -> Bool {
-        guard let target = destination(output) else { return true }
-        let source = AppLocations.canonicalPath(NativeToolEvalFiles.absolute(URL(fileURLWithPath: store)))
+        guard let target = destination(output), let source = resolved(store) else { return true }
         return AppLocations.databaseSiblingSuffixes.contains { suffix in
             let file = source + suffix
             if target.caseInsensitiveCompare(file) == .orderedSame { return true }
             guard let one = identity(file), let other = identity(target) else { return false }
             return one == other
         }
+    }
+
+    static func refusesPicture(_ output: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
+                               headless: URL? = AppLocations.headlessRoot) -> Bool {
+        guard let target = destination(output) else { return true }
+        return touchesRealData(target, home: home)
+            || NativeToolEvalFiles.refusesOutput(URL(fileURLWithPath: target), locations: locations, headless: headless)
+            || sharesProtected(target, home: home, locations: locations)
     }
 
     static func sentence(_ refusal: Refusal, path: String) -> String {
@@ -124,14 +149,20 @@ enum SavedRunShot {
         guard !stores.isEmpty else {
             throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
         }
+        if let output, refusesPicture(output) {
+            throw Refused(description: "The picture would be written into the app's real settings or data at \(output), so no picture was drawn.")
+        }
+        var sources: [String] = []
         for path in stores {
             if let refused = refusal(path) { throw Refused(description: sentence(refused, path: path)) }
-            if let output, replaces(output: output, store: path) {
+            guard let source = resolved(path) else { throw Refused(description: sentence(.notAFile, path: path)) }
+            if let output, replaces(output: output, store: source) {
                 throw Refused(description: "The picture would be written over the saved run in \(path), so no picture was drawn. Pick another place for it.")
             }
+            sources.append(source)
         }
         let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
-        return Request(view: view, stores: stores, conversation: conversation, pane: !arguments.contains(noPaneFlag))
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -182,7 +213,8 @@ enum SavedRunShot {
     }
 
     static func copy(_ path: String, into folder: URL) throws -> URL {
-        let source = URL(fileURLWithPath: AppLocations.canonicalPath(NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))))
+        guard let settled = resolved(path) else { throw Refused(description: sentence(.notAFile, path: path)) }
+        let source = URL(fileURLWithPath: settled)
         let target = folder.appendingPathComponent(copyName)
         for suffix in AppLocations.databaseSiblingSuffixes {
             let sibling = URL(fileURLWithPath: source.path + suffix)
