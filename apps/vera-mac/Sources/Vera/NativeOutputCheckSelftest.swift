@@ -90,6 +90,7 @@ enum NativeOutputCheckSelftest {
             ("Up \u{1F44D}\u{1F3FD} and family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} here.", "Up and family here."),
             ("Bonjour ! Comment vas-tu ? Super\u{A0}! oui", "Bonjour. Comment vas-tu ? Super. oui"),
             ("\u{597D}!\u{8D70}\u{5427}", "\u{597D}\u{3002}\u{8D70}\u{5427}"),
+            ("See you at 9! Bring gloves. I'm 40! Plan b! Good.", "See you at 9. Bring gloves. I'm 40. Plan b. Good."),
             ("It costs $5! Or $6! A 5\" pipe \(dash) long!", "It costs $5. Or $6. A 5\" pipe, long."),
             ("Keycap 1\u{FE0F}\u{20E3} gone.", "Keycap gone."),
         ]
@@ -126,6 +127,8 @@ enum NativeOutputCheckSelftest {
         "\u{201C}Wait \(dash)\nstop!\u{201D}",
         "\u{2018}Wait!\nStop!\u{2019}",
         "'Wait!\nDon't stop!'",
+        "\u{2018}Wait!\nDon\u{2019}t stop!\u{2019}",
+        "\u{2018}Don\u{2019}t stop!\u{2019}",
         "[Go!]: /guide\n\nRead [Go!] there",
         "\\(n! \(short) 1\\)",
         ":::vera-artifact type=\"code\" language=\"swift\" title=\"A \(dash) B\"\nlet a = \u{27}x\u{27} // go \(dash) now! \(party)\n:::",
@@ -137,7 +140,7 @@ enum NativeOutputCheckSelftest {
             let fixed = NativeOutputCheck.corrected("Before \(dash) here.\n\n\(literal)\n\nAfter!", rules: all)
             try require(fixed == "Before, here.\n\n\(literal)\n\nAfter.", "Protected text stays byte for byte and the text around it is corrected: \(fixed)")
         }
-        for same in ["Use x != y here.", "The ! operator negates.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
+        for same in ["Use x != y here.", "The ! operator negates.", "There are 5! ways to arrange five books.", "Here n! = n * (n - 1)! and (n - 1)! * n works.", "Choose from n! orders.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
                      "Copyright \u{00A9} 2026, step 1 of 3, #4 and 2 * 3."] {
             let fixed = NativeOutputCheck.corrected(same, rules: all)
             try require(fixed == same, "A sign that isn't punctuation stays: \(same) became \(fixed)")
