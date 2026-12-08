@@ -1263,6 +1263,7 @@ enum NativeToolEvalRunner {
             return observation
         }
         defer { try? repository.database.close() }
+        defer { NativeToolEvalKeptStore.keep(repository, case: evalCase.id, run: runIndex) }
 
         var grants: [FolderGrant] = []
         var sharedPath: String?
@@ -1724,6 +1725,10 @@ enum NativeToolEval {
         }
         guard let out = value("--out", in: arguments), !out.isEmpty else {
             print("tool-eval: pass --out with a folder for the report, then run again.")
+            return 2
+        }
+        if let refused = NativeToolEvalKeptStore.choose(arguments) {
+            print("tool-eval: " + refused)
             return 2
         }
         let rawKey = environment[keySetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

@@ -1,0 +1,294 @@
+import AppKit
+import Darwin
+import GRDB
+import SwiftUI
+
+@MainActor
+enum SavedRunShot {
+    static let chat = "saved-chat"
+    static let companion = "saved-companion"
+    static let window = "saved-window"
+    static let list = "saved-list"
+    static let views: Set<String> = [chat, companion, window, list]
+
+    static let storeFlag = "--store"
+    static let conversationFlag = "--conversation"
+    static let noPaneFlag = "--no-pane"
+    static let copyName = "saved.sqlite"
+
+    struct Refused: Error, CustomStringConvertible {
+        let description: String
+        var code: Int32 = 2
+    }
+
+    enum Refusal: Equatable {
+        case realData
+        case notAFile
+    }
+
+    struct Request {
+        let view: String
+        let stores: [String]
+        let conversation: String?
+        let pane: Bool
+    }
+
+    struct Saved {
+        let conversation: Conversation?
+        let references: [NativeTaskReference]
+    }
+
+    struct Prepared {
+        let store: ChatStore
+        let content: AnyView
+        let size: CGSize
+        let scratch: URL
+    }
+
+    static func refusal(_ path: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
+                        headless: URL? = AppLocations.headlessRoot) -> Refusal? {
+        guard !path.isEmpty else { return .notAFile }
+        let url = NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))
+        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
+        let standIn = AppLocations.standInHome.map { AppLocations.touchesRealFiles(resolved, home: $0) } == true
+        if NativeToolEvalFiles.holdsRealFiles(url, home: home)
+            || home.map({ AppLocations.touchesRealFiles(resolved, home: $0) }) ?? true || standIn
+            || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless)
+            || NativeToolEvalFiles.holdsAppStorage(url) {
+            return .realData
+        }
+        guard AppLocations.fileType(resolved.path) == S_IFREG else { return .notAFile }
+        return nil
+    }
+
+    static func sentence(_ refusal: Refusal, path: String) -> String {
+        switch refusal {
+        case .realData:
+            return "The file \(path) belongs to the app's real settings or data, so no picture was drawn."
+        case .notAFile:
+            return "The file \(path) doesn't exist or isn't a regular file, so no picture was drawn."
+        }
+    }
+
+    static func request(view: String, arguments: [String]) throws -> Request {
+        guard let joined = NativeToolEval.value(storeFlag, in: arguments), !joined.isEmpty else {
+            throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
+        }
+        let stores = joined.split(separator: ":", omittingEmptySubsequences: true).map(String.init)
+        guard !stores.isEmpty else {
+            throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
+        }
+        for path in stores {
+            if let refused = refusal(path) { throw Refused(description: sentence(refused, path: path)) }
+        }
+        let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
+        return Request(view: view, stores: stores, conversation: conversation, pane: !arguments.contains(noPaneFlag))
+    }
+
+    static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
+        do {
+            let png = try picture(try request(view: view, arguments: arguments), appearance: appearance)
+            try png.write(to: AppLocations.checkedOutput(path))
+            print("wrote \(path)")
+            exit(0)
+        } catch let refused as Refused {
+            FileHandle.standardError.write(Data((refused.description + "\n").utf8))
+            exit(refused.code)
+        } catch {
+            FileHandle.standardError.write(Data("The picture couldn't be saved to \(path).\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func picture(_ request: Request, appearance: String) throws -> Data {
+        let scheme: ColorScheme = appearance == "light" ? .light : .dark
+        NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        let prepared = try prepare(request)
+        defer { try? FileManager.default.removeItem(at: prepared.scratch) }
+        guard let png = png(prepared, scheme: scheme) else {
+            throw Refused(description: "The saved run couldn't be drawn.", code: 1)
+        }
+        return png
+    }
+
+    static func png(_ prepared: Prepared, scheme: ColorScheme) -> Data? {
+        let renderer = ImageRenderer(content: prepared.content
+            .environment(\.colorScheme, scheme)
+            .environment(\.companionName, prepared.store.companionDisplayName))
+        renderer.scale = 2.0
+        guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
+    static func scratchFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tandem-saved-run-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    static func copy(_ path: String, into folder: URL) throws -> URL {
+        let source = URL(fileURLWithPath: AppLocations.canonicalPath(NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))))
+        let target = folder.appendingPathComponent(copyName)
+        for suffix in AppLocations.databaseSiblingSuffixes {
+            let sibling = URL(fileURLWithPath: source.path + suffix)
+            guard suffix.isEmpty || AppLocations.fileType(sibling.path) == S_IFREG else { continue }
+            try FileManager.default.copyItem(at: sibling, to: URL(fileURLWithPath: target.path + suffix))
+        }
+        return target
+    }
+
+    static func read(_ path: String, conversation chosen: String?, needsConversation: Bool) throws -> Saved {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository: LocalChatRepository
+        do {
+            let copied = try copy(path, into: folder)
+            let artifacts = folder.appendingPathComponent("artifacts", isDirectory: true)
+            let projects = folder.appendingPathComponent("projects", isDirectory: true)
+            repository = try LocalChatRepository(url: copied, artifactDirectory: artifacts, projectsDirectory: projects)
+        } catch {
+            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+        }
+        defer { try? repository.database.close() }
+        do {
+            guard needsConversation else {
+                return Saved(conversation: nil, references: try repository.taskReferences(conversationID: nil))
+            }
+            let earliest = try repository.database.read { db in
+                try String.fetchOne(db, sql: "SELECT conversation_id FROM messages ORDER BY created_at, ordinal LIMIT 1")
+            }
+            guard let id = chosen ?? earliest else {
+                throw Refused(description: "The saved run in \(path) has no messages, so no picture was drawn.")
+            }
+            guard var conversation = try repository.listConversations().first(where: { $0.id == id }) else {
+                throw Refused(description: "The saved run in \(path) has no conversation \(id), so no picture was drawn.")
+            }
+            conversation.messages = try repository.messages(conversationID: id)
+            return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id))
+        } catch let refused as Refused {
+            throw refused
+        } catch {
+            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+        }
+    }
+
+    static func emptyStore(_ folder: URL) throws -> ChatStore {
+        let artifacts = folder.appendingPathComponent("artifacts", isDirectory: true)
+        let projects = folder.appendingPathComponent("projects", isDirectory: true)
+        let attachments = folder.appendingPathComponent("attachments", isDirectory: true)
+        for location in [artifacts, projects, attachments] {
+            try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: artifacts, projectsDirectory: projects)
+        return ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                         attachmentStore: NativeAttachmentStore(directory: attachments),
+                         nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)
+    }
+
+    static func newestDocument(_ references: [NativeTaskReference], messages: [Message]) -> NativeTaskReference? {
+        let order = Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let documents = references.enumerated().filter { $0.element.createRequest.workerType == "document" }
+        return documents.max { left, right in
+            let leftAt = [left.element.origin.userMessageID, left.element.origin.assistantMessageID].compactMap { order[$0] }.max() ?? -1
+            let rightAt = [right.element.origin.userMessageID, right.element.origin.assistantMessageID].compactMap { order[$0] }.max() ?? -1
+            return leftAt == rightAt ? left.offset < right.offset : leftAt < rightAt
+        }?.element
+    }
+
+    static func fixtureConfig() -> ConfigStore {
+        ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
+    }
+
+    static func prepare(_ request: Request) throws -> Prepared {
+        let scratch = try scratchFolder()
+        do {
+            return try prepare(request, scratch: scratch)
+        } catch {
+            try? FileManager.default.removeItem(at: scratch)
+            throw error
+        }
+    }
+
+    static func prepare(_ request: Request, scratch: URL) throws -> Prepared {
+        let store = try emptyStore(scratch)
+        let config = fixtureConfig()
+        if request.view == list {
+            let references = try request.stores.flatMap { try read($0, conversation: nil, needsConversation: false).references.reversed() }
+            guard !references.isEmpty else {
+                throw Refused(description: "The saved runs hold no work to list, so no picture was drawn.")
+            }
+            store.nativeTaskReferences = references
+            if let engine = references.first?.engine.base { store.nativeTaskEngine.set(engine) }
+            let items = references.map { OngoingWork.item($0) }
+            let rows = VStack(alignment: .leading, spacing: 10) {
+                ForEach(items) { item in
+                    OngoingWorkCard(item: item, onStop: item.stopTitle == nil ? nil : {}, action: {})
+                }
+            }
+            .padding(20)
+            let width: CGFloat = 440
+            let height = NSHostingView(rootView: rows.frame(width: width).environmentObject(store)).fittingSize.height
+            let size = CGSize(width: width, height: max(height, 80))
+            let content = AnyView(rows
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .background(Theme.bg)
+                .environment(\.renderSafe, true)
+                .environmentObject(store)
+                .environmentObject(config))
+            return Prepared(store: store, content: content, size: size, scratch: scratch)
+        }
+        guard let path = request.stores.first else {
+            throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
+        }
+        let read = try read(path, conversation: request.conversation, needsConversation: true)
+        guard let saved = read.conversation else {
+            throw Refused(description: "The saved run in \(path) has no messages, so no picture was drawn.")
+        }
+        let references = read.references
+        store.nativeTaskReferences = references
+        if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
+        let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
+        if request.view == chat {
+            store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
+                                                    updatedAt: saved.updatedAt), at: 0)
+            store.section = .chat
+        } else {
+            store.dotProfile = NativeDotProfile(state: .active, setupCompleted: true)
+            store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages, updatedAt: saved.updatedAt,
+                                                    originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID), at: 0)
+            store.ensureVeraThread()
+            store.section = .vera
+        }
+        store.selectedID = saved.id
+        if let document {
+            store.openWorkDocument = OpenWorkDocument(referenceID: document.id, artifact: nil, conversationID: saved.id)
+        }
+        if request.view == window {
+            let size = CompanionPanelController.size
+            let content = AnyView(CompanionPanelView(renderSafe: true)
+                .environment(\.renderSafe, true)
+                .environmentObject(store)
+                .environmentObject(config)
+                .environmentObject(CompanionPanelController(store: store, config: config))
+                .frame(width: size.width, height: size.height)
+                .background(Theme.bg))
+            return Prepared(store: store, content: content, size: size, scratch: scratch)
+        }
+        let wide = store.openWorkDocument != nil
+        let size = CGSize(width: wide ? 1400 : 1180, height: request.view == chat ? 860 : 1040)
+        let panel = request.view == companion && !wide
+            ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
+                                           rules: store.companionRulesSummary, activity: [], results: [])
+            : nil
+        let content = AnyView(ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
+                                       height: size.height, width: size.width)
+            .environment(\.renderSafe, true)
+            .environmentObject(store)
+            .environmentObject(config)
+            .frame(width: size.width, height: size.height)
+            .background(Theme.bg))
+        return Prepared(store: store, content: content, size: size, scratch: scratch)
+    }
+}

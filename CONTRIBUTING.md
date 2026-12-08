@@ -109,6 +109,8 @@ For UI work, render any view headlessly and inspect it:
 .build/debug/Tandem --shot /tmp/view-light.png --view pulse --appearance light
 ```
 
+To draw a real run instead of a built-in example, keep its conversations with `--tool-eval-live --out <folder> --keep-store <another folder>`. Each case run is saved there as its own `.sqlite` file and the path is printed. Then draw one with `--shot /tmp/run.png --view saved-chat --store <file>`. The other views are `saved-companion`, `saved-window` and `saved-list`, and `saved-list` takes several files separated by `:`. `--conversation <id>` picks a conversation (the one with the earliest message is the default), a document being written in it opens beside the chat unless you add `--no-pane`, and `--appearance light` works as usual. The file is copied to a temporary folder before it's opened and is never changed. A file or folder inside the app's own settings or data is refused.
+
 Run all of the above before opening a PR. CI must be green to merge.
 
 ## Sending a change
