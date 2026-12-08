@@ -6,6 +6,9 @@ import AppKit
 @MainActor
 enum Shot {
     static func render(view: String, to path: String, appearance: String = "dark") {
+        if SavedRunShot.views.contains(view) {
+            SavedRunShot.render(view: view, to: path, appearance: appearance)
+        }
         if CompanionProfileOpeningShot.views.contains(view) {
             CompanionProfileOpeningShot.render(view: view, to: path, appearance: appearance)
             return
