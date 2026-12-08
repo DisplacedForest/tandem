@@ -750,10 +750,17 @@ struct NativeToolLoop: Sendable {
     let promise: NativeCompanionPromiseCheck?
     typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Bool)
     var system: SystemRefresh?
+    var refusalPlaces = RulePlaces()
 
     func refreshing(_ system: @escaping SystemRefresh) -> NativeToolLoop {
         var loop = self
         loop.system = system
+        return loop
+    }
+
+    func placed(_ places: RulePlaces) -> NativeToolLoop {
+        var loop = self
+        loop.refusalPlaces = places
         return loop
     }
 
@@ -1374,7 +1381,7 @@ struct NativeToolLoop: Sendable {
                             } catch let refusal as NativeRuleRefusal {
                                 why = refusal.why
                                 refused = true
-                                result = try NativeToolResultBudget.serializedError(RefusalCopy.forModel(refusal.why), maximumBytes: resultBudget)
+                                result = try NativeToolResultBudget.serializedError(RefusalCopy.forModel(refusal.why, places: refusalPlaces), maximumBytes: resultBudget)
                                 state = .failed
                             } catch NativeToolError.failed(Self.declinedMessage) {
                                 if let askedKey, askedPerson { declinedCalls.insert(askedKey) }
