@@ -48,10 +48,11 @@ extension NativeResearchTaskPayload {
         guard refusals != nil, let words = NativeAskedRequest.words(typed, beside: query),
               NativeResourcePolicy.wireCost(words) <= NativeTaskStore.maximumCheckpointBytes - NativeTaskStore.maximumJSONBytes - 2 * NativeResourcePolicy.jobFrameBytes else { return self }
         var copy = self
-        copy.deliverables.append(words)
         copy.words = words
         return copy
     }
+
+    var material: [String] { deliverables + [words].compactMap { $0 } }
 
     func room(beside instructions: String, _ inputs: [String] = []) -> Int? {
         guard words != nil, let contextTokens = nativeBinding?.contextTokens, contextTokens > 0 else { return nil }
@@ -60,7 +61,7 @@ extension NativeResearchTaskPayload {
     }
 
     func crowds(instructions: String) -> Bool {
-        guard let words, let room = room(beside: instructions, [query] + deliverables.filter { $0 != words }) else { return false }
+        guard let words, let room = room(beside: instructions, [query] + deliverables) else { return false }
         return NativeResourcePolicy.wireCost(words) > room / 2
     }
 

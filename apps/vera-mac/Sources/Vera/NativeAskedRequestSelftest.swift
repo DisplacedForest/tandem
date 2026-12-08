@@ -150,6 +150,11 @@ enum NativeAskedRequestSelftest {
                         "a long message is shortened for \(kind), its last sentence included, and never sent whole again")
         } else {
             try require(parts.isEmpty && writing.allSatisfy { text($0).contains(last) }, "every planning and writing request in \(kind) has the whole message")
+            try require(writing.allSatisfy { job in
+                guard kind == "document" else { return !text(job).contains("- " + NativeAskedRequest.wordsLead) }
+                let context = job.messages.last.flatMap { try? JSONSerialization.jsonObject(with: Data($0.content.utf8)) as? [String: Any] }
+                return context?["inputs"] as? [String] == ["A table plan"] && (context?["request"] as? String)?.hasPrefix(NativeAskedRequest.wordsLead) == true
+            }, "the message has its own place in \(kind), outside what's listed to deliver or write from")
         }
         let policy = NativeResourcePolicy(contextTokens: contextTokens, outputTokens: nil, reasoning: false)
         try require(jobs.allSatisfy { policy.fits($0.messages) }, "every \(kind) request fits the model")

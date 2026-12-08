@@ -324,6 +324,7 @@ enum NativeResearchWorker {
         if checkpoint.question == nil, !payload.deliverables.isEmpty {
             heading += "\n\nRequested deliverables:\n- " + payload.deliverables.joined(separator: "\n- ")
         }
+        if checkpoint.question == nil, let words = payload.words { heading += "\n\n" + words }
         return heading
     }
 
@@ -534,7 +535,7 @@ enum NativeResearchWorker {
         }
         switch checkpoint.phase {
         case NativeResearchPhase.plan.rawValue:
-            let material = [payload.query] + payload.deliverables
+            let material = [payload.query] + payload.material
             if !policy.legacy, checkpoint.question == nil,
                material.reduce(0, { $0 + NativeResourcePolicy.wireCost($1) }) > policy.materialBytes || payload.crowds(instructions: synthesisPrompt(identity: identity)) {
                 startCondense(&checkpoint, target: "question", items: material, policy: policy, identity: identity)
