@@ -305,7 +305,7 @@ extension NativeTaskDisplayFixture {
         let document = try NativeTaskProjection.display(reference: reference, snapshot: try finished(report, sources: listed, shape: "document"))
         try require(document.artifact?.sources == expected && document.artifact?.isDocument == true && document.card.sources == expected,
                     "A cited companion document keeps its sources")
-        try require(document.card.milestone == "Two inches fell. The river rose.", "The one-line summary on the card drops its bracket numbers")
+        try require(document.card.milestone.isEmpty, "The card of a finished document doesn't repeat its first lines")
         let year = try NativeTaskProjection.display(reference: reference, snapshot: try finished("Records began in [2024] and rain fell [1].",
                                                                                                     sources: [listed[0]], shape: "answer"))
         try require(year.card.answer == "Records began in [2024] and rain fell [1]." && year.card.sources == [expected[0]],

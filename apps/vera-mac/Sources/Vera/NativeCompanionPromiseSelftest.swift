@@ -133,10 +133,14 @@ enum NativeCompanionPromiseFixture {
         let ask = "Check the notes page and sort the seed packets by planting month."
         let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll check the notes page.") }
-            return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general("Check the notes page.")])
+            return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general("Check the notes page."),
+                CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string("Sort the user's seed packets."),
+                                                                            "title": .string("Seed packets by month")])])
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
         _ = try await CompanionAskedWorkFixture.send(harness, ask)
+        let names = try CompanionAskedWorkFixture.references(harness).map { NativeTaskDelivery.workTitle($0, snapshot: $0.snapshot) }.sorted()
+        try require(names == [String(ask.dropLast()), "Seed packets by month"], "Work keeps the title it was given, and without one it's named after the person's message: \(names)")
         let schema: NativeToolSchema? = CompanionAskedWorkFixture.offered(harness, user: ask)
         let description: String = schema?.description ?? ""
         try require(description.contains(NativeTaskTools.everythingNow), "The companion is told to hand off the whole message at once: \(description)")
