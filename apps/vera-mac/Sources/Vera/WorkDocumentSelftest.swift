@@ -20,7 +20,7 @@ enum WorkDocumentSelftest {
         try widths()
         try covered()
         try await controls()
-        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it)")
+        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself)")
     }
 
     static let outline: [[String: Any]] = [
@@ -120,6 +120,63 @@ enum WorkDocumentSelftest {
         store.openWorkDocument(card: first.id.uuidString)
         try check(store.shownWorkDocument != nil && !store.showCanvas, "and opening the document replaces that in turn")
         store.closeWorkDocument()
+        let here = UUID(), there = UUID()
+        store.openWorkDocument(card: first.id.uuidString, in: here)
+        try check(store.shownWorkDocument(in: here) != nil && store.shownWorkDocument(in: there) == nil,
+                  "a document opened in one window shows in that window only")
+        store.releaseWorkDocument(from: here)
+        try check(store.openWorkDocument == nil, "when that window closes, its document closes with it and doesn't appear in the others")
+        store.activeWindow = there
+        store.openWorkDocument(card: first.id.uuidString, in: here)
+        try check(store.shownWorkDocument(in: there) != nil && store.shownWorkDocument(in: UUID()) == nil,
+                  "an open that lands after its window closed goes to the window in use, and only that one")
+        store.closeWorkDocument()
+        try check(store.windowInUse == there, "the window in use is the one last made active")
+        store.releaseWorkDocument(from: there)
+        try check(store.windowInUse == nil, "a closed window is never the window in use")
+        store.closedWindows.remove(there)
+
+        let known = Set([first.id])
+        let scheduled = try OngoingWorkFixture.reference(
+            conversationID: "one", title: "Weekly plan", workerType: "document", state: "running",
+            request: NativeResearchTaskRequest(objective: "Weekly plan", deliverables: ["A plan"], workerType: "document",
+                                               title: "Weekly plan", scheduleID: UUID().uuidString))
+        let elsewhere = try OngoingWorkFixture.reference(conversationID: "two", title: "Other plan", workerType: "document", state: "running")
+        let lookup = try OngoingWorkFixture.reference(conversationID: "one", title: "Prices", state: "running")
+        let done = try OngoingWorkFixture.reference(conversationID: "one", title: "Done plan", workerType: "document", state: "completed",
+                                                    result: OngoingWorkFixture.documentResult("Done plan"))
+        try check(WorkDocument.started(known: known, references: [first, second], conversationID: "one")?.id == second.id,
+                  "a document that just started in this chat is the one to open")
+        try check(WorkDocument.started(known: known, references: [first, scheduled, elsewhere, lookup, done], conversationID: "one") == nil,
+                  "nothing opens by itself for work already known, a scheduled run, another chat's document, a lookup or a finished document")
+        var rejected = second
+        rejected.deliveryState = .rejected
+        rejected.snapshot = nil
+        var replaced = second
+        replaced.replacedBy = UUID()
+        try check(WorkDocument.started(known: known, references: [first, rejected], conversationID: "one") == nil
+                  && WorkDocument.started(known: known, references: [first, replaced], conversationID: "one") == nil,
+                  "a request that was turned down or replaced opens nothing")
+        store.section = .chat
+        store.selectedID = "one"
+        store.openWorkDocument(card: first.id.uuidString, in: there)
+        store.openStartedDocument(known: known)
+        try check(store.shownWorkDocument?.title == "First plan" && store.openWorkDocument?.pane == there,
+                  "a new document doesn't take the pane from one you're reading")
+        store.closeWorkDocument()
+        store.activeWindow = nil
+        store.openStartedDocument(known: known)
+        try check(store.openWorkDocument == nil, "a document started with no window in use opens nothing")
+        store.activeWindow = there
+        store.openStartedDocument(known: known)
+        try check(store.shownWorkDocument?.title == "Second plan", "a document started in the chat you're looking at opens beside it")
+        try check(store.shownWorkDocument(in: there) != nil && store.shownWorkDocument(in: UUID()) == nil,
+                  "it opens in the window you're using and in no other")
+        store.closeWorkDocument()
+        store.selectedID = "two"
+        store.openStartedDocument(known: known)
+        try check(store.openWorkDocument == nil, "a document started in a chat you're not looking at opens nothing")
+        store.selectedID = "one"
         store.openWorkDocument(card: "not-an-id")
         try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
     }

@@ -2,7 +2,13 @@ import Foundation
 
 extension ChatStore {
     func reloadNativeTaskReferences() {
-        nativeTaskReferences = (try? nativeTaskRepository?.taskReferences(conversationID: nil)) ?? []
+        let loaded = try? nativeTaskRepository?.taskReferences(conversationID: nil)
+        nativeTaskReferences = loaded ?? []
+        if let loaded {
+            let known = knownTaskReferences
+            knownTaskReferences = (known ?? []).union(loaded.map(\.id))
+            if let known { openStartedDocument(known: known) }
+        }
         refreshNativeTaskDeliveries()
         prepareCompanionRefinement()
     }
