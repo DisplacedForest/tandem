@@ -977,7 +977,7 @@ enum NativeWholeMessageFixture {
                         "Changed work leaves the typed words out for the long address and carries them whole for the short address")
             try require(try saved(changed.request, profile).count <= NativeTaskStore.maximumJSONBytes,
                         "The changed work with its real binding fits the store")
-            let empty = try ChatStore.companionRequest(work, said: "")
+            let empty = try ChatStore.companionRequest(work, said: "", readsMessage: true)
             let room = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(empty, profile: profile, engine: engine)
             let edge = String(repeating: "a", count: room)
             let atLimit = try await harness.store.companionHandOff(said: edge, profile: profile)(work)

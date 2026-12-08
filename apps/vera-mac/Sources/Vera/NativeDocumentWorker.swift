@@ -170,7 +170,7 @@ enum NativeDocumentWorker {
 
     static func step(_ task: NativeTaskRecord, exchange: NativeTaskGenerationExchange,
                      identity: NativeWorkerIdentity) async throws -> NativeTaskStepResult {
-        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
+        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(identity.typed)
         var checkpoint = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
         do {
             return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task)
@@ -608,6 +608,7 @@ enum NativeDocumentWorker {
         }
         if let reason = reaskSentence(payload: payload, checkpoint: checkpoint, identity: identity) { instruction += " " + reason }
         if checkpoint.phase == NativeDocumentPhase.outline.rawValue { instruction += " " + NativeTaskDelivery.notePrompt }
+        if let ruledOut = identity.ruledOut { instruction += "\n\n" + ruledOut }
         if let rules = identity.rules { instruction += "\n\n" + rules }
         if let preferences = NativePreferencePrompt.section(identity.preferences) { instruction += "\n\n" + preferences }
         let user = (try? JSONSerialization.data(withJSONObject: context, options: [.sortedKeys, .withoutEscapingSlashes]))
