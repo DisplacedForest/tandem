@@ -212,8 +212,10 @@ enum ConversationLoadSelftest {
         for _ in 0..<100 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(opened.value == card, "Pressing the finished document entry presents exactly the document its Open document row opens: \(String(describing: opened.value?.title))")
         try await Task.sleep(for: .milliseconds(300))
-        try require(store.openWorkDocument?.artifact == card && store.shownWorkDocument?.finished == true,
-                    "The finished entry opens its document beside the chat")
+        try require(store.openWorkDocument?.artifact == card, "The finished entry opens its document beside the chat")
+        let owner = store.openWorkDocument?.pane
+        try require(owner != nil && store.shownWorkDocument(in: owner)?.finished == true && store.shownWorkDocument(in: UUID()) == nil,
+                    "The document shows in the window that was pressed and in no other")
         try require(otherOpened.value == nil, "Pressed in two windows one straight after the other, the document opens only in the last one pressed")
         try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
         for _ in 0..<100 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }

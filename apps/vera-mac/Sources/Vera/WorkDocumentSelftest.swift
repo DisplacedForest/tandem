@@ -127,6 +127,9 @@ enum WorkDocumentSelftest {
         store.releaseWorkDocument(from: here)
         try check(store.shownWorkDocument(in: there) != nil, "when that window closes, the document isn't left open where nothing can show it")
         store.closeWorkDocument()
+        store.openWorkDocument(card: first.id.uuidString, in: here)
+        try check(store.shownWorkDocument(in: there) != nil, "an open that lands after its window closed isn't tied to that window")
+        store.closeWorkDocument()
 
         let known = Set([first.id])
         let scheduled = try OngoingWorkFixture.reference(
@@ -141,8 +144,21 @@ enum WorkDocumentSelftest {
                   "a document that just started in this chat is the one to open")
         try check(WorkDocument.started(known: known, references: [first, scheduled, elsewhere, lookup, done], conversationID: "one") == nil,
                   "nothing opens by itself for work already known, a scheduled run, another chat's document, a lookup or a finished document")
+        var rejected = second
+        rejected.deliveryState = .rejected
+        rejected.snapshot = nil
+        var replaced = second
+        replaced.replacedBy = UUID()
+        try check(WorkDocument.started(known: known, references: [first, rejected], conversationID: "one") == nil
+                  && WorkDocument.started(known: known, references: [first, replaced], conversationID: "one") == nil,
+                  "a request that was turned down or replaced opens nothing")
         store.section = .chat
         store.selectedID = "one"
+        store.openWorkDocument(card: first.id.uuidString, in: there)
+        store.openStartedDocument(known: known)
+        try check(store.shownWorkDocument?.title == "First plan" && store.openWorkDocument?.pane == there,
+                  "a new document doesn't take the pane from one you're reading")
+        store.closeWorkDocument()
         store.openStartedDocument(known: known)
         try check(store.shownWorkDocument?.title == "Second plan", "a document started in the chat you're looking at opens beside it")
         store.closeWorkDocument()

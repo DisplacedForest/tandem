@@ -45,6 +45,7 @@ struct WorkDocument: Equatable, Identifiable {
             !known.contains(reference.id) && reference.createRequest.workerType == "document"
                 && reference.origin.conversationID == conversationID && reference.request.scheduleID == nil
                 && !(reference.snapshot?.state.isTerminal ?? false) && !reference.cancelRequested
+                && reference.deliveryState != .rejected && reference.replacedBy == nil
         }
     }
 
@@ -99,24 +100,28 @@ extension ChatStore {
     func openWorkDocument(card value: String, in window: UUID? = nil) {
         guard let id = UUID(uuidString: value), let conversationID = selectedID else { return }
         if showCanvas { closeCanvas() }
-        openWorkDocument = OpenWorkDocument(referenceID: id, artifact: nil, conversationID: conversationID, pane: window)
+        openWorkDocument = OpenWorkDocument(referenceID: id, artifact: nil, conversationID: conversationID, pane: open(window))
     }
+
+    private func open(_ window: UUID?) -> UUID? { window.flatMap { closedWindows.contains($0) ? nil : $0 } }
 
     func openWorkDocument(_ artifact: NativeResearchArtifact, in window: UUID? = nil) {
         guard let conversationID = selectedID else { return }
         if showCanvas { closeCanvas() }
         let reference = nativeTaskReferences.first { $0.remoteTaskID == artifact.id }
-        openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID, pane: window)
+        openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID, pane: open(window))
     }
 
     func closeWorkDocument() { openWorkDocument = nil }
 
     func releaseWorkDocument(from window: UUID) {
+        closedWindows.insert(window)
         if openWorkDocument?.pane == window { openWorkDocument?.pane = nil }
     }
 
     func openStartedDocument(known: Set<UUID>) {
         guard section == .chat, let conversationID = selectedID, !isVeraThread(conversationID),
+              openWorkDocument?.conversationID != conversationID,
               let started = WorkDocument.started(known: known, references: nativeTaskReferences, conversationID: conversationID) else { return }
         if showCanvas { closeCanvas() }
         openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID)

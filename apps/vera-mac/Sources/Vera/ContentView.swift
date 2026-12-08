@@ -93,6 +93,7 @@ struct ContentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         .environment(\.revealPane, revealPane)
+        .onAppear { store.closedWindows.remove(revealPane) }
         .onDisappear {
             store.releaseReveal(from: revealPane)
             store.releaseWorkDocument(from: revealPane)
