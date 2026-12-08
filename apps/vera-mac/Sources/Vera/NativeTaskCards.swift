@@ -125,6 +125,10 @@ struct NativeTaskCardView: View {
                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                 }
             }
+            if let onOpen, !card.canCancel, !isApproval, [.stopped, .failed, .needsInput].contains(card.status) {
+                Button(WorkDocument.openTitle, action: onOpen)
+                    .buttonStyle(ConversationButtonStyle(kind: .secondary))
+            }
         }
         .padding(14)
         .frame(maxWidth: 480, alignment: .leading)
@@ -191,6 +195,7 @@ struct NativeDisplayBlocksView: View {
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var ranAt: (String) -> Date? = { _ in nil }
     var onOpenDocument: ((String) -> Void)? = nil
+    var canOpenDocument: (String) -> Bool = { _ in true }
     var onOpenArtifact: ((NativeResearchArtifact) -> Void)? = nil
     @State private var openReport: NativeResearchArtifact?
 
@@ -207,7 +212,7 @@ struct NativeDisplayBlocksView: View {
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
                         companionThread: companionThread && !Self.documentCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
-                        onOpen: shown.card.isDocument ? onOpenDocument.map { action in { action(card.id) } } : nil)
+                        onOpen: shown.card.isDocument && (shown.card.canCancel || canOpenDocument(card.id)) ? onOpenDocument.map { action in { action(card.id) } } : nil)
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {

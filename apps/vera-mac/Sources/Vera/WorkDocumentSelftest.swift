@@ -13,14 +13,24 @@ enum WorkDocumentSelftest {
         try JSONDecoder().decode(NativeTaskCheckpoint.self, from: NativeTaskClient.canonical(object))
     }
 
+    static func snapshot(_ reference: NativeTaskReference, state: String, checkpoint: [String: Any]) throws -> NativeTaskSnapshot {
+        let envelope = try JSONSerialization.jsonObject(with: reference.body) as? [String: Any] ?? [:]
+        let object: [String: Any] = [
+            "id": reference.remoteTaskID ?? "", "worker_type": reference.createRequest.workerType, "payload": envelope["payload"] ?? [:],
+            "state": state, "checkpoint": checkpoint, "cancel_requested": state == "canceled", "generation": 1, "updated_at": 2.0,
+        ]
+        return try JSONDecoder().decode(NativeTaskSnapshot.self, from: NativeTaskClient.canonical(object))
+    }
+
     static func run() async throws {
         try text()
         try documents()
         try store()
+        try await reopened()
         try widths()
         try covered()
         try await controls()
-        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself)")
+        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself, a stopped or unfinished document keeps what was written and says so, its card opens it only when something was written, the same document opens after the app is opened again)")
     }
 
     static let outline: [[String: Any]] = [
@@ -68,6 +78,27 @@ enum WorkDocumentSelftest {
         try check(waiting?.text.isEmpty == true && waiting?.status.isEmpty == false,
                   "before anything is written the pane says what's happening and shows no text: \(waiting?.status ?? "")")
 
+        let saved: [String: Any] = ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce."]]
+        var stopped = running
+        stopped.snapshot = try snapshot(running, state: "canceled", checkpoint: saved)
+        guard let halted = WorkDocument.make(open, references: [stopped]) else { throw Failure(description: "Document pane: no stopped document") }
+        try check(!halted.finished && halted.id == writing.id && halted.text == writing.text && halted.status.hasPrefix("Stopped"),
+                  "a stopped document keeps what was written and says it stopped: \(halted.status)")
+        var failed = running
+        failed.snapshot = try snapshot(running, state: "failed", checkpoint: saved)
+        guard let broken = WorkDocument.make(open, references: [failed]) else { throw Failure(description: "Document pane: no failed document") }
+        try check(!broken.finished && broken.text == writing.text && !broken.status.isEmpty && !broken.status.hasPrefix("Stopped"),
+                  "a document that couldn't be finished keeps what was written and says so: \(broken.status)")
+        var empty = running
+        empty.snapshot = try snapshot(running, state: "canceled", checkpoint: ["phase": "outline"])
+        let nothing = WorkDocument.make(open, references: [empty])
+        try check(nothing?.text.isEmpty == true && nothing?.status.hasPrefix("Stopped") == true,
+                  "a document stopped before anything was written shows only that it stopped: \(nothing?.status ?? "")")
+        let internals = [running.id.uuidString, running.remoteTaskID ?? "-", "canceled", "failed", "draft", "outline", "phase"]
+        for line in [halted.status, broken.status, nothing?.status ?? ""] {
+            try check(!internals.contains { line.localizedCaseInsensitiveContains($0) }, "the line about a stopped document has nothing internal in it: \(line)")
+        }
+
         var finished = running
         finished.snapshot = try OngoingWorkFixture.snapshot(running, state: "completed", result: OngoingWorkFixture.documentResult("Planting plan"))
         guard let done = WorkDocument.make(open, references: [finished]) else { throw Failure(description: "Document pane: no finished document") }
@@ -94,6 +125,20 @@ enum WorkDocumentSelftest {
         try check(store.shownWorkDocument == nil, "no pane is open until a document is opened")
         store.openWorkDocument(card: first.id.uuidString)
         try check(store.shownWorkDocument?.title == "First plan", "the card opens its document")
+        let unwritten = try OngoingWorkFixture.reference(conversationID: "one", title: "Third plan", workerType: "document", state: "running",
+                                                         checkpoint: ["phase": "outline"])
+        store.nativeTaskReferences.append(unwritten)
+        try check(store.hasWrittenDocument(card: first.id.uuidString) && !store.hasWrittenDocument(card: unwritten.id.uuidString)
+                  && !store.hasWrittenDocument(card: UUID().uuidString),
+                  "a card can open its document after the work ends only when something was written")
+        store.nativeTaskReferences[0].snapshot = try snapshot(first, state: "canceled", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
+        try check(store.shownWorkDocument?.title == "First plan" && store.shownWorkDocument?.text.contains("A.") == true
+                  && store.shownWorkDocument?.status.hasPrefix("Stopped") == true,
+                  "a document that's stopped while it's open stays open with what was written: \(store.shownWorkDocument?.status ?? "")")
+        store.closeWorkDocument()
+        store.openWorkDocument(card: first.id.uuidString)
+        try check(store.shownWorkDocument?.status.hasPrefix("Stopped") == true, "a stopped document's card opens it again")
+        store.nativeTaskReferences = [first, second]
         store.openWorkDocument(card: second.id.uuidString)
         try check(store.shownWorkDocument?.title == "Second plan", "opening another document replaces the pane, one at a time")
         store.selectedID = "two"
@@ -181,6 +226,31 @@ enum WorkDocumentSelftest {
         try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
     }
 
+    static func reopened() async throws {
+        let files = try NativeTaskDeliverySelftest.fileRepositories(1)
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let url = files.directory.appendingPathComponent("chat.sqlite")
+        let work = try NativeTaskDeliverySelftest.work(files.repositories[0], workerType: "document", title: "Planting plan")
+        let saved: [String: Any] = ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce."]]
+        _ = try NativeTaskDeliverySelftest.save(files.repositories[0], work,
+            try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "running", checkpoint: saved))
+        func shown(_ repository: LocalChatRepository) async -> WorkDocument? {
+            let store = await NativeTaskDeliverySelftest.store(repository)
+            store.select(work.conversationID)
+            store.reloadNativeTaskReferences()
+            store.openWorkDocument(card: work.reference.id.uuidString)
+            return store.shownWorkDocument
+        }
+        let partial = await shown(try LocalChatRepository(url: url, artifactDirectory: NativeTaskDeliverySelftest.scratch))
+        try check(partial?.finished == false && partial?.text.contains("Bed one has lettuce.") == true && partial?.status.isEmpty == true,
+                  "after the app is opened again, the card opens the same partly written document")
+        _ = try NativeTaskDeliverySelftest.save(files.repositories[0], work,
+            try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "canceled", checkpoint: saved, canceled: true))
+        let halted = await shown(try LocalChatRepository(url: url, artifactDirectory: NativeTaskDeliverySelftest.scratch))
+        try check(halted?.id == partial?.id && halted?.text == partial?.text && halted?.status.hasPrefix("Stopped") == true,
+                  "after the app is opened again, a stopped document still opens with what was written: \(halted?.status ?? "")")
+    }
+
     static func covered() throws {
         let rows = [UUID(), UUID()]
         let reply = UUID()
@@ -230,6 +300,21 @@ enum WorkDocumentSelftest {
         try check(MenuAccessSelftest.buttons(withOpen, store: store, config: config) == 2, "a running document's card offers Open document and Stop")
         let other = NativeDisplayBlocksView(blocks: [try card(research)], onCancel: { _ in }, onOpenDocument: { _ in })
         try check(MenuAccessSelftest.buttons(other, store: store, config: config) == 1, "a running lookup's card offers only Stop")
+        var stopped = running
+        stopped.snapshot = try snapshot(running, state: "canceled", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
+        let ended = NativeDisplayBlocksView(blocks: [try card(stopped)], onCancel: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(ended, store: store, config: config) == 1,
+                  "a stopped document's card with something written offers Open document and nothing else")
+        let bare = NativeDisplayBlocksView(blocks: [try card(stopped)], onCancel: { _ in }, onOpenDocument: { _ in }, canOpenDocument: { _ in false })
+        try check(MenuAccessSelftest.buttons(bare, store: store, config: config) == 0,
+                  "a document stopped before anything was written has nothing to open")
+        let never = NativeDisplayBlocksView(blocks: [try card(running)], onCancel: { _ in }, onOpenDocument: { _ in }, canOpenDocument: { _ in false })
+        try check(MenuAccessSelftest.buttons(never, store: store, config: config) == 2,
+                  "a running document's card offers Open document before anything is written")
+        var halted = research
+        halted.snapshot = try snapshot(research, state: "canceled", checkpoint: [:])
+        let lookup = NativeDisplayBlocksView(blocks: [try card(halted)], onCancel: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(lookup, store: store, config: config) == 0, "a stopped lookup's card gains no Open document")
         let unwired = NativeDisplayBlocksView(blocks: [try card(running)], onCancel: { _ in })
         try check(MenuAccessSelftest.buttons(unwired, store: store, config: config) == 1,
                   "where the pane isn't offered, the document's card keeps only Stop")

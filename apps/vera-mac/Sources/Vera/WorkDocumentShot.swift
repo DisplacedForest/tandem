@@ -3,7 +3,7 @@ import Foundation
 @MainActor
 enum WorkDocumentShot {
     static let views: Set<String> = ["document-beside-chat", "document-beside-chat-finished", "document-beside-chat-narrow",
-                                     "document-beside-companion"]
+                                     "document-beside-companion", "document-beside-chat-stopped"]
     static let title = "Raised bed planting plan"
     static let request = "Write me a planting plan for the three raised beds, with what goes where and when to sow."
     static let reply = "I'll write the planting plan for your three raised beds."
@@ -22,15 +22,16 @@ enum WorkDocumentShot {
         "1. Clear the beds and fork in a bucket of compost per square metre.\n2. Rake level and mark the rows with string.\n3. Sow the radishes and the first lettuce row.\n4. Put the pea supports up now, before anything is in the way.",
     ]
 
-    static func store(finished: Bool, companion: Bool = false) -> ChatStore {
+    static func store(finished: Bool, companion: Bool = false, stopped: Bool = false) -> ChatStore {
         let store = ChatStore()
         let conversationID = "document-beside-chat-shot"
         store.nativeTaskEngine.set(OngoingWorkFixture.engineBase)
         let report = "# \(title)\n\n" + zip(outline, sections).map { "## \($0["heading"] as? String ?? "")\n\n\($1)" }.joined(separator: "\n\n") + "\n"
         let reference = try? OngoingWorkFixture.reference(
             conversationID: conversationID, title: title, workerType: "document",
-            state: finished ? "completed" : "running",
+            state: finished ? "completed" : stopped ? "canceled" : "running",
             result: finished ? ["kind": "document_report", "query": title, "title": title, "report": report, "sources": []] : nil,
+            cancelRequested: stopped,
             checkpoint: finished ? [:] : ["phase": "draft", "outline": outline, "drafts": Array(sections.prefix(2)), "revisions": []])
         let start = Date(timeIntervalSince1970: 1_762_950_000)
         var messages = [Message(role: .user, text: request, createdAt: start)]

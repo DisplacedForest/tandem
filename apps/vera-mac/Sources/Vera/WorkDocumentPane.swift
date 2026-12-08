@@ -68,8 +68,9 @@ struct WorkDocument: Equatable, Identifiable {
         }
         guard let reference, let shown else { return nil }
         let text = reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
+        let ended = [.stopped, .failed, .needsInput].contains(shown.card.status)
         return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: shown.card.title, text: text, sources: [],
-                            finished: false, status: text.isEmpty ? shown.card.milestone : "")
+                            finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
     }
 }
 
@@ -117,6 +118,12 @@ extension ChatStore {
         openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID, pane: open(window))
     }
 
+    func hasWrittenDocument(card value: String) -> Bool {
+        guard let id = UUID(uuidString: value), let reference = nativeTaskReferences.first(where: { $0.id == id }),
+              let checkpoint = reference.snapshot?.checkpoint else { return false }
+        return !WorkDocument.written(title: "", checkpoint: checkpoint).isEmpty
+    }
+
     func closeWorkDocument() { openWorkDocument = nil }
 
     func releaseWorkDocument(from window: UUID) {
@@ -153,11 +160,11 @@ struct WorkDocumentPane: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             ShotSafeScroll(renderSafe: renderSafe) {
                 VStack(alignment: .leading, spacing: 18) {
-                    if document.text.isEmpty {
-                        if !document.status.isEmpty {
-                            Text(document.status).font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
-                        }
-                    } else {
+                    if !document.status.isEmpty {
+                        Text(document.status).font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !document.text.isEmpty {
                         let resolved = self.resolved
                         CitedText(resolved: resolved, style: .document)
                         if !resolved.sources.isEmpty {
