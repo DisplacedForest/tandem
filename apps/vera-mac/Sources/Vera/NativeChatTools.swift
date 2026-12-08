@@ -1291,6 +1291,12 @@ struct NativeToolLoop: Sendable {
                                     guard let activity = activities.first(where: { $0.id == call.id }) else {
                                         throw NativeToolError.failed("The tool call could not be matched to its request")
                                     }
+                                    if changeRetried, !profileChanged, let promise, NativeToolTurnRecord.makesChange(definition) {
+                                        var sending = turnRecord
+                                        sending.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
+                                        await promise.settle(Self.ranLine(sending, kept: kept))
+                                        try await checkAuthorization()
+                                    }
                                     let progressActivities = activities
                                     let progressContent = unsettledChange() == nil ? content : ""
                                     let gate = NativeToolProgressGate()
@@ -1414,7 +1420,7 @@ struct NativeToolLoop: Sendable {
                             }
                             let known = definitions[call.name]
                             let line = described ?? NativeReplyMatch.named(known?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments)
-                            let unknownID = NativeToolRepairs.unknownKey + call.arguments
+                            let unknownID = NativeToolRepairs.unknownKey + NativeCompanionCheckpoint.actionIdentity(toolID: "", function: "", arguments: call.arguments)
                             let missID = known == nil ? unknownID : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
                             let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
                             if state == .succeeded, !notStarted {

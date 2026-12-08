@@ -148,7 +148,7 @@ enum ReplyMatchesWhatRanSelftest {
         let text = try await told(place, Script(calls: [Talk.call("send_note", ["to": .string("Dana")]), Talk.call("notes_lookup", [:])], reply: "Sent to Dana."))
         try require(text == nothing, "In \(place.rawValue), an unrelated lookup doesn't excuse a call that never ran: \(text)")
         let seen = ReplyClaimPreferenceSelftest.Seen()
-        let corrected = try await told(place, Script(calls: [Talk.call("turn_off", ["device": .string("porch light")]), off("porch light")]), seen: seen, approve: { _ in true })
+        let corrected = try await told(place, Script(calls: [NativeChatToolCall(id: "wrong", name: "turn_off", arguments: "{ \"device\" :  \"porch light\" }"), off("porch light")]), seen: seen, approve: { _ in true })
         try require(corrected == "Done." && seen.all.isEmpty, "In \(place.rawValue), the same call under its right name counts as done: \(corrected)")
     }
 
@@ -170,7 +170,11 @@ enum ReplyMatchesWhatRanSelftest {
             return Talk.say(claimed)
         }, verdicts: { _ in #"{"kind": "change", "rule": "trash"}"# })
         defer { harness.store.conversationTurnLoop?.cancel() }
+        let settled = ReplyClaimPreferenceSelftest.Seen()
+        harness.store.companionChangeSettled = { _, line in settled.add(line ?? "") }
         let answer = try await CompanionAskedWorkFixture.send(harness, "Set Trash to Allowed and sort the seed packets", typed: true)
+        try require(settled.all.count == 3 && settled.all[1].hasPrefix(NativeToolLoop.unsureHeading) && settled.all[2] == answer.text,
+                    "While the work is being sent, the line saved for a stop says it may have gone through: \(settled.all)")
         try require(try !CompanionClaimSelftest.references(harness).isEmpty, "The work really started")
         try require(answer.text.hasPrefix(NativeToolLoop.changesHeading) && answer.text.hasSuffix(NativeCompanionClaim.nothingElse) && !answer.text.contains(nothing),
                     "Work started after a false rule claim is never followed by nothing was changed: \(answer.text)")
@@ -179,6 +183,7 @@ enum ReplyMatchesWhatRanSelftest {
     static func handedOff(dsh: Bool) async throws {
         try await abandoned(dsh: dsh)
         try await longReport(dsh: dsh)
+        try await lastCallWhileFinishing(dsh: dsh)
         for connected in [true, false] { try await mixedService(dsh: dsh, staysConnected: connected) }
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
@@ -243,6 +248,19 @@ enum ReplyMatchesWhatRanSelftest {
                     "\(dsh ? "DSH" : "plain"): the change that ran is named in plain words: \(text)")
         try require(lists.done.count == 1 && lists.done[0].contains("desk") && lists.notDone.count == 1 && lists.notDone[0].contains("porch"),
                     "\(dsh ? "DSH" : "plain"): the check can tell the two apart: \(lists)")
+    }
+
+    static func lastCallWhileFinishing(dsh: Bool) async throws {
+        func bad(_ id: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: id, name: "pull_weeds", arguments: "[]") }
+        let harness = try NativeCompanionHarness(rules: [.networkSends: .act], script: HandedOffDeclineSelftest.rounds(
+            [[bad("one")], [bad("two")], [bad("three"), HandedOffDeclineSelftest.water("water", "north")]], finish: "I couldn't clear the weeds, but the bed is watered."))
+        _ = try harness.create()
+        _ = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
+        let watered = harness.service.count("water_bed")
+        try require(watered == (dsh ? 0 : 1) && (watered == 0 ? lists.notDone : lists.done).contains { $0.contains("Water a bed") }
+                    && !(watered == 0 ? lists.done : lists.notDone).contains { $0.contains("Water a bed") },
+                    "\(dsh ? "DSH" : "plain"): the last call of a finishing batch is listed by whether it ran: \(lists)")
     }
 
     static func longReport(dsh: Bool) async throws {

@@ -103,7 +103,7 @@ enum NativeDSHWorker {
     static func answerOutstanding(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
         for call in checkpoint.outstandingCalls {
             if checkpoint.finishing == true {
-                checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
+                run.skip(call, &checkpoint)
                 continue
             }
             if run.heldProbe() { return try run.progress(checkpoint) }

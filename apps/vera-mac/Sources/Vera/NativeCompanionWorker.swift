@@ -1150,7 +1150,7 @@ struct NativeCompanionRun {
         }
         if checkpoint.finishing == true {
             for remaining in checkpoint.outstandingCalls {
-                checkpoint.answer(remaining, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
+                skip(remaining, &checkpoint)
             }
             return try await finish(&checkpoint)
         }

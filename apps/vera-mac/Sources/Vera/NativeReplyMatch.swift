@@ -62,6 +62,14 @@ extension NativeCompanionPromiseCheck {
 }
 
 extension NativeCompanionRun {
+    func skip(_ call: NativeTaskGenerationToolCall, _ checkpoint: inout NativeCompanionCheckpoint) {
+        let found = definition(named: call.name)
+        if found?.effect != .read {
+            checkpoint.note(action: actionIdentity(call), kind: kind(call), NativeToolRepair.described(found, raw: call.arguments), "not done")
+        }
+        checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.finishingNotRun))
+    }
+
     func correction(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> String? {
         let records = try environment.ledger.records(taskID: task.id)
         func identity(_ proposal: NativeEffectProposal) -> String {
