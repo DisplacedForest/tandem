@@ -350,6 +350,18 @@ enum NativeTaskDeliverySelftest {
         let shownForLookup = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: plain.reference) }
         let shownForDocument = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: reference) }
         try require(!shownForLookup && shownForDocument, "Only documents draw a running card in the companion's conversation")
+        let cardless = { (state: String, canceled: Bool) throws -> Bool in
+            if let update = try save(repository, plain, try snapshot(plain.reference, remote: plain.remote, state: state, canceled: canceled)) {
+                store.applyNativeTaskUpdates([update])
+            }
+            return !hasCard(try replyMessage(repository, plain)) && !hasCard(shownReply(store, plain.reference.origin))
+        }
+        let queuedPlain = !hasCard(try replyMessage(repository, plain)) && !hasCard(shownReply(store, plain.reference.origin))
+        let runningPlain = try cardless("running", false)
+        let stoppingPlain = try cardless("running", true)
+        let stoppedPlain = try cardless("canceled", true)
+        try require(queuedPlain && runningPlain && stoppingPlain && stoppedPlain,
+                    "Other work in the companion's conversation draws no card while queued, running, stopping or stopped: \(queuedPlain) \(runningPlain) \(stoppingPlain) \(stoppedPlain)")
         store.reloadNativeTaskReferences()
         let working = store.companionBackgroundWork
         try require(working.current?.kind == .writing && working.conversationLine == nil,
@@ -362,9 +374,7 @@ enum NativeTaskDeliverySelftest {
             return try harness.state(reference) == .canceled
         }
         _ = try repository.projectTask(id: reference.id, snapshot: nil)
-        let saved = try repository.messages(conversationID: thread).first { $0.id == origin.assistantMessageID }
         try require(ended, "The companion's own Stop ends the work")
-        _ = saved
         await harness.stop()
     }
 
