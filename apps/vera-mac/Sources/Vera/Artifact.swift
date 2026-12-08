@@ -58,32 +58,48 @@ struct Artifact: Identifiable, Hashable, Codable {
                 if lines[index].hasPrefix(":::"), line == ":::" { inDirective = false }
                 continue
             }
-            if opening == nil, inner == nil, lines[index].hasPrefix(":::vera-artifact") {
+            if inner == nil, lines[index].hasPrefix(":::vera-artifact") {
+                inner = opening.map { ($0.mark, $0.count) }
+                opening = nil
                 inDirective = true
                 continue
             }
             let mark = line.first
             let count = mark == "`" || mark == "~" ? line.prefix { $0 == mark }.count : 0
             let rest = line.dropFirst(count).trimmingCharacters(in: .whitespaces)
-            guard count >= 3, let mark else { continue }
+            let named = rest == "vera-artifact" || rest.hasPrefix("vera-artifact ")
+            guard count >= 3, let mark, mark != "`" || named || !rest.contains("`") else { continue }
             if let fence = inner {
                 if mark == fence.mark, count >= fence.count, rest.isEmpty { inner = nil }
             } else if let document = opening {
                 if !rest.isEmpty {
                     inner = (mark, count)
                 } else if mark == document.mark, count >= document.count {
+                    opening = nil
+                    guard index > document.line + 1 else { continue }
+                    for body in (document.line + 1)..<index where lines[body].hasPrefix(":::") && lines[body].trimmingCharacters(in: .whitespaces) == ":::" {
+                        lines[body] = " " + lines[body]
+                    }
                     let head = lines[document.line].trimmingCharacters(in: .whitespaces).dropFirst(document.count)
                     lines[document.line] = ":::" + head.trimmingCharacters(in: .whitespaces)
                     lines[index] = ":::"
-                    opening = nil
                 }
-            } else if rest == "vera-artifact" || rest.hasPrefix("vera-artifact ") {
+            } else if named {
                 opening = (index, mark, count)
             } else {
                 inner = (mark, count)
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    static func arriving(_ text: String) -> String {
+        guard let end = text.lastIndex(of: "\n"), text.contains("vera-artifact") else { return text }
+        let before = String(text[..<end])
+        let last = text[end...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let mark = last.first, mark == "`" || mark == "~", last.allSatisfy({ $0 == mark }),
+              parse(before).artifacts.count < parse(text).artifacts.count else { return text }
+        return before
     }
 
     static func make(attrs: String, body: String) -> Artifact {

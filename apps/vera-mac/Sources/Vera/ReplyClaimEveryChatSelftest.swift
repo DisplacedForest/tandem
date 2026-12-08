@@ -2,7 +2,11 @@ import Foundation
 
 final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
     let waits: Bool
-    init(waits: Bool) { self.waits = waits }
+    let text: String
+    init(waits: Bool, text: String = ReplyClaimEveryChatSelftest.letter(":::", ":::")) {
+        self.waits = waits
+        self.text = text
+    }
     func discoverModels() async throws -> [String] { ["local-model"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
         let judge = NativeCompanionClaim.isJudge(messages.first?.content)
@@ -13,7 +17,7 @@ final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
                 continuation.finish()
                 return
             }
-            continuation.yield(NativeChatStreamSnapshot(content: ReplyClaimEveryChatSelftest.letter(":::", ":::"), toolCalls: [], finishReason: nil))
+            continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: nil))
             if !waits { continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped.")) }
         }
     }
@@ -34,6 +38,18 @@ struct CutOffSummaryTransport: NativeChatTransport {
                 continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [call, call], finishReason: "tool_calls"))
                 continuation.finish()
             }
+        }
+    }
+}
+
+struct SlowDocumentTransport: NativeChatTransport {
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let text = ReplyClaimEveryChatSelftest.readMe
+        return AsyncThrowingStream { continuation in
+            for count in 1...text.count { continuation.yield(NativeChatStreamSnapshot(content: String(text.prefix(count)), toolCalls: [], finishReason: nil)) }
+            continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: "stop"))
+            continuation.finish()
         }
     }
 }
@@ -98,6 +114,8 @@ enum ReplyClaimEveryChatSelftest {
         }
         for stopped in [true, false] { try await heldThenBroken(stopped: stopped) }
         try await writtenDocument(nil)
+        for stopped in [true, false] { try await heldThenHalfWritten(stopped: stopped) }
+        try await slowDocument()
         try await openings()
         try await cutOffSummary()
         print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
@@ -176,8 +194,39 @@ enum ReplyClaimEveryChatSelftest {
                     "A finished document survives \(stopped ? "a stop" : "a lost connection") on the second try: \(saved)")
     }
 
+    nonisolated static let halfReadMe = "I've emailed it to everyone.\n\n```vera-artifact title=\"Read me\" type=\"markdown\"\n# Site\n\n```"
+    nonisolated static let readMe = halfReadMe + "bash\nnpm install\n```\n\nDone.\n```"
+
+    static func heldThenHalfWritten(stopped: Bool) async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: BrokenLetterTransport(waits: stopped, text: halfReadMe), repository: repository, artifactPersistenceEnabled: false)
+        defer { store.conversationTurnLoop?.cancel() }
+        store.newConversation()
+        try require(store.sendText("Write a read me as a document.", fromComposer: true), "The message sends")
+        if stopped {
+            try await NativeSessionFixture.eventually("The line is held") { store.turnExecutions.values.contains { $0.settlesTo != nil } }
+            try await Task.sleep(for: .milliseconds(100))
+            if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
+        }
+        try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.text.isEmpty == false }
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
+        try require(saved == NativeCompanionPromise.nothingDone && store.activeArtifact == nil,
+                    "A document that isn't whole yet releases nothing at \(stopped ? "a stop" : "a lost connection"): \(saved)")
+    }
+
+    static func slowDocument() async throws {
+        let loop = NativeToolLoop(transport: SlowDocumentTransport(), registry: NativeToolRegistry(definitions: []))
+        var seen: [String] = []
+        var last = ""
+        for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Write a read me")], model: "local-model", enabledToolIDs: []) {
+            last = snapshot.content
+            for document in Artifact.parse(last).artifacts where seen.last != document.content { seen.append(document.content) }
+        }
+        try require(seen == ["# Site\n\n```bash\nnpm install\n```\n\nDone."] && last == readMe, "A document opens once, when it is whole: \(seen)")
+    }
+
     static func cutOffSummary() async throws {
-        for (text, kept) in [(letter(":::", ":::"), true), ("Half a sentence", false)] {
+        for (text, kept) in [(letter(":::", ":::"), true), ("Half a sentence", false), (halfReadMe, false)] {
             for drops in [true, false] {
                 let loop = NativeToolLoop(transport: CutOffSummaryTransport(text: text, drops: drops), registry: NativeToolRegistry(definitions: []))
                 var last: NativeToolTurnSnapshot?
@@ -200,6 +249,20 @@ enum ReplyClaimEveryChatSelftest {
         let guide = ":::vera-artifact title=\"Guide\" type=\"markdown\"\n# Guide\n```vera-artifact title=\"Example\"\nExample body\n```\nFinal paragraph.\n:::\nAfter."
         try require(Artifact.opened(guide) == guide && Artifact.parse(guide).artifacts.first?.content.hasSuffix("Final paragraph.") == true && Artifact.opened(Artifact.opened(nested)) == Artifact.opened(nested),
                     "An example inside a document stays part of it, and reading twice changes nothing: \(Artifact.parse(guide))")
+        let fence = "```vera-artifact title=\"R\" type=\"html\"\n"
+        let wrapped = Artifact.parse("```vera-artifact\n:::vera-artifact title=\"R\" type=\"html\"\n<p>x</p>\n:::\n```\n" + fence + "two\n```")
+        try require(wrapped.artifacts.map(\.content) == ["<p>x</p>", "two"] && wrapped.artifacts.allSatisfy { $0.title == "R" && $0.type == .html },
+                    "A document wrapped in a second opening is read as itself: \(wrapped)")
+        let noted = Artifact.parse(fence + ":::note\nWater early.\n:::\nDone.\n```\nAfter.")
+        try require(noted.artifacts.first?.content.hasSuffix("Done.") == true && noted.clean == "After.", "A note inside a document doesn't end it: \(noted)")
+        let empty = "Here.\n" + fence + "```\nAfter text."
+        try require(Artifact.parse(empty).clean == empty, "An empty one hides nothing: \(Artifact.parse(empty))")
+        let inline = Artifact.parse(fence + "```npm i``` runs.\nDone.\n```")
+        try require(inline.artifacts.first?.content == "```npm i``` runs.\nDone.", "Code within a line opens nothing: \(inline)")
+        for end in nested.indices where !nested[end...].hasPrefix("\nAfter.") && nested[end...].count > 7 {
+            try require(Artifact.parse(Artifact.arriving(String(nested[..<end]))).artifacts.isEmpty, "Nothing opens before the document is whole: \(nested[..<end])")
+        }
+        try require(!Artifact.parse(Artifact.arriving(nested)).artifacts.isEmpty && Artifact.arriving("```\nx\n```") == "```\nx\n```", "A whole document and ordinary code arrive as written")
         let line = NativeReplyMatch.line(["Send the letter"])
         let match = NativeReplyMatch(asked: "Write and send it", done: [], notDone: ["Send the letter"], line: line, ask: { _ in "{\"claims\": true}" })
         let kept = try await match.settled(letter(":::", ":::"))
