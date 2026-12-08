@@ -1795,6 +1795,10 @@ enum NativeToolEval {
             print("tool-eval: " + refused)
             return 2
         }
+        if let refused = NativeToolEvalStopPartway.choose(arguments) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         let rawKey = environment[keySetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let runs = value("--runs", in: arguments).flatMap { Int($0) } ?? coreRuns
         guard runs >= 1 else {

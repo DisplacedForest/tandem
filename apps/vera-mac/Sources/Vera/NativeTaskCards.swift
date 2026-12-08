@@ -158,8 +158,18 @@ struct NativeTaskCardView: View {
         if plainDetails, isApproval, let service = card.service {
             return .literal(CompanionPermissionText.question(service: service.service, action: service.tool, details: card.details))
         }
+        let underHeading = Self.underHeading(card.milestone, card: card, companionThread: companionThread)
+        if underHeading != card.milestone { return .literal(underHeading) }
         let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
         return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
+    }
+
+    static let stoppedLead = "Stopped. "
+
+    static func underHeading(_ milestone: String, card: NativeTaskCard, companionThread: Bool) -> String {
+        guard !companionThread, card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
+        let rest = String(milestone.dropFirst(stoppedLead.count))
+        return rest.isEmpty ? milestone : rest
     }
 
     static func spokenMilestone(_ milestone: String, companionThread: Bool) -> String {

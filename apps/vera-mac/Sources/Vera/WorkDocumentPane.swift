@@ -158,7 +158,7 @@ struct WorkDocumentPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            ShotSafeScroll(renderSafe: renderSafe) {
+            scrolled {
                 VStack(alignment: .leading, spacing: 18) {
                     if !document.status.isEmpty {
                         Text(document.status).font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
@@ -182,6 +182,15 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
+    }
+
+    @ViewBuilder
+    private func scrolled<Body: View>(@ViewBuilder _ content: () -> Body) -> some View {
+        if renderSafe {
+            Color.clear.overlay(alignment: .topLeading) { content().fixedSize(horizontal: false, vertical: true) }.clipped()
+        } else {
+            ScrollView(.vertical, showsIndicators: false) { content() }
+        }
     }
 
     private var header: some View {
