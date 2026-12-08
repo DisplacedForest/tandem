@@ -224,6 +224,19 @@ enum ServiceConditionPickSelftest {
         let whenValue = try saved(["area": .string("Porch when dark"), "name": .string("Porch light")], free: ["name"])
         try require(RuleRows.toolName(whenValue) == words, "A value holding when still leaves the right tool name: \(RuleRows.toolName(whenValue))")
 
+        let repository = try LocalChatRepository(inMemory: true)
+        ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository).prepareRuleRecords()
+        let ruleStore = NativeRuleRecordStore(database: repository.database)
+        for blank in ["", "   "] {
+            let made = try saved(["domain": .string("light"), "note": .string(blank), "name": .string("Porch light")], free: ["name"])
+            let added = try ruleStore.add(made)
+            guard let read = try ruleStore.all().first(where: { $0.id == added.id }) else { throw NativeTaskFixture.Failure.assertion("The blank-value rule reads back") }
+            let sentence = RuleRows.serviceToolSentence(read, places: RulePlaces())
+            try require(read.statement.hasSuffix("when Domain is light, Note is empty, with any Name") && RuleRows.toolName(read) == words
+                        && sentence.components(separatedBy: "when").count == 2,
+                        "A blank pinned value reads as empty after a save: \(read.statement) | \(RuleRows.toolName(read)) | \(sentence)")
+        }
+
         let long = Dictionary(uniqueKeysWithValues: (1...3).map { ("field_\($0)", NativeJSONValue.string(String(repeating: "x", count: 80))) })
         let longCall = subject(long)
         guard let call = NativeCardChoices.call(longCall),
