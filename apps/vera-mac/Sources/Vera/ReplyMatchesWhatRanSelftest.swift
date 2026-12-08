@@ -93,6 +93,7 @@ enum ReplyMatchesWhatRanSelftest {
             try await declinedRepeat(place)
         }
         try await handedOff(dsh: false)
+        try await declinedLongAgo()
         try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
         print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
     }
@@ -244,6 +245,27 @@ enum ReplyMatchesWhatRanSelftest {
         let text = try harness.result(done)["report"] as? String ?? ""
         try require(text == "Both are built.\n\n" + NativeToolLoop.unsureHeading + "\n- Run the build\n\n" + NativeCompanionClaim.nothingElse,
                     "\(dsh ? "DSH" : "plain"): a run that failed is never listed as a change that was made: \(text)")
+    }
+
+    static func declinedLongAgo() async throws {
+        let later = (0..<NativeResourcePolicy.companionEffects).map { HandedOffScriptedCall(id: "weeds-\($0)", name: "pull_weeds", arguments: "{\"bed\":\"bed \($0)\"}") }
+        let harness = try NativeCompanionHarness(rules: [.networkSends: .ask, .trash: .act], script: HandedOffDeclineSelftest.rounds(
+            [[HandedOffDeclineSelftest.water("water", "north")]] + later.map { [$0] }, finish: "All done."))
+        harness.model.match { _ in #"{"claims": true}"# }
+        _ = try harness.create()
+        let asked = try await harness.runUntilSettled()
+        try harness.reply(asked, "decline")
+        var record = try await harness.runUntilSettled()
+        while record.state == .needsDecision {
+            try harness.reply(record, "approve", digest: try harness.decision(record)["digest"] as? String)
+            record = try await harness.runUntilSettled()
+        }
+        let saved = try HandedOffDeclineSelftest.checkpoint(record)
+        let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
+        try require(harness.service.count("pull_weeds") == later.count && !saved.effects.contains { $0.outcome == "declined" },
+                    "The decline has left the notes: \(harness.service.count("pull_weeds")) \(record.state)")
+        try require(lists.notDone.count == 1 && lists.notDone[0].contains("Bed: north") && lists.done.count == later.count,
+                    "A step declined long ago is still checked: \(lists.notDone)")
     }
 
     static func longReport(dsh: Bool) async throws {
