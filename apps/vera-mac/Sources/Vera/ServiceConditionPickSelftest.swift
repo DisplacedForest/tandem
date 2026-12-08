@@ -66,6 +66,8 @@ enum ServiceConditionPickSelftest {
 
     static func run() async throws {
         try offered()
+        try misleading()
+        try ordinary()
         try condition()
         try picker()
         try matching()
@@ -78,6 +80,8 @@ enum ServiceConditionPickSelftest {
         try talk()
         try await chatStore()
         try await handedOff()
+        try await misleadingChat()
+        try await misleadingHandedOff()
         try await olderWaitingCard()
         try await savedName()
         print("  service condition pick OK (offered only for a call with showable arguments, one pure check, picker keeps one ticked, saved conditions match only their call, a never wins, stricter settings treat it like a whole tool allow, chat and handed-off saves after admission, names the tool)")

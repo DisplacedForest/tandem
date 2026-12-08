@@ -499,9 +499,12 @@ actor NativeMCPAuthority: NativeRuntimeToolServing {
         guard let title = record.title.map({ NativeToolRepair.plain($0) }), !title.isEmpty else { return name }
         let others = access.snapshot().filter { $0.id == record.server.id }.flatMap(\.tools).filter { $0.id != record.id }
         let taken = others.contains { other in
-            [other.remoteName, other.title ?? ""].contains { NativeToolRepair.plain($0).compare(title, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) == .orderedSame }
+            [other.remoteName, other.title ?? ""].contains { Self.sameName($0, title) }
         }
         return taken ? name : title
+    }
+    nonisolated static func sameName(_ one: String, _ other: String) -> Bool {
+        NativeToolRepair.plain(one).compare(NativeToolRepair.plain(other), options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) == .orderedSame
     }
     nonisolated func serviceTool(_ record: NativeMCPToolRecord) -> NativeServiceTool {
         NativeServiceTool(tool: shown(record), service: NativeToolRepair.plain(record.server.name), detail: record.description, host: record.server.endpoint.host)
