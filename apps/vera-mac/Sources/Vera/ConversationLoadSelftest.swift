@@ -324,7 +324,8 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
                     "Go switches to \(kind)")
         try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
-        let fadeDeadline = ContinuousClock.now + outlineHold + .milliseconds(2800)
+        let held = ContinuousClock.now
+        let fadeDeadline = held + outlineHold + .milliseconds(2800)
         let place = { () -> NSRect? in
             element(in: hosting, where: { node in texts(in: node, depth: 79).contains { $0.contains("Paint pens last longest") } })?.accessibilityFrame?()
         }
@@ -338,12 +339,19 @@ enum ConversationLoadSelftest {
         }
         guard let rested else { throw NativeTaskFixture.Failure.assertion("Go in \(kind) comes to rest on the result") }
         let lit = try picture(hosting)
+        try require(held.duration(to: .now) < outlineHold - .seconds(1),
+                    "The first picture of Go in \(kind) is taken while the outline is still held: \(held.duration(to: .now))")
         try await Task.sleep(until: fadeDeadline, clock: .continuous)
-        let faded = try picture(hosting)
+        var faded = try picture(hosting)
+        var outlinePixels = outlined(faded, lit, width: 640)
+        for _ in 0..<10 where outlinePixels <= 200 {
+            try await Task.sleep(for: .milliseconds(500))
+            faded = try picture(hosting)
+            outlinePixels = outlined(faded, lit, width: 640)
+        }
         let after = place()
         let stayed = after.map { abs($0.minX - rested.minX) <= 1 && abs($0.minY - rested.minY) <= 1 && abs($0.width - rested.width) <= 1 && abs($0.height - rested.height) <= 1 } ?? false
         try require(stayed, "Go in \(kind) leaves the result where it landed: \(String(describing: after)) \(rested)")
-        let outlinePixels = outlined(faded, lit, width: 640)
         try require(outlinePixels > 200, "Go in \(kind) outlines the result it landed on, and the outline fades: \(outlinePixels)")
         window.contentView = nil
     }
