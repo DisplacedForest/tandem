@@ -354,10 +354,28 @@ enum NativeTaskOutcomeSelftest {
         let harness = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty ? NativeCompanionScriptedModel.call("water_bed", #"{"bed":"north"}"#, id: "water") : .text("Left the bed dry.")
         }
-        _ = try harness.create()
+        let declinedID = try harness.create()
         try harness.reply(try await harness.runUntilSettled(), "decline")
         let declined = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try await harness.runUntilSettled().checkpoint)
         try require(CompanionTalkTools.undone(try saved(declined)).left == NativeActionClass.networkSends.title, "a declined send is named as a send")
+        let box = CompanionTalkBox(NativeActionClass.commands)
+        var changing = NativeCompanionHarness.tools(harness.service, reconcile: false)[1]
+        changing.classify = { _ in box.value }
+        guard let context = await harness.environment.context("manual") else { throw NativeTaskFixture.Failure.assertion("The companion context is ready") }
+        let record = try harness.store.get(try harness.create("Water the north bed again"))
+        let run = NativeCompanionRun(task: record, dot: try NativeCompanionTaskPayload(assignment: "Water the north bed again", mode: "manual"),
+                                     context: NativeCompanionWorkerContext(assistantName: nil, threadID: context.threadID, tools: [changing]),
+                                     environment: harness.environment, model: { _, _, _, _, _, _ in .text("Done.") })
+        let valid = NativeTaskGenerationToolCall(id: "water", name: changing.name, arguments: #"{"bed":"north"}"#)
+        let broken = NativeTaskGenerationToolCall(id: "broken", name: changing.name, arguments: #"{"bed":"#)
+        try require(run.kind(valid) == .commands && run.kind(broken) == nil, "a request that can't be read has no kind instead of a guessed one")
+        guard let proposal = try harness.environment.ledger.records(taskID: declinedID).first?.proposal else {
+            throw NativeTaskFixture.Failure.assertion("The declined step left its proposal")
+        }
+        box.value = .riskyCommands
+        var refusedLater = NativeCompanionCheckpoint()
+        _ = try run.refused(.staleGrants, call: valid, title: "Water a bed", proposal: proposal, &refusedLater)
+        try require(refusedLater.effects.first?.kind == proposal.action.rawValue, "a step refused after its card keeps the kind its card had")
         var entry = CompanionTalkEntry(referenceID: UUID(), what: "Working on the seed swap", phase: .partlyFinished, why: nil, note: nil, question: nil, decisionID: nil,
                                        spoken: [:], buttonOnly: [:], canStop: false, date: 1)
         let plain = CompanionTalkCopy.line(entry)

@@ -1392,8 +1392,8 @@ struct NativeCompanionRun {
 
     func kind(_ call: NativeTaskGenerationToolCall, proposal: NativeEffectProposal? = nil) -> NativeActionClass? {
         if let proposal { return proposal.action }
-        guard let tool = context.tools.first(where: { $0.name == call.name }), tool.effect == .write else { return nil }
-        return tool.actionClass(for: (try? tool.validatedArguments(call.arguments)) ?? [:])
+        guard let tool = context.tools.first(where: { $0.name == call.name }), let arguments = try? tool.validatedArguments(call.arguments) else { return nil }
+        return tool.actionClass(for: arguments)
     }
 
     func actionIdentity(_ call: NativeTaskGenerationToolCall, proposal: NativeEffectProposal? = nil) -> String {
@@ -1405,9 +1405,9 @@ struct NativeCompanionRun {
     }
 
     func handOff(_ checkpoint: inout NativeCompanionCheckpoint, call: NativeTaskGenerationToolCall, title: String, action: NativeActionClass?,
-                 why: NativeRuleWhy?) throws -> NativeTaskStepResult {
+                 why: NativeRuleWhy?, proposal: NativeEffectProposal? = nil) throws -> NativeTaskStepResult {
         let reason = why ?? NativeRuleWhy(kind: .unsaved, action: action ?? .otherChanges, handsOff: true)
-        checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "handed to you")
+        checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "handed to you")
         checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(reason)))
         let effects = NativeCompanionWorker.effectsLine(checkpoint)
         let text = CompanionSavedText.sanitized(NativeCompanionWorker.handOffText(title: title, why: reason, places: places,
@@ -1648,9 +1648,9 @@ struct NativeCompanionRun {
 
     func dispatch(_ admission: NativeEffectAdmission, call: NativeTaskGenerationToolCall, definition: NativeToolDefinition,
                   arguments: [String: NativeJSONValue], key: String, title: String, footprint: [String]? = nil, action: NativeActionClass? = nil,
-                  why: NativeRuleWhy? = nil, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
+                  why: NativeRuleWhy? = nil, proposal: NativeEffectProposal? = nil, _ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
         guard case .admitted(let record) = admission else {
-            if case .refused(let reason) = admission { return try refused(reason, call: call, title: title, action: action, why: why, &checkpoint) }
+            if case .refused(let reason) = admission { return try refused(reason, call: call, title: title, action: action, why: why, proposal: proposal, &checkpoint) }
             return nil
         }
         if stopProbe() {
@@ -1730,27 +1730,27 @@ struct NativeCompanionRun {
     }
 
     func refused(_ reason: NativeEffectRefusal, call: NativeTaskGenerationToolCall, title: String, action: NativeActionClass? = nil,
-                 why: NativeRuleWhy? = nil, _ checkpoint: inout NativeCompanionCheckpoint) throws -> NativeTaskStepResult? {
+                 why: NativeRuleWhy? = nil, proposal: NativeEffectProposal? = nil, _ checkpoint: inout NativeCompanionCheckpoint) throws -> NativeTaskStepResult? {
         switch reason {
         case .taskInactive, .staleGeneration:
             throw CancellationError()
         case .ruleHandsOff:
-            return try handOff(&checkpoint, call: call, title: title, action: action, why: why)
+            return try handOff(&checkpoint, call: call, title: title, action: action, why: why, proposal: proposal)
         case .ruleAsks where why != nil:
             guard let why else { return nil }
-            checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "not done", reason: sentence(why))
+            checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "not done", reason: sentence(why))
             checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(why)))
         case .declined:
-            checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "declined")
+            checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
         case .expired:
-            checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "not done")
+            checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: the approval expired. Propose it again only if it is still needed."))
         case .staleRules, .staleGrants, .grantSpent:
-            checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "not done")
+            checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: the person's rules or folder access changed. Propose it again only if it is still needed."))
         case .digestMismatch, .notFound, .alreadySettled, .ruleAsks, .instructionSpent:
-            checkpoint.note(action: actionIdentity(call), kind: kind(call), title, "not done")
+            checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: this action was not approved as proposed."))
         }
         return nil
@@ -1907,7 +1907,7 @@ struct NativeCompanionRun {
             }
             let authority = self.authority()
             let approved = recordDecision(definition, arguments, authority, honoringLimitedUse: false)
-            if approved.decision == .handOff { return try handOff(&checkpoint, call: call, title: title, action: approved.action, why: approved.why) }
+            if approved.decision == .handOff { return try handOff(&checkpoint, call: call, title: title, action: approved.action, why: approved.why, proposal: record.proposal) }
             if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
                 guard environment.now() <= record.proposal.expiresAt || record.proposal.turnID != nil else {
                     if record.state == .proposed { try? environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
@@ -1937,7 +1937,7 @@ struct NativeCompanionRun {
             }
             return try await dispatch(admission, call: call, definition: definition, arguments: arguments,
                                       key: record.proposal.idempotencyKey, title: title, footprint: approved.footprint, action: approved.action,
-                                      why: approved.why, &checkpoint)
+                                      why: approved.why, proposal: record.proposal, &checkpoint)
         case "reconcile":
             guard let digest = pending.digest, let call = call(pending.callID, checkpoint) else { return nil }
             let proposal = (try? environment.ledger.record(digest: digest))?.proposal
