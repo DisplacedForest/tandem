@@ -159,8 +159,11 @@ enum WorkDocumentSelftest {
         try check(store.shownWorkDocument?.title == "First plan" && store.openWorkDocument?.pane == there,
                   "a new document doesn't take the pane from one you're reading")
         store.closeWorkDocument()
+        store.activeWindow = there
         store.openStartedDocument(known: known)
         try check(store.shownWorkDocument?.title == "Second plan", "a document started in the chat you're looking at opens beside it")
+        try check(store.shownWorkDocument(in: there) != nil && store.shownWorkDocument(in: UUID()) == nil,
+                  "it opens in the window you're using and in no other")
         store.closeWorkDocument()
         store.selectedID = "two"
         store.openStartedDocument(known: known)

@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var history = WindowHistory()
     @State private var companionProfile = CompanionProfileState(launchedAt: Date())
     @State private var revealPane = UUID()
+    @Environment(\.controlActiveState) private var activeState
 
     private func select(_ item: AppSection) {
         switch item {
@@ -93,7 +94,13 @@ struct ContentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         .environment(\.revealPane, revealPane)
-        .onAppear { store.closedWindows.remove(revealPane) }
+        .onAppear {
+            store.closedWindows.remove(revealPane)
+            if activeState == .key || store.activeWindow == nil { store.activeWindow = revealPane }
+        }
+        .onChange(of: activeState) { _, state in
+            if state == .key { store.activeWindow = revealPane }
+        }
         .onDisappear {
             store.releaseReveal(from: revealPane)
             store.releaseWorkDocument(from: revealPane)

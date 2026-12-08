@@ -116,6 +116,7 @@ extension ChatStore {
 
     func releaseWorkDocument(from window: UUID) {
         closedWindows.insert(window)
+        if activeWindow == window { activeWindow = nil }
         if openWorkDocument?.pane == window { openWorkDocument?.pane = nil }
     }
 
@@ -124,7 +125,7 @@ extension ChatStore {
               openWorkDocument?.conversationID != conversationID,
               let started = WorkDocument.started(known: known, references: nativeTaskReferences, conversationID: conversationID) else { return }
         if showCanvas { closeCanvas() }
-        openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID)
+        openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID, pane: open(activeWindow))
     }
 }
 
