@@ -471,6 +471,7 @@ extension ChatStore {
         do {
             try turnRepository.finishTurn(turn.id, attempt: turn.attempt, state: .stopped, message: message, ordinal: location.reply)
             conversations[location.conversation].messages[location.reply] = message
+            followArtifact(message)
             if let index = conversationTurns.firstIndex(where: { $0.id == turn.id }) { conversationTurns[index].state = .stopped }
         } catch {
             chatConfigurationError = "This answer couldn't be stopped. Try again."

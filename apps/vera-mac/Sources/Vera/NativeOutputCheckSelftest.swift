@@ -124,6 +124,9 @@ enum NativeOutputCheckSelftest {
         "[guide]: /guide \"Great! \(dash) now\"",
         "\"Wait!\nStop!\"",
         "\u{201C}Wait \(dash)\nstop!\u{201D}",
+        "\u{2018}Wait!\nStop!\u{2019}",
+        "'Wait!\nDon't stop!'",
+        "[Go!]: /guide\n\nRead [Go!] there",
         "\\(n! \(short) 1\\)",
         ":::vera-artifact type=\"code\" language=\"swift\" title=\"A \(dash) B\"\nlet a = \u{27}x\u{27} // go \(dash) now! \(party)\n:::",
         ":::vera-artifact type=\"html\" title=\"Page\"\n<p>Go \(dash) now! \(party)</p>\n:::",
@@ -172,6 +175,14 @@ enum NativeOutputCheckSelftest {
         let long = String(repeating: "A line \(dash) with `code`, \u{201C}a quote!\u{201D} and more!\n", count: 400)
         let clock = ContinuousClock()
         let spent = clock.measure { _ = NativeOutputCheck.corrected(long, rules: all, final: false) }
+        for hostile in ["x" + String(repeating: "|", count: 16_000), String(repeating: "\"a ", count: 6_000), String(repeating: "'a ", count: 6_000),
+                        String(repeating: "\u{2018}a ", count: 6_000), String(repeating: "\u{201C}a ", count: 6_000), String(repeating: "$a ", count: 6_000),
+                        String(repeating: "[a ", count: 6_000), String(repeating: "`a ", count: 6_000), String(repeating: "\\(a ", count: 6_000), String(repeating: "\\[a ", count: 6_000), String(repeating: "$$a ", count: 6_001), String(repeating: "a@b.", count: 4_000),
+                        String(repeating: "a|b\n", count: 4_000), String(repeating: "{a ", count: 6_000), String(repeating: "a! ", count: 6_000),
+                        String(repeating: "a", count: 16_000) + "@", String(repeating: ":::vera-artifact\n", count: 1_000)] {
+            let took = clock.measure { _ = NativeOutputCheck.corrected(hostile, rules: all, final: false) }
+            try require(took < .seconds(1), "Odd text is corrected without a stall: \(hostile.prefix(6)) took \(took)")
+        }
         let paragraph = String(repeating: "a \(dash) b ", count: 8_000)
         let line = clock.measure { _ = NativeOutputCheck.corrected(paragraph, rules: all) }
         print("  correcting \(long.count) characters took \(spent), one line of \(paragraph.count) took \(line)")
@@ -240,6 +251,24 @@ enum NativeOutputCheckSelftest {
             let shown = store.selected?.messages.last?.text ?? "-"
             let kept = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
             try require(shown.hasPrefix("Wait, he said \u{201C}no") && kept == shown, "\(stopped ? "Stopping" : "An error") keeps the text that was waiting: \(shown) / \(kept)")
+        }
+
+        for stopped in [true, false] {
+            let note = NativeOutputStubTransport(":::vera-artifact id=\"note\" type=\"markdown\" title=\"Note\"\nGo!\n:::\nDone")
+            note.breaks = !stopped
+            note.waits = stopped
+            let (store, repository) = try chat(note, nil)
+            let database = repository.database
+            note.between = {
+                try? await Task.sleep(for: .milliseconds(200))
+                _ = try? NativePreferenceStore(database: database).add(statement: "Plain punctuation", kind: .style, check: check)
+            }
+            try require(store.sendText("Write a note", fromComposer: true), "The message sends")
+            try await NativeSessionFixture.eventually("The preference is saved") { !NativePreferenceStore(database: database).outputRules().isEmpty }
+            if stopped, let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
+            try await NativeSessionFixture.eventually("The reply is interrupted") { store.selected?.messages.last?.state == .interrupted }
+            try require(store.activeArtifact?.content == "Go." && store.selected?.messages.last?.artifacts.allSatisfy { $0.content == "Go." } == true,
+                        "The open document shows what was saved, stopped \(stopped): \(store.activeArtifact?.content ?? "-") / \(store.selected?.messages.last?.artifacts.map(\.content) ?? []) \(store.selected?.messages.last?.text ?? "-")")
         }
 
         let late = NativeOutputStubTransport(answer)

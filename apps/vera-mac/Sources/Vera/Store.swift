@@ -3070,10 +3070,7 @@ final class ChatStore: ObservableObject {
                 if let location = turnLocation(turn) {
                     settleWritten(&conversations[location.conversation].messages[location.reply], turn: turn)
                     markAnsweredAsk(conversation: location.conversation, reply: location.reply)
-                    if let latest = conversations[location.conversation].messages[location.reply].artifacts.last,
-                       latest.id == activeArtifact?.id, latest.content != activeArtifact?.content {
-                        activeArtifact = latest
-                    }
+                    followArtifact(conversations[location.conversation].messages[location.reply])
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
                     conversations[location.conversation].messages[location.reply].failure = partialAnswer
                         ? "This answer is unfinished. You can ask a follow-up or retry the answer." : nil
@@ -3123,6 +3120,7 @@ final class ChatStore: ObservableObject {
                     let replyIndex = location.reply
                     let userIndex = location.user
                     settleWritten(&conversations[i].messages[replyIndex], turn: turn)
+                    followArtifact(conversations[i].messages[replyIndex])
                     if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError

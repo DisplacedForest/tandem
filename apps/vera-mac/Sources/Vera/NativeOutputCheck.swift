@@ -37,20 +37,19 @@ enum NativeOutputCheck {
         "(?m)^[ \\t]*\\|.*$",
         "(?m)^[ \\t]*\\{.*\\}[ \\t,]*$",
         "(?m)^[ \\t]*\\[[ \\t]*[\"\\{\\[].*\\][ \\t,]*$",
-        "\u{201C}(?:[^\u{201D}\\n]|\\n(?![ \\t]*\\n))*\u{201D}",
-        "\u{2018}[^\u{2019}\\n]*\u{2019}",
+        "\u{201C}(?:[^\u{201C}\u{201D}\\n]|\\n(?![ \\t]*\\n))*\u{201D}",
+        "\u{2018}(?:[^\u{2018}\u{2019}\\n]|\\n(?![ \\t]*\\n))*\u{2019}",
         "(?<![\\p{L}\\p{N}])\"(?=\\S)(?:[^\"\\n]|\\n(?![ \\t]*\\n))*\"",
-        "(?<![\\p{L}\\p{N}])'[^'\\n]+'(?![\\p{L}\\p{N}])",
+        "(?<![\\p{L}\\p{N}])'(?=\\S)(?:[^'\\n]|\\n(?![ \\t]*\\n)|(?<=[\\p{L}\\p{N}])'(?=[\\p{L}\\p{N}]))+'(?![\\p{L}\\p{N}])",
         "(?i)\\b(?:https?|ftp|file|mailto):[^\\s<>\\]\\)]+",
         "\\b[\\w.+-]+@[\\w-]+\\.[\\w.-]+\\b",
         "\\[\\d+(?:\\s*[,\u{2013}-]\\s*\\d+)*\\]",
         "\\$\\$[\\s\\S]*?\\$\\$",
         "(?<![\\\\$\\p{L}\\p{N}])\\$(?=[^\\s$])[^$\\n]*(?<=[^\\s$])\\$(?![\\p{L}\\p{N}])",
-        "(?m)^[^\\n]*\\|[^\\n]*\\n[ \\t]*\\|?[ \\t]*:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)+\\|?[ \\t]*(?:\\n[^\\n]*\\|[^\\n]*)*",
         "!?\\[[^\\[\\]\\n]+\\]\\[[^\\[\\]\\n]*\\]",
         "(?m)^ {0,3}\\[[^\\[\\]\\n]+\\]:.*$",
-        "\\\\\\([\\s\\S]*?\\\\\\)",
-        "\\\\\\[[\\s\\S]*?\\\\\\]",
+        "\\\\\\([^\\\\]*(?:\\\\(?![()])[^\\\\]*)*\\\\\\)",
+        "\\\\\\[[^\\\\]*(?:\\\\(?![\\[\\]])[^\\\\]*)*\\\\\\]",
         "\\d+!(?=[ \\t]*[=+*/\u{00D7}\u{00F7}-])",
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
@@ -59,7 +58,7 @@ enum NativeOutputCheck {
     static func protectedRanges(_ text: String) -> [NSRange] {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
-        var ranges = NativeTaskDelivery.protectedRanges(ns)
+        var ranges = NativeTaskDelivery.protectedRanges(ns) + tables(ns) + shortcutLinks(text)
         for pattern in patterns { ranges += pattern.matches(in: text, range: whole).map(\.range) }
         for match in documents?.matches(in: text, range: whole) ?? []
         where Artifact.make(attrs: ns.substring(with: match.range(at: 1)), body: "").type != .markdown {
@@ -74,6 +73,40 @@ enum NativeOutputCheck {
             }
         }
         return merged
+    }
+
+    private static let definition = try? NSRegularExpression(pattern: "(?m)^ {0,3}\\[([^\\[\\]\\n]+)\\]:")
+    private static let bracketed = try? NSRegularExpression(pattern: "\\[([^\\[\\]\\n]+)\\]")
+
+    private static func shortcutLinks(_ text: String) -> [NSRange] {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let names = Set((definition?.matches(in: text, range: whole) ?? []).map { ns.substring(with: $0.range(at: 1)).lowercased() })
+        guard !names.isEmpty else { return [] }
+        return (bracketed?.matches(in: text, range: whole) ?? []).filter { names.contains(ns.substring(with: $0.range(at: 1)).lowercased()) }.map(\.range)
+    }
+
+    private static func tables(_ text: NSString) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var previous: NSRange?
+        var inside = false
+        var location = 0
+        while location < text.length {
+            let line = text.lineRange(for: NSRange(location: location, length: 0))
+            location = line.location + line.length
+            let row = text.range(of: "|", options: [], range: line).location != NSNotFound
+            if inside, row {
+                ranges.append(line)
+            } else {
+                inside = false
+                if row, let previous, text.substring(with: line).allSatisfy({ $0.isWhitespace || "|:-".contains($0) }), text.range(of: "-", options: [], range: line).location != NSNotFound {
+                    ranges += [previous, line]
+                    inside = true
+                }
+            }
+            previous = row ? line : nil
+        }
+        return ranges
     }
 
     static func isEmoji(_ character: Character) -> Bool {
@@ -228,5 +261,10 @@ extension ChatStore {
         message.text = clean
         message.artifacts = artifacts
         if message.ask == nil { message.ask = ask }
+    }
+
+    func followArtifact(_ message: Message) {
+        guard let latest = message.artifacts.last, latest.id == activeArtifact?.id, latest.content != activeArtifact?.content else { return }
+        activeArtifact = latest
     }
 }
