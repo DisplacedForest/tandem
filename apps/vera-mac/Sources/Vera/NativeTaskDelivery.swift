@@ -534,7 +534,7 @@ extension LocalChatRepository {
         let bytes = try Data.fetchOne(db, sql: "SELECT display_blocks_json FROM messages WHERE id = ?",
                                       arguments: [reference.origin.assistantMessageID.uuidString])
         let blocks = try bytes.map { try JSONDecoder().decode([NativeDisplayBlock].self, from: $0) } ?? []
-        return blocks.contains { $0.id == "task:" + reference.id.uuidString }
+        return blocks.contains { if case .taskCard(let card) = $0 { card.id == reference.id.uuidString } else { false } }
     }
 
     func recordSettledBeforeDelivery(id: UUID) throws {
