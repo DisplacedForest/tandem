@@ -38,12 +38,12 @@ struct NativeReplyMatch: Sendable {
                 NativeChatMessage(role: "user", content: NativeEffectProposal.canonicalArguments(.object(fields)))]
     }
 
-    static func line(_ notRun: [String]) -> String { notRun.map { "Not run: " + NativeToolLoop.escapedEvidence($0) + "." }.joined(separator: "\n\n") }
+    static func line(_ notRun: [String]) -> String { notRun.map { "Not run: " + NativeToolLoop.escapedEvidence($0).replacingOccurrences(of: "~", with: "\\~") + "." }.joined(separator: "\n\n") }
 
     static func shown(_ definition: NativeToolDefinition, _ subject: NativeCardSubject?) -> String {
         guard let subject else { return definition.serviceName == nil ? definition.title : NativeToolTurnRecord.shown(definition, [:]) }
         if let service = subject.service { return service.shownWords }
-        let words = NativeCardChoices.wants(subject, phrase: subject.phrase ?? definition.title)
+        let words = NativeCardChoices.wants(subject, phrase: definition.wantsPhrase)
         return words.prefix(1).uppercased() + words.dropFirst()
     }
 

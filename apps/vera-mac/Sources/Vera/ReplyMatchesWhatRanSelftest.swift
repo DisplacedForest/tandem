@@ -270,10 +270,13 @@ enum ReplyMatchesWhatRanSelftest {
             guard let phrase = reminder.wants, reminder.effect == .write else { continue }
             let name = NativeReplyMatch.shown(NativeChatToolCall(id: "one", name: reminder.name, arguments: "{}"), reminder)
             try require(name.lowercased() == phrase.lowercased() && name.first?.isUppercase == true, "An action uses its card's own phrase: \(name), \(phrase)")
+            let handedOff = NativeReplyMatch.shown(reminder, NativeCardSubject(action: .reminders, toolID: reminder.id, toolTitle: reminder.title))
+            try require(handedOff == name, "Handed-off work uses the same phrase: \(handedOff)")
             phrases += 1
         }
         try require(phrases > 0, "The reminder cards have their own phrases")
-        try require(!NativeReplyMatch.line(["**Lamp** [Open](https://example.com)"]).contains("**Lamp**"), "Outside names are escaped wherever the line goes")
+        let outside = NativeReplyMatch.line(["**Lamp** ~~house~~ [Open](https://example.com)"])
+        try require(["**", "~~", "]("].allSatisfy { !outside.contains($0) }, "Outside names are escaped wherever the line goes: \(outside)")
         var record = NativeToolTurnRecord()
         record.refused(Data("a".utf8), "A", shown: "[Open](https://example.com)")
         record.refused(Data("b".utf8), "B", shown: "Send an email")
