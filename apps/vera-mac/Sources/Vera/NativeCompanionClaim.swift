@@ -72,7 +72,10 @@ enum NativeCompanionClaim {
     static func object(_ reply: String, keys: Set<String>) -> [String: Any]? {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
-            text = text.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")
+            let lines = text.components(separatedBy: "\n")
+            guard lines.count >= 3, lines[0].range(of: #"\A```\w*\z"#, options: .regularExpression) != nil,
+                  lines.last == "```" else { return nil }
+            text = lines.dropFirst().dropLast().joined(separator: "\n")
         }
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], Set(object.keys).isSubset(of: keys) else { return nil }
         return object

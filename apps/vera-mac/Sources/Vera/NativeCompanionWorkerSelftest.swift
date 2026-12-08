@@ -361,6 +361,8 @@ extension SelfTest {
                         && NativeCompanionShape.parseKeep("```json\n{\"keep\": true}\n```") && NativeCompanionShape.parseKeep("```\n{\"keep\": true}\n```"),
                     "A keep reply reads as true, also inside a code block")
         for reply in ["{\"keep\": false}", "yes", "", "{\"keep\": \"true\"}", "{\"keep\": 1}", "{\"keep\": true, \"why\": true}",
+                      "```json\n{\"keep\": true}\n``` Actually, this is only a lookup.", "```json\n{\"keep\": true}\n```\nExtra text",
+                      "```json\n{\"keep\": true}", "```json\n{\"keep\": true}\n```\n```json\n{\"keep\": true}\n```",
                       "[true]", "```json\n{\"keep\": false}\n```", "```json\nyes\n```", "# A guide\n\n```json\n{\"keep\": true}\n```", "{\"Keep\": true}"] {
             try require(!NativeCompanionShape.parseKeep(reply), "\(reply) does not read as a request to keep")
         }
