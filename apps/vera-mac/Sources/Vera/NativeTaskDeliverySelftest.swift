@@ -897,7 +897,24 @@ enum NativeTaskDeliverySelftest {
         _ = try save(repository, kept, try companionResult(kept, report: "# Reading plan\n\nWeek one: Bates Hall.", keep: true))
         let document = try repository.deliverTaskMessages(id: kept.reference.id).first?.message
         try require(hasDocument(document) && document?.delivery?.document == true && document?.text == "I compared three reading rooms.",
-                    "Something to keep arrives as a message with the document attached and a short line")
+                    "Something to keep arrives as a message with the document attached, and its first lines are saved for later replies")
+        if let document, let answer {
+            let stored = try delivered(repository, long.conversationID).first { $0.id == document.id } ?? document
+            for shown in [document, stored] {
+                try require(AssistantBody.shownText(shown).isEmpty && AssistantBody.copiedText(shown).isEmpty && TranscriptVisibility.shows(shown),
+                            "The conversation shows only the document card: \(AssistantBody.shownText(shown))")
+                try require(CompanionPanelView.recent([shown]).count == 1 && CompanionPanelView.shownText(shown) == shown.delivery?.title
+                            && !CompanionPanelView.shownText(shown).isEmpty, "The small window shows the document's title: \(CompanionPanelView.shownText(shown))")
+                try require(NativeTurnHistoryMessage(shown).text.contains("I compared three reading rooms."), "Later replies still get its first lines")
+            }
+            try require(AssistantBody.shownText(answer) == answer.text && CompanionPanelView.shownText(answer) == answer.text, "A result that isn't a document shows its text as before")
+            var bare = document
+            bare.displayBlocks = []
+            try require(AssistantBody.shownText(bare) == document.text, "Without its document, the message still says something")
+        }
+        let reference = try repository.taskReference(id: kept.reference.id) ?? kept.reference
+        let card = try reference.snapshot.map { try NativeTaskProjection.display(reference: reference, snapshot: $0) }
+        try require(card?.card.milestone == "" && card?.artifact != nil, "The work card has no first lines either: \(card?.card.milestone ?? "-")")
         let handOff = try work(repository, workerType: "companion", conversationID: long.conversationID)
         _ = try save(repository, handOff, try companionResult(handOff, report: "", keep: nil,
                                                               stop: ["reason": "left", "step": "Send the email to the library"]))
@@ -919,6 +936,8 @@ enum NativeTaskDeliverySelftest {
             return nil
         }.first
         let onlyTheRow = message?.text.isEmpty == true && message.map(TranscriptVisibility.shows) == true
+        let inWindow = message.map { CompanionPanelView.recent([$0]).count == 1 && CompanionPanelView.shownText($0) == "Winter reading plan" } == true
+        try require(inWindow, "The small window shows a written document's title too")
         let modelSeesTitle = message.map { NativeTurnHistoryMessage($0).text.contains("Winter reading plan") } == true
         try require(onlyTheRow && modelSeesTitle && attached?.isDocument == true && attached?.title == "Winter reading plan"
                     && attached?.openTitle == "Open document" && !hasCard(try replyMessage(repository, work)),

@@ -184,6 +184,10 @@ enum NativeTaskDelivery {
         return message
     }
 
+    static func showsOnlyDocument(_ message: Message) -> Bool {
+        message.delivery?.document == true && message.displayBlocks.contains { if case .artifact = $0 { true } else { false } }
+    }
+
     static func lineMessage(referenceID: UUID, text: String, now: Date) -> Message {
         delivered(text: text, kind: NativeDeliveredMessage.line,
                   delivery: NativeDeliveredMessage(referenceID: referenceID.uuidString, kind: NativeDeliveredMessage.line,

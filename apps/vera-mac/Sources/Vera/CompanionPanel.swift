@@ -173,11 +173,17 @@ struct CompanionPanelView: View {
         return store.conversations.first { $0.id == id }
     }
 
-    private var recent: [Message] {
-        Array((thread?.messages ?? []).filter { message in
+    private var recent: [Message] { Self.recent(thread?.messages ?? []) }
+
+    static func recent(_ messages: [Message]) -> [Message] {
+        Array(messages.filter { message in
             guard TranscriptVisibility.shows(message), message.contentType != .runOrigin else { return false }
-            return message.delivery == nil || !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return message.delivery == nil || !shownText(message).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.suffix(6))
+    }
+
+    static func shownText(_ message: Message) -> String {
+        NativeTaskDelivery.showsOnlyDocument(message) ? message.delivery?.title ?? "" : message.text
     }
 
     private var canSend: Bool {
@@ -469,7 +475,7 @@ private struct CompanionMessageRow: View {
                 if let ranAt {
                     ScheduledRunTimeLine(date: ranAt)
                 }
-                Text(message.text)
+                Text(CompanionPanelView.shownText(message))
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(6)
