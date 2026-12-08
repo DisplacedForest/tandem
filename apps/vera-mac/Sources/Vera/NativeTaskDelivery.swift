@@ -114,6 +114,11 @@ enum NativeTaskDelivery {
         }
     }
 
+    static func showsRunningCard(_ db: Database, reference: NativeTaskReference) throws -> Bool {
+        if reference.createRequest.workerType == "document", reference.request.scheduleID == nil { return true }
+        return try startedInOrdinaryChat(db, reference: reference)
+    }
+
     static func startedInOrdinaryChat(_ db: Database, reference: NativeTaskReference) throws -> Bool {
         guard reference.request.scheduleID == nil else { return false }
         return try Bool.fetchOne(db, sql: "SELECT 1 FROM conversations WHERE id = ? AND origin_type = ? AND origin_id = ?",
