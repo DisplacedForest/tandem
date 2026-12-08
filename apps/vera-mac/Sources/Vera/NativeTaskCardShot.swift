@@ -48,9 +48,9 @@ enum NativeTaskCardShot {
                       PulseSource(n: 2, title: "Account reference", url: "https://name:secret@example.com/reference")])
     }
 
-    static func unfinishedWork() -> some View {
+    static func unfinishedWork(_ references: [NativeTaskReference]) -> some View {
         VStack(spacing: 12) {
-            ForEach(OngoingWorkFixture.unfinishedReferences()) { reference in
+            ForEach(references) { reference in
                 OngoingWorkCard(item: OngoingWork.item(reference), action: {})
             }
         }
@@ -64,14 +64,16 @@ enum NativeTaskCardShot {
         let variant = narrow ? String(view.dropLast("-narrow".count)) : view
         let content: AnyView
         if variant == "work-list-unfinished" {
-            content = AnyView(unfinishedWork())
+            content = AnyView(unfinishedWork(OngoingWorkFixture.unfinishedReferences()))
+        } else if variant == "work-list-no-tool" {
+            content = AnyView(unfinishedWork((try? OngoingWorkFixture.noToolReferences(conversationID: "garden-work")) ?? []))
         } else if variant == "task-card-report" || variant == "task-card-report-unsafe" {
             content = AnyView(NativeResearchReportView(artifact: variant.hasSuffix("-unsafe") ? unsafeReport : report))
         } else {
             content = AnyView(NativeTaskCardShotSurface(variant: variant))
         }
         let size: NSSize
-        if variant == "work-list-unfinished" {
+        if variant.hasPrefix("work-list-") {
             let sizing = NSHostingView(rootView: content.frame(width: 440))
             size = NSSize(width: 440, height: sizing.fittingSize.height)
         } else {

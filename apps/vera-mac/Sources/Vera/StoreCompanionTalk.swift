@@ -77,7 +77,7 @@ extension ChatStore {
         guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot, connectionNote: connectionNote) else { return nil }
         let card = display.card
         let workerType = CompanionCurrentWork.shownWorkerType(reference)
-        let title = CompanionTalkTools.clipped(card.title, CompanionTalkTools.titleLimit)
+        let title = CompanionTalkTools.clipped(reference.request.instructionTitle ?? card.title, CompanionTalkTools.titleLimit)
         let what = CompanionCurrentWork.words(workerType: workerType, phase: snapshot?.checkpoint.phase, title: title)
         let phase = Self.companionTalkPhase(card.status, snapshot: snapshot)
         var spoken: [String: String] = [:]
@@ -117,7 +117,12 @@ extension ChatStore {
         case .working: return .going
         case .stopping: return .stopping
         case .needsInput: return .waiting
-        case .completed: return snapshot.map { NativeTaskOutcome.shown($0) == .partial } == true ? .partlyFinished : .finished
+        case .completed:
+            switch snapshot.map(NativeTaskOutcome.shown) {
+            case .partial?: return .partlyFinished
+            case .replied?: return .replied
+            default: return .finished
+            }
         case .stopped: return .stopped
         case .failed: return .couldNotFinish
         case .setAside: return .setAside

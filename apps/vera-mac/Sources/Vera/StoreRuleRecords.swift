@@ -27,6 +27,17 @@ extension ChatStore {
         Self.prepareRules(source, from: store)
     }
 
+    func chatRulePlaces(for conversationID: String) -> RulePlaces {
+        var places = RulePlaces()
+        if isVeraThread(conversationID) {
+            places.companionThreadID = conversationID
+            return places
+        }
+        places.current = [.conversation(conversationID)]
+        if let project = projectForConversation(conversationID) { places.current.insert(.project(project.id)) }
+        return places
+    }
+
     func reloadRuleRecords() {
         guard let store = nativeRuleRecordStore else { return }
         Self.reloadRules(nativeRuleSource, from: store)

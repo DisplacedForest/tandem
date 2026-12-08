@@ -156,10 +156,10 @@ enum NativeTaskDelivery {
         guard let result = snapshot.result else { return nil }
         if let stop = result.stop, stop.drawable { return nil }
         let sources = (try? NativeTaskProjection.displaySources(result.sources)) ?? []
-        let title = requestTitle ?? (workerType == "companion" ? shownTitle(result.title) : nil)
+        let title = requestTitle
         let document = workerType == "document" || (workerType == "companion" && result.keep == true)
         if document {
-            let documentTitle = title ?? reference.request.displayTitle
+            let documentTitle = title ?? workTitle(reference, snapshot: snapshot)
             let summary = result.summary.map { CitationResolver.scan($0, known: Set(sources.map(\.n))).text }?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let line = summary.isEmpty ? "" : String(summary.prefix(280))
@@ -189,6 +189,13 @@ enum NativeTaskDelivery {
         return message
     }
 
+    static func onlyDocument(_ message: Message) -> NativeResearchArtifact? {
+        guard message.delivery?.document == true else { return nil }
+        return message.displayBlocks.lazy.compactMap { if case .artifact(let artifact) = $0 { artifact } else { nil } }.first
+    }
+
+    static func showsOnlyDocument(_ message: Message) -> Bool { onlyDocument(message) != nil }
+
     static func lineMessage(referenceID: UUID, text: String, now: Date) -> Message {
         delivered(text: text, kind: NativeDeliveredMessage.line,
                   delivery: NativeDeliveredMessage(referenceID: referenceID.uuidString, kind: NativeDeliveredMessage.line,
@@ -203,7 +210,34 @@ enum NativeTaskDelivery {
     }
 
     static func subject(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String? {
-        shownTitle(reference.request.title) ?? shownTitle(snapshot?.result?.title) ?? shownTitle(reference.request.objective)
+        if let title = shownTitle(reference.request.title) { return title }
+        guard reference.createRequest.workerType != "companion" else { return nil }
+        return shownTitle(snapshot?.result?.title) ?? shownTitle(reference.request.objective)
+    }
+
+    static func workTitle(_ reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String {
+        if let title = reference.request.title { return title }
+        let kept = reference.createRequest.workerType == "companion"
+            && (snapshot?.result?.keep == true || snapshot?.result?.shape == NativeCompanionShape.document)
+        return (kept ? snapshot?.result.flatMap { firstHeading($0.report) } : nil)
+            ?? reference.asked ?? reference.request.displayTitle
+    }
+
+    static func firstHeading(_ report: String) -> String? {
+        let ns = report as NSString
+        let hidden = protectedRanges(ns).filter { ns.substring(with: $0).contains("\n") }
+        let marked = "^ {0,3}#{1,6}[ \\t]+(.*?)(?:[ \\t]+#+)?[ \\t]*$"
+        let underlined = "^(?! {0,3}(?:[-*+][ \\t]|[>|]|#{1,6}[ \\t]|\\d+[.)][ \\t])) {0,3}(\\S.*?)[ \\t]*\\n {0,3}(?:=+|-{2,})[ \\t]*$"
+        guard let expression = try? NSRegularExpression(pattern: marked + "|" + underlined, options: .anchorsMatchLines) else { return nil }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        for match in expression.matches(in: report, range: NSRange(location: 0, length: ns.length))
+        where !hidden.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            let words = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
+            let written = ns.substring(with: words)
+            let plain = (try? AttributedString(markdown: written, options: options)).map { String($0.characters) } ?? written
+            if let title = NativeResearchTaskRequest.shortTitle(plain.trimmingCharacters(in: .whitespaces)) { return title }
+        }
+        return nil
     }
 
     static func lowered(_ value: String) -> String {
@@ -546,7 +580,8 @@ extension LocalChatRepository {
                 guard let text = NativeTaskDelivery.acceptedNote(snapshot.checkpoint.note, reply: reply,
                         earlier: lines.map { $0["content"] as String }, lastMessageAt: times.max() ?? 0,
                         count: claimed) else { return [] }
-                message = NativeTaskDelivery.lineMessage(referenceID: id, text: text, now: now)
+                let rules = NativeOutputRules((try? NativePreferenceStore.active(db)) ?? [])
+                message = NativeTaskDelivery.lineMessage(referenceID: id, text: NativeOutputCheck.corrected(text, rules: rules), now: now)
                 kind = "line:\(claimed + 1)"
             }
             guard try NativeTaskDelivery.claim(db, referenceID: id, kind: kind, messageID: message.id,

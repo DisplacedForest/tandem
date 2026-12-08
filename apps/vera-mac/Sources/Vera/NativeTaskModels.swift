@@ -176,7 +176,19 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         self.scheduleID = scheduleID
     }
 
-    var displayTitle: String { title ?? Self.shortTitle(objective) ?? objective }
+    var displayTitle: String { title ?? dot?.said.flatMap(Self.shortTitle) ?? Self.shortTitle(objective) ?? objective }
+
+    var instructionTitle: String? {
+        guard dot != nil, scheduleID == nil else { return nil }
+        return Self.shortTitle(objective) ?? objective
+    }
+
+    func titled(_ given: String?) -> NativeResearchTaskRequest {
+        guard let dot, let given else { return self }
+        let line = given.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let cut = String(String.UnicodeScalarView(line.unicodeScalars.prefix(200)))
+        return (try? NativeResearchTaskRequest(dot: dot, title: cut)) ?? self
+    }
 
     private enum CodingKeys: String, CodingKey {
         case objective, deliverables, title, dot, refusals
@@ -598,6 +610,12 @@ struct NativeTaskReference: Codable, Equatable, Hashable, Identifiable, Sendable
     var snapshot: NativeTaskSnapshot?
     var replacedBy: UUID? = nil
     var pendingChange: NativeTaskPendingChange? = nil
+    var asked: String? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, origin, engine, request, createRequest, body, profile, remoteTaskID, deliveryState, cancelRequested, cancelDelivered
+        case lastDeliveryError, snapshot, replacedBy, pendingChange
+    }
 }
 
 struct NativeTaskPendingChange: Codable, Equatable, Hashable, Sendable {
@@ -723,6 +741,7 @@ struct NativeResearchTaskResult: Codable, Equatable, Hashable, Sendable {
     var keep: Bool? = nil
     var weatherResult: String? = nil
     var leftUndone: Bool? = nil
+    var usedNoTool: Bool? = nil
 }
 
 struct NativeTaskStop: Codable, Equatable, Hashable, Sendable {

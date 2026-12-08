@@ -32,7 +32,7 @@ enum CompanionHoldTools {
         switch entry.phase {
         case .setAside: return CompanionHoldCopy.alreadyAside
         case .finished: return CompanionTalkCopy.alreadyFinished
-        case .partlyFinished, .couldNotFinish, .stopped: return CompanionTalkCopy.alreadyEnded
+        case .replied, .partlyFinished, .couldNotFinish, .stopped: return CompanionTalkCopy.alreadyEnded
         case .stopping: return CompanionTalkCopy.alreadyStopping
         case .newer: return CompanionHoldCopy.newer
         default: return CompanionHoldCopy.notGoing

@@ -45,7 +45,7 @@ struct Artifact: Identifiable, Hashable, Codable {
         return (clean.trimmingCharacters(in: .whitespacesAndNewlines), artifacts)
     }
 
-    private static func make(attrs: String, body: String) -> Artifact {
+    static func make(attrs: String, body: String) -> Artifact {
         let a = parseAttrs(attrs)
         let lang = a["language"] ?? a["lang"] ?? ""
         let type: ArtifactType = {

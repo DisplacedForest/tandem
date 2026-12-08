@@ -5,6 +5,7 @@ extension NativePreferenceStore {
     static func identity(_ base: NativeWorkerIdentity, database: DatabaseQueue) -> NativeWorkerIdentity {
         var identity = base
         identity.preferences = NativePreferenceStore(database: database).activeStatements()
+        identity.outputRules = { NativePreferenceStore(database: database).outputRules() }
         return identity
     }
 
@@ -16,6 +17,28 @@ extension NativePreferenceStore {
             let state: String? = row["state"]
             let saved: String? = row["attempt"]
             return state == NativeConversationTurn.State.running.rawValue && saved.flatMap(UUID.init(uuidString:)) == attempt
+        }
+    }
+}
+
+final class NativeStepPreferences: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: [String]
+    private let read: @Sendable () throws -> [String]
+
+    init(opening: [String], read: @escaping @Sendable () throws -> [String]) {
+        last = opening
+        self.read = read
+    }
+
+    func next() -> [String] {
+        let fresh = try? read()
+        return lock.withLock {
+            if let fresh {
+                let active = Set(fresh)
+                last = last.filter { active.contains($0) }
+            }
+            return last
         }
     }
 }
