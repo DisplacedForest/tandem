@@ -46,6 +46,11 @@ struct Artifact: Identifiable, Hashable, Codable {
         return (clean.trimmingCharacters(in: .whitespacesAndNewlines), artifacts)
     }
 
+    var shownLanguage: String? {
+        let name = language.trimmingCharacters(in: .whitespaces)
+        return type == .code && !name.isEmpty ? name : nil
+    }
+
     static func opened(_ text: String) -> String {
         guard text.contains("vera-artifact") else { return text }
         var lines = text.components(separatedBy: "\n")
@@ -111,8 +116,9 @@ struct Artifact: Identifiable, Hashable, Codable {
             case "html": return .html
             case "svg": return .svg
             case "mermaid": return .mermaid
-            case "code": return .code
+            case "code": return ["markdown", "md"].contains(lang.lowercased()) ? .markdown : .code
             default:
+                if ["markdown", "md"].contains(lang.lowercased()) { return .markdown }
                 if lang.lowercased() == "html" { return .html }
                 if lang.lowercased() == "svg" { return .svg }
                 if lang.lowercased() == "mermaid" { return .mermaid }
