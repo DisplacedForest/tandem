@@ -104,9 +104,7 @@ struct NativeTaskCardView: View {
                               onItem: { answer($0) }, onConfirmed: { _, confirmed in answer(NativeCardChoices.confirmedWire(confirmed)) },
                               onPicked: { _, free in answer(NativeCardChoices.whenWire(free)) })
                     .id(card.details ?? card.id)
-            } else if let question = CardQuestion.make(choices: card.offeredChoices,
-                                                       stop: card.canCancel && onCancel != nil ? (stopTitle ?? card.stopTitle) : nil,
-                                                       answerable: canAnswer) {
+            } else if let question {
                 if let decline = question.decline {
                     CardAnswerRow(answers: question.answers, defaultApproval: false, even: question.even,
                                   onAllow: { answer(question.allow) }, onDecline: { answer(decline) }, onItem: { answer($0) })
@@ -124,6 +122,10 @@ struct NativeTaskCardView: View {
                     Button(stopTitle ?? card.stopTitle) { onCancel?() }.disabled(onCancel == nil)
                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                 }
+            }
+            if let onOpen, opensAlone {
+                Button(WorkDocument.openTitle, action: onOpen)
+                    .buttonStyle(ConversationButtonStyle(kind: .secondary))
             }
         }
         .padding(14)
@@ -154,8 +156,29 @@ struct NativeTaskCardView: View {
         if plainDetails, isApproval, let service = card.service {
             return .literal(CompanionPermissionText.question(service: service.service, action: service.tool, details: card.details))
         }
+        let underHeading = companionThread ? card.milestone : Self.underHeading(card.milestone, card: card)
+        if underHeading != card.milestone { return .literal(underHeading) }
         let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
         return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
+    }
+
+    private var opensAlone: Bool {
+        guard !isApproval, card.status != .completed, card.status != .needsInput, !card.canCancel else { return false }
+        guard let question else { return true }
+        return card.status == .stopping && question.decline == nil
+    }
+
+    private var question: CardQuestion? {
+        CardQuestion.make(choices: card.offeredChoices, stop: card.canCancel && onCancel != nil ? (stopTitle ?? card.stopTitle) : nil,
+                          answerable: canAnswer)
+    }
+
+    static let stoppedLead = "Stopped. "
+
+    static func underHeading(_ milestone: String, card: NativeTaskCardPresentation) -> String {
+        guard card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
+        let rest = String(milestone.dropFirst(stoppedLead.count))
+        return rest.isEmpty ? milestone : rest
     }
 
     static func spokenMilestone(_ milestone: String, companionThread: Bool) -> String {
@@ -191,6 +214,7 @@ struct NativeDisplayBlocksView: View {
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var ranAt: (String) -> Date? = { _ in nil }
     var onOpenDocument: ((String) -> Void)? = nil
+    var canOpenDocument: (String) -> Bool = { _ in true }
     var onOpenArtifact: ((NativeResearchArtifact) -> Void)? = nil
     @State private var openReport: NativeResearchArtifact?
 
@@ -207,7 +231,7 @@ struct NativeDisplayBlocksView: View {
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
                         companionThread: companionThread && !Self.documentCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
-                        onOpen: shown.card.isDocument ? onOpenDocument.map { action in { action(card.id) } } : nil)
+                        onOpen: shown.card.isDocument && (shown.card.canCancel || (shown.card.status != .completed && canOpenDocument(card.id))) ? onOpenDocument.map { action in { action(card.id) } } : nil)
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {
