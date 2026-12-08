@@ -149,6 +149,26 @@ enum SavedRunShotSelftest {
             try check(SavedRunShot.replaces(output: output, store: saved.file.path), "a picture is never written over the saved file: \(output)")
         }
         try manager.removeItem(at: hardLink)
+        let nested = folder.appendingPathComponent("nested/child", isDirectory: true)
+        try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+        let inner = nested.deletingLastPathComponent().appendingPathComponent("run.sqlite")
+        try manager.copyItem(at: saved.file, to: inner)
+        let jump = folder.appendingPathComponent("jump")
+        try manager.createSymbolicLink(atPath: jump.path, withDestinationPath: nested.path)
+        let around = jump.path + "/../run.sqlite"
+        try check(SavedRunShot.replaces(output: around, store: inner.path) && !SavedRunShot.replaces(output: around, store: saved.file.path),
+                  "a picture path that goes through a link and back up is judged by where the file would really be written")
+        try check(SavedRunShot.destination(around).map { SavedRunShot.identity($0) == SavedRunShot.identity(inner.path) } == true,
+                  "the picture is written to the same place that was checked")
+        try check(SavedRunShot.replaces(output: folder.appendingPathComponent("no-such-folder/picture.png").path, store: saved.file.path),
+                  "a picture in a folder that doesn't exist is refused")
+        let configured = AppLocations.resolve(environment: [AppLocations.settingName: scratchStorage.path], home: home,
+                                              applicationSupport: folder.appendingPathComponent("support", isDirectory: true), headlessRoot: nil)
+        let exported = folder.appendingPathComponent("exported.sqlite")
+        try manager.linkItem(at: scratchDatabase, to: exported)
+        try check(SavedRunShot.refusal(exported.path, locations: configured, headless: nil) == .realData,
+                  "a second name for the database the app is set to use is refused")
+        try check(SavedRunShot.refusal(exported.path) == nil, "the same file is accepted when the app isn't set to use it")
         try check(!SavedRunShot.replaces(output: folder.appendingPathComponent("picture.png").path, store: saved.file.path),
                   "a picture beside the saved file is fine")
         do {

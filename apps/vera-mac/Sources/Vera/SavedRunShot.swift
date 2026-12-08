@@ -54,14 +54,25 @@ enum SavedRunShot {
         }
     }
 
+    static func configuredDatabase(_ path: String, locations: AppLocations) -> Bool {
+        let configured = [locations.database.path, locations.configDirectory.appendingPathComponent(AppLocations.databaseName).path]
+        return AppLocations.databaseSiblingSuffixes.contains { suffix in
+            guard let given = identity(path + suffix) else { return false }
+            return configured.contains { real in
+                AppLocations.databaseSiblingSuffixes.contains { identity(real + $0) == given }
+            }
+        }
+    }
+
     static func refusal(_ path: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
                         headless: URL? = AppLocations.headlessRoot) -> Refusal? {
         guard !path.isEmpty else { return .notAFile }
         let url = NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))
-        if touchesRealData(url, home: home) || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless) {
+        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
+        if touchesRealData(url, home: home) || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless)
+            || configuredDatabase(resolved.path, locations: locations) {
             return .realData
         }
-        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
         guard AppLocations.fileType(resolved.path) == S_IFREG else { return .notAFile }
         return nil
     }
@@ -72,15 +83,26 @@ enum SavedRunShot {
         return [UInt64(info.st_dev), UInt64(info.st_ino)]
     }
 
+    static func destination(_ output: String) -> String? {
+        let raw = output.hasPrefix("/") ? output : FileManager.default.currentDirectoryPath + "/" + output
+        let name = (raw as NSString).lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", name != "/" else { return nil }
+        guard let parent = realpath((raw as NSString).deletingLastPathComponent, nil) else { return nil }
+        defer { free(parent) }
+        let placed = (String(cString: parent) as NSString).appendingPathComponent(name)
+        guard AppLocations.fileType(placed) == S_IFLNK else { return placed }
+        guard let whole = realpath(placed, nil) else { return nil }
+        defer { free(whole) }
+        return String(cString: whole)
+    }
+
     static func replaces(output: String, store: String) -> Bool {
-        let target = NativeToolEvalFiles.absolute(URL(fileURLWithPath: output))
-        let written = AppLocations.canonicalPath(target.deletingLastPathComponent()) + "/" + target.lastPathComponent
-        let settled = AppLocations.canonicalPath(target)
+        guard let target = destination(output) else { return true }
         let source = AppLocations.canonicalPath(NativeToolEvalFiles.absolute(URL(fileURLWithPath: store)))
         return AppLocations.databaseSiblingSuffixes.contains { suffix in
             let file = source + suffix
-            if [written, settled].contains(where: { $0.caseInsensitiveCompare(file) == .orderedSame }) { return true }
-            guard let one = identity(file), let other = identity(settled) else { return false }
+            if target.caseInsensitiveCompare(file) == .orderedSame { return true }
+            guard let one = identity(file), let other = identity(target) else { return false }
             return one == other
         }
     }
@@ -114,8 +136,11 @@ enum SavedRunShot {
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
         do {
-            let png = try picture(try request(view: view, arguments: arguments, output: path), appearance: appearance)
-            try png.write(to: AppLocations.checkedOutput(path))
+            guard let target = destination(path) else {
+                throw Refused(description: "The picture couldn't be saved to \(path).", code: 1)
+            }
+            let png = try picture(try request(view: view, arguments: arguments, output: target), appearance: appearance)
+            try png.write(to: AppLocations.checkedOutput(target))
             print("wrote \(path)")
             exit(0)
         } catch let refused as Refused {
