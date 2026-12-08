@@ -173,7 +173,11 @@ struct CompanionPanelView: View {
         return store.conversations.first { $0.id == id }
     }
 
-    private var recent: [Message] { Self.recent(thread?.messages ?? []) }
+    private var recent: [Message] { Self.recent(thread?.messages ?? [], store: store) }
+
+    static func recent(_ messages: [Message], store: ChatStore) -> [Message] {
+        recent(store.transcriptMessages(messages, conversationID: store.veraThreadID))
+    }
 
     static func recent(_ messages: [Message]) -> [Message] {
         Array(messages.filter { message in

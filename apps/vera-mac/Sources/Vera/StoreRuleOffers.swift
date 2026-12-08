@@ -172,8 +172,12 @@ extension ChatStore {
     }
 
     func ruleOfferInForce(_ offer: NativeRuleOffer, messageID: UUID) -> Bool {
+        guard offer.state == .allowedHere || offer.state == .allowedEverywhere else { return true }
+        return ruleOfferInForce(offer, conversationID: conversations.first(where: { $0.messages.contains { $0.id == messageID } })?.id)
+    }
+
+    func ruleOfferInForce(_ offer: NativeRuleOffer, conversationID: String?) -> Bool {
         guard let subject = offer.subject, offer.state == .allowedHere || offer.state == .allowedEverywhere else { return true }
-        let conversationID = conversations.first(where: { $0.messages.contains { $0.id == messageID } })?.id
         if offer.state == .allowedHere {
             let now = Date()
             let live = nativeRuleSource.currentRecords.filter { $0.isLive(at: now) }
@@ -196,16 +200,24 @@ extension ChatStore {
         return ruleResolver(for: conversationID, requestText: "").choice(for: subject.action) == .act
     }
 
-    func transcriptMessages(_ messages: [Message]) -> [Message] {
-        messages.filter { message in TranscriptVisibility.shows(message) { ruleOfferInForce($0, messageID: message.id) } }
+    func transcriptMessages(_ messages: [Message], conversationID: String? = nil) -> [Message] {
+        messages.filter { message in
+            TranscriptVisibility.shows(message) { offer in
+                conversationID.map { ruleOfferInForce(offer, conversationID: $0) } ?? ruleOfferInForce(offer, messageID: message.id)
+            }
+        }
     }
 
-    func transcriptIDs(_ messages: [Message]) -> [UUID] {
-        transcriptMessages(messages).map(\.id)
+    func transcriptIDs(_ messages: [Message], conversationID: String? = nil) -> [UUID] {
+        transcriptMessages(messages, conversationID: conversationID).map(\.id)
     }
 
-    func transcriptReplies(_ messages: [Message]) -> [UUID] {
-        transcriptMessages(messages).filter(NewReplyMarker.counts).map(\.id)
+    func transcriptReplies(_ messages: [Message], conversationID: String? = nil) -> [UUID] {
+        Self.replies(transcriptMessages(messages, conversationID: conversationID))
+    }
+
+    static func replies(_ visible: [Message]) -> [UUID] {
+        visible.filter(NewReplyMarker.counts).map(\.id)
     }
 
     func updateRuleOffer(_ offer: NativeRuleOffer, messageID: UUID) {

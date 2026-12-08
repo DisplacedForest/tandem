@@ -149,6 +149,7 @@ extension SelfTest {
 
         try await wholeServiceOffers()
         try hiddenRowAnchors(store, repository: repository)
+        try companionPanelRecent(store)
         print("  rule offer standing OK (allowed here, switched off and back on, removed, older offers, allowed everywhere, service tools, waiting offers untouched)")
     }
 
@@ -266,5 +267,23 @@ extension SelfTest {
                 try require(anchor == chat.offer, "With nothing hidden, the saved reading position is restored as before")
             }
         }
+    }
+
+    static func companionPanelRecent(_ store: ChatStore) throws {
+        let require = NativeTaskFixture.require
+        store.ensureVeraThread()
+        guard let thread = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == thread }),
+              let rule = store.addRuleRecord(RuleOffer.record(.action(.commands), conversationID: thread)) else {
+            throw NativeTaskFixture.Failure.assertion("The companion's conversation and its rule exist")
+        }
+        let readable = (1...6).map { Message(role: $0.isMultiple(of: 2) ? .assistant : .user, text: "Line \($0).") }
+        var settled = NativeRuleOffer(subject: .action(.commands), state: .allowedHere)
+        settled.ruleID = rule.id
+        var only = Message(role: .assistant, text: "")
+        only.displayBlocks = [.ruleOffer(settled)]
+        store.conversations[index].messages = readable + [only]
+        try require(store.revokeRuleRecord(id: rule.id), "The companion's offer rule is removed")
+        let recent = CompanionPanelView.recent(store.conversations[index].messages, store: store)
+        try require(recent.map(\.id) == readable.map(\.id), "The companion panel shows the six readable messages and no empty row for a hidden offer")
     }
 }

@@ -375,8 +375,8 @@ struct ChatPane: View {
         return followBox.state
     }
 
-    private func trackedTranscript(_ convo: Conversation, _ proxy: ScrollViewProxy) -> some View {
-        transcriptRows(convo)
+    private func trackedTranscript(_ convo: Conversation, _ visible: [Message], _ proxy: ScrollViewProxy) -> some View {
+        transcriptRows(convo, visible)
         .onScrollPhaseChange { _, phase in
             transcriptContinuity.scrollPhaseChanged(phase)
             follow(convo.id) { $0.scrollPhase(reader: phase == .tracking || phase == .interacting || phase == .decelerating) }
@@ -406,14 +406,15 @@ struct ChatPane: View {
         }
         .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0) { visible in
             if store.isVeraThread(convo.id) {
-                transcriptContinuity.observe(visible: visible, ordered: store.transcriptIDs(convo.messages), conversationID: convo.id)
+                transcriptContinuity.observe(visible: visible, ordered: store.transcriptIDs(convo.messages, conversationID: convo.id), conversationID: convo.id)
             }
         }
     }
 
     private func followedTranscript(_ convo: Conversation, _ proxy: ScrollViewProxy) -> some View {
-        trackedTranscript(convo, proxy)
-        .onChange(of: answeredReplies(convo)) { (_: [UUID], replies: [UUID]) in
+        let visible = store.transcriptMessages(convo.messages, conversationID: convo.id)
+        return trackedTranscript(convo, visible, proxy)
+        .onChange(of: ChatStore.replies(visible)) { (_: [UUID], replies: [UUID]) in
             noteReplies(convo.id, replies)
         }
         .onChange(of: convo.messages.last?.text ?? "") {
@@ -446,10 +447,10 @@ struct ChatPane: View {
         }
     }
 
-    private func transcriptRows(_ convo: Conversation) -> some View {
+    private func transcriptRows(_ convo: Conversation, _ visible: [Message]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(store.transcriptMessages(convo.messages)) { msg in
+                ForEach(visible) { msg in
                     let confirmation = store.turnConfirmations[msg.id]
                     let confirmationToken = store.turnConfirmationTokens[msg.id]
                     MessageRow(message: msg, nativeActions: true,
@@ -468,7 +469,7 @@ struct ChatPane: View {
                                onRuleOffer: { blockID, answer, confirmed in
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
-                               companionThread: store.isVeraThread(convo.id))
+                               companionThread: store.isVeraThread(convo.id), conversationID: convo.id)
                         .modifier(TranscriptHighlight(active: highlightedMessageID == msg.id && highlightVisible))
                         .id(msg.id)
                     if msg.role == .user, let marker = store.preferenceMarker(for: msg, in: convo.id) {
@@ -520,11 +521,11 @@ struct ChatPane: View {
     }
 
     private func answeredReplies(_ convo: Conversation) -> [UUID] {
-        store.transcriptReplies(convo.messages)
+        store.transcriptReplies(convo.messages, conversationID: convo.id)
     }
 
     private func noteReplies(_ conversationID: String, _ replies: [UUID]) {
-        let rows = store.transcriptIDs(conversation?.messages ?? [])
+        let rows = store.transcriptIDs(conversation?.messages ?? [], conversationID: conversation?.id)
         followBox.replies = replies
         follow(conversationID) { $0.replies(replies, rows: rows, covered: !enabled) }
     }
@@ -543,7 +544,7 @@ struct ChatPane: View {
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
         guard let owner = OngoingWork.owningMessageID(taskID: taskID, fallback: reference.origin.assistantMessageID,
-                                                      in: store.transcriptMessages(convo.messages)) else { return }
+                                                      in: store.transcriptMessages(convo.messages, conversationID: convo.id)) else { return }
         let artifact = OngoingWork.item(reference, newFlow: store.nativeTaskNewFlowIDs).artifact
         let origin = convo.id
         let generation = store.taskRevealGeneration
@@ -599,7 +600,7 @@ struct ChatPane: View {
 
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
         guard showsItsSection, store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
-              store.transcriptIDs(conversation?.messages ?? []).contains(id) else { return }
+              store.transcriptIDs(conversation?.messages ?? [], conversationID: conversation?.id).contains(id) else { return }
         let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(for: TranscriptRevealTiming.delay)
@@ -669,7 +670,7 @@ struct ChatPane: View {
                     .task(id: convo.id) {
                         store.refreshPreferenceMarkers(conversationID: convo.id)
                         let companion = store.isVeraThread(convo.id)
-                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: store.transcriptIDs(convo.messages)) : nil
+                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: store.transcriptIDs(convo.messages, conversationID: convo.id)) : nil
                         follow(convo.id) {
                             if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil { $0.hold() }
                         }
@@ -986,10 +987,13 @@ struct MessageRow: View {
     var onToolPicked: (([String]) -> Void)? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var companionThread = false
+    var conversationID: String? = nil
 
     private var resultRanAt: Date? { store.scheduledResultStart(message) }
 
-    private func offerShown(_ offer: NativeRuleOffer) -> Bool { store.ruleOfferInForce(offer, messageID: message.id) }
+    private func offerShown(_ offer: NativeRuleOffer) -> Bool {
+        conversationID.map { store.ruleOfferInForce(offer, conversationID: $0) } ?? store.ruleOfferInForce(offer, messageID: message.id)
+    }
 
     private var shownBlocks: [NativeDisplayBlock] {
         NativeTaskTranscript.visibleBlocks(in: message, companionThread: companionThread, shows: offerShown)
