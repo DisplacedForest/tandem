@@ -25,8 +25,6 @@ enum NativeCompanionPromise {
         return finished
     }
 
-    static let nothingHappened = "Nothing was looked up or changed."
-
     static func undone(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
         guard result.state == .completed else { return result }
         var checkpoint = try NativeDSHWorker.restored(result.checkpoint)

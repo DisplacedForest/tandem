@@ -773,7 +773,6 @@ enum NativeCompanionWorker {
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
                        notices: [String] = [], usedNoTool: Bool = false) throws -> NativeTaskStepResult {
-        let text = usedNoTool ? NativeCompanionPromise.nothingHappened + "\n\n" + text : text
         let title = cut(assignment.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", scalars: NativeResourcePolicy.headingCharacters)
         var done = checkpoint
         done.pending = nil

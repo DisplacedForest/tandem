@@ -51,14 +51,12 @@ enum OngoingWorkFixture {
 
     static let refusedTitle = "Ask the nursery when the plum trees arrive"
     static let refusedReply = "I can't reach the nursery's ordering service, so I couldn't find out when the plum trees arrive."
-    static let sumTitle = "Work out 15 percent of 240"
-    static let sumReply = "15 percent of 240 is 36."
     static let writtenTitle = "Write a guide to looking after garden tools over the winter"
     static let writtenReply = "# Looking after garden tools over the winter\n\nClean and dry every tool before you put it away, so nothing rusts.\n\n## Blades\n\nSharpen them, then wipe on a little oil."
 
     static func noToolReferences(conversationID: String) throws -> [NativeTaskReference] {
         let checkpoint = NativeCompanionCheckpoint()
-        return try [(refusedTitle, refusedReply, true), (sumTitle, sumReply, true), (writtenTitle, writtenReply, false)].map { title, reply, usedNoTool in
+        return try [(refusedTitle, refusedReply, true), (writtenTitle, writtenReply, false)].map { title, reply, usedNoTool in
             let step = try NativeCompanionWorker.report(checkpoint, assignment: title, text: reply, keep: !usedNoTool, usedNoTool: usedNoTool)
             return try reference(conversationID: conversationID, title: title, workerType: "companion", state: step.state.rawValue,
                                  result: try NativeTaskStore.object(step.result ?? Data()), checkpoint: try NativeTaskStore.object(step.checkpoint))

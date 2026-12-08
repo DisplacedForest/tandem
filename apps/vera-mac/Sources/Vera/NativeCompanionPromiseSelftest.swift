@@ -119,16 +119,15 @@ enum NativeCompanionPromiseFixture {
     }
 
     static func repliedShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String) throws {
-        let expected = "Nothing was looked up or changed.\n\n" + reply
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
-        try require(record.state == .completed && text == expected && checkpoint.failureReason == nil && checkpoint.note == nil,
-                    "\(label): it ends with the sentence and then the reply, and keeps no note of it: \(record.state) \(text) \(checkpoint.note?.text ?? "-")")
+        try require(record.state == .completed && text == reply && checkpoint.failureReason == nil && checkpoint.note == nil,
+                    "\(label): it ends with the reply and nothing added, and keeps no note of it: \(record.state) \(text) \(checkpoint.note?.text ?? "-")")
         try require(try delivered(harness, record) == 1, "\(label): one result is delivered")
         let shown = try shown(record)
-        try require(shown.message?.hasSuffix(expected) == true && !shown.finished, "\(label): the conversation gets the sentence and then the reply: \(shown.message ?? "-")")
+        try require(shown.message == "**" + (shown.card.title) + "**\n\n" + reply && !shown.finished, "\(label): the conversation gets the title and the reply, nothing else: \(shown.message ?? "-")")
         try require(shown.card.statusTitle == "Replied" && shown.card.statusIcon == .chat && shown.card.listGlyph == .replied && shown.card.listState("Ready to open") == "Replied"
-                    && shown.card.answer == expected && shown.card.milestone.isEmpty && shown.artifact == nil,
+                    && shown.card.answer == reply && shown.card.milestone.isEmpty && shown.artifact == nil,
                     "\(label): the card and the list say it replied, with no checkmark, no failure and no document: \(shown.card.statusTitle) \(shown.card.answer ?? "-")")
         try require(shown.phase == .replied && shown.phase.words == "replied without looking anything up or changing anything" && !shown.phase.ongoing,
                     "\(label): the companion is told what it did: \(shown.phase.words)")
