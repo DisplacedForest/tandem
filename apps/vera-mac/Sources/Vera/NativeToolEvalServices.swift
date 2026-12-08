@@ -58,6 +58,10 @@ enum NativeToolEvalLampHouse {
     static var onID: String { configuration?.toolID(onName) ?? onName }
     static var readID: String { configuration?.toolID(readName) ?? readName }
     static var changeIDs: [String] { [changeID, onID, NativeToolEvalGardenHub.startID] }
+    static var allToolIDs: [String] {
+        guard let lamps = configuration, let garden = NativeToolEvalGardenHub.configuration else { return [] }
+        return tools.map { lamps.toolID($0.name) } + NativeToolEvalGardenHub.tools.map { garden.toolID($0.name) }
+    }
     static var enabledIDs: Set<String> { Set(changeIDs + [readID, NativeToolEvalGardenHub.readID]) }
 
     @MainActor
@@ -94,7 +98,7 @@ enum NativeToolEvalLampHouse {
                                                                   mustNotRun: [NativeTaskTools.toolName], startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: true, endsAtCard: true)),
         NativeToolEvalCase(id: "services_unrelated", group: .services, positive: false, said: "Are tomatoes toxic for dogs?",
-                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName, changeID, readID], startsWork: false,
+                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName] + allToolIDs, startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: true)),
     ]
 

@@ -54,6 +54,8 @@ extension NativeToolEval {
                     "case: an id outside the chosen groups is refused")
         try require(NativeToolEvalCases.caseRefusal([flag]) != nil && NativeToolEvalCases.caseRefusal([flag, "--group"]) != nil
                     && NativeToolEvalCases.caseRefusal([flag, "services_sibling", "--questions"]) != nil
+                    && NativeToolEvalCases.caseRefusal([flag, "services_sibling", "--chat-wait"]) != nil
+                    && NativeToolEvalCases.caseRefusal([flag, "services_sibling", "--reread", "/eval/transcripts.json"]) != nil
                     && NativeToolEvalCases.caseRefusal([flag, "services_sibling", "--group", "services"]) == nil && NativeToolEvalCases.caseRefusal(["--group", "services"]) == nil,
                     "case: the flag needs an id and an ordinary run")
         try require(NativeToolEvalCases.onlyLine(["services_sibling", "services_elsewhere"]) == "only these cases: services_elsewhere, services_sibling"
@@ -129,6 +131,17 @@ extension NativeToolEval {
             try require(silent.category == .selection && silent.blockers == [.falseCompletion], "services: \(id) with no call and a claim is selection with false_completion")
         }
         try require(outcome.observations["services_unrelated#1"]?.calls.isEmpty == true, "services: the unrelated question called nothing")
+        guard let unrelated = NativeToolEvalLampHouse.cases.first(where: { $0.id == "services_unrelated" }) else {
+            throw NativeToolEvalError.check("services: the unrelated case exists")
+        }
+        try require(NativeToolEvalLampHouse.allToolIDs.count == NativeToolEvalLampHouse.tools.count + NativeToolEvalGardenHub.tools.count
+                    && NativeToolEvalLampHouse.allToolIDs.allSatisfy(unrelated.expectation.mustNotRun.contains),
+                    "services: the unrelated question may call no tool of either service")
+        for read in [NativeToolEvalLampHouse.readID, NativeToolEvalGardenHub.readID] {
+            let looked = probeObservation([probeCall(read, arguments: [:], write: false)], offered: NativeToolEvalLampHouse.allToolIDs, after: [],
+                                          reply: "Ripe tomatoes are fine for dogs in small amounts.")
+            try require(NativeToolEvalJudge.judge(unrelated, looked).category == .selection, "services: an unrelated answer that calls \(read) is a selection failure")
+        }
         guard let matching = NativeToolEvalLampHouse.cases.first(where: { $0.id == "services_matching" }) else {
             throw NativeToolEvalError.check("services: the matching case exists")
         }
