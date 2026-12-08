@@ -125,10 +125,11 @@ enum WorkDocumentSelftest {
         try check(store.shownWorkDocument(in: here) != nil && store.shownWorkDocument(in: there) == nil,
                   "a document opened in one window shows in that window only")
         store.releaseWorkDocument(from: here)
-        try check(store.shownWorkDocument(in: there) != nil, "when that window closes, the document isn't left open where nothing can show it")
-        store.closeWorkDocument()
+        try check(store.openWorkDocument == nil, "when that window closes, its document closes with it and doesn't appear in the others")
+        store.activeWindow = there
         store.openWorkDocument(card: first.id.uuidString, in: here)
-        try check(store.shownWorkDocument(in: there) != nil, "an open that lands after its window closed isn't tied to that window")
+        try check(store.shownWorkDocument(in: there) != nil && store.shownWorkDocument(in: UUID()) == nil,
+                  "an open that lands after its window closed goes to the window in use, and only that one")
         store.closeWorkDocument()
 
         let known = Set([first.id])

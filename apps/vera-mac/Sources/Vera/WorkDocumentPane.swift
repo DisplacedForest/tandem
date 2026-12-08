@@ -103,7 +103,10 @@ extension ChatStore {
         openWorkDocument = OpenWorkDocument(referenceID: id, artifact: nil, conversationID: conversationID, pane: open(window))
     }
 
-    private func open(_ window: UUID?) -> UUID? { window.flatMap { closedWindows.contains($0) ? nil : $0 } }
+    private func open(_ window: UUID?) -> UUID? {
+        guard let window, closedWindows.contains(window) else { return window }
+        return activeWindow.flatMap { closedWindows.contains($0) ? nil : $0 }
+    }
 
     func openWorkDocument(_ artifact: NativeResearchArtifact, in window: UUID? = nil) {
         guard let conversationID = selectedID else { return }
@@ -117,7 +120,7 @@ extension ChatStore {
     func releaseWorkDocument(from window: UUID) {
         closedWindows.insert(window)
         if activeWindow == window { activeWindow = nil }
-        if openWorkDocument?.pane == window { openWorkDocument?.pane = nil }
+        if openWorkDocument?.pane == window { openWorkDocument = nil }
     }
 
     func openStartedDocument(known: Set<UUID>) {
