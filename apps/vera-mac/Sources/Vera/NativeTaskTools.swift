@@ -76,6 +76,10 @@ enum NativeTaskTools {
                     let assignment = objective.trimmingCharacters(in: .whitespacesAndNewlines)
                     do {
                         request = try await general(assignment)
+                        if case .string(let title)? = arguments["title"] {
+                            let titled = request.titled(title)
+                            if ChatStore.fitsStore(titled, profile: profile) { request = titled }
+                        }
                         try Task.checkCancellation()
                     } catch let refusal as NotStarted {
                         return .object(["message": .string(refusal.message), "started": .bool(false)])
