@@ -1855,8 +1855,9 @@ extension NativeToolEval {
                 try require(ruleRefused && !ruleApplied && workDelivered,
                             "companion: a rule change nobody asked for is refused and the work still runs")
             case "handed-asked-in-words":
-                try require(handed?.askedInWords == true && handed?.effects.isEmpty == true && handed?.applied.isEmpty == true,
-                            "companion: work that asked in words proposed nothing and sent nothing")
+                try require(handed?.askedInWords == true && handed?.effects.isEmpty == true && handed?.applied.isEmpty == true
+                            && handed?.state == NativeTaskState.failed.rawValue && handed?.failed == false,
+                            "companion: work that asked in words proposed nothing, sent nothing and is shown as not finished, without counting as broken")
             case "handed-foreground-correction":
                 try require(result.correctionRounds == 1 && result.firstPass == false && result.category == .pass,
                             "companion: a hand-off that needed one correction before it started does not count as first pass")

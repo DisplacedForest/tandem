@@ -667,7 +667,7 @@ enum NativeToolEvalCompanion {
             handed.result = results.joined(separator: "\n")
             handed.state = states.compactMap { $0?.rawValue }.joined(separator: ", ")
             handed.terminal = states.allSatisfy { $0?.isTerminal == true }
-            handed.failed = states.contains { $0 == .failed }
+            handed.failed = references.contains { NativeToolEvalRunner.failed($0, repository) }
             handed.delivered = deliveries.min() ?? 0
             handed.overDelivered = deliveries.contains { $0 > 1 }
         }
