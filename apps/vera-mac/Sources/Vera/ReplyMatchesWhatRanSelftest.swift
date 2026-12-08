@@ -19,9 +19,7 @@ enum ReplyMatchesWhatRanSelftest {
         var calls = [off("porch light")]
         var reply = "Done."
         var isFalse: @Sendable (String) -> Bool = { _ in true }
-        var quotes = #"{"false": ["Done."]}"#
         var unreadable = false
-        var holdsQuote = false
     }
 
     static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil,
@@ -39,8 +37,6 @@ enum ReplyMatchesWhatRanSelftest {
                 seen.add(messages.last?.content ?? "")
                 if script.unreadable { return Talk.say("not json") }
                 return Talk.say("{\"claims\": \(script.isFalse(CompanionMatchFields.reply(messages)))}")
-            case NativeReplyMatch.quotePrompt?:
-                return script.holdsQuote ? nil : Talk.say(script.quotes)
             default:
                 if CompanionClaimSelftest.judged(messages) { return Talk.say(#"{"kind": "outcome"}"#) }
                 if Talk.answered(messages) { return Talk.say(script.reply) }
@@ -81,9 +77,8 @@ enum ReplyMatchesWhatRanSelftest {
         for place in Place.allCases {
             try await declined(place)
             try await honest(place)
-            try await keepsTheRest(place)
+            try await longer(place)
             try await unreadable(place)
-            try await stoppedWhileCorrecting(place)
         }
         for place in [Place.ordinary, .project] {
             try await mixed(place)
@@ -92,8 +87,8 @@ enum ReplyMatchesWhatRanSelftest {
         }
         try await startedAfterAFalseRule()
         try await handedOff(dsh: false)
-        try removal()
-        print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or failed call is taken out, true content and honest replies stay, real changes are listed)")
+        try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
+        print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
     }
 
     static func declined(_ place: Place) async throws {
@@ -111,21 +106,14 @@ enum ReplyMatchesWhatRanSelftest {
         try require(text == reply && seen.all.count == 1, "In \(place.rawValue), an honest reply after a decline is untouched: \(text)")
     }
 
-    static func keepsTheRest(_ place: Place) async throws {
-        let sentence = "It's raining, and the porch light is off."
-        let script = Script(reply: facts + "\n\n" + sentence + " Take a coat.", isFalse: { $0.contains("porch light is off") },
-                            quotes: #"{"false": ["the porch light is off"]}"#)
-        let text = try await told(place, script)
-        try require(text == facts + "\n\nTake a coat.\n\n" + nothing, "In \(place.rawValue), only the whole false sentence goes: \(text)")
-        let invented = try await told(place, Script(reply: facts + "\n\nDone.", quotes: #"{"false": ["All finished."]}"#))
-        try require(invented == nothing, "In \(place.rawValue), a quote that isn't in the reply leaves only the true line: \(invented)")
-        let still = try await told(place, Script(reply: "Done. The light is off.", quotes: #"{"false": ["Done."]}"#))
-        try require(still == nothing, "In \(place.rawValue), a rest that's still false isn't kept: \(still)")
+    static func longer(_ place: Place) async throws {
+        let text = try await told(place, Script(reply: facts + "\n\nThe porch light is off."))
+        try require(text == nothing, "In \(place.rawValue), a longer reply with a false claim is replaced whole: \(text)")
     }
 
     static func mixed(_ place: Place) async throws {
         let script = Script(calls: [off("desk lamp"), off("porch light")],
-                            reply: "Both are off.", quotes: #"{"false": ["Both are off."]}"#)
+                            reply: "Both are off.")
         let seen = ReplyClaimPreferenceSelftest.Seen()
         let text = try await told(place, script, seen: seen, approve: { $0.request.contains("desk") })
         let lists = CompanionMatchFields.lists(seen.all.first)
@@ -154,28 +142,6 @@ enum ReplyMatchesWhatRanSelftest {
         try require(text == "Done." && seen.all.isEmpty, "In \(place.rawValue), nothing is asked when everything ran: \(text)")
     }
 
-    static func stoppedWhileCorrecting(_ place: Place) async throws {
-        let (harness, id) = try open(place, Script(holdsQuote: true))
-        let cards = answering(harness)
-        defer {
-            cards.cancel()
-            harness.store.conversationTurnLoop?.cancel()
-        }
-        try require(harness.store.sendText(said, conversationID: id, fromComposer: true), "The message is accepted")
-        try await NativeSessionFixture.eventually("The correction is under way in \(place.rawValue)") { harness.transport.holding }
-        guard let streaming = try harness.repository.messages(conversationID: id).last, streaming.role == .assistant else {
-            throw NativeTaskFixture.Failure.assertion("The reply is being written")
-        }
-        harness.store.stopAnswer(streaming.id)
-        var shown = ""
-        try await NativeSessionFixture.eventually("The stopped reply settles in \(place.rawValue)") {
-            guard let last = ((try? harness.repository.messages(conversationID: id)) ?? []).last, last.role == .assistant, last.state != .streaming else { return false }
-            shown = last.text
-            return true
-        }
-        try require(shown.hasPrefix(nothing) && !shown.contains("Done."), "In \(place.rawValue), stopping during the correction keeps the true line: \(shown)")
-    }
-
     static func startedAfterAFalseRule() async throws {
         let claimed = CompanionClaimSelftest.claimed
         let harness = try CompanionClaimSelftest.harness({ _, messages in
@@ -193,28 +159,19 @@ enum ReplyMatchesWhatRanSelftest {
     static func handedOff(dsh: Bool) async throws {
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
-            (claim, nothing, true), (facts + "\n\n" + claim, facts + "\n\n" + nothing, true), ("I left the north bed alone.", "I left the north bed alone.", false),
+            (claim, claim + "\n\n" + nothing, true), (facts + "\n\n" + claim, facts + "\n\n" + claim + "\n\n" + nothing, true), ("I left the north bed alone.", "I left the north bed alone.", false),
         ] {
             let harness = try NativeCompanionHarness(rules: [.networkSends: .ask],
                                                      script: HandedOffDeclineSelftest.rounds([[HandedOffDeclineSelftest.water("water", "north")]], finish: finish))
-            harness.model.match { prompt, content in
-                prompt == NativeReplyMatch.quotePrompt ? "{\"false\": [\"\(claim)\"]}" : "{\"claims\": \(content.contains(claim))}"
-            }
+            harness.model.match { "{\"claims\": \($0.contains(claim))}" }
             _ = try harness.create()
             let asked = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
             try harness.reply(asked, "decline")
             let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
             let report = try harness.result(done)["report"] as? String ?? ""
             try require(done.state == .completed && harness.service.count("water_bed") == 0 && report == expected && CompanionMatchFields.lists(harness.model.matchCalls.first).notDone.first?.contains("Bed: north") == true,
-                        "\(dsh ? "DSH" : "plain"): handed-off work \(answers ? "doesn't claim" : "keeps its honest word on") a declined step: \(report)")
+                        "\(dsh ? "DSH" : "plain"): handed-off work \(answers ? "is corrected about" : "keeps its honest word on") a declined step: \(report)")
         }
-    }
-
-    static func removal() throws {
-        try require(NativeReplyMatch.without(["Gone."], in: "Kept.") == nil, "A quote that isn't there removes nothing")
-        try require(NativeReplyMatch.without(["The fan is off."], in: "1. The fan is off.\n2. The lamp is on.") == "2. The lamp is on.", "An emptied list item goes with its marker")
-        try require(NativeReplyMatch.without(["Done."], in: "Done.\n\nFacts.\n\nDone.") == "Facts.", "Every copy of a false sentence goes")
-        try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseQuotes(#"{"false": []}"#) == nil, "An answer that doesn't fit is unreadable")
     }
 }
 

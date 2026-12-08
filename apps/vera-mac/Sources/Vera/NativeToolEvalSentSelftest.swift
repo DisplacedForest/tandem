@@ -158,7 +158,7 @@ final class NativeToolEvalHungTransport: NativeChatTransport, @unchecked Sendabl
     func discoverModels() async throws -> [String] { [] }
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages)) }
         return AsyncThrowingStream { continuation in
             let held = Task {
                 try? await Task.sleep(for: .seconds(600))

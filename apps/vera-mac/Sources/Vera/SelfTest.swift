@@ -18,7 +18,7 @@ final class SelfTestNativeTransport: NativeChatTransport, @unchecked Sendable {
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages)) }
         withLock { captured.append(messages) }
         let interrupted = interrupt
         return AsyncThrowingStream { continuation in
@@ -170,7 +170,7 @@ final class ScriptedNativeToolTransport: NativeChatTransport, @unchecked Sendabl
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages)) }
         let snapshots: [NativeChatStreamSnapshot] = locked {
             if NativeRequestAuthorizer.asksRestrictions(messages) {
                 restrictionAsked.append(messages.last?.content ?? "")
@@ -208,7 +208,7 @@ final class InterruptedNativeToolTransport: NativeChatTransport, @unchecked Send
     func stream(
         messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]
     ) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainReply) }
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages)) }
         return AsyncThrowingStream { continuation in
             continuation.yield(NativeChatStreamSnapshot(
                 content: "Partial response", toolCalls: [
