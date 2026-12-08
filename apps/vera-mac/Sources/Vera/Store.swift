@@ -2995,8 +2995,7 @@ final class ChatStore: ObservableObject {
                 let systemPrompt = composeSystem(openingRules, preferences)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
-                    let step = stepPreferences.next(rules: rules)
-                    return (composeSystem(rules, step.preferences), step.fits)
+                    return (composeSystem(rules, stepPreferences.next()), rules != nil)
                 }.placed(chatRulePlaces(for: id))
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,

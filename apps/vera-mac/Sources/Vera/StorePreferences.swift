@@ -32,13 +32,15 @@ final class NativeStepPreferences: @unchecked Sendable {
         self.read = read
     }
 
-    func next(rules: String?) -> (preferences: [String], fits: Bool) {
+    func next() -> [String] {
         let fresh = try? read()
-        let current = lock.withLock { () -> [String] in
-            if let fresh { last = fresh }
+        return lock.withLock {
+            if let fresh {
+                let active = Set(fresh)
+                last = opening.filter { active.contains($0) }
+            }
             return last
         }
-        return (current, rules != nil || current != opening)
     }
 }
 

@@ -51,10 +51,12 @@ final class NativeStepPreferenceBox: @unchecked Sendable {
 extension NativeRulePromptSelftest {
     static func placesAndPreferences() async throws {
         try await readerPlaces()
+        try await companionPlaces()
         try await workerPlaces()
         try stepPreferenceHolder()
-        try await preferenceBudget()
         try await preferencesPerStep()
+        try await preferenceNextReply()
+        try await preferenceEdited()
     }
 
     static func why(_ scope: NativeRuleScope) -> NativeRuleWhy {
@@ -126,53 +128,106 @@ extension NativeRulePromptSelftest {
     static func stepPreferenceHolder() throws {
         let box = NativeStepPreferenceBox(["Use metric units.", "Reply in French."])
         let holder = NativeStepPreferences(opening: ["Use metric units.", "Reply in French."]) { try box.read() }
-        let same = holder.next(rules: nil)
-        try require(same.preferences == ["Use metric units.", "Reply in French."] && !same.fits, "unchanged preferences with no rules need no refitting")
-        box.set(["Use metric units."])
-        try require(holder.next(rules: nil).preferences == ["Use metric units."], "a preference removed mid-reply is gone from the next step")
+        try require(holder.next() == ["Use metric units.", "Reply in French."], "unchanged preferences are sent as they were")
+        box.set(["Use metric units.", "Keep replies short."])
+        try require(holder.next() == ["Use metric units."], "a removal applies mid-reply and an addition waits for the next reply")
         box.fail()
-        let failed = holder.next(rules: nil)
-        try require(failed.preferences == ["Use metric units."] && failed.fits, "a failed read keeps the last list it read, so a removed preference stays gone")
-        try require(holder.next(rules: "Rules.").fits, "a step with rules is always fitted")
+        try require(holder.next() == ["Use metric units."], "a failed read keeps the last list, so a removed preference stays gone")
     }
 
-    static func preferenceBudget() async throws {
-        let compose: @Sendable ([String]) -> String = { preferences in "Base." + (preferences.isEmpty ? "" : "\n\n" + preferences.joined(separator: "\n")) }
-        func run(_ added: String, earlier: String) async throws -> (requests: [[NativeChatMessage]], message: String) {
-            let box = NativeStepPreferenceBox([])
-            let holder = NativeStepPreferences(opening: []) { try box.read() }
-            let look = definition("look") { box.set([added]) }
-            let transport = ScriptedNativeToolTransport(rounds: [
-                [NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "look-1", name: "look", arguments: "{}")], finishReason: "tool_calls")],
-                [NativeChatStreamSnapshot(content: "Done.", toolCalls: [], finishReason: "stop")],
-            ])
-            let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [look]), contextTokens: { 1_500 }, outputTokens: 500)
-                .refreshing {
-                    let step = holder.next(rules: nil)
-                    return (compose(step.preferences), step.fits)
-                }
-            var history = [NativeChatMessage(role: "system", content: compose([]))]
-            if !earlier.isEmpty { history += [NativeChatMessage(role: "user", content: earlier), NativeChatMessage(role: "assistant", content: earlier)] }
-            history.append(NativeChatMessage(role: "user", content: "Look it up"))
-            var message = ""
-            do {
-                for try await _ in loop.stream(messages: history, model: "local-model", enabledToolIDs: ["look"]) {}
-            } catch { message = error.localizedDescription }
-            return (transport.histories, message)
+    @MainActor
+    static func preferenceNextReply() async throws {
+        let repository = try NativePreferencesSelftest.tracked()
+        let preferences = NativePreferenceStore(database: repository.database)
+        let added = "Write every measurement in metric and explain each conversion."
+        let look = definition("look") { _ = try? preferences.add(statement: added) }
+        let transport = NativeRuleStepTransport(tool: "look")
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
+                              nativeEnabledToolIDs: ["look"], nativeToolRegistry: NativeToolRegistry(definitions: [look]), artifactPersistenceEnabled: false)
+        store.newConversation()
+        try await reply(store, "Look it up")
+        try await reply(store, "And again")
+        let steps = transport.stepSystems
+        try require(steps.count >= 3, "both replies took their steps")
+        try require(!steps[0].contains(added) && !steps[1].contains(added), "a preference added during a reply is not picked up by that reply's later steps")
+        try require(steps[2].contains(added), "a preference added during one reply is in the next reply's opening")
+    }
+
+    @MainActor
+    static func preferenceEdited() async throws {
+        let repository = try NativePreferencesSelftest.tracked()
+        let preferences = NativePreferenceStore(database: repository.database)
+        let old = try preferences.add(statement: "Use metric units.")
+        let oldID = old.id
+        let look = definition("look") {
+            _ = try? preferences.remove(id: oldID)
+            _ = try? preferences.add(statement: "Use imperial units.")
         }
-        let room = NativeToolResultBudget.promptRoom(1_500, 500)
-        let earlier = String(repeating: "Earlier talk. ", count: 250)
-        let medium = String(repeating: "Write every measurement in metric. ", count: 20)
-        let fitted = try await run(medium, earlier: earlier)
-        try require(fitted.requests.count == 2 && fitted.requests[0].contains { $0.content == earlier },
-                    "a step whose preferences didn't change is sent as before")
-        try require(fitted.requests[1].first?.content.contains(medium) == true && !fitted.requests[1].contains { $0.content == earlier }
-                    && NativeToolResultBudget.size(fitted.requests[1]) <= room,
-                    "a preference added mid-reply refits the next request, dropping older talk first")
-        let huge = String(repeating: "Write every measurement in metric and explain each conversion in full. ", count: 400)
-        let refused = try await run(huge, earlier: "")
-        try require(refused.requests.count == 1 && refused.message == NativeRulePrompt.tooLargeMessage,
-                    "a preference added mid-reply that can't fit stops the next request instead of sending it oversized: \(refused.message)")
+        let transport = NativeRuleStepTransport(tool: "look")
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
+                              nativeEnabledToolIDs: ["look"], nativeToolRegistry: NativeToolRegistry(definitions: [look]), artifactPersistenceEnabled: false)
+        store.newConversation()
+        try await reply(store, "Look it up")
+        try await reply(store, "And again")
+        let steps = transport.stepSystems
+        try require(steps.count >= 3 && steps[0].contains("Use metric units."), "the reply opens with the saved preference")
+        try require(!steps[1].contains("Use metric units.") && !steps[1].contains("Use imperial units."),
+                    "a preference edited mid-reply drops the old statement for the rest of the reply and leaves the new one for later")
+        try require(steps[2].contains("Use imperial units.") && !steps[2].contains("Use metric units."), "the edited preference is in the next reply's opening")
+    }
+
+    @MainActor
+    static func reply(_ store: ChatStore, _ text: String) async throws {
+        try NativeTaskFixture.require(store.sendText(text, fromComposer: true), "The message sends")
+        try await settled(store)
+    }
+
+    @MainActor
+    static func settled(_ store: ChatStore) async throws {
+        try await Task.sleep(for: .milliseconds(20))
+        try await NativePreferencesSelftest.eventually("The stepped turn settles") {
+            for (messageID, request) in store.turnConfirmations {
+                store.resolveTurnConfirmation(messageID, decision: .allowOnce, requestID: request.id, token: store.turnConfirmationTokens[messageID])
+            }
+            return store.turnExecutions.isEmpty && store.selected?.messages.last?.role == .assistant && store.selected?.messages.last?.state != .streaming
+        }
+    }
+
+    @MainActor
+    static func companionPlaces() async throws {
+        let repository = try NativePreferencesSelftest.tracked()
+        let transport = NativePreferenceStubTransport(classifierReply: "{}")
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
+                              nativeAssistantName: "Ada", artifactPersistenceEnabled: false)
+        store.loadDotProfile()
+        store.skipDotSetup()
+        store.ensureVeraThread()
+        guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("Rules in requests: the companion's conversation exists") }
+        let direct = RefusalCopy.forModel(why(.conversation(thread)), places: store.chatRulePlaces(for: thread))
+        try require(direct.contains("'s thread") && !direct.contains(RuleRows.thisChat),
+                    "a turn in the companion's conversation reads its rule with the thread wording, never in this chat: \(direct)")
+        func turnReads() -> [String] {
+            store.conversationTurns.filter { $0.conversationID == thread }.map { turn in
+                RefusalCopy.forModel(why(.conversation(turn.conversationID)), places: store.chatRulePlaces(for: turn.conversationID))
+            }
+        }
+        store.openVeraThread()
+        try NativeTaskFixture.require(store.sendText("Hello", fromComposer: true), "The companion message sends")
+        try await NativePreferencesSelftest.eventually("The companion turn settles") {
+            store.turnExecutions.isEmpty && store.conversations.first { $0.id == thread }?.messages.last?.role == .assistant
+        }
+        let typed = turnReads()
+        try require(!typed.isEmpty && typed.allSatisfy { $0.contains("'s thread") && !$0.contains(RuleRows.thisChat) },
+                    "a message typed in the companion's conversation reads the thread wording: \(typed)")
+        store.companionDraft = "Hello again"
+        try NativeTaskFixture.require(store.sendCompanion(), "The quick ask sends")
+        try await NativePreferencesSelftest.eventually("The quick ask settles") {
+            store.turnExecutions.isEmpty && store.conversationTurns.filter { $0.conversationID == thread }.count == typed.count + 1
+                && store.conversations.first { $0.id == thread }?.messages.last?.role == .assistant
+        }
+        let asked = turnReads()
+        try require(asked.count == typed.count + 1 && asked.allSatisfy { $0.contains("'s thread") && !$0.contains(RuleRows.thisChat) },
+                    "a quick ask lands in the companion's conversation and reads the thread wording: \(asked)")
     }
 
     @MainActor
