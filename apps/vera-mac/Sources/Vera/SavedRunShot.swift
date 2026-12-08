@@ -215,7 +215,7 @@ enum SavedRunShot {
         let store = try emptyStore(scratch)
         let config = fixtureConfig()
         if request.view == list {
-            let references = try request.stores.flatMap { try read($0, conversation: nil, needsConversation: false).references.reversed() }
+            let references = try request.stores.flatMap { try SavedRunShot.read($0, conversation: nil, needsConversation: false).references.reversed() }
             guard !references.isEmpty else {
                 throw Refused(description: "The saved runs hold no work to list, so no picture was drawn.")
             }
@@ -242,11 +242,11 @@ enum SavedRunShot {
         guard let path = request.stores.first else {
             throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
         }
-        let read = try read(path, conversation: request.conversation, needsConversation: true)
-        guard let saved = read.conversation else {
+        let loaded = try SavedRunShot.read(path, conversation: request.conversation, needsConversation: true)
+        guard let saved = loaded.conversation else {
             throw Refused(description: "The saved run in \(path) has no messages, so no picture was drawn.")
         }
-        let references = read.references
+        let references = loaded.references
         store.nativeTaskReferences = references
         if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
         let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
