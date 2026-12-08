@@ -95,6 +95,12 @@ struct NativeServiceGrantService: Sendable {
     let tools: [NativeServiceGrantTool]
 }
 
+struct NativeServiceGrantPeer: Equatable, Sendable {
+    let tag: String
+    let name: String
+    let host: String?
+}
+
 struct NativeServiceGrantProposal: Equatable, Sendable {
     let service: Int
     let tool: String
@@ -245,7 +251,55 @@ enum NativeServiceGrants {
         }
     }
 
-    static func candidate(_ proposal: NativeServiceGrantProposal, services: [NativeServiceGrantService]) -> NativeServiceGrantCandidate? {
+    static func peers(_ servers: [NativeMCPServerConfiguration]) -> [NativeServiceGrantPeer] {
+        servers.map { NativeServiceGrantPeer(tag: $0.ruleTag, name: NativeToolRepair.plain($0.name), host: $0.endpoint.host) }
+    }
+
+    static func lookalikes(_ value: NativeJSONValue) -> [NativeJSONValue] {
+        func scalars(_ value: NativeJSONValue) -> [NativeJSONValue] {
+            switch value {
+            case .string(let text):
+                var found: [NativeJSONValue] = []
+                if text == RuleRows.emptyValue { found.append(.null) }
+                if text == "true" || text == "false" { found.append(.bool(text == "true")) }
+                if let number = Double(text), RuleRows.shownValue(.number(number)) == text { found.append(.number(number)) }
+                if let data = text.data(using: .utf8), let parsed = try? NativeJSONValue.piRead(data), case .object = parsed,
+                   NativeEffectProposal.canonicalArguments(parsed) == text { found.append(parsed) }
+                if text.contains(RuleRows.listJoiner) {
+                    found.append(.array(text.components(separatedBy: RuleRows.listJoiner).map { NativeJSONValue.string($0) }))
+                }
+                return found
+            case .null, .bool, .number: return [.string(RuleRows.shownValue(value))]
+            case .object: return [.string(NativeEffectProposal.canonicalArguments(value))]
+            case .array(let items) where items.count > 1: return [.string(RuleRows.shownValue(value))]
+            case .array: return []
+            }
+        }
+        let base: [NativeJSONValue]
+        if case .array(let items) = value, items.count == 1 { base = [items[0]] + scalars(items[0]) } else { base = [value] + scalars(value) }
+        if case .array(let items) = value, items.count > 1 { return scalars(value) }
+        let wrapped = base.compactMap { item -> NativeJSONValue? in
+            if case .array = item { return nil }
+            return .array([item])
+        }
+        return (base + wrapped).filter { !NativeServiceConditions.same($0, value) }
+    }
+
+    static func unmistakable(_ value: NativeJSONValue, as name: String, in validator: NativeMCPJSONSchema) -> Bool {
+        !lookalikes(value).contains { validator.admits($0, as: name) }
+    }
+
+    static func visible(_ value: NativeJSONValue) -> Bool {
+        switch value {
+        case .string(let text): return RuleRows.visible(text)
+        case .array(let items): return items.allSatisfy(visible)
+        case .object(let members): return members.allSatisfy { RuleRows.visible($0.key) && visible($0.value) }
+        case .number, .bool, .null: return true
+        }
+    }
+
+    static func candidate(_ proposal: NativeServiceGrantProposal, services: [NativeServiceGrantService],
+                          peers: [NativeServiceGrantPeer]? = nil) -> NativeServiceGrantCandidate? {
         guard services.indices.contains(proposal.service - 1) else { return nil }
         let service = services[proposal.service - 1]
         let named = service.tools.filter { $0.remoteName.utf8.elementsEqual(proposal.tool.utf8) }
@@ -253,11 +307,14 @@ enum NativeServiceGrants {
         guard proposal.pinned.keys.allSatisfy(tool.validator.declares), proposal.free.allSatisfy(tool.validator.declares) else { return nil }
         guard tool.validator.isolatesProperties, proposal.pinned.allSatisfy({ tool.validator.admits($0.value, as: $0.key) }) else { return nil }
         guard proposal.pinned.values.allSatisfy(RuleRows.showsWhole) else { return nil }
+        guard proposal.pinned.allSatisfy({ unmistakable($0.value, as: $0.key, in: tool.validator) }) else { return nil }
+        guard proposal.pinned.allSatisfy({ RuleRows.visible($0.key) && visible($0.value) }), proposal.free.allSatisfy(RuleRows.visible) else { return nil }
         var made = NativeServiceGrantCandidate(tag: service.tag, toolID: tool.id, tool: tool.tool, pinned: proposal.pinned, free: proposal.free)
-        let namesakes = services.indices.filter { $0 != proposal.service - 1 && services[$0].name == service.name }
+        let everyone = peers ?? services.map { NativeServiceGrantPeer(tag: $0.tag, name: $0.name, host: $0.host) }
+        let namesakes = everyone.filter { $0.tag != service.tag && NativeMCPAuthority.sameName($0.name, service.name) }
         if !namesakes.isEmpty {
             guard let host = service.host?.lowercased(), !host.isEmpty,
-                  !namesakes.contains(where: { services[$0].host?.lowercased() == host }) else { return nil }
+                  !namesakes.contains(where: { $0.host?.lowercased() == host }) else { return nil }
             made.host = service.host
         }
         guard NativeServiceGrantCopy.question(made) != nil else { return nil }
@@ -265,13 +322,13 @@ enum NativeServiceGrants {
     }
 
     static func outcome(_ reply: NativeServiceGrantReply?, services: [NativeServiceGrantService], said: String,
-                        turnID: String) -> NativeServiceGrantOutcome {
+                        turnID: String, peers: [NativeServiceGrantPeer]? = nil) -> NativeServiceGrantOutcome {
         guard let reply else { return .none }
         switch reply {
         case .none: return .none
         case .unlimited: return .unlimited
         case .proposals(let proposals):
-            let valid = proposals.compactMap { candidate($0, services: services) }
+            let valid = proposals.compactMap { candidate($0, services: services, peers: peers) }
             let distinct = valid.filter { one in
                 valid.filter { $0.tag == one.tag && $0.toolID == one.toolID }.count == 1
             }
@@ -289,11 +346,11 @@ enum NativeServiceGrants {
     }
 
     static func propose(said: String, services: [NativeServiceGrantService], turnID: String, authorizer: NativeRequestAuthorizer,
-                        through chosen: NativeRequestAuthorizer.Transport? = nil) async -> NativeServiceGrantOutcome {
+                        through chosen: NativeRequestAuthorizer.Transport? = nil, peers: [NativeServiceGrantPeer]? = nil) async -> NativeServiceGrantOutcome {
         let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !services.isEmpty, !services.allSatisfy({ $0.tools.isEmpty }) else { return .none }
         let object = await authorizer.proposal(NativeServiceGrantPrompt.messages(said: words, services: services),
                                                validator: NativeServiceGrantPrompt.validator, through: chosen)
-        return outcome(NativeServiceGrantPrompt.reply(object), services: services, said: words, turnID: turnID)
+        return outcome(NativeServiceGrantPrompt.reply(object), services: services, said: words, turnID: turnID, peers: peers)
     }
 }

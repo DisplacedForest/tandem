@@ -913,6 +913,7 @@ final class ChatStore: ObservableObject {
             let msgs = try repository.messages(conversationID: id)
             conversations[idx].messages = msgs
             refreshPreferenceMarkers(conversationID: id)
+            reconcileServiceGrants(conversationID: id)
         } catch {
             chatConfigurationError = "Messages couldn't load: \(error.localizedDescription)"
         }

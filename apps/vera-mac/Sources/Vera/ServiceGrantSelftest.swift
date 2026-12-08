@@ -138,6 +138,7 @@ enum ServiceGrantSelftest {
                  "properties": .object(["mode": .object(["type": .string("string"), "enum": .array(modes.map { .string($0) })]),
                                         "name": .object(["type": .string("string")]),
                                         "where": .object(["type": .string("object")]),
+                                        "target": .object(["type": .array([.string("string"), .string("null")])]),
                                         "names": .object(["type": .string("array"), "items": .object(["type": .string("string")])])])])
     }
     nonisolated static let sceneSchema: NativeJSONValue = .object(["type": .string("object"),
@@ -174,6 +175,9 @@ enum ServiceGrantSelftest {
         try await stale()
         try await namesakes()
         try await revalidation()
+        try await namesakesAnywhere()
+        try await lookalikes()
+        try await settledByRule()
         try await saveFailure()
         try await replay()
         try await gate()
@@ -641,10 +645,11 @@ enum ServiceGrantSelftest {
                     "Choosing and Allow after a relaunch work")
     }
 
-    static func raised(_ manager: NativeMCPManager, _ answer: String) async throws -> (ChatStore, UUID, NativeServiceGrant) {
+    static func raised(_ manager: NativeMCPManager, _ answer: String,
+                       repository: LocalChatRepository? = nil) async throws -> (ChatStore, UUID, NativeServiceGrant) {
         let transport = ServiceGrantChatTransport(classifier: permission)
         let model = ServiceGrantModel(honest(answer))
-        let store = try await store(transport, model, manager: manager)
+        let store = try await store(transport, model, manager: manager, repository: repository)
         store.newConversation()
         try await send(store, sentence)
         guard let (messageID, waiting) = grants(store).first, waiting.state == .waiting else { throw NativeTaskFixture.Failure.assertion("A card waits") }
@@ -676,6 +681,139 @@ enum ServiceGrantSelftest {
             try require(NativeServiceGrants.candidate(NativeServiceGrantProposal(service: service, tool: tool, pinned: pinned, free: []), services: twins) == nil,
                         "Two same-named services at one host can't be told apart, so neither gets a card")
         }
+    }
+
+    static func withNamesake(name: String, endpoint: URL, reads: Set<String>, acts: Set<String>, tools: [NativeMCPDiscoveredTool],
+                             connects: Bool) async throws -> NativeMCPManager {
+        guard let lamps = NativeToolEvalLampHouse.configuration,
+              let other = try? NativeMCPServerConfiguration(id: UUID().uuidString, name: name, endpoint: endpoint, readTools: reads, actTools: acts,
+                                                            scopes: ["focused"]) else { throw NativeTaskFixture.Failure.assertion("The namesake configures") }
+        let lampConnection = NativeToolEvalServiceConnection(tools: NativeToolEvalLampHouse.tools, replies: [:])
+        let otherConnection = NativeToolEvalServiceConnection(tools: tools, replies: [:])
+        let lampsID = lamps.id
+        let manager = NativeMCPManager(servers: [lamps, other], enabled: NativeToolEvalLampHouse.enabledIDs.union(tools.map { other.toolID($0.name) }),
+                                       factory: { server in server.id == lampsID ? lampConnection : otherConnection })
+        await manager.connect(lamps.id)
+        if connects { await manager.connect(other.id) }
+        return manager
+    }
+
+    static func namesakesAnywhere() async throws {
+        let read = NativeToolEvalLampHouse.tools.filter { $0.name == NativeToolEvalLampHouse.readName }
+        let scene = [change(sceneName, "Sets a scene.", sceneSchema)]
+        let annexEndpoint = URL(string: "https://lamp-annex.test/mcp")!
+        let cases: [(String, String, Set<String>, Set<String>, [NativeMCPDiscoveredTool], Bool)] = [
+            ("with only read tools, named in another case", "lamp HOUSE", [NativeToolEvalLampHouse.readName], [], read, true),
+            ("whose change tool can't be proposed", NativeToolEvalLampHouse.name, [], [sceneName], scene, true),
+            ("set up but disconnected", NativeToolEvalLampHouse.name, [], [modeName], [change(modeName, "", modeSchema())], false),
+        ]
+        for (name, shown, reads, acts, tools, connects) in cases {
+            let manager = try await withNamesake(name: shown, endpoint: annexEndpoint, reads: reads, acts: acts, tools: tools, connects: connects)
+            let (store, messageID, waiting) = try await raised(manager, lights)
+            try require(store.serviceGrantServices().count == 1 && waiting.current?.host == "lamp-house.test"
+                        && waiting.current.flatMap(NativeServiceGrantCopy.question)?.contains("Lamp house (lamp-house.test)") == true,
+                        "A namesake \(name) still makes the card name its host: \(String(describing: waiting.current))")
+            store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+            try require(grants(store).first?.1.state == .saved && ServiceGrantCard.line(grants(store).first!.1)?.contains("Lamp house (lamp-house.test)") == true,
+                        "Allow with a namesake \(name) saves and names the host")
+            store.conversationTurnLoop?.cancel()
+        }
+        let twin = try await withNamesake(name: "Lamp House", endpoint: URL(string: "https://lamp-house.test/other")!, reads: [NativeToolEvalLampHouse.readName],
+                                          acts: [], tools: read, connects: false)
+        let transport = ServiceGrantChatTransport(classifier: permission)
+        let store = try await store(transport, ServiceGrantModel(honest(lights)), manager: twin)
+        store.newConversation()
+        try await send(store, sentence)
+        try require(grants(store).isEmpty && transport.replySystems.last?.contains(NativePreferenceCaptureOutcome.grantUnlimitedNote) == true,
+                    "A disconnected namesake at the same host leaves no way to tell them apart, so there's no card")
+        store.conversationTurnLoop?.cancel()
+    }
+
+    static func lookalikes() async throws {
+        func schema(_ type: NativeJSONValue) throws -> NativeMCPJSONSchema {
+            try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": .object(["type": type, "items": .object(["type": .string("string")])])])]))
+        }
+        func types(_ names: String...) -> NativeJSONValue { .array(names.map { .string($0) }) }
+        let pairs: [(String, NativeJSONValue, NativeJSONValue, NativeJSONValue)] = [
+            ("empty text and null", types("string", "null"), .string("empty"), .null),
+            ("true as text and as a boolean", types("string", "boolean"), .string("true"), .bool(true)),
+            ("false as text and as a boolean", types("string", "boolean"), .string("false"), .bool(false)),
+            ("3 as text and as a number", types("string", "number"), .string("3"), .number(3)),
+            ("a one-item list and its item", types("string", "array"), .string("Porch"), .array([.string("Porch")])),
+            ("joined text and a list", types("string", "array"), .string("Porch and Hall"), .array([.string("Porch"), .string("Hall")])),
+            ("an object and its text", types("string", "object"), .string(#"{"level":2}"#), .object(["level": .number(2)])),
+        ]
+        for (name, type, one, other) in pairs {
+            let validator = try schema(type)
+            try require(!NativeServiceGrants.unmistakable(one, as: "x", in: validator) && !NativeServiceGrants.unmistakable(other, as: "x", in: validator),
+                        "Values that look alike are refused both ways: \(name)")
+        }
+        let text = try schema(.string("string"))
+        for value in [NativeJSONValue.string("3"), .string("true"), .string("empty"), .string("Porch and Hall")] {
+            try require(NativeServiceGrants.unmistakable(value, as: "x", in: text), "A plain text argument can still be pinned to \(value)")
+        }
+        try require(NativeServiceGrants.unmistakable(.number(3), as: "x", in: try schema(.string("number")))
+                    && NativeServiceGrants.unmistakable(.null, as: "x", in: try schema(.string("null")))
+                    && NativeServiceGrants.unmistakable(.string("3.0"), as: "x", in: try schema(types("string", "number"))),
+                    "Plain typed values and text that renders differently still pass")
+        for (name, text) in [("a zero-width space", "Porch\u{200B}light"), ("a right-to-left override", "Porch\u{202E}light"),
+                             ("a no-break space", "Porch\u{00A0}light"), ("a private-use character", "Porch\u{E000}"), ("a line separator", "Porch\u{2028}light")] {
+            try require(!RuleRows.visible(text), "Text holding \(name) isn't shown faithfully")
+        }
+        try require(RuleRows.visible("Caf\u{E9} K\u{FC}che \u{706F}") && RuleRows.visible("Porch light"), "Accented and non-Latin text still shows")
+
+        let manager = try await connected()
+        let store = try await store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: manager)
+        let services = store.serviceGrantServices()
+        func proposed(_ pinned: [String: NativeJSONValue], _ free: [String] = []) -> NativeServiceGrantCandidate? {
+            NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["mode": .string("dim")].merging(pinned) { $1 }, free: free),
+                                          services: services)
+        }
+        try require(proposed(["target": .string("empty")]) == nil && proposed(["target": .null]) == nil && proposed(["target": .string("Porch")]) != nil,
+                    "A pinned value that reads like another the argument also takes makes no card")
+        for text in ["Porch\u{200B}light", "Porch\u{202E}light", "Porch\u{00A0}light", "Porch\u{E000}"] {
+            try require(proposed(["name": .string(text)]) == nil, "A pinned value holding a hidden or unusual character makes no card")
+        }
+        try require(proposed(["name": .string("Caf\u{E9} K\u{FC}che \u{706F}")]) != nil, "Accented and non-Latin text still makes a card")
+    }
+
+    static func settledByRule() async throws {
+        let manager = try await connected()
+        let repository = try LocalChatRepository(inMemory: true)
+        let (store, messageID, waiting) = try await raised(manager, lights, repository: repository)
+        let conversationID = store.selectedID
+        try await repository.database.write { try $0.execute(sql: "CREATE TRIGGER grant_card BEFORE UPDATE OF display_blocks_json ON messages BEGIN SELECT RAISE(ABORT, 'blocked'); END;") }
+        store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+        try require(grants(store).first?.1.state == .saved && conditions(store).count == 1, "The rule is saved and the card shows it even when the card can't be written")
+        let storedState: () throws -> NativeServiceGrant.State? = {
+            try repository.messages(conversationID: conversationID ?? "").flatMap(\.displayBlocks).compactMap { block -> NativeServiceGrant.State? in
+                if case .serviceGrant(let grant) = block { return grant.state }
+                return nil
+            }.first
+        }
+        try require(try storedState() == .waiting, "The failed write left the stored card waiting")
+        try await repository.database.write { try $0.execute(sql: "DROP TRIGGER grant_card") }
+        if let ci = store.conversations.firstIndex(where: { $0.id == conversationID }),
+           let mi = store.conversations[ci].messages.firstIndex(where: { $0.id == messageID }) {
+            store.conversations[ci].messages[mi].displayBlocks = [.serviceGrant(waiting)]
+        }
+        store.answerServiceGrant(.decline, messageID: messageID, blockID: waiting.blockID)
+        let declined = grants(store).first?.1
+        try require(declined?.state == .saved && ServiceGrantCard.line(declined!) != NativeServiceGrantCopy.declined && conditions(store).count == 1,
+                    "Decline on a card whose rule is saved shows it saved and removes nothing")
+        try await repository.database.write { try $0.execute(sql: "UPDATE messages SET display_blocks_json = ? WHERE id = ?",
+                                                            arguments: [String(decoding: try JSONEncoder().encode([NativeDisplayBlock.serviceGrant(waiting)]), as: UTF8.self),
+                                                                        messageID.uuidString]) }
+        store.conversationTurnLoop?.cancel()
+
+        let second = try await self.store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: manager, repository: repository)
+        defer { second.conversationTurnLoop?.cancel() }
+        if let conversationID { second.select(conversationID) }
+        let back = grants(second).first?.1
+        try require(back?.state == .saved && back?.saved == declined?.saved, "After a relaunch a card whose rule is saved comes back saved, not waiting: \(String(describing: back?.state))")
+        try require(try storedState() == .saved, "Loading the card repairs its stored state")
+        second.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+        try require(conditions(second).count == 1, "A second Allow adds no second rule")
     }
 
     static func revalidation() async throws {
@@ -809,9 +947,9 @@ enum ServiceGrantSelftest {
                                                     change: Set(manager.authority.definitions(scope: "focused").filter { $0.action == .serviceChanges }.map(\.id)),
                                                     shown: manager.authority.serviceTool)
         guard services.first?.tools.contains(where: { $0.id == id }) == true,
-              let widget = NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 1, tool: "set_widget", pinned: ["category": .string("beacon")], free: ["label"]),
+              let widget = NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 1, tool: "set_widget", pinned: ["label": .string("Porch")], free: ["category"]),
                                                          services: services),
-              let saved = NativeServiceGrants.record(widget, said: "Set any beacon widget without asking", conversationID: nil, messageID: nil) else {
+              let saved = NativeServiceGrants.record(widget, said: "Set the porch widget without asking", conversationID: nil, messageID: nil) else {
             throw NativeTaskFixture.Failure.assertion("The widget rule builds")
         }
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .act]) { messages in

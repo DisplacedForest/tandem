@@ -1,6 +1,11 @@
 import Foundation
+import OSLog
 
 extension ChatStore {
+    func serviceGrantPeers() -> [NativeServiceGrantPeer] {
+        NativeServiceGrants.peers(nativeMCP?.authority.access.snapshot().map(\.configuration) ?? [])
+    }
+
     func serviceGrantServices() -> [NativeServiceGrantService] {
         guard let authority = nativeMCP?.authority else { return [] }
         let change = Set(authority.definitions(scope: "focused").filter { $0.action == .serviceChanges }.map(\.id))
@@ -12,7 +17,7 @@ extension ChatStore {
         let services = serviceGrantServices()
         guard !services.isEmpty else { return .none }
         return await NativeServiceGrants.propose(said: NativeTypedWords.own(typed), services: services, turnID: turnID,
-                                                 authorizer: authorizer, through: serviceGrantModel)
+                                                 authorizer: authorizer, through: serviceGrantModel, peers: serviceGrantPeers())
     }
 
     func attachServiceGrant(after turn: NativeConversationTurn) {
@@ -31,7 +36,7 @@ extension ChatStore {
         guard let index = services.firstIndex(where: { $0.tag == candidate.tag }),
               let tool = services[index].tools.first(where: { $0.id == candidate.toolID }) else { return false }
         let proposal = NativeServiceGrantProposal(service: index + 1, tool: tool.remoteName, pinned: candidate.pinned, free: candidate.free)
-        guard let current = NativeServiceGrants.candidate(proposal, services: services) else { return false }
+        guard let current = NativeServiceGrants.candidate(proposal, services: services, peers: serviceGrantPeers()) else { return false }
         return current.tag == candidate.tag && current.toolID == candidate.toolID && current.host == candidate.host
     }
 
@@ -39,6 +44,10 @@ extension ChatStore {
         guard let conversation = conversations.first(where: { $0.messages.contains { $0.id == messageID } }),
               let message = conversation.messages.first(where: { $0.id == messageID }),
               case .serviceGrant(var grant)? = message.displayBlocks.first(where: { $0.id == blockID }), grant.open else { return }
+        if let settled = settledServiceGrant(grant, messageID: messageID) {
+            updateServiceGrant(settled, messageID: messageID)
+            return
+        }
         func show(_ state: NativeServiceGrant.State, failed: Bool = false) {
             grant.state = state
             grant.failed = failed
@@ -63,14 +72,57 @@ extension ChatStore {
                 show(.waiting, failed: true)
                 return
             }
-            grant.saved = NativeServiceGrantCopy.placed(RuleRows.sentence(saved, services: rulePlaces(for: [saved]).serviceNames(for: saved)), candidate)
+            grant.saved = serviceGrantSavedLine(saved, candidate)
             show(.saved)
+        }
+    }
+
+    func serviceGrantSavedLine(_ record: NativeRuleRecord, _ candidate: NativeServiceGrantCandidate) -> String {
+        NativeServiceGrantCopy.placed(RuleRows.sentence(record, services: rulePlaces(for: [record]).serviceNames(for: record)), candidate)
+    }
+
+    func serviceGrantRecord(for candidate: NativeServiceGrantCandidate, messageID: UUID) -> NativeRuleRecord? {
+        guard let target = candidate.target else { return nil }
+        return ruleRecords.first { record in
+            record.origin == .chat && record.originMessageID == messageID.uuidString && record.status == .active && record.revokedAt == nil
+                && record.toolID == candidate.toolID && record.target?.value == target.value
+        }
+    }
+
+    func settledServiceGrant(_ grant: NativeServiceGrant, messageID: UUID) -> NativeServiceGrant? {
+        guard grant.open else { return nil }
+        let order = grant.current.map { current in grant.candidates.indices.filter { grant.candidates[$0] == current } } ?? Array(grant.candidates.indices)
+        for index in order {
+            let candidate = grant.candidates[index]
+            guard let record = serviceGrantRecord(for: candidate, messageID: messageID) else { continue }
+            var settled = grant
+            if grant.candidates.count > 1 { settled.chosen = index }
+            settled.state = .saved
+            settled.failed = false
+            settled.saved = serviceGrantSavedLine(record, candidate)
+            return settled
+        }
+        return nil
+    }
+
+    func reconcileServiceGrants(conversationID: String) {
+        guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return }
+        for message in conversation.messages {
+            for block in message.displayBlocks {
+                guard case .serviceGrant(let grant) = block, let settled = settledServiceGrant(grant, messageID: message.id) else { continue }
+                updateServiceGrant(settled, messageID: message.id)
+            }
         }
     }
 
     func updateServiceGrant(_ grant: NativeServiceGrant, messageID: UUID) {
         let block = NativeDisplayBlock.serviceGrant(grant)
-        let stored = try? (repository as? LocalChatRepository)?.replaceDisplayBlock(block, messageID: messageID)
+        var stored: [NativeDisplayBlock]?
+        do {
+            stored = try (repository as? LocalChatRepository)?.replaceDisplayBlock(block, messageID: messageID)
+        } catch {
+            Self.rulesLog.error("service_grant_card_save_failed \(error.localizedDescription, privacy: .public)")
+        }
         guard let ci = conversations.firstIndex(where: { $0.messages.contains { $0.id == messageID } }),
               let mi = conversations[ci].messages.firstIndex(where: { $0.id == messageID }) else { return }
         if let stored {

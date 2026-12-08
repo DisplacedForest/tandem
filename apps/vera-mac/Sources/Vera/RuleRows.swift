@@ -214,6 +214,16 @@ enum RuleRows {
 
     static let listJoiner = " and "
 
+    static func visible(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: return false
+            case .spaceSeparator: return scalar == " "
+            default: return true
+            }
+        }
+    }
+
     static func showsWhole(_ value: NativeJSONValue) -> Bool {
         switch value {
         case .string(let string): return !string.isEmpty && plain(string) == string && string.count <= shownValueLimit
