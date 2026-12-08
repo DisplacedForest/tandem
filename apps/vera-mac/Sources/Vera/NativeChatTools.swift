@@ -1360,8 +1360,8 @@ struct NativeToolLoop: Sendable {
                                 repairs.settled(repairKey)
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
-                                let ranWithFailure = NativeToolTurnRecord.makesChange(definition) && NativeCompanionWorker.ranWithFailure(value)
-                                if askedKey.map(unconfirmedWrites.contains) == true || ranWithFailure {
+                                if NativeCompanionWorker.ranWithFailure(value) { turnRecord.ranWithFailure(call.id) }
+                                if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
@@ -1681,7 +1681,7 @@ struct NativeToolLoop: Sendable {
     }
 
     static func ranLine(_ record: NativeToolTurnRecord, kept: String?) -> String {
-        ranLine(changes: listed(record.changeLines), unsure: listed(record.unsureLines), kept: kept)
+        ranLine(changes: listed(record.certainChangeLines), unsure: listed(record.doubtfulLines), kept: kept)
     }
 
     static func ranLine(changes: [String], unsure: [String]) -> String {
@@ -1690,8 +1690,8 @@ struct NativeToolLoop: Sendable {
 
     private static func ranLine(changes: [String], unsure: [String], kept: String?) -> String {
         var parts = kept.map { [$0] } ?? []
-        if !changes.isEmpty { parts.append(changesHeading + "\n" + changes.joined(separator: "\n")) }
         if !unsure.isEmpty { parts.append(unsureHeading + "\n" + unsure.joined(separator: "\n")) }
+        if !changes.isEmpty { parts.append(changesHeading + "\n" + changes.joined(separator: "\n")) }
         parts.append(parts.isEmpty ? nothingChanged : NativeCompanionClaim.nothingElse)
         return parts.joined(separator: "\n\n")
     }

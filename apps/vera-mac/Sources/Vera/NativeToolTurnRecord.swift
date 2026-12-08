@@ -16,8 +16,11 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private(set) var unsureOf: [Entry] = []
     private(set) var did: [String] = []
     private var refusals: [Refusal] = []
+    private var failedRuns: Set<String> = []
 
     var notDone: [String] { refusals.map(\.line) }
+    var certainChangeLines: [(line: String, count: Int)] { Self.collapsed(changed.filter { !failedRuns.contains($0.id) }) }
+    var doubtfulLines: [(line: String, count: Int)] { Self.collapsed(unsureOf + changed.filter { failedRuns.contains($0.id) }) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -45,6 +48,8 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         guard !changed.contains(where: { $0.id == id }), !unsureOf.contains(where: { $0.id == id }) else { return }
         unsureOf.append(Entry(id: id, line: line))
     }
+
+    mutating func ranWithFailure(_ id: String) { failedRuns.insert(id) }
 
     mutating func did(_ key: Data, _ line: String) {
         refusals.removeAll { $0.key == key }

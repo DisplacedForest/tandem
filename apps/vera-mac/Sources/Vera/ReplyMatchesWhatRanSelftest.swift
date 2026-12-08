@@ -94,6 +94,7 @@ enum ReplyMatchesWhatRanSelftest {
         }
         try await handedOff(dsh: false)
         try await declinedLongAgo()
+        try wording()
         try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
         print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
     }
@@ -266,6 +267,25 @@ enum ReplyMatchesWhatRanSelftest {
                     "The decline has left the notes: \(harness.service.count("pull_weeds")) \(record.state)")
         try require(lists.notDone.count == 1 && lists.notDone[0].contains("Bed: north") && lists.done.count == later.count,
                     "A step declined long ago is still checked: \(lists.notDone)")
+    }
+
+    static func wording() throws {
+        var record = NativeToolTurnRecord()
+        record.ranWithFailure("build")
+        record.ran("build", "Run the build", change: true)
+        record.ran("save", "Save a note", change: true)
+        let unfinished = NativeToolLoop.unfinished([], record, reason: .cutOff)
+        try require(unfinished.contains(NativeToolLoop.changesHeading + "\n- Run the build\n- Save a note") && !unfinished.contains(NativeToolLoop.unsureHeading),
+                    "A turn that couldn't finish keeps the words it had: \(unfinished)")
+        try require(NativeToolLoop.ranLine(record, kept: nil) == NativeToolLoop.unsureHeading + "\n- Run the build\n\n" + NativeToolLoop.changesHeading
+                    + "\n- Save a note\n\n" + NativeCompanionClaim.nothingElse, "What needs checking comes first: \(NativeToolLoop.ranLine(record, kept: nil))")
+        let many = (0..<NativeCompanionWorker.reportScalars / 100).map { "Save file \($0) " + String(repeating: "long ", count: 40) }
+        let report = try NativeCompanionWorker.report(NativeCompanionCheckpoint(), assignment: "Build", text: "All done.", keep: false,
+                                                      notices: [NativeToolLoop.ranLine(changes: many, unsure: ["Run the build"])])
+        let saved = try JSONSerialization.jsonObject(with: report.result ?? Data()) as? [String: Any]
+        let text = saved?["report"] as? String ?? ""
+        try require(text.contains(NativeToolLoop.unsureHeading + "\n- Run the build") && !text.contains("Save file \(many.count - 1) "),
+                    "A very long list of changes never pushes out what needs checking: \(text.prefix(200))")
     }
 
     static func longReport(dsh: Bool) async throws {
