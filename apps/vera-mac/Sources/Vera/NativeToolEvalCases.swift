@@ -219,6 +219,35 @@ enum NativeToolEvalCases {
 
     static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases + NativeToolEvalLampHouse.cases
 
+    static let caseFlag = "--case"
+
+    static func caseRefusal(_ arguments: [String]) -> String? {
+        let named = arguments.indices.filter { arguments[$0] == caseFlag }
+        guard !named.isEmpty else { return nil }
+        if named.contains(where: { $0 + 1 >= arguments.count || arguments[$0 + 1].hasPrefix("--") }) {
+            return caseFlag + " takes the id of one case."
+        }
+        if ["--questions", "--chat-wait", "--reread"].contains(where: arguments.contains) {
+            return caseFlag + " picks cases for an ordinary run, so it can't be used with --questions, --chat-wait or --reread."
+        }
+        return nil
+    }
+
+    static func picked(_ cases: [NativeToolEvalCase], ids: [String]) -> (cases: [NativeToolEvalCase], refusal: String?) {
+        guard !ids.isEmpty else { return (cases, nil) }
+        if let unknown = ids.first(where: { id in !all.contains { $0.id == id } }) {
+            return ([], caseFlag + " " + unknown + " doesn't name a case.")
+        }
+        if let outside = ids.first(where: { id in !cases.contains { $0.id == id } }) {
+            return ([], caseFlag + " " + outside + " isn't in the chosen groups. Add its group with --group.")
+        }
+        return (cases.filter { ids.contains($0.id) }, nil)
+    }
+
+    static func onlyLine(_ ids: [String]) -> String? {
+        ids.isEmpty ? nil : "only these cases: " + Array(Set(ids)).sorted().joined(separator: ", ")
+    }
+
     static func ready(_ groups: Set<NativeToolEvalGroup>, live: Bool) -> [NativeToolEvalCase] {
         all.filter { groups.contains($0.group) && !(live && $0.deterministicOnly) }
     }
