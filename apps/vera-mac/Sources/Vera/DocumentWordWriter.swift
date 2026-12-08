@@ -6,9 +6,15 @@ struct DocumentWordWriter {
     static let mainNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     static let relationNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
-    private struct ListLevel {
-        var bullet: String?
-        var start: Int
+    private struct Abstract {
+        let bullet: String?
+        let start: Int
+    }
+
+    private struct Numbering {
+        let abstract: Int
+        let level: Int
+        let start: Int?
     }
 
     let text: NSAttributedString
@@ -17,10 +23,11 @@ struct DocumentWordWriter {
     let margin: CGFloat
     private var relations: [(id: String, type: String, target: String, external: Bool)] = []
     private var links: [String: String] = [:]
-    private var media: [(name: String, data: Data)] = []
-    private var numbers: [ObjectIdentifier: Int] = [:]
-    private var levels: [Int: [Int: ListLevel]] = [:]
-    private var drawingID = 0
+    private var abstracts: [Abstract] = []
+    private var nums: [Numbering] = []
+    private var listAbstract: [ObjectIdentifier: Int] = [:]
+    private var listNum: [ObjectIdentifier: Int] = [:]
+    private var listNext: [ObjectIdentifier: Int] = [:]
 
     init(text: NSAttributedString, title: String, paper: CGSize, margin: CGFloat) {
         self.text = text
@@ -69,16 +76,13 @@ struct DocumentWordWriter {
     private mutating func archive() -> Data? {
         _ = relation("http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml")
         let body = documentBody()
-        let hasNumbering = !levels.isEmpty
+        let hasNumbering = !nums.isEmpty
         if hasNumbering {
             _ = relation("http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering", "numbering.xml")
         }
         let document = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <w:document xmlns:w="\(Self.mainNamespace)" xmlns:r="\(Self.relationNamespace)" \
-        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" \
-        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" \
-        xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>\(body)\
+        <w:document xmlns:w="\(Self.mainNamespace)" xmlns:r="\(Self.relationNamespace)"><w:body>\(body)\
         <w:sectPr><w:pgSz w:w="\(Self.twips(paper.width))" w:h="\(Self.twips(paper.height))"/>\
         <w:pgMar w:top="\(Self.twips(margin))" w:right="\(Self.twips(margin))" w:bottom="\(Self.twips(margin))" \
         w:left="\(Self.twips(margin))" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>
@@ -98,7 +102,6 @@ struct DocumentWordWriter {
             """.utf8)),
         ]
         if hasNumbering { entries.append(("word/numbering.xml", Data(numbering().utf8))) }
-        entries += media.map { ("word/media/\($0.name)", $0.data) }
         return DocumentZip.make(entries)
     }
 
@@ -109,7 +112,6 @@ struct DocumentWordWriter {
         <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\
         <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\
         <Default Extension="xml" ContentType="application/xml"/>\
-        <Default Extension="png" ContentType="image/png"/>\
         <Override PartName="/word/document.xml" ContentType="\(main).document.main+xml"/>\
         <Override PartName="/word/styles.xml" ContentType="\(main).styles+xml"/>\
         \(numbering ? "<Override PartName=\"/word/numbering.xml\" ContentType=\"\(main).numbering+xml\"/>" : "")\
@@ -160,28 +162,58 @@ struct DocumentWordWriter {
     }
 
     private func numbering() -> String {
-        var abstracts = ""
-        var nums = ""
-        for (number, used) in levels.sorted(by: { $0.key < $1.key }) {
+        var abstractXML = ""
+        for (index, abstract) in abstracts.enumerated() {
             var lvls = ""
             for level in 0..<9 {
-                let found = used[level] ?? ListLevel(bullet: level % 2 == 0 ? "\u{2022}" : "\u{25E6}", start: 1)
-                let format = found.bullet == nil ? "decimal" : "bullet"
-                let label = found.bullet.map(Self.escape) ?? "%\(level + 1)."
+                let format = abstract.bullet == nil ? "decimal" : "bullet"
+                let label = abstract.bullet.map(Self.escape) ?? "%\(level + 1)."
                 let indent = Self.twips(CGFloat(level + 1) * DocumentStyledText.listStep)
                 lvls += """
-                <w:lvl w:ilvl="\(level)"><w:start w:val="\(found.start)"/><w:numFmt w:val="\(format)"/>\
+                <w:lvl w:ilvl="\(level)"><w:start w:val="\(abstract.start)"/><w:numFmt w:val="\(format)"/>\
                 <w:lvlText w:val="\(label)"/><w:lvlJc w:val="left"/>\
                 <w:pPr><w:ind w:left="\(indent)" w:hanging="\(Self.twips(DocumentStyledText.listStep - 4))"/></w:pPr></w:lvl>
                 """
             }
-            abstracts += "<w:abstractNum w:abstractNumId=\"\(number)\"><w:multiLevelType w:val=\"multilevel\"/>\(lvls)</w:abstractNum>"
-            nums += "<w:num w:numId=\"\(number)\"><w:abstractNumId w:val=\"\(number)\"/></w:num>"
+            abstractXML += "<w:abstractNum w:abstractNumId=\"\(index)\"><w:multiLevelType w:val=\"multilevel\"/>\(lvls)</w:abstractNum>"
+        }
+        var numXML = ""
+        for (index, num) in nums.enumerated() {
+            numXML += "<w:num w:numId=\"\(index + 1)\"><w:abstractNumId w:val=\"\(num.abstract)\"/>"
+            if let start = num.start {
+                numXML += "<w:lvlOverride w:ilvl=\"\(num.level)\"><w:startOverride w:val=\"\(start)\"/></w:lvlOverride>"
+            }
+            numXML += "</w:num>"
         }
         return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <w:numbering xmlns:w="\(Self.mainNamespace)">\(abstracts)\(nums)</w:numbering>
+        <w:numbering xmlns:w="\(Self.mainNamespace)">\(abstractXML)\(numXML)</w:numbering>
         """
+    }
+
+    private mutating func numberID(for list: NSTextList, level: Int, number: Int?) -> Int {
+        let key = ObjectIdentifier(list)
+        let abstract: Int
+        if let known = listAbstract[key] {
+            abstract = known
+        } else {
+            let bullet: String? = list.markerFormat == DocumentStyledText.numbered
+                ? nil : (list.markerFormat == .circle ? "\u{25E6}" : "\u{2022}")
+            abstracts.append(Abstract(bullet: bullet, start: list.startingItemNumber))
+            abstract = abstracts.count - 1
+            listAbstract[key] = abstract
+        }
+        let id: Int
+        if let current = listNum[key], number == nil || number == listNext[key] {
+            id = current
+        } else {
+            let override = listNum[key] != nil || (number != nil && number != list.startingItemNumber) ? number : nil
+            nums.append(Numbering(abstract: abstract, level: level, start: override))
+            id = nums.count
+            listNum[key] = id
+        }
+        if let number { listNext[key] = number + 1 }
+        return id
     }
 
     private mutating func documentBody() -> String {
@@ -260,26 +292,23 @@ struct DocumentWordWriter {
         var lead = ""
         var numbering = ""
         var listed = false
-        if let outer = style.textLists.first, content.length > 0, string.character(at: content.location) == 9 {
+        var hanging: CGFloat = 0
+        if !style.textLists.isEmpty, content.length > 0, string.character(at: content.location) == 9 {
             let rest = NSRange(location: content.location + 1, length: content.length - 1)
             let tab = string.range(of: "\t", options: [], range: rest)
             if tab.location != NSNotFound {
                 let marker = string.substring(with: NSRange(location: rest.location, length: tab.location - rest.location))
                 content = NSRange(location: NSMaxRange(tab), length: NSMaxRange(content) - NSMaxRange(tab))
                 let level = min(8, style.textLists.count - 1)
-                let list = style.textLists[level]
-                let number = numbers[ObjectIdentifier(outer)] ?? (numbers.count + 1)
-                numbers[ObjectIdentifier(outer)] = number
-                var used = levels[number] ?? [:]
-                if used[level] == nil {
-                    let bullet: String? = list.markerFormat == DocumentStyledText.numbered
-                        ? nil : (list.markerFormat == .circle ? "\u{25E6}" : "\u{2022}")
-                    used[level] = ListLevel(bullet: bullet, start: list.startingItemNumber)
+                if marker == DocumentStyledText.checked || marker == DocumentStyledText.unchecked {
+                    lead = marker + "\t"
+                    hanging = DocumentStyledText.listStep
+                } else {
+                    let written = text.attribute(.documentListNumber, at: rest.location, effectiveRange: nil) as? Int
+                    let id = numberID(for: style.textLists[level], level: level, number: written)
+                    numbering = "<w:numPr><w:ilvl w:val=\"\(level)\"/><w:numId w:val=\"\(id)\"/></w:numPr>"
+                    listed = true
                 }
-                levels[number] = used
-                if marker == DocumentStyledText.checked || marker == DocumentStyledText.unchecked { lead = marker + " " }
-                numbering = "<w:numPr><w:ilvl w:val=\"\(level)\"/><w:numId w:val=\"\(number)\"/></w:numPr>"
-                listed = true
             }
         }
         var borders = ""
@@ -306,7 +335,9 @@ struct DocumentWordWriter {
         if !borders.isEmpty { properties += "<w:pBdr>\(borders)</w:pBdr>" }
         if let shade { properties += "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\(shade)\"/>" }
         properties += "<w:spacing w:before=\"\(Self.twips(style.paragraphSpacingBefore))\" w:after=\"\(Self.twips(style.paragraphSpacing))\"/>"
-        if !listed, style.headIndent + blockIndent > 0 {
+        if hanging > 0 {
+            properties += "<w:ind w:left=\"\(Self.twips(style.headIndent + blockIndent))\" w:hanging=\"\(Self.twips(hanging))\"/>"
+        } else if !listed, style.headIndent + blockIndent > 0 {
             properties += "<w:ind w:left=\"\(Self.twips(style.headIndent + blockIndent))\"/>"
         } else if listed, blockIndent > 0 {
             properties += "<w:ind w:left=\"\(Self.twips(CGFloat(style.textLists.count) * DocumentStyledText.listStep + blockIndent))\"/>"
@@ -327,9 +358,6 @@ struct DocumentWordWriter {
     }
 
     private mutating func run(_ value: String, _ attributes: [NSAttributedString.Key: Any]) -> String {
-        if let attachment = attributes[.attachment] as? NSTextAttachment {
-            return image(attachment) ?? ""
-        }
         var properties = ""
         if let font = attributes[.font] as? NSFont {
             let traits = font.fontDescriptor.symbolicTraits
@@ -370,25 +398,5 @@ struct DocumentWordWriter {
             links[target] = id
         }
         return "<w:hyperlink r:id=\"\(id)\">\(element)</w:hyperlink>"
-    }
-
-    private mutating func image(_ attachment: NSTextAttachment) -> String? {
-        guard let data = attachment.fileWrapper?.regularFileContents ?? attachment.contents,
-              let bitmap = NSBitmapImageRep(data: data), let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
-        drawingID += 1
-        let name = "image\(drawingID).png"
-        media.append((name, png))
-        let id = relation("http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "media/\(name)")
-        let size = attachment.bounds.size.width > 0 ? attachment.bounds.size : CGSize(width: bitmap.size.width, height: bitmap.size.height)
-        let cx = Int(size.width * 12700)
-        let cy = Int(size.height * 12700)
-        return """
-        <w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="\(cx)" cy="\(cy)"/>\
-        <wp:docPr id="\(drawingID)" name="\(name)"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">\
-        <pic:pic><pic:nvPicPr><pic:cNvPr id="\(drawingID)" name="\(name)"/><pic:cNvPicPr/></pic:nvPicPr>\
-        <pic:blipFill><a:blip r:embed="\(id)"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
-        <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>\
-        </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
-        """
     }
 }

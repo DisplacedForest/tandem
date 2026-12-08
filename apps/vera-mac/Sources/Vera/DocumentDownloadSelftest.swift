@@ -188,8 +188,8 @@ enum DocumentDownloadSelftest {
         try check(refused.message == "Couldn't save \"Greenhouse heating plan\". Tandem isn't allowed to save in that folder." && refused.canChooseLocation,
                   "A refused folder reads as the Library does and offers another place, got \(refused.message)")
         let unconverted = DocumentDownloadFlow.notice(.failed(.conversion), title: content.title, format: .pdf, destination: locked)
-        try check(unconverted.message == "Couldn't save \"Greenhouse heating plan\". The file couldn't be written.",
-                  "A conversion failure reads plainly")
+        try check(unconverted.message == "Couldn't save \"Greenhouse heating plan\". The file couldn't be written." && !unconverted.canChooseLocation,
+                  "A conversion failure reuses the Library's general line and offers no other place, got \(unconverted.message)")
 
         var offered: [(String, URL?)] = []
         let elsewhere = out.appendingPathComponent("Elsewhere.docx")
@@ -201,6 +201,208 @@ enum DocumentDownloadSelftest {
                   "Saving somewhere else starts from the name and folder that failed, got \(offered)")
         let unzipped = try unzip(try Data(contentsOf: elsewhere), in: out.deletingLastPathComponent())
         try check(xml(unzipped, "word/document.xml").contains("Fan heater"), "Saving somewhere else writes the same format")
+    }
+
+    struct WordItem {
+        let text: String
+        let marker: String?
+        let level: Int?
+    }
+
+    static func wordItems(_ folder: URL) throws -> [WordItem] {
+        let document = try XMLDocument(data: Data(xml(folder, "word/document.xml").utf8))
+        let numberingText = xml(folder, "word/numbering.xml")
+        let numbering = numberingText.isEmpty ? nil : try XMLDocument(data: Data(numberingText.utf8))
+        func value(_ node: XMLNode, _ path: String) throws -> String? {
+            try node.nodes(forXPath: path).first?.stringValue
+        }
+        var counters: [String: Int] = [:]
+        var items: [WordItem] = []
+        for paragraph in try document.nodes(forXPath: "//*[local-name()='p']") {
+            let text = try paragraph.nodes(forXPath: ".//*[local-name()='t']").compactMap(\.stringValue).joined()
+            guard let numID = try value(paragraph, ".//*[local-name()='numId']/@*[local-name()='val']"),
+                  let levelText = try value(paragraph, ".//*[local-name()='ilvl']/@*[local-name()='val']"), let level = Int(levelText),
+                  let numbering,
+                  let num = try numbering.nodes(forXPath: "//*[local-name()='num'][@*[local-name()='numId']='\(numID)']").first,
+                  let abstractID = try value(num, "./*[local-name()='abstractNumId']/@*[local-name()='val']"),
+                  let lvl = try numbering.nodes(forXPath: "//*[local-name()='abstractNum'][@*[local-name()='abstractNumId']='\(abstractID)']/*[local-name()='lvl'][@*[local-name()='ilvl']='\(level)']").first else {
+                items.append(WordItem(text: text, marker: nil, level: nil))
+                continue
+            }
+            let format = try value(lvl, "./*[local-name()='numFmt']/@*[local-name()='val']") ?? ""
+            let label = try value(lvl, "./*[local-name()='lvlText']/@*[local-name()='val']") ?? ""
+            let override = try value(num, "./*[local-name()='lvlOverride'][@*[local-name()='ilvl']='\(level)']/*[local-name()='startOverride']/@*[local-name()='val']")
+            let base = try value(lvl, "./*[local-name()='start']/@*[local-name()='val']") ?? "1"
+            let start = Int(override ?? base) ?? 1
+            for key in counters.keys where key.hasPrefix("\(numID)|") && (Int(key.split(separator: "|").last ?? "") ?? 0) > level {
+                counters[key] = nil
+            }
+            let key = "\(numID)|\(level)"
+            let number = counters[key].map { $0 + 1 } ?? start
+            counters[key] = number
+            items.append(WordItem(text: text, marker: format == "decimal" ? "\(number)." : label, level: level))
+        }
+        return items
+    }
+
+    static func item(_ items: [WordItem], _ text: String) -> WordItem? {
+        items.first { $0.text.contains(text) }
+    }
+
+    static func styledMarker(_ text: NSAttributedString, before needle: String) -> String? {
+        let string = text.string as NSString
+        let found = string.range(of: needle)
+        guard found.location != NSNotFound else { return nil }
+        let paragraph = string.paragraphRange(for: found)
+        let line = string.substring(with: paragraph)
+        guard line.hasPrefix("\t") else { return nil }
+        return line.dropFirst().split(separator: "\t", maxSplits: 1).first.map(String.init)
+    }
+
+    static func blueInk(_ page: PDFPage) -> Int {
+        let image = page.thumbnail(of: NSSize(width: 1224, height: 1584), for: .mediaBox)
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return -1 }
+        var count = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 1) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 1) {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if color.blueComponent > 0.45, color.blueComponent - color.redComponent > 0.25, color.blueComponent - color.greenComponent > 0.15 {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    static func review(root: URL, out: URL, pdf: PDFDocument) async throws {
+        let manager = FileManager.default
+
+        let cited = DocumentDownloadContent(title: "Weather", text: "# Weather\n\nRain is likely [1] and wind picks up [3].\n", sources: [
+            PulseSource(n: 1, title: "Rain outlook", url: "https://example.org/rain"),
+            PulseSource(n: 3, title: "Wind outlook", url: "https://example.com/wind"),
+        ])
+        try check(DocumentDownload.markdownText(cited).hasSuffix("1. Rain outlook (https://example.org/rain)\n3. Wind outlook (https://example.com/wind)\n"),
+                  "The Markdown keeps sources 1 and 3")
+        let citedItems = try wordItems(try unzip(try await offMain(.word, cited), in: root))
+        try check(item(citedItems, "Rain outlook")?.marker == "1." && item(citedItems, "Wind outlook")?.marker == "3.",
+                  "In Word, sources 1 and 3 keep their own numbers, got \(String(describing: item(citedItems, "Wind outlook")?.marker))")
+        let citedStyled = DocumentDownload.styled(cited)
+        try check(styledMarker(citedStyled, before: "Wind outlook") == "3." && styledMarker(citedStyled, before: "Rain outlook") == "1.",
+                  "In the PDF, sources 1 and 3 keep their own numbers")
+        let citedPDF = PDFDocument(data: try await offMain(.pdf, cited))?.string ?? ""
+        try check(citedPDF.contains("3.") && !citedPDF.contains("2."), "The PDF text shows source 3 and no source 2")
+
+        let nested = """
+        1. Alpha
+           - xray
+           - yankee
+        2. Bravo
+           1. papa
+           2. quebec
+
+        - Top
+
+          5. fifth
+          6. sixth
+        """
+        let nestedContent = DocumentDownloadContent(title: "Nested", text: nested, sources: [])
+        let nestedItems = try wordItems(try unzip(try await offMain(.word, nestedContent), in: root))
+        let markers = ["Alpha", "xray", "yankee", "Bravo", "papa", "quebec", "Top", "fifth", "sixth"].map { item(nestedItems, $0)?.marker ?? "none" }
+        try check(markers[1] == "\u{25E6}" && markers[2] == "\u{25E6}", "In Word, bullets under a numbered item stay bullets, got \(markers)")
+        try check(markers[0] == "1." && markers[3] == "2.", "In Word, the numbered list keeps counting past its bullets, got \(markers)")
+        try check(markers[4] == "1." && markers[5] == "2.", "In Word, a numbered sublist under a numbered item is numbered from 1, got \(markers)")
+        try check(markers[6] == "\u{2022}" && markers[7] == "5." && markers[8] == "6.", "In Word, a sublist starting at 5 shows 5 and 6, got \(markers)")
+        let nestedStyled = DocumentDownload.styled(nestedContent)
+        try check(styledMarker(nestedStyled, before: "fifth") == "5." && styledMarker(nestedStyled, before: "papa") == "1."
+                  && styledMarker(nestedStyled, before: "xray") == "\u{25E6}", "In the PDF, nested lists keep their own markers")
+
+        let leading = """
+        1. > quoted
+           > more
+
+           after the quote
+        2. next
+
+        - - inner
+        """
+        let leadingContent = DocumentDownloadContent(title: "Leading", text: leading, sources: [])
+        let leadingItems = try wordItems(try unzip(try await offMain(.word, leadingContent), in: root))
+        let quotedIndex = leadingItems.firstIndex { $0.text.contains("quoted") } ?? 0
+        try check(quotedIndex > 0 && leadingItems[quotedIndex - 1].marker == "1." && leadingItems[quotedIndex].marker == nil,
+                  "In Word, an item that opens with a quote keeps its marker above the quote")
+        try check(item(leadingItems, "after the quote")?.marker == nil && item(leadingItems, "next")?.marker == "2.",
+                  "In Word, the item after a quoted item is numbered 2, got \(String(describing: item(leadingItems, "next")?.marker))")
+        let innerIndex = leadingItems.firstIndex { $0.text.contains("inner") } ?? 0
+        try check(innerIndex > 0 && leadingItems[innerIndex].marker == "\u{25E6}" && leadingItems[innerIndex].level == 1
+                  && leadingItems[innerIndex - 1].marker == "\u{2022}" && leadingItems[innerIndex - 1].level == 0,
+                  "In Word, an item that opens with a list keeps its own marker")
+        let leadingStyled = DocumentDownload.styled(leadingContent)
+        try check(styledMarker(leadingStyled, before: "next") == "2." && styledMarker(leadingStyled, before: "after the quote") == nil,
+                  "In the PDF, an item that opens with a quote keeps its marker and count")
+
+        let wide = String(repeating: "東京の朝は静かで晴れ", count: 9) + "東京の朝は"
+        for format in DocumentDownloadFormat.allCases {
+            let name = DocumentDownload.fileName(title: wide, format: format)
+            try check(name.utf8.count <= 255 && name.hasSuffix(".\(format.fileExtension)"),
+                      "A long title makes a \(format.title) name the file system takes, got \(name.utf8.count) bytes")
+        }
+        let wideName = DocumentDownload.fileName(title: wide, format: .word)
+        let wideDestination = out.appendingPathComponent(wideName)
+        let wideNotice = await DocumentDownloadFlow(choose: { _, _ in wideDestination }).begin(.word, DocumentDownloadContent(title: wide, text: "# Long\n", sources: []))
+        try check(wideNotice?.isSaved == true && manager.fileExists(atPath: wideDestination.path),
+                  "A long title saves, got \(String(describing: wideNotice?.message))")
+
+        let typed = out.appendingPathComponent(String(repeating: "n", count: 240) + ".md")
+        let typedNotice = await DocumentDownloadFlow(choose: { _, _ in typed }).begin(.markdown, cited)
+        try check(typedNotice?.isSaved == true && manager.fileExists(atPath: typed.path) && leftovers(out).isEmpty,
+                  "A long name typed in the save dialog saves, got \(String(describing: typedNotice?.message))")
+
+        let drawn = DocumentPDFRenderer.drawable(DocumentDownload.styled(DocumentDownloadContent(title: "T", text: sample, sources: sources)))
+        var drawnLinks = 0
+        var keptLinks = 0
+        drawn.enumerateAttributes(in: NSRange(location: 0, length: drawn.length)) { attributes, _, _ in
+            if attributes[.link] != nil { drawnLinks += 1 }
+            if attributes[.documentLink] != nil { keptLinks += 1 }
+        }
+        try check(drawnLinks == 0 && keptLinks > 0, "The PDF draws link text without the link attribute and keeps the address for the annotation")
+        if let page = pdf.page(at: 0) {
+            let blue = blueInk(page)
+            try check(blue == 0, "The PDF draws no blue ink, found \(blue) blue pixels")
+        }
+
+        let longStyled = DocumentDownload.styled(DocumentDownloadContent(title: "Long", text: long(), sources: []))
+        guard let laid = DocumentPDFRenderer.lay(longStyled, paper: DocumentDownload.letter) else { throw Failure(description: "The long document lays out") }
+        var straddled = laid.pages.dropLast().filter { page in laid.blockTops.contains { $0.top + 0.5 < page.bottom && page.bottom < $0.line + 0.5 } }.count
+        var landed = 0
+        for filler in 40...70 {
+            let lines = (1...filler).map { "Filler line \($0)." }.joined(separator: "\n\n")
+            let text = lines + "\n\n```\nfirst code line\nsecond code line\n```\n\n> quoted line\n\n| A | B |\n| - | - |\n| one | two |\n\nTail.\n"
+            guard let edge = DocumentPDFRenderer.lay(DocumentStyledText.make(text), paper: DocumentDownload.letter) else { continue }
+            for page in edge.pages.dropLast() {
+                if edge.blockTops.contains(where: { $0.top + 0.5 < page.bottom && page.bottom < $0.line + 0.5 }) { straddled += 1 }
+                if edge.blockTops.contains(where: { abs($0.top - page.bottom) < 0.5 }) { landed += 1 }
+            }
+        }
+        try check(straddled == 0 && landed > 0, "No page breaks between a block's top edge and its first line, found \(straddled), \(landed) breaks above a block")
+
+        let taskItems = try wordItems(try unzip(try await offMain(.word, DocumentDownloadContent(title: "T", text: sample, sources: [])), in: root))
+        let seal = item(taskItems, "Seal the door gap")
+        try check(seal?.marker == nil && seal?.text.hasPrefix(DocumentStyledText.checked) == true, "A task item in Word shows its checkbox alone")
+
+        let switching = out.appendingPathComponent("switching.md")
+        let slow = DocumentDownloadFlow(choose: { _, _ in switching }, convert: { (format, content, paper) throws(DocumentDownloadError) -> Data in
+            Thread.sleep(forTimeInterval: 0.4)
+            return try DocumentDownload.data(format, content, paper: paper)
+        })
+        let notices = DocumentDownloadNotices()
+        notices.show(document: "first")
+        let pending = Task { await notices.begin(.markdown, cited, flow: slow, announce: false) }
+        try await Task.sleep(for: .milliseconds(100))
+        notices.show(document: "second")
+        await pending.value
+        try check(notices.notice == nil, "A download that finishes after the pane moves to another document shows nothing there")
+        await notices.begin(.markdown, cited, flow: slow, announce: false)
+        try check(notices.notice?.isSaved == true, "A download on the document still shown says it saved")
     }
 
     static func run() async throws {
@@ -297,12 +499,22 @@ enum DocumentDownloadSelftest {
         let dot = root.appendingPathComponent("dot.png")
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        bitmap?.size = NSSize(width: 8, height: 8)
+        for x in 0..<8 { for y in 0..<8 { bitmap?.setColor(NSColor(srgbRed: 0.8, green: 0.2, blue: 0.1, alpha: 1), atX: x, y: y) } }
         try bitmap?.representation(using: .png, properties: [:])?.write(to: dot)
-        let pictured = DocumentDownloadContent(title: "Dot", text: "# Dot\n\n![A dot](\(dot.absoluteString))\n", sources: [])
-        let picturedWord = try unzip(try await offMain(.word, pictured), in: root)
-        try check(manager.fileExists(atPath: picturedWord.appendingPathComponent("word/media/image1.png").path)
-                  && xml(picturedWord, "word/document.xml").contains("<w:drawing>"), "A local image the app holds is placed in Word")
-        try check(PDFDocument(data: try await offMain(.pdf, pictured))?.pageCount == 1, "A local image the app holds is placed in the PDF")
+        try check(manager.fileExists(atPath: dot.path), "The test picture is on disk")
+        for address in [dot.absoluteString, dot.path] {
+            let pictured = DocumentDownloadContent(title: "Dot", text: "# Dot\n\nBefore ![A red dot](\(address)) after.\n", sources: [])
+            let picturedWord = try unzip(try await offMain(.word, pictured), in: root)
+            let media = (try? manager.contentsOfDirectory(atPath: picturedWord.appendingPathComponent("word").path)) ?? []
+            let picturedBody = xml(picturedWord, "word/document.xml")
+            try check(!media.contains("media") && !picturedBody.contains("drawing") && picturedBody.contains("A red dot"),
+                      "A local picture is not placed in Word, only its alt text")
+            let picturedPDF = try await offMain(.pdf, pictured)
+            let raw = String(decoding: picturedPDF, as: UTF8.self)
+            try check(!raw.contains("/Subtype /Image") && (PDFDocument(data: picturedPDF)?.string ?? "").contains("A red dot"),
+                      "A local picture is not placed in the PDF, only its alt text")
+        }
 
         let longContent = DocumentDownloadContent(title: "Long field notes", text: long(), sources: [])
         let words = longContent.text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
@@ -383,6 +595,7 @@ enum DocumentDownloadSelftest {
         try check(direct == .failed(.write(.notAllowed)), "Writing to a blocked place returns the typed error")
         try check(!manager.fileExists(atPath: lockedDestination.path), "A blocked place leaves no file")
         try await pane(content, out: out, locked: lockedDestination)
+        try await review(root: root, out: out, pdf: pdf)
         print("document downloads: Markdown, PDF \(pdf.pageCount)p, Word, long PDF \(longDocument.pageCount)p, \(words) words OK")
     }
 }

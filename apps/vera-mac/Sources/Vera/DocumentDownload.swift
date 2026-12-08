@@ -28,7 +28,7 @@ enum DocumentDownloadError: Error, Equatable, Sendable {
 
     var problem: ArtifactExportProblem {
         switch self {
-        case .conversion: return .other
+        case .conversion: return .notMade
         case .write(let problem): return problem
         }
     }
@@ -55,18 +55,18 @@ enum DocumentDownload {
         Data(markdownText(content).utf8)
     }
 
-    static func styled(_ content: DocumentDownloadContent, paper: CGSize) -> NSAttributedString {
-        DocumentStyledText.make(markdownText(content), contentWidth: DocumentPDFRenderer.contentWidth(paper))
+    static func styled(_ content: DocumentDownloadContent) -> NSAttributedString {
+        DocumentStyledText.make(markdownText(content))
     }
 
     static func pdf(_ content: DocumentDownloadContent, paper: CGSize = letter) throws(DocumentDownloadError) -> Data {
-        guard let data = DocumentPDFRenderer.render(styled(content, paper: paper), title: content.title, paper: paper),
+        guard let data = DocumentPDFRenderer.render(styled(content), title: content.title, paper: paper),
               !data.isEmpty else { throw .conversion }
         return data
     }
 
     static func word(_ content: DocumentDownloadContent, paper: CGSize = letter) throws(DocumentDownloadError) -> Data {
-        guard let data = DocumentWordWriter.data(styled(content, paper: paper), title: content.title, paper: paper,
+        guard let data = DocumentWordWriter.data(styled(content), title: content.title, paper: paper,
                                                  margin: DocumentPDFRenderer.margin) else { throw .conversion }
         return data
     }
@@ -91,7 +91,7 @@ enum DocumentDownload {
                      write: (Data, URL) throws -> Void = { try $0.write(to: $1) }) throws(DocumentDownloadError) {
         let manager = FileManager.default
         let folder = destination.deletingLastPathComponent()
-        let staged = folder.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).download")
+        let staged = folder.appendingPathComponent(".\(UUID().uuidString).download")
         do {
             do {
                 try write(data, staged)
@@ -118,6 +118,9 @@ enum DocumentDownloadOutcome: Equatable, Sendable {
 struct DocumentDownloadFlow {
     var choose: @MainActor (_ fileName: String, _ directory: URL?) -> URL?
     var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) }
+    var convert: @Sendable (DocumentDownloadFormat, DocumentDownloadContent, CGSize) throws(DocumentDownloadError) -> Data = {
+        try DocumentDownload.data($0, $1, paper: $2)
+    }
 
     @MainActor
     static func chooseDestination(fileName: String, directory: URL?) -> URL? {
@@ -159,9 +162,10 @@ struct DocumentDownloadFlow {
     func run(_ format: DocumentDownloadFormat, _ content: DocumentDownloadContent, to destination: URL,
              paper: CGSize) async -> DocumentDownloadOutcome {
         let write = write
+        let convert = convert
         let result: Result<Void, DocumentDownloadError> = await Task.detached(priority: .userInitiated) {
             do throws(DocumentDownloadError) {
-                let data = try DocumentDownload.data(format, content, paper: paper)
+                let data = try convert(format, content, paper)
                 try DocumentDownload.save(data, to: destination, write: write)
                 return .success(())
             } catch {

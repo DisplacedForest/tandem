@@ -157,8 +157,7 @@ struct WorkDocumentPane: View {
     let onClose: () -> Void
     var downloads = DocumentDownloadFlow(choose: DocumentDownloadFlow.chooseDestination)
     @Environment(\.renderSafe) private var renderSafe
-    @State private var notice: ArtifactExportNotice?
-    @State private var noticeDismissal: Task<Void, Never>?
+    @StateObject private var notices = DocumentDownloadNotices()
 
     static let downloadTitle = "Download"
 
@@ -176,9 +175,9 @@ struct WorkDocumentPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            if let notice {
+            if let notice = notices.notice {
                 ArtifactExportStrip(notice: notice, renderSafe: renderSafe,
-                                    chooseAnother: { chooseAnother() }, dismiss: { dismissNotice() })
+                                    chooseAnother: { chooseAnother() }, dismiss: { notices.dismiss() })
             }
             scrolled {
                 VStack(alignment: .leading, spacing: 18) {
@@ -204,7 +203,8 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
-        .onChange(of: document.id) { dismissNotice() }
+        .onAppear { notices.show(document: document.id) }
+        .onChange(of: document.id) { notices.show(document: document.id) }
     }
 
     private var downloadMenu: some View {
@@ -226,43 +226,16 @@ struct WorkDocumentPane: View {
     private func begin(_ format: DocumentDownloadFormat) {
         let content = download
         let downloads = downloads
-        Task { @MainActor in
-            guard let found = await downloads.begin(format, content) else { return }
-            show(found)
-        }
+        let announce = !renderSafe
+        notices.show(document: document.id)
+        Task { await notices.begin(format, content, flow: downloads, announce: announce) }
     }
 
     private func chooseAnother() {
-        guard let attempt = notice?.attempt else { return }
         let content = download
         let downloads = downloads
-        Task { @MainActor in
-            guard let found = await downloads.chooseAnother(attempt, content) else { return }
-            show(found)
-        }
-    }
-
-    private func dismissNotice() {
-        noticeDismissal?.cancel()
-        noticeDismissal = nil
-        notice = nil
-    }
-
-    private func show(_ found: ArtifactExportNotice) {
-        noticeDismissal?.cancel()
-        noticeDismissal = nil
-        notice = found
-        guard !renderSafe else { return }
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [.announcement: found.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        guard found.isSaved else { return }
-        noticeDismissal = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, notice == found else { return }
-            notice = nil
-            noticeDismissal = nil
-        }
+        let announce = !renderSafe
+        Task { await notices.chooseAnother(content, flow: downloads, announce: announce) }
     }
 
     @ViewBuilder
@@ -296,5 +269,55 @@ struct WorkDocumentPane: View {
         }
         .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
         .padding(.horizontal, 14).padding(.top, 36).padding(.bottom, 10)
+    }
+}
+
+@MainActor
+final class DocumentDownloadNotices: ObservableObject {
+    @Published private(set) var notice: ArtifactExportNotice?
+    private(set) var documentID: String?
+    private var dismissal: Task<Void, Never>?
+
+    func show(document id: String) {
+        guard id != documentID else { return }
+        documentID = id
+        dismiss()
+    }
+
+    func begin(_ format: DocumentDownloadFormat, _ content: DocumentDownloadContent, flow: DocumentDownloadFlow,
+               announce: Bool) async {
+        let id = documentID
+        guard let found = await flow.begin(format, content), id == documentID else { return }
+        present(found, announce: announce)
+    }
+
+    func chooseAnother(_ content: DocumentDownloadContent, flow: DocumentDownloadFlow, announce: Bool) async {
+        guard let attempt = notice?.attempt else { return }
+        let id = documentID
+        guard let found = await flow.chooseAnother(attempt, content), id == documentID else { return }
+        present(found, announce: announce)
+    }
+
+    func dismiss() {
+        dismissal?.cancel()
+        dismissal = nil
+        notice = nil
+    }
+
+    private func present(_ found: ArtifactExportNotice, announce: Bool) {
+        dismissal?.cancel()
+        dismissal = nil
+        notice = found
+        guard announce else { return }
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: found.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        guard found.isSaved else { return }
+        dismissal = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled, self.notice == found else { return }
+            self.notice = nil
+            self.dismissal = nil
+        }
     }
 }

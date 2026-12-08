@@ -8,6 +8,7 @@ enum ArtifactExportProblem: Error, Equatable, Sendable, CaseIterable {
     case noSpace
     case readOnly
     case other
+    case notMade
 }
 
 struct ArtifactExportAttempt: Equatable, Identifiable, Sendable {
@@ -67,7 +68,7 @@ enum ArtifactExportNotice: Equatable, Identifiable {
             case .folderUnavailable: return "\(lead) That folder isn't available."
             case .noSpace: return "\(lead) There isn't enough space there."
             case .readOnly: return "\(lead) That disk can't be written to."
-            case .other: return "\(lead) The file couldn't be written."
+            case .other, .notMade: return "\(lead) The file couldn't be written."
             }
         }
     }
@@ -75,7 +76,7 @@ enum ArtifactExportNotice: Equatable, Identifiable {
     var canChooseLocation: Bool {
         guard case .failed(_, let problem) = self else { return false }
         switch problem {
-        case .sourceMissing, .sourceUnreadable: return false
+        case .sourceMissing, .sourceUnreadable, .notMade: return false
         case .notAllowed, .folderUnavailable, .noSpace, .readOnly, .other: return true
         }
     }
@@ -102,7 +103,10 @@ struct ArtifactExporter {
         let disallowed = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines)
         let cleaned = title.components(separatedBy: disallowed).joined(separator: " ")
             .split(separator: " ").joined(separator: " ")
-        let base = String(cleaned.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var base = String(cleaned.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let room = 255 - (ext.isEmpty ? 0 : ext.utf8.count + 1)
+        while base.utf8.count > room { base.removeLast() }
+        base = base.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         let stem = base.isEmpty ? fallback : base
         return ext.isEmpty ? stem : "\(stem).\(ext)"
     }

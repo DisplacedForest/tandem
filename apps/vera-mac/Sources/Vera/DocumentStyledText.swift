@@ -4,6 +4,8 @@ import cmark_gfm_extensions
 
 extension NSAttributedString.Key {
     static let documentKeepTogether = NSAttributedString.Key("documentKeepTogether")
+    static let documentListNumber = NSAttributedString.Key("documentListNumber")
+    static let documentLink = NSAttributedString.Key("documentLink")
 }
 
 struct DocumentStyledText {
@@ -36,20 +38,21 @@ struct DocumentStyledText {
         var next: Int
     }
 
-    let contentWidth: CGFloat
+    private let lines: [[UInt8]]
     private var out = NSMutableAttributedString()
     private var lists: [ListLevel] = []
     private var quotes: [NSTextBlock] = []
     private var pendingMarker: String?
+    private var pendingNumber: Int?
     private var keepID = 0
 
-    init(contentWidth: CGFloat) {
-        self.contentWidth = contentWidth
+    init(source: String) {
+        lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { Array($0.utf8) }
     }
 
-    static func make(_ markdown: String, contentWidth: CGFloat) -> NSAttributedString {
+    static func make(_ markdown: String) -> NSAttributedString {
         cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return NSAttributedString(string: markdown) }
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT | CMARK_OPT_SOURCEPOS) else { return NSAttributedString(string: markdown) }
         defer { cmark_parser_free(parser) }
         for name in extensions {
             if let syntax = cmark_find_syntax_extension(name) { cmark_parser_attach_syntax_extension(parser, syntax) }
@@ -57,7 +60,7 @@ struct DocumentStyledText {
         cmark_parser_feed(parser, markdown, markdown.utf8.count)
         guard let root = cmark_parser_finish(parser) else { return NSAttributedString(string: markdown) }
         defer { cmark_node_free(root) }
-        var builder = DocumentStyledText(contentWidth: contentWidth)
+        var builder = DocumentStyledText(source: markdown)
         builder.blocks(of: root)
         if builder.out.length > 0, builder.out.string.hasSuffix("\n") {
             builder.out.deleteCharacters(in: NSRange(location: builder.out.length - 1, length: 1))
@@ -144,16 +147,21 @@ struct DocumentStyledText {
             if lists.isEmpty, quotes.isEmpty { spaceAfterLastParagraph(6) }
         case "item", "tasklist":
             guard var level = lists.popLast() else { blocks(of: node); return }
-            var marker = level.list.marker(forItemNumber: level.next)
+            let ordered = level.list.markerFormat == Self.numbered
+            let number = ordered ? (writtenNumber(node) ?? level.next) : level.next
+            var marker = level.list.marker(forItemNumber: number)
             if Self.type(node) == "tasklist" {
                 marker = cmark_gfm_extensions_get_tasklist_item_checked(node) ? Self.checked : Self.unchecked
             }
-            level.next += 1
+            level.next = number + 1
             lists.append(level)
             pendingMarker = marker
-            if Self.children(node).isEmpty { paragraph(NSAttributedString(), spacing: 2) }
+            pendingNumber = ordered ? number : nil
+            let first = Self.children(node).first.map(Self.type)
+            if first != "paragraph", first != "heading" { paragraph(NSAttributedString(), spacing: 2) }
             blocks(of: node)
             pendingMarker = nil
+            pendingNumber = nil
         case "code_block":
             codeBlock(Self.literal(node))
         case "html_block":
@@ -188,8 +196,11 @@ struct DocumentStyledText {
             style.headIndent = base + Self.listStep
             style.tabStops = [NSTextTab(textAlignment: .natural, location: base + 4), NSTextTab(textAlignment: .natural, location: base + Self.listStep)]
             style.textLists = lists.map(\.list)
-            line.append(NSAttributedString(string: "\t\(marker)\t", attributes: Self.attributes(Inline())))
+            var markerAttributes = Self.attributes(Inline())
+            if let number = pendingNumber { markerAttributes[.documentListNumber] = number }
+            line.append(NSAttributedString(string: "\t\(marker)\t", attributes: markerAttributes))
             pendingMarker = nil
+            pendingNumber = nil
         } else if !lists.isEmpty, extra.isEmpty {
             style.firstLineHeadIndent = listIndent
             style.headIndent = listIndent
@@ -226,9 +237,6 @@ struct DocumentStyledText {
         let text = NSMutableAttributedString(
             string: trimmed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\u{2028}"),
             attributes: Self.attributes(style))
-        if pendingMarker != nil, !lists.isEmpty {
-            paragraph(NSAttributedString(), spacing: 2)
-        }
         let start = out.length
         paragraph(text, spacing: 0, blocks: [block])
         out.addAttribute(.documentKeepTogether, value: keepID, range: NSRange(location: start, length: out.length - start))
@@ -265,7 +273,6 @@ struct DocumentStyledText {
         table.setContentWidth(100, type: .percentageValueType)
         table.setWidth(listIndent, type: .absoluteValueType, for: .margin, edge: .minX)
         table.setWidth(8, type: .absoluteValueType, for: .margin, edge: .maxY)
-        if pendingMarker != nil { paragraph(NSAttributedString(), spacing: 2) }
         for (rowIndex, row) in Self.children(node).enumerated() {
             let header = Self.type(row) == "table_header"
             let cells = Self.children(row)
@@ -331,11 +338,7 @@ struct DocumentStyledText {
             next.link = Self.linkURL(node)
             for child in Self.children(node) { inline(child, next, into: result) }
         case "image":
-            if let attachment = localImage(node) {
-                result.append(NSAttributedString(attachment: attachment))
-            } else {
-                result.append(NSAttributedString(string: plain(node), attributes: Self.attributes(style)))
-            }
+            result.append(NSAttributedString(string: plain(node), attributes: Self.attributes(style)))
         default:
             for child in Self.children(node) { inline(child, style, into: result) }
         }
@@ -349,25 +352,17 @@ struct DocumentStyledText {
         return url
     }
 
-    private func localImage(_ node: Node) -> NSTextAttachment? {
-        guard let raw = cmark_node_get_url(node) else { return nil }
-        let text = String(cString: raw)
-        let file: URL
-        if let url = URL(string: text), url.isFileURL {
-            file = url
-        } else if text.hasPrefix("/") {
-            file = URL(fileURLWithPath: text)
-        } else {
-            return nil
+    private func writtenNumber(_ node: Node) -> Int? {
+        let row = Int(cmark_node_get_start_line(node)) - 1
+        let column = Int(cmark_node_get_start_column(node)) - 1
+        guard row >= 0, row < lines.count, column >= 0, column < lines[row].count else { return nil }
+        var value = 0
+        var digits = 0
+        for byte in lines[row][column...] {
+            guard byte >= 48, byte <= 57, digits < 9 else { break }
+            value = value * 10 + Int(byte - 48)
+            digits += 1
         }
-        guard FileManager.default.isReadableFile(atPath: file.path),
-              let data = try? Data(contentsOf: file), let image = NSImage(data: data), image.size.width > 0 else { return nil }
-        let attachment = NSTextAttachment(data: data, ofType: nil)
-        let wrapper = FileWrapper(regularFileWithContents: data)
-        wrapper.preferredFilename = file.lastPathComponent
-        attachment.fileWrapper = wrapper
-        let width = min(image.size.width, max(40, contentWidth - listIndent))
-        attachment.bounds = CGRect(x: 0, y: 0, width: width, height: image.size.height * width / image.size.width)
-        return attachment
+        return digits > 0 ? value : nil
     }
 }

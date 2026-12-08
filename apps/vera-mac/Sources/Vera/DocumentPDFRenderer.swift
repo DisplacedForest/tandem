@@ -11,11 +11,30 @@ enum DocumentPDFRenderer {
 
     static func contentWidth(_ paper: CGSize) -> CGFloat { paper.width - margin * 2 }
 
-    static func render(_ text: NSAttributedString, title: String, paper: CGSize) -> Data? {
+    struct Laid {
+        let storage: NSTextStorage
+        let layout: NSLayoutManager
+        let container: NSTextContainer
+        let pages: [Page]
+        let blockTops: [(top: CGFloat, line: CGFloat)]
+    }
+
+    static func drawable(_ text: NSAttributedString) -> NSAttributedString {
+        let copy = NSMutableAttributedString(attributedString: text)
+        let whole = NSRange(location: 0, length: copy.length)
+        text.enumerateAttribute(.link, in: whole) { value, range, _ in
+            guard let value else { return }
+            copy.removeAttribute(.link, range: range)
+            copy.addAttribute(.documentLink, value: value, range: range)
+        }
+        return copy
+    }
+
+    static func lay(_ text: NSAttributedString, paper: CGSize) -> Laid? {
         let width = contentWidth(paper)
         let height = paper.height - margin * 2
         guard width > 0, height > 0 else { return nil }
-        let storage = NSTextStorage(attributedString: text)
+        let storage = NSTextStorage(attributedString: drawable(text))
         let layout = NSLayoutManager()
         layout.allowsNonContiguousLayout = false
         storage.addLayoutManager(layout)
@@ -24,7 +43,41 @@ enum DocumentPDFRenderer {
         layout.addTextContainer(container)
         layout.ensureLayout(for: container)
         let total = layout.usedRect(for: container).maxY
-        let pages = paginate(layout: layout, storage: storage, container: container, total: total, height: height)
+        let tops = blockTops(storage: storage, layout: layout)
+        let pages = paginate(layout: layout, storage: storage, container: container, total: total, height: height, tops: tops)
+        return Laid(storage: storage, layout: layout, container: container, pages: pages, blockTops: tops)
+    }
+
+    static func blockTops(storage: NSTextStorage, layout: NSLayoutManager) -> [(top: CGFloat, line: CGFloat)] {
+        var seen = Set<ObjectIdentifier>()
+        var found: [(top: CGFloat, line: CGFloat)] = []
+        let string = storage.string as NSString
+        var location = 0
+        while location < string.length {
+            let range = string.paragraphRange(for: NSRange(location: location, length: 0))
+            location = NSMaxRange(range)
+            guard let style = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle,
+                  !style.textBlocks.isEmpty else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            let line = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+            var top = line
+            for block in style.textBlocks where seen.insert(ObjectIdentifier(block)).inserted {
+                let bounds = layout.boundsRect(for: block, glyphRange: glyphs)
+                top = min(top, bounds.minY - block.width(for: .margin, edge: .minY))
+            }
+            if top < line { found.append((top, line)) }
+        }
+        return found
+    }
+
+    static func render(_ text: NSAttributedString, title: String, paper: CGSize) -> Data? {
+        guard let laid = lay(text, paper: paper) else { return nil }
+        let width = contentWidth(paper)
+        let storage = laid.storage
+        let layout = laid.layout
+        let container = laid.container
+        let pages = laid.pages
 
         let output = NSMutableData()
         guard let consumer = CGDataConsumer(data: output as CFMutableData) else { return nil }
@@ -70,7 +123,7 @@ enum DocumentPDFRenderer {
 
     static func linkRanges(_ storage: NSTextStorage, layout: NSLayoutManager) -> [(NSRange, URL)] {
         var found: [(NSRange, URL)] = []
-        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+        storage.enumerateAttribute(.documentLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let url = value as? URL else { return }
             found.append((layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil), url))
         }
@@ -78,7 +131,7 @@ enum DocumentPDFRenderer {
     }
 
     static func paginate(layout: NSLayoutManager, storage: NSTextStorage, container: NSTextContainer,
-                         total: CGFloat, height: CGFloat) -> [Page] {
+                         total: CGFloat, height: CGFloat, tops: [(top: CGFloat, line: CGFloat)]) -> [Page] {
         var spans: [(CGFloat, CGFloat)] = []
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, _, _ in
             spans.append((rect.minY, rect.maxY))
@@ -87,9 +140,17 @@ enum DocumentPDFRenderer {
         var breaks: [CGFloat] = []
         var reach: CGFloat = 0
         var index = 0
+        var lifted: [Int: CGFloat] = [:]
+        for item in tops {
+            let key = Int((item.line * 4).rounded())
+            lifted[key] = min(lifted[key] ?? item.top, item.top)
+        }
         while index < spans.count {
             let top = spans[index].0
-            if top > 0, reach <= top + 0.5 { breaks.append(top) }
+            if top > 0, reach <= top + 0.5 {
+                let raised = max(reach, lifted[Int((top * 4).rounded())] ?? top)
+                if raised > 0, raised > (breaks.last ?? 0) { breaks.append(raised) }
+            }
             while index < spans.count, spans[index].0 == top {
                 reach = max(reach, spans[index].1)
                 index += 1
