@@ -51,8 +51,17 @@ struct Artifact: Identifiable, Hashable, Codable {
         var lines = text.components(separatedBy: "\n")
         var opening: (line: Int, mark: Character, count: Int)?
         var inner: (mark: Character, count: Int)?
+        var inDirective = false
         for index in lines.indices {
             let line = lines[index].trimmingCharacters(in: .whitespaces)
+            if inDirective {
+                if lines[index].hasPrefix(":::"), line == ":::" { inDirective = false }
+                continue
+            }
+            if opening == nil, inner == nil, lines[index].hasPrefix(":::vera-artifact") {
+                inDirective = true
+                continue
+            }
             let mark = line.first
             let count = mark == "`" || mark == "~" ? line.prefix { $0 == mark }.count : 0
             let rest = line.dropFirst(count).trimmingCharacters(in: .whitespaces)

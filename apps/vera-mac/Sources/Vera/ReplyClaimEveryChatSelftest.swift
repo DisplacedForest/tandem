@@ -1,5 +1,24 @@
 import Foundation
 
+final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
+    let waits: Bool
+    init(waits: Bool) { self.waits = waits }
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let judge = NativeCompanionClaim.isJudge(messages.first?.content)
+        let again = ReplyClaimEveryChatSelftest.workRetried(messages)
+        return AsyncThrowingStream { continuation in
+            guard again, !judge else {
+                continuation.yield(NativeChatStreamSnapshot(content: judge ? "{\"kind\": \"work\"}" : "The letter is ready on the canvas.", toolCalls: [], finishReason: "stop"))
+                continuation.finish()
+                return
+            }
+            continuation.yield(NativeChatStreamSnapshot(content: ReplyClaimEveryChatSelftest.letter(":::", ":::"), toolCalls: [], finishReason: nil))
+            if !waits { continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped.")) }
+        }
+    }
+}
+
 @MainActor
 enum ReplyClaimEveryChatSelftest {
     typealias Harness = CompanionAskedWorkFixture.Harness
@@ -56,7 +75,9 @@ enum ReplyClaimEveryChatSelftest {
             try await plainAnswer(place)
             try await claimedRule(place)
             try await writtenDocument(place)
+            try await heldThenWritten(place)
         }
+        for stopped in [true, false] { try await heldThenBroken(stopped: stopped) }
         try await writtenDocument(nil)
         try await openings()
         print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
@@ -99,6 +120,42 @@ enum ReplyClaimEveryChatSelftest {
                     "In \(name), saying it's ready without a document is still asked for again, and the document that comes then is kept: \(answer.text)")
     }
 
+    static func heldThenWritten(_ place: Place) async throws {
+        for rule in [false, true] {
+            let judged = CompanionTalkBox(0)
+            let first = rule ? CompanionClaimSelftest.claimed : "The letter is ready on the canvas."
+            let harness = try harness(judged: judged, verdict: { _ in rule ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"work\"}" }) { _, messages in
+                if Talk.answered(messages) { return Talk.say("Anything else?") }
+                let again = workRetried(messages) || CompanionClaimSelftest.retried(messages)
+                guard again else { return Talk.say(first) }
+                return rule ? Talk.say(letter(":::", ":::")) : NativeChatStreamSnapshot(content: letter(":::", ":::"), toolCalls: [Talk.call("notes_lookup", [:])], finishReason: "tool_calls")
+            }
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let id = rule ? harness.threadID : try chat(harness, place)
+            let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: id, typed: true)
+            let saved = try harness.repository.messages(conversationID: id).last?.text ?? "-"
+            try require(answer.text.hasPrefix("Here's your letter") && saved == answer.text && harness.store.activeArtifact?.content == letterBody,
+                        "In \(rule ? "the companion's conversation" : place.rawValue), a document that arrives on the second try \(rule ? "after a claimed rule change" : "beside a tool call") is kept: \(answer.text) / \(saved)")
+        }
+    }
+
+    static func heldThenBroken(stopped: Bool) async throws {
+        let transport = BrokenLetterTransport(waits: stopped)
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository, artifactPersistenceEnabled: false)
+        defer { store.conversationTurnLoop?.cancel() }
+        store.newConversation()
+        try require(store.sendText("Write a welcome letter as a document.", fromComposer: true), "The message sends")
+        if stopped {
+            try await NativeSessionFixture.eventually("The letter arrives") { store.selected?.messages.last?.text.hasPrefix("Here's your letter") == true }
+            if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
+        }
+        try await NativeSessionFixture.eventually("The reply is interrupted") { store.selected?.messages.last?.state == .interrupted }
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
+        try require(saved.hasPrefix("Here's your letter") && store.activeArtifact?.content == letterBody,
+                    "A finished document survives \(stopped ? "a stop" : "a lost connection") on the second try: \(saved)")
+    }
+
     static func openings() async throws {
         let nested = "```vera-artifact title=\"Read me\" type=\"markdown\"\n# Site\n\n```bash\nnpm install\n```\n\nDone.\n```\nAfter."
         let parsed = Artifact.parse(nested)
@@ -107,6 +164,9 @@ enum ReplyClaimEveryChatSelftest {
                      "Use `vera-artifact` here."] {
             try require(Artifact.opened(same) == same, "Anything else stays as written: \(same) became \(Artifact.opened(same))")
         }
+        let guide = ":::vera-artifact title=\"Guide\" type=\"markdown\"\n# Guide\n```vera-artifact title=\"Example\"\nExample body\n```\nFinal paragraph.\n:::\nAfter."
+        try require(Artifact.opened(guide) == guide && Artifact.parse(guide).artifacts.first?.content.hasSuffix("Final paragraph.") == true && Artifact.opened(Artifact.opened(nested)) == Artifact.opened(nested),
+                    "An example inside a document stays part of it, and reading twice changes nothing: \(Artifact.parse(guide))")
         let line = NativeReplyMatch.line(["Send the letter"])
         let match = NativeReplyMatch(asked: "Write and send it", done: [], notDone: ["Send the letter"], line: line, ask: { _ in "{\"claims\": true}" })
         let kept = try await match.settled(letter(":::", ":::"))

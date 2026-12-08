@@ -884,6 +884,12 @@ struct NativeToolLoop: Sendable {
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
                         NativeToolTurnSnapshot(content: unsettledChange() == nil && heldLine == nil ? text : "", activities: shown)
                     }
+                    func release(_ text: String) async {
+                        guard heldLine != nil || changeRetried, let promise, NativeCompanionPromiseCheck.holdsDocument(text) else { return }
+                        heldLine = nil
+                        changeRetried = false
+                        await promise.settle(nil)
+                    }
                     func matched(_ text: String) async throws -> String {
                         guard let promise else { return text }
                         return try await promise.match(turnRecord).settled(text)
@@ -929,6 +935,7 @@ struct NativeToolLoop: Sendable {
                                             activities.append(activity)
                                         }
                                     }
+                                    await release(Self.join(content, snapshot.content))
                                     continuation.yield(working(Self.join(content, snapshot.content), activities))
                                 }
                                 break
@@ -961,7 +968,6 @@ struct NativeToolLoop: Sendable {
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
-                                changeRetried = false
                                 if !empty, !activities.isEmpty {
                                     content = try await matched(content)
                                     try Task.checkCancellation()
