@@ -61,6 +61,7 @@ enum NativeOutputCheckSelftest {
     static func run() async throws {
         try prose()
         try kept()
+        try tables()
         try streaming()
         try only()
         try await chats()
@@ -111,7 +112,6 @@ enum NativeOutputCheckSelftest {
         "\"straight quote! \(party) kept\"",
         "\u{2018}single \(dash) quoted!\u{2019}",
         "'plain single! kept'",
-        "| a \(dash) b | c! |",
         "{\"title\": \"A \(dash) B!\"}",
         "[\"A \(dash) B!\", \"C\"]",
         "> Stop \(dash) right there!",
@@ -120,7 +120,6 @@ enum NativeOutputCheckSelftest {
         "![a picture!](https://example.test/x.png)",
         "$$n! \(dash) 1$$",
         "$n! + 1$",
-        "Item | Status\n--- | ---\nA | Ready! \(dash) yes\nB | No!",
         "[Great!][guide]",
         "[guide]: /guide \"Great! \(dash) now\"",
         "\"Wait!\nStop!\"",
@@ -134,6 +133,28 @@ enum NativeOutputCheckSelftest {
         ":::vera-artifact type=\"code\" language=\"swift\" title=\"A \(dash) B\"\nlet a = \u{27}x\u{27} // go \(dash) now! \(party)\n:::",
         ":::vera-artifact type=\"html\" title=\"Page\"\n<p>Go \(dash) now! \(party)</p>\n:::",
     ]
+
+    static func tables() throws {
+        let outer = "| Crop | Soil \(dash) best | Note |\n| :--- | ---: | --- |\n| Peas | 45\(short)75 F | Yes! \(party) |\n| Beans | \(dash) | March \(short) May |\n"
+            + "| Corn | \(dash) not yet | full sun \(dash) six hours |\n| Leek | late \(dash) | `a \(dash) b` and \"1\(short)2\" |"
+        let fixed = "| Crop | Soil, best | Note |\n| :--- | ---: | --- |\n| Peas | 45-75 F | Yes! \(party) |\n| Beans | - | March - May |\n"
+            + "| Corn | - not yet | full sun, six hours |\n| Leek | late | `a \(dash) b` and \"1\(short)2\" |"
+        let open = "Crop | Soil\n--- | ---\nPeas | 45\(short)75 F\nBeans | \(dash)\n\(dash) | none\nYes! | \(party)"
+        let openFixed = "Crop | Soil\n--- | ---\nPeas | 45-75 F\nBeans | -\n- | none\nYes! | \(party)"
+        for (table, expected) in [(outer, fixed), (open, openFixed)] {
+            let result = NativeOutputCheck.corrected("Before!\n\n\(table)\n\nAfter \(dash) all!", rules: all)
+            try require(result == "Before.\n\n\(expected)\n\nAfter, all.", "Dashes in a table are corrected, and its lines, marks and emoji stay: \(result)")
+            try require(NativeOutputCheck.corrected(result, rules: all) == result, "Correcting a table twice changes nothing more")
+            let pipes = result.filter { $0 == "|" }.count
+            try require(pipes == table.filter { $0 == "|" }.count && result.split(separator: "\n").count == table.split(separator: "\n").count + 2, "Every cell and row stays")
+        }
+        for end in outer.indices {
+            let partial = NativeOutputCheck.corrected(String(outer[..<end]), rules: all, final: false)
+            let prose = unprotected(partial)
+            try require(!prose.contains(dash) && !prose.contains(short), "No dash shows in a table while it streams: \(partial)")
+        }
+        try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
+    }
 
     static func kept() throws {
         for literal in literals {

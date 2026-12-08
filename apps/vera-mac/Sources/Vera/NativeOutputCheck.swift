@@ -34,7 +34,6 @@ enum NativeOutputCheck {
         "(?m)^:::[^\\n]*$",
         "(?m)^[ \\t]*>.*$",
         "(?m)^(?: {4}|\\t)(?![ \\t]*[-*+] |[ \\t]*\\d+[.)] ).*$",
-        "(?m)^[ \\t]*\\|.*$",
         "(?m)^[ \\t]*\\{.*\\}[ \\t,]*$",
         "(?m)^[ \\t]*\\[[ \\t]*[\"\\{\\[].*\\][ \\t,]*$",
         "\u{201C}(?:[^\u{201C}\u{201D}\\n]|\\n(?![ \\t]*\\n))*\u{201D}",
@@ -59,12 +58,16 @@ enum NativeOutputCheck {
     static func protectedRanges(_ text: String) -> [NSRange] {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
-        var ranges = NativeTaskDelivery.protectedRanges(ns) + tables(ns) + shortcutLinks(text)
+        var ranges = NativeTaskDelivery.protectedRanges(ns) + shortcutLinks(text)
         for pattern in patterns { ranges += pattern.matches(in: text, range: whole).map(\.range) }
         for match in documents?.matches(in: text, range: whole) ?? []
         where Artifact.make(attrs: ns.substring(with: match.range(at: 1)), body: "").type != .markdown {
             ranges.append(match.range)
         }
+        return merged(ranges)
+    }
+
+    private static func merged(_ ranges: [NSRange]) -> [NSRange] {
         var merged: [NSRange] = []
         for range in ranges.filter({ $0.length > 0 }).sorted(by: { $0.location < $1.location }) {
             if let last = merged.last, range.location <= last.location + last.length {
@@ -87,27 +90,26 @@ enum NativeOutputCheck {
         return (bracketed?.matches(in: text, range: whole) ?? []).filter { names.contains(ns.substring(with: $0.range(at: 1)).lowercased()) }.map(\.range)
     }
 
-    private static func tables(_ text: NSString) -> [NSRange] {
+    static func tableRows(_ text: String) -> [NSRange] {
+        let ns = text as NSString
         var ranges: [NSRange] = []
         var previous: NSRange?
         var inside = false
         var location = 0
-        while location < text.length {
-            let line = text.lineRange(for: NSRange(location: location, length: 0))
+        while location < ns.length {
+            let line = ns.lineRange(for: NSRange(location: location, length: 0))
             location = line.location + line.length
-            let row = text.range(of: "|", options: [], range: line).location != NSNotFound
-            if inside, row {
-                ranges.append(line)
-            } else {
-                inside = false
-                if row, let previous, text.substring(with: line).allSatisfy({ $0.isWhitespace || "|:-".contains($0) }), text.range(of: "-", options: [], range: line).location != NSNotFound {
-                    ranges += [previous, line]
-                    inside = true
-                }
+            let row = ns.range(of: "|", options: [], range: line).location != NSNotFound
+            let content = ns.substring(with: line)
+            if row, let previous, !inside, content.contains("-"), content.allSatisfy({ $0.isWhitespace || "|:-".contains($0) }) {
+                inside = true
+                ranges.append(previous)
             }
+            inside = inside && row
+            if inside || content.first(where: { $0 != " " && $0 != "\t" }) == "|" { ranges.append(line) }
             previous = row ? line : nil
         }
-        return ranges
+        return merged(ranges)
     }
 
     static func isEmoji(_ character: Character) -> Bool {
@@ -139,6 +141,7 @@ enum NativeOutputCheck {
         let end = final ? text.endIndex : settledEnd(text, protected: protected)
         var output = Written()
         var ranges = protected[...]
+        var rows = tableRows(text).compactMap { Range($0, in: text) }[...]
         var index = text.startIndex
         while index < end {
             while let range = ranges.first, range.upperBound <= index { ranges.removeFirst() }
@@ -147,8 +150,15 @@ enum NativeOutputCheck {
                 index = range.upperBound
                 continue
             }
+            while let row = rows.first, row.upperBound <= index { rows.removeFirst() }
+            let inRow = rows.first.map { $0.lowerBound <= index } ?? false
             let character = text[index]
             let next = text.index(after: index)
+            if inRow, character == "!" || isEmoji(character) {
+                output.add(text[index..<next])
+                index = next
+                continue
+            }
             if !final, next == text.endIndex, rules.emoji, character.unicodeScalars.first?.properties.isEmoji == true { break }
             if rules.emoji, isEmoji(character) {
                 index = next
@@ -174,7 +184,7 @@ enum NativeOutputCheck {
                 continue
             }
             switch character {
-            case emDash: correctDash(in: &output, source: text[index..<past], following: following, rules: rules)
+            case emDash: correctDash(in: &output, source: text[index..<past], following: following, inRow: inRow, rules: rules)
             case enDash: output.add(rules.allows("-") ? "-" : text[index..<past])
             default: correctMark(in: &output, source: text[index..<past], before: before, following: following,
                                  beyond: beyond < text.endIndex ? text[beyond] : nil, rules: rules)
@@ -185,9 +195,9 @@ enum NativeOutputCheck {
         return final && blank ? text : output.text
     }
 
-    private static func correctDash(in output: inout Written, source: Substring, following: Character?, rules: NativeOutputRules) {
+    private static func correctDash(in output: inout Written, source: Substring, following: Character?, inRow: Bool, rules: NativeOutputRules) {
         let spaced = source.last == " "
-        guard let previous = output.lastOnLine else {
+        guard let previous = output.lastOnLine, !(inRow && previous == "|") else {
             output.add(rules.allows("-") ? (spaced ? "- " : "-") : source)
             return
         }
@@ -200,6 +210,10 @@ enum NativeOutputCheck {
             return
         }
         output.dropSpaces()
+        if inRow, following == "|" {
+            output.add(" ")
+            return
+        }
         guard let following, !following.isNewline, !stops.contains(following) else { return }
         output.add(stops.contains(previous) && previous != ")" ? " " : ", ")
     }
