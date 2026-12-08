@@ -80,6 +80,7 @@ enum NativeOutputCheckSelftest {
             ("\(dash) first\n\(dash) second", "- first\n- second"),
             ("# Sowing Windows \(dash) Peas, Beans\n\nText \(dash) here.", "# Sowing Windows: Peas, Beans\n\nText, here."),
             ("### Step 1: Dig \(dash) slowly", "### Step 1: Dig, slowly"), ("## Peas \(dash) early \(dash) or late", "## Peas: early, or late"), ("## 1990\(dash)2000", "## 1990-2000"),
+            ("| # of beds \(dash) spring | B |\n| --- | --- |", "| # of beds, spring | B |\n| --- | --- |"), ("## Week 1 \(dash) Planning: goals\nA \(dash) b", "## Week 1, Planning: goals\nA, b"),
             ("## **Beds**\(dash)first\n#tag \(dash) not one", "## **Beds**: first\n#tag, not one"), ("## March \(short) May", "## March - May"),
             ("Done \(dash).", "Done."),
             ("Wait \(dash)\nthen go.", "Wait\nthen go."),
