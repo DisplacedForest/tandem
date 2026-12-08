@@ -78,6 +78,10 @@ enum NativeOutputCheckSelftest {
             ("- **Beds** \(dash) six of them", "- **Beds**, six of them"),
             ("Really? \(dash) yes.", "Really? yes."),
             ("\(dash) first\n\(dash) second", "- first\n- second"),
+            ("# Sowing Windows \(dash) Peas, Beans\n\nText \(dash) here.", "# Sowing Windows: Peas, Beans\n\nText, here."),
+            ("### Step 1: Dig \(dash) slowly", "### Step 1: Dig, slowly"), ("## Peas \(dash) early \(dash) or late", "## Peas: early, or late"), ("## 1990\(dash)2000", "## 1990-2000"),
+            ("| # of beds \(dash) spring | B |\n| --- | --- |", "| # of beds, spring | B |\n| --- | --- |"), ("## Week 1 \(dash) Planning: goals\nA \(dash) b", "## Week 1, Planning: goals\nA, b"),
+            ("## **Beds**\(dash)first\n#tag \(dash) not one", "## **Beds**: first\n#tag, not one"), ("## March \(short) May", "## March - May"),
             ("Done \(dash).", "Done."),
             ("Wait \(dash)\nthen go.", "Wait\nthen go."),
             ("From 1990\(dash)2000.", "From 1990-2000."),
@@ -169,7 +173,7 @@ enum NativeOutputCheckSelftest {
         }
         let quoted = NativeOutputCheck.corrected("| A | \"x \\| a\(short)b", rules: all, final: false)
         try require(!quoted.contains("a-b"), "An unfinished quotation in a cell waits, escaped pipe or not: \(quoted)")
-        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"md\" title=\"T\"\n| 3\(short)5 |\n:::"] {
+        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"text\" title=\"T\"\n| 3\(short)5 |\n:::"] {
             try require(NativeOutputCheck.corrected(untouched, rules: all) == untouched, "A table inside code or a quoted block stays: \(untouched)")
         }
         try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
@@ -185,6 +189,9 @@ enum NativeOutputCheckSelftest {
             let fixed = NativeOutputCheck.corrected(same, rules: all)
             try require(fixed == same, "A sign that isn't punctuation stays: \(same) became \(fixed)")
         }
+        let marked = NativeOutputCheck.corrected(":::vera-artifact type=\"code\" language=\"markdown\" title=\"Plan\"\nStep \(dash) go!\n\n| A |\n| --- |\n| 3\(short)5 |\n:::", rules: all)
+        try require(marked == ":::vera-artifact type=\"code\" language=\"markdown\" title=\"Plan\"\nStep, go.\n\n| A |\n| --- |\n| 3-5 |\n:::",
+                    "A written document marked as code is corrected like any other: \(marked)")
         let document = NativeOutputCheck.corrected(":::vera-artifact type=\"markdown\" title=\"A \(dash) B\"\nStep one \(dash) go!\n:::", rules: all)
         try require(document == ":::vera-artifact type=\"markdown\" title=\"A \(dash) B\"\nStep one, go.\n:::", "A written document's text is corrected and its marker kept: \(document)")
     }
@@ -337,7 +344,7 @@ enum NativeOutputCheckSelftest {
         try require(NativeDocumentWorker.assemble(title: "Report", checkpoint: small, rules: identity.outputRules()) == "# Report\n\n## Status\n\n\(party)\n",
                     "A section that is only an emoji isn't emptied")
         let document = NativeDocumentWorker.assemble(title: "My title \(dash) kept", checkpoint: checkpoint, rules: identity.outputRules())
-        try require(document == "# My title \(dash) kept\n\n## Beds, first\n\nDig, then rest.\n", "A document's headings and sections are corrected and its title kept: \(document)")
+        try require(document == "# My title \(dash) kept\n\n## Beds: first\n\nDig, then rest.\n", "A document's headings and sections are corrected and its title kept: \(document)")
         for way in NativeCompanionPromiseFixture.Way.allCases {
             var harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text("# Beds\n\nDig \(dash) then rest! \(party)") }
             _ = try NativePreferenceStore(database: harness.repository.database).add(statement: "Plain punctuation", kind: .style,
