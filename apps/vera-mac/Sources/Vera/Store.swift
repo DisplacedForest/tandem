@@ -3002,6 +3002,8 @@ final class ChatStore: ObservableObject {
                     imageLoader: imageLoader, capabilities: capabilityProfile,
                     contextCeiling: nativeConfig.options.contextCeiling)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
+                let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
+                turnExecutions[turn.id]?.corrects = !outputRules.isEmpty
                 var transientRetries = 0
                 var streamedAny = false
                 while true {
@@ -3017,7 +3019,9 @@ final class ChatStore: ObservableObject {
                             partialAnswer = snapshot.isPartial
                             let settled = turnExecutions[turn.id]?.settlesTo
                             let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
-                            let (afterArt, arts) = Artifact.parse(content)
+                            turnExecutions[turn.id]?.written = settled == nil ? content : nil
+                            let shown = settled == nil ? NativeOutputCheck.corrected(content, rules: outputRules, final: false) : content
+                            let (afterArt, arts) = Artifact.parse(shown)
                             let (clean, ask) = VeraAsk.parse(afterArt)
                             conversations[i].messages[replyIndex].text = clean
                             conversations[i].messages[replyIndex].ask = ask
@@ -3045,6 +3049,7 @@ final class ChatStore: ObservableObject {
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
                             if Date().timeIntervalSince(lastCheckpoint) >= 0.25 || settled != nil {
                                 var saved = conversations[i].messages[replyIndex]
+                                settleWritten(&saved, turn: turn)
                                 if let settled { saved.text = settled }
                                 scheduleTurnCheckpoint(turn, message: saved, ordinal: replyIndex)
                                 recordCanvasArtifacts(arts, conversationID: id,
@@ -3069,6 +3074,9 @@ final class ChatStore: ObservableObject {
                 try await ensureTurnCurrent(turn)
                 setTurnStatus(nil, turn: turn)
                 if let location = turnLocation(turn) {
+                    settleWritten(&conversations[location.conversation].messages[location.reply], turn: turn)
+                    markAnsweredAsk(conversation: location.conversation, reply: location.reply)
+                    followArtifact(conversations[location.conversation].messages[location.reply])
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
                     conversations[location.conversation].messages[location.reply].failure = partialAnswer
                         ? "This answer is unfinished. You can ask a follow-up or retry the answer." : nil
@@ -3117,6 +3125,8 @@ final class ChatStore: ObservableObject {
                     let i = location.conversation
                     let replyIndex = location.reply
                     let userIndex = location.user
+                    settleWritten(&conversations[i].messages[replyIndex], turn: turn)
+                    followArtifact(conversations[i].messages[replyIndex])
                     if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
