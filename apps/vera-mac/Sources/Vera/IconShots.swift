@@ -147,7 +147,7 @@ enum IconShot {
             VStack(alignment: .leading, spacing: 14) {
                 part("Ongoing work") {
                     HStack(spacing: 10) {
-                        ForEach([OngoingWorkItem.Glyph.done, .partly, .needsYou, .running, .waiting, .held, .problem], id: \.self) { OngoingWorkGlyph(glyph: $0) }
+                        ForEach([OngoingWorkItem.Glyph.done, .replied, .partly, .needsYou, .running, .waiting, .held, .problem], id: \.self) { OngoingWorkGlyph(glyph: $0) }
                     }
                 }
                 part("Attachments") {
