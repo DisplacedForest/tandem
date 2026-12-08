@@ -659,6 +659,7 @@ enum SelfTest {
         do { try await SharedFolderNameSelftest.run() } catch { print("SELFTEST ERROR: same-named folders \(error)"); exit(1) }
         do { try await MenuAccessSelftest.run() } catch { print("SELFTEST ERROR: menu access \(error)"); exit(1) }
         do { try await WorkDocumentSelftest.run() } catch { print("SELFTEST ERROR: document pane \(error)"); exit(1) }
+        do { try await SavedRunShotSelftest.run() } catch { print("SELFTEST ERROR: saved run pictures \(error)"); exit(1) }
         do { try NativeMCPStarterCatalogSelftest.run() }
         catch { print("SELFTEST ERROR: mcp starter catalog \(error)"); exit(1) }
         do { try await IntegrationsPageSelftest.run() }
