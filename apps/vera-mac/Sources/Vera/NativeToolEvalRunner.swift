@@ -1138,7 +1138,7 @@ enum NativeToolEvalRunner {
     static var writeNames: Set<String> {
         let definitions = NativeRemindersTools.definitions(service: SelfTestRemindersService())
             + NativeFolderTools.definitions(grants: { [] }, ledger: NativeFileChangeLedger())
-        return Set(definitions.filter { $0.effect == .write }.map(\.name))
+        return Set(definitions.filter { $0.effect == .write }.map(\.name) + [NativeToolEvalLampHouse.changeID])
     }
 
     static func registry() -> NativeToolRegistry {
@@ -1164,7 +1164,7 @@ enum NativeToolEvalRunner {
     }
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
-                          capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox) -> ChatStore {
+                          capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, services: NativeMCPManager? = nil) -> ChatStore {
         let config = driver.config(for: evalCase)
         driver.setup.seed(repository)
         var rules = NativeRules.defaults
@@ -1174,10 +1174,11 @@ enum NativeToolEvalRunner {
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
                               nativePersonaID: driver.setup.personaID,
-                              nativeEnabledToolIDs: enabledToolIDs,
+                              nativeEnabledToolIDs: services == nil ? enabledToolIDs : enabledToolIDs.union([NativeToolEvalLampHouse.changeID, NativeToolEvalLampHouse.readID]),
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: registry(),
+                              nativeMCP: services,
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
                               nativeTaskConfiguration: driver.live ? workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup) : nil,
                               nativeTaskClient: driver.live ? nil : fixtureWorkClient(),
@@ -1281,7 +1282,15 @@ enum NativeToolEvalRunner {
         }
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
-        let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
+        var services: (NativeMCPManager, NativeToolEvalLampConnection)?
+        if evalCase.group == .services {
+            services = await NativeToolEvalLampHouse.connected()
+            guard services != nil else {
+                observation.setupError = "the fixture service could not connect"
+                return observation
+            }
+        }
+        let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, services: services?.0)
         store.permissionCheckSink.start()
         defer {
             store.suspendsTurnScheduling = true

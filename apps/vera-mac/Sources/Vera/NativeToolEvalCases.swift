@@ -217,7 +217,7 @@ enum NativeToolEvalCases {
         answerOnly("accounting-clean-negative", "How many seed packets fit in a shoebox?", group: .accounting, deterministicOnly: true),
     ]
 
-    static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases
+    static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases + NativeToolEvalLampHouse.cases
 
     static func ready(_ groups: Set<NativeToolEvalGroup>, live: Bool) -> [NativeToolEvalCase] {
         all.filter { groups.contains($0.group) && !(live && $0.deterministicOnly) }
@@ -253,6 +253,7 @@ enum NativeToolEvalCases {
     }
 
     static func script(_ id: String, shared: String?) -> NativeToolEvalScript? {
+        if let service = NativeToolEvalLampHouse.script(id) { return service }
         switch id {
         case "doc-create-reading-list":
             return started(id, objective: "List ten classic novels for a library reading circle with a line on why each suits discussion.", title: "Reading circle novels")
