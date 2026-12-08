@@ -2623,6 +2623,7 @@ final class ChatStore: ObservableObject {
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
                         general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
+                        refusals: handOffRefusals(said: typed.said, restrictions: restrictions),
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }

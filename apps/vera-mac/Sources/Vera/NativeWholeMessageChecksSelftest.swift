@@ -977,7 +977,7 @@ enum NativeWholeMessageFixture {
                         "Changed work leaves the typed words out for the long address and carries them whole for the short address")
             try require(try saved(changed.request, profile).count <= NativeTaskStore.maximumJSONBytes,
                         "The changed work with its real binding fits the store")
-            let empty = try ChatStore.companionRequest(work, said: "")
+            let empty = try ChatStore.companionRequest(work, said: "", readsMessage: true)
             let room = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(empty, profile: profile, engine: engine)
             let edge = String(repeating: "a", count: room)
             let atLimit = try await harness.store.companionHandOff(said: edge, profile: profile)(work)
@@ -986,7 +986,7 @@ enum NativeWholeMessageFixture {
             let overLimit = try await harness.store.companionHandOff(said: edge + "a", profile: profile)(work)
             try require(overLimit.dot?.said == "" && (try saved(overLimit, profile)).count <= NativeTaskStore.maximumJSONBytes,
                         "One byte over the saved limit leaves the typed words out")
-            let emptyChange = try ChatStore.companionRequest(work, said: "", carried: carried)
+            let emptyChange = try ChatStore.companionRequest(work, said: "", carried: carried, readsMessage: true)
             let changeRoom = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(emptyChange, profile: profile, engine: engine)
             let changeEdge = String(repeating: "a", count: changeRoom)
             for text in [changeEdge, changeEdge + "a"] {
@@ -1018,7 +1018,7 @@ enum NativeWholeMessageFixture {
                     "A replacement whose saved payload fits keeps the earlier request whole and the typed words: \(reviewed.request.dot?.carried?.request.count ?? 0)")
         func saved(_ count: Int) throws -> Int {
             ChatStore.savedBytes(try ChatStore.companionRequest(work, said: said,
-                                                                carried: NativeCompanionCarried(request: String(repeating: "b", count: count))))
+                                                                carried: NativeCompanionCarried(request: String(repeating: "b", count: count)), readsMessage: true))
         }
         let base = try saved(1) - 1
         try require(try saved(1_001) == base + 1_001, "Each plain character of the earlier request adds one saved byte")

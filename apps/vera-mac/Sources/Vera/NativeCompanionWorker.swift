@@ -1126,7 +1126,7 @@ struct NativeCompanionRun {
 
     func messages(_ checkpoint: NativeCompanionCheckpoint, finishing: Bool, now: Date? = nil) throws -> [NativeTaskGenerationMessage] {
         NativeCompanionWorker.fitted([NativeTaskGenerationMessage(role: "system", content: try systemPrompt(finishing: finishing, stoppedOnRepairs: checkpoint.stoppedOnRepairs, now: now)),
-         NativeTaskGenerationMessage(role: "user", content: "Assignment:\n\(dot.assignment)" + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint))] + checkpoint.transcript,
+         NativeTaskGenerationMessage(role: "user", content: assignmentText(checkpoint))] + checkpoint.transcript,
                                      room: resultRoom)
     }
 

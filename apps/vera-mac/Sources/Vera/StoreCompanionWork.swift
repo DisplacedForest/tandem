@@ -59,6 +59,16 @@ extension ChatStore {
         }
     }
 
+    func handOffRefusals(said typed: String, restrictions: NativeRestrictionCheck?) -> (@Sendable () async throws -> NativeCarriedRefusals)? {
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return {
+            var list = restrictions?.known
+            if list == nil { list = try? await restrictions?.within(NativeRestrictionCheck.handOffDeadline).refusals() }
+            try Task.checkCancellation()
+            return NativeCarriedRefusals.carrying(list)
+        }
+    }
+
     func companionHandOff(said typed: String = "", restrictions: NativeRestrictionCheck? = nil, profile: NativeTaskProfileBinding? = nil) -> @Sendable (String) async throws -> NativeResearchTaskRequest {
         let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
         return { [weak self] assignment in
@@ -73,11 +83,11 @@ extension ChatStore {
                 refusals = NativeCarriedRefusals.carrying(list)
             }
             let profile = await NativeModelContext.reported(profile)
-            if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, said: typed, refusals: refusals),
+            if !typed.isEmpty, let whole = try? ChatStore.companionRequest(assignment, said: typed, refusals: refusals, readsMessage: true),
                ChatStore.fitsStore(whole, profile: profile, engine: engine) {
                 return whole
             }
-            return try ChatStore.companionRequest(assignment, said: "", refusals: refusals)
+            return try ChatStore.companionRequest(assignment, said: "", refusals: refusals, readsMessage: !typed.isEmpty)
         }
     }
 
@@ -95,9 +105,9 @@ extension ChatStore {
 
     nonisolated static func companionRequest(_ assignment: String, said: String? = nil,
                                              carried: NativeCompanionCarried? = nil,
-                                             refusals: NativeCarriedRefusals? = nil) throws -> NativeResearchTaskRequest {
+                                             refusals: NativeCarriedRefusals? = nil, readsMessage: Bool = false) throws -> NativeResearchTaskRequest {
         try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual", said: said,
-                                                                      carried: carried, refusals: refusals))
+                                                                      carried: carried, refusals: refusals, readsMessage: readsMessage))
     }
 
     nonisolated static func savedBytes(_ request: NativeResearchTaskRequest, profile: NativeTaskProfileBinding? = nil,
@@ -120,7 +130,7 @@ extension ChatStore {
         var said = said
         var carried = carried
         while true {
-            guard let request = try? companionRequest(work, said: said, carried: carried, refusals: refusals) else {
+            guard let request = try? companionRequest(work, said: said, carried: carried, refusals: refusals, readsMessage: true) else {
                 return nil
             }
             let bytes = savedBytes(request, profile: profile, engine: engine)
