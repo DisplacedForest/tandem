@@ -68,9 +68,7 @@ extension NativeCompanionRun {
             NativeCompanionCheckpoint.actionIdentity(toolID: proposal.toolID, function: proposal.function, arguments: proposal.argumentsJSON)
         }
         func title(_ proposal: NativeEffectProposal) -> String {
-            guard let definition = definition(named: proposal.function) else {
-                return checkpoint.effects.first { $0.action == identity(proposal) }?.title ?? NativeToolRepair.unknownStep
-            }
+            guard let definition = definition(named: proposal.function) else { return proposal.action.title }
             return NativeCompanionWorker.describe(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
         }
         func shown(_ proposal: NativeEffectProposal) -> String {
@@ -108,13 +106,7 @@ extension NativeCompanionRun {
                 break
             }
         }
-        let listed = Set(missed.map(identity))
-        let notes = checkpoint.effects.filter { note in
-            note.undone && (note.outcome == "declined" || (note.outcome == "not done" && note.reason != nil)) && note.action.map(listed.contains) != true
-        }
-        let proposals = Dictionary(records.map { (identity($0.proposal), $0.proposal) }, uniquingKeysWith: { first, _ in first })
         let notDone = missed.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
-            + notes.map { note in note.action.flatMap { proposals[$0] }.map { NativeReplyMatch.named(note.title, argumentsJSON: $0.argumentsJSON) } ?? note.title }
         guard !notDone.isEmpty else { return nil }
         let done = ran.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
         let line = NativeToolLoop.ranLine(changes: ran.map(shown), unsure: unsure.map(shown))
