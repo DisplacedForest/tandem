@@ -38,7 +38,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
             return NativeRequestAuthorizer.answered(lock.withLock { refusalCheckAnswer })
         }
         if NativeCompanionClaim.isJudge(messages.first?.content), !lock.withLock({ judgeScripted }) {
-            return NativeRequestAuthorizer.answered("{\"kind\": \"outcome\"}")
+            return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages))
         }
         let user = messages.last(where: { $0.role == "user" })?.content ?? ""
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
@@ -112,7 +112,7 @@ enum CompanionAskedWorkFixture {
     }
 
     static func harness(name: String? = nil, enabled: Set<String> = [NativeWebTools.researchToolID, notesToolID],
-                        search: Bool = true,
+                        search: Bool = true, extra: [NativeToolDefinition] = [],
                         reply: @escaping CompanionAskedWorkTransport.Reply) throws -> Harness {
         let repository = try LocalChatRepository(inMemory: true)
         let transport = CompanionAskedWorkTransport(reply)
@@ -131,7 +131,7 @@ enum CompanionAskedWorkFixture {
             execute: { _ in .object(["page": .string("Start work: \(seeds)")]) })
         let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://engine.test")!),
             nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
-            nativeAssistantName: name, nativeEnabledToolIDs: enabled, nativeToolRegistry: NativeToolRegistry(definitions: [notes]),
+            nativeAssistantName: name, nativeEnabledToolIDs: enabled, nativeToolRegistry: NativeToolRegistry(definitions: [notes] + extra),
             nativeTaskClient: client, nativeSearchAvailable: { search }, artifactPersistenceEnabled: false)
         store.loadDotProfile()
         store.skipDotSetup()

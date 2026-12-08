@@ -1230,21 +1230,23 @@ struct NativeCompanionRun {
             checkpoint.rounds += 1
             if completion.toolCalls.isEmpty, !completion.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let lead = checkpoint.stoppedOnRepairs ? "" : NativeCompanionWorker.outOfRoomLead + "\n\n"
-                return try await conclude(&checkpoint, text: lead + completion.content)
+                return try await conclude(&checkpoint, text: lead + completion.content, correction: try await correction(checkpoint, text: completion.content))
             }
         }
         let fallback = NativeCompanionWorker.fallbackReport(checkpoint)
         return try await conclude(&checkpoint, text: fallback)
     }
 
-    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil, usedNoTool: Bool = false) async throws -> NativeTaskStepResult {
+    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil, correction: String? = nil,
+                  usedNoTool: Bool = false) async throws -> NativeTaskStepResult {
         if checkpoint.keep == nil {
             checkpoint.keep = try await classify(checkpoint)
         }
         let unresolved = checkpoint.effects.filter { $0.settled != true || $0.reason == NativeCompanionWorker.alreadyHappenedReason }
         let notices = [NativeReadOnlyRun.undone(unresolved.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
-                       NativeCompanionWorker.notRunLine(unresolved)].compactMap { $0 }
-        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices, usedNoTool: usedNoTool && checkpoint.keep != true)
+                       NativeCompanionWorker.notRunLine(unresolved), correction].compactMap { $0 }
+        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices,
+                                                usedNoTool: usedNoTool && checkpoint.keep != true)
     }
 
     func classify(_ checkpoint: NativeCompanionCheckpoint) async throws -> Bool {

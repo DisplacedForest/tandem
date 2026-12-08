@@ -44,6 +44,7 @@ final class NativeToolExtensionModel: @unchecked Sendable {
 
     func complete(_ messages: [NativeTaskGenerationMessage], _ tools: [NativeTaskGenerationTool]?) -> NativeTaskGenerationCompletion {
         if messages.first?.content == NativeCompanionShape.classifierPrompt { return .text("{\"keep\": false}") }
+        if messages.first?.content == NativeReplyMatch.claimPrompt { return .text("{\"claims\": false}") }
         lock.withLock { offered.append(tools?.map(\.name) ?? []) }
         let replied = messages.filter { $0.role == "assistant" && $0.toolCalls != nil }.count
         guard rounds.indices.contains(replied) else { return .text("The shelves are checked.") }
