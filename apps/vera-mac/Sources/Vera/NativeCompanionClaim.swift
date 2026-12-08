@@ -32,7 +32,7 @@ enum NativeCompanionClaim {
     }
 
     static func isJudge(_ content: String?) -> Bool {
-        [judgePrompt, keptPrompt, aboutPrompt].contains(content)
+        [judgePrompt, keptPrompt, aboutPrompt, NativeReplyMatch.claimPrompt].contains(content)
     }
 
     static let keptPrompt = """
@@ -69,7 +69,7 @@ enum NativeCompanionClaim {
          NativeChatMessage(role: "user", content: NativeEffectProposal.canonicalArguments(.object(["reply": .string(reply)])))]
     }
 
-    private static func object(_ reply: String, keys: Set<String>) -> [String: Any]? {
+    static func object(_ reply: String, keys: Set<String>) -> [String: Any]? {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             text = text.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")

@@ -124,6 +124,10 @@ struct ContentView: View {
         }
         .onChange(of: companionProfile.isOpen) { _, open in
             if open, store.showCanvas { store.closeCanvas() }
+            if open, store.shownWorkDocument(in: revealPane) != nil { store.closeWorkDocument() }
+        }
+        .onChange(of: store.shownWorkDocument(in: revealPane)?.id) { _, shown in
+            if shown != nil { companionProfile.close(now: Date()) }
         }
         .environment(\.inspectMemorySource, { store.inspectMemoryCitation($0) })
         .sheet(item: $store.inspectedMemory) { MemoryDetailView(memory: $0, citedRevision: store.inspectedMemoryRevision, trace: store.inspectedMemoryTrace) }
@@ -150,7 +154,7 @@ struct ContentView: View {
         CompanionProfileState.available(section: store.section, companionThread: store.isVeraThread(store.selectedID))
     }
     private var wideEnoughForWork: Bool { windowWidth >= OngoingWorkMetrics.minimumWindowWidth }
-    private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument(in: revealPane) : nil }
+    private var shownDocument: WorkDocument? { chatSection ? store.shownWorkDocument(in: revealPane) : nil }
     private var documentWidth: CGFloat? { WorkDocumentMetrics.paneWidth(available: contentWidth) }
 
     private var deletionTitle: String {
@@ -319,6 +323,12 @@ struct SidebarChatEntry: View {
 }
 
 // MARK: - Chat pane
+
+@MainActor
+enum TranscriptRevealTiming {
+    static var delay: Duration = .milliseconds(80)
+    static var hold: Duration = .milliseconds(300)
+}
 
 struct ChatPane: View {
     var companion: Bool? = nil
@@ -569,7 +579,7 @@ struct ChatPane: View {
     }
 
     private func open(_ artifact: NativeResearchArtifact) {
-        if artifact.isDocument, !store.isVeraThread(conversation?.id) {
+        if artifact.isDocument {
             store.openWorkDocument(artifact, in: store.windowInUse ?? revealPane)
         } else {
             openedWorkReport = artifact
@@ -592,7 +602,7 @@ struct ChatPane: View {
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
         let request = store.revealRequest
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await Task.sleep(for: TranscriptRevealTiming.delay)
             guard showsItsSection, store.pendingHighlightMessageID == id, store.revealRequest == request,
                   store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
@@ -601,7 +611,7 @@ struct ChatPane: View {
             if let document { open(document) }
             highlightedMessageID = id
             highlightVisible = true
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(for: TranscriptRevealTiming.hold)
             withAnimation(.easeOut(duration: 1.8)) { highlightVisible = false }
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if highlightedMessageID == id { highlightedMessageID = nil }
@@ -1056,8 +1066,8 @@ struct MessageRow: View {
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer,
                             ranAt: cardRanAt,
-                            onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0, in: revealPane) },
-                            onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0, in: revealPane) })
+                            onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
+                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
@@ -1689,7 +1699,7 @@ struct ComposerField: View {
     var body: some View {
         VStack(spacing: 0) {
             if store.isVeraThread(store.selectedID) {
-                CompanionWorkingLine(work: store.companionBackgroundWork.current)
+                CompanionWorkingLine(work: store.companionBackgroundWork.conversationLine)
                     .padding(.horizontal, 22).padding(.bottom, 8)
             }
             composer

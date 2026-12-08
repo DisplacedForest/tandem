@@ -208,23 +208,34 @@ enum ConversationLoadSelftest {
         }
         try require(opened.value == nil && !window.isVisible, "Nothing is open before a press, and no window is shown")
 
+        let usual = (delay: TranscriptRevealTiming.delay, hold: TranscriptRevealTiming.hold)
+        TranscriptRevealTiming.delay = .seconds(4)
+        TranscriptRevealTiming.hold = .seconds(12)
+        defer { (TranscriptRevealTiming.delay, TranscriptRevealTiming.hold) = usual }
+        func pressBoth(_ prefix: String) async throws {
+            let started = ContinuousClock.now
+            try require(try entry(prefix, in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press: \(prefix)")
+            try await Task.sleep(for: .milliseconds(30))
+            try require(try entry(prefix, in: hosting).accessibilityPerformPress?() == true, "The finished entry accepts an accessibility press: \(prefix)")
+            try require(started.duration(to: .now) < TranscriptRevealTiming.delay, "The second press lands before the first one is due: \(started.duration(to: .now))")
+        }
         let before = try picture(hosting)
         let otherBefore = try picture(otherHosting)
-        try require(try entry("Quiet reading spaces, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
-        try await Task.sleep(for: .milliseconds(30))
-        try require(try entry("Quiet reading spaces, ", in: hosting).accessibilityPerformPress?() == true, "The finished entry with no document accepts an accessibility press")
-        try await Task.sleep(for: .milliseconds(260))
-        let lit = outlined(before, try picture(hosting), width: 640)
+        try await pressBoth("Quiet reading spaces, ")
+        for _ in 0..<600 where store.pendingHighlightMessageID != nil { try await Task.sleep(for: .milliseconds(20)) }
+        var lit = 0
+        for _ in 0..<10 where lit <= 200 {
+            try await Task.sleep(for: .milliseconds(50))
+            lit = outlined(before, try picture(hosting), width: 640)
+        }
         try require(lit > 200, "Pressing a finished entry with no document outlines its result in the transcript: \(lit) outline pixels")
         let elsewhere = outlined(otherBefore, try picture(otherHosting), width: 640)
         try require(elsewhere == 0, "When the same entry is pressed in two windows one straight after the other, only the last one pressed is outlined: \(elsewhere)")
         try require(opened.value == nil && store.pendingHighlightMessageID == nil && store.selectedID == id, "It opens no document and stays in its conversation")
         _ = plain
 
-        try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's document entry accepts a press")
-        try await Task.sleep(for: .milliseconds(30))
-        try require(try entry("Winter reading plan, ", in: hosting).accessibilityPerformPress?() == true, "The finished document entry accepts an accessibility press")
-        for _ in 0..<100 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await pressBoth("Winter reading plan, ")
+        for _ in 0..<600 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(opened.value == card, "Pressing the finished document entry presents exactly the document its Open document row opens: \(String(describing: opened.value?.title))")
         try await Task.sleep(for: .milliseconds(300))
         try require(store.openWorkDocument?.artifact == card, "The finished entry opens its document beside the chat")
@@ -233,7 +244,7 @@ enum ConversationLoadSelftest {
                     "The document shows in the window that was pressed and in no other")
         try require(otherOpened.value == nil, "Pressed in two windows one straight after the other, the document opens only in the last one pressed")
         try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
-        for _ in 0..<100 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<600 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(otherOpened.value == card, "A press in the other window opens the document there")
         try require(!window.isVisible && !otherWindow.isVisible, "The test never shows a window")
     }
@@ -311,19 +322,48 @@ enum ConversationLoadSelftest {
         guard let go = element(in: hosting, where: { $0.accessibilityLabel?() == "Go to Seed tray labels" && $0.accessibilityRole?() == .button }) else {
             throw NativeTaskFixture.Failure.assertion("All work offers Go for the finished result in \(kind): \(labels(in: hosting).suffix(12))")
         }
+        let outlineHold = Duration.seconds(12)
+        let previousHold = TranscriptRevealTiming.hold
+        TranscriptRevealTiming.hold = outlineHold
+        defer { TranscriptRevealTiming.hold = previousHold }
+        let pressed = ContinuousClock.now
         try require(go.accessibilityPerformPress?() == true && !window.isVisible, "Go accepts a press through accessibility, and no window is shown")
         var landed = false
         for _ in 0..<150 where !landed {
             try await Task.sleep(for: .milliseconds(20))
-            landed = texts(in: hosting).contains { $0.contains("Paint pens last longest") }
+            landed = store.pendingHighlightMessageID == nil && texts(in: hosting).contains { $0.contains("Paint pens last longest") }
         }
         try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
                     "Go switches to \(kind)")
         try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
+        let fadeDeadline = ContinuousClock.now + outlineHold + .milliseconds(2800)
+        let place = { () -> NSRect? in
+            element(in: hosting, where: { node in texts(in: node, depth: 79).contains { $0.contains("Paint pens last longest") } })?.accessibilityFrame?()
+        }
+        var rested: NSRect?
+        var last = place()
+        for _ in 0..<40 where rested == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            let now = place()
+            if let now, now == last { rested = now }
+            last = now
+        }
+        guard let rested else { throw NativeTaskFixture.Failure.assertion("Go in \(kind) comes to rest on the result") }
         let lit = try picture(hosting)
-        try await Task.sleep(for: .milliseconds(3200))
-        let faded = try picture(hosting)
-        try require(outlined(faded, lit, width: 640) > 200, "Go in \(kind) outlines the result it landed on: \(outlined(faded, lit, width: 640))")
+        try require(pressed.duration(to: .now) < outlineHold,
+                    "The first picture of Go in \(kind) is taken while the outline is still held: \(pressed.duration(to: .now))")
+        try await Task.sleep(until: fadeDeadline, clock: .continuous)
+        var faded = try picture(hosting)
+        var outlinePixels = outlined(faded, lit, width: 640)
+        for _ in 0..<10 where outlinePixels <= 200 {
+            try await Task.sleep(for: .milliseconds(500))
+            faded = try picture(hosting)
+            outlinePixels = outlined(faded, lit, width: 640)
+        }
+        let after = place()
+        let stayed = after.map { abs($0.minX - rested.minX) <= 1 && abs($0.minY - rested.minY) <= 1 && abs($0.width - rested.width) <= 1 && abs($0.height - rested.height) <= 1 } ?? false
+        try require(stayed, "Go in \(kind) leaves the result where it landed: \(String(describing: after)) \(rested)")
+        try require(outlinePixels > 200, "Go in \(kind) outlines the result it landed on, and the outline fades: \(outlinePixels)")
         window.contentView = nil
     }
 
