@@ -153,6 +153,16 @@ enum NativeOutputCheckSelftest {
             let prose = unprotected(partial)
             try require(!prose.contains(dash) && !prose.contains(short), "No dash shows in a table while it streams: \(partial)")
         }
+        let inches = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3\(short)5 |\n| Nut | 5\" \(dash) wide |\n| Say | \"1\(short)2\" |\n"
+        let shown = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3-5 |\n| Nut | 5\", wide |\n| Say | \"1\(short)2\" |\n"
+        for final in [true, false] {
+            let result = NativeOutputCheck.corrected(inches, rules: all, final: final)
+            try require(result == shown, "An inch mark in a cell neither hides nor protects the rest of the table: \(result)")
+        }
+        for (cell, expected) in [("| Escape \\| \(dash) keep | OK |", "| Escape \\|, keep | OK |"), ("|https://example.test/a\(dash)b|3\(dash)5|", "|https://example.test/a\(dash)b|3-5|")] {
+            let result = NativeOutputCheck.corrected("| A | B |\n|---|---|\n" + cell, rules: all)
+            try require(result == "| A | B |\n|---|---|\n" + expected, "Only the cell's own text decides: \(result)")
+        }
         try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
     }
 
@@ -202,7 +212,7 @@ enum NativeOutputCheckSelftest {
         for hostile in ["x" + String(repeating: "|", count: 16_000), String(repeating: "\"a ", count: 6_000), String(repeating: "'a ", count: 6_000),
                         String(repeating: "\u{2018}a ", count: 6_000), String(repeating: "\u{201C}a ", count: 6_000), String(repeating: "$a ", count: 6_000),
                         String(repeating: "[a ", count: 6_000), String(repeating: "`a ", count: 6_000), String(repeating: "\\(a ", count: 6_000), String(repeating: "\\[a ", count: 6_000), String(repeating: "$$a ", count: 6_001), String(repeating: "a@b.", count: 4_000),
-                        String(repeating: "a|b\n", count: 4_000), String(repeating: "{a ", count: 6_000), String(repeating: "a! ", count: 6_000),
+                        String(repeating: "a|b\n", count: 4_000), "| a |\n| - |\n" + String(repeating: "| \"a \u{201C}b `c | 3\(short)5 |\n", count: 1_000), String(repeating: "{a ", count: 6_000), String(repeating: "a! ", count: 6_000),
                         String(repeating: "a", count: 16_000) + "@", String(repeating: ":::vera-artifact\n", count: 1_000)] {
             let took = clock.measure { _ = NativeOutputCheck.corrected(hostile, rules: all, final: false) }
             try require(took < .seconds(1), "Odd text is corrected without a stall: \(hostile.prefix(6)) took \(took)")

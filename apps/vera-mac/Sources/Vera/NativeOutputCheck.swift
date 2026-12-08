@@ -59,7 +59,8 @@ enum NativeOutputCheck {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         var ranges = NativeTaskDelivery.protectedRanges(ns) + shortcutLinks(text)
-        for pattern in patterns { ranges += pattern.matches(in: text, range: whole).map(\.range) }
+        let rows = tableRows(text)
+        for pattern in patterns { ranges += withinCells(pattern.matches(in: text, range: whole).map(\.range), rows: rows, in: ns) }
         for match in documents?.matches(in: text, range: whole) ?? []
         where Artifact.make(attrs: ns.substring(with: match.range(at: 1)), body: "").type != .markdown {
             ranges.append(match.range)
@@ -88,6 +89,22 @@ enum NativeOutputCheck {
         let names = Set((definition?.matches(in: text, range: whole) ?? []).map { ns.substring(with: $0.range(at: 1)).lowercased() })
         guard !names.isEmpty else { return [] }
         return (bracketed?.matches(in: text, range: whole) ?? []).filter { names.contains(ns.substring(with: $0.range(at: 1)).lowercased()) }.map(\.range)
+    }
+
+    private static func withinCells(_ ranges: [NSRange], rows: [NSRange], in text: NSString) -> [NSRange] {
+        guard !rows.isEmpty else { return ranges }
+        var waiting = rows[...]
+        return ranges.map { range in
+            while let row = waiting.first, row.location + row.length <= range.location { waiting.removeFirst() }
+            guard let row = waiting.first, row.location <= range.location else { return range }
+            var end = range.location
+            while end < range.location + range.length {
+                let unit = text.character(at: end)
+                if unit == 10 || (unit == 124 && (end == 0 || text.character(at: end - 1) != 92)) { break }
+                end += 1
+            }
+            return NSRange(location: range.location, length: end - range.location)
+        }
     }
 
     static func tableRows(_ text: String) -> [NSRange] {
@@ -130,6 +147,11 @@ enum NativeOutputCheck {
             if let last = (line ?? piece[...]).last(where: { !$0.isWhitespace }) { lastOnLine = last }
         }
 
+        var endsEscaped: Bool {
+            guard let last = text.lastIndex(where: { !$0.isWhitespace }), last > text.startIndex else { return false }
+            return text[text.index(before: last)] == "\\"
+        }
+
         mutating func dropSpaces() {
             while text.last?.isWhitespace == true, text.last?.isNewline == false { text.removeLast() }
         }
@@ -138,10 +160,11 @@ enum NativeOutputCheck {
     static func corrected(_ text: String, rules: NativeOutputRules, final: Bool = true) -> String {
         guard !rules.isEmpty else { return text }
         let protected = protectedRanges(text).compactMap { Range($0, in: text) }
-        let end = final ? text.endIndex : settledEnd(text, protected: protected)
+        let table = tableRows(text).compactMap { Range($0, in: text) }
+        let end = final ? text.endIndex : settledEnd(text, protected: protected, rows: table)
         var output = Written()
         var ranges = protected[...]
-        var rows = tableRows(text).compactMap { Range($0, in: text) }[...]
+        var rows = table[...]
         var index = text.startIndex
         while index < end {
             while let range = ranges.first, range.upperBound <= index { ranges.removeFirst() }
@@ -197,7 +220,7 @@ enum NativeOutputCheck {
 
     private static func correctDash(in output: inout Written, source: Substring, following: Character?, inRow: Bool, rules: NativeOutputRules) {
         let spaced = source.last == " "
-        guard let previous = output.lastOnLine, !(inRow && previous == "|") else {
+        guard let previous = output.lastOnLine, !(inRow && previous == "|" && !output.endsEscaped) else {
             output.add(rules.allows("-") ? (spaced ? "- " : "-") : source)
             return
         }
@@ -240,9 +263,10 @@ enum NativeOutputCheck {
         character.unicodeScalars.first.map { $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value) } ?? false
     }
 
-    private static func settledEnd(_ text: String, protected: [Range<String.Index>]) -> String.Index {
+    private static func settledEnd(_ text: String, protected: [Range<String.Index>], rows table: [Range<String.Index>]) -> String.Index {
         var index = text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex
         var ranges = protected.drop { $0.upperBound <= index }
+        var rows = table.drop { $0.upperBound <= index }
         var single: String.Index?
         while index < text.endIndex {
             if let range = ranges.first, range.lowerBound <= index {
@@ -252,12 +276,20 @@ enum NativeOutputCheck {
             }
             let character = text[index]
             let next = text.index(after: index)
-            if character.isNewline { single = nil }
-            if character == "`" || character == "\u{201C}" { return min(single ?? index, index) }
+            rows = rows.drop { $0.upperBound <= index }
+            let inRow = rows.first.map { $0.lowerBound <= index } ?? false
+            if character.isNewline || (inRow && character == "|") { single = nil }
+            if character == "`" || character == "\u{201C}" {
+                guard inRow else { return min(single ?? index, index) }
+                single = single ?? index
+            }
             if character == "\"" {
                 let before = index > text.startIndex ? text[text.index(before: index)] : " "
                 let opens = !before.isLetter && !before.isNumber && (next == text.endIndex || !text[next].isWhitespace)
-                if opens { return min(single ?? index, index) }
+                if opens {
+                    guard inRow else { return min(single ?? index, index) }
+                    single = single ?? index
+                }
             }
             if character == "\u{2018}", single == nil { single = index }
             index = next
