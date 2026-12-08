@@ -38,11 +38,13 @@ struct NativeReplyMatch: Sendable {
                 NativeChatMessage(role: "user", content: NativeEffectProposal.canonicalArguments(.object(fields)))]
     }
 
-    static func line(_ notRun: [String]) -> String { notRun.map { "Not run: \($0)." }.joined(separator: "\n\n") }
+    static func line(_ notRun: [String]) -> String { notRun.map { "Not run: " + NativeToolLoop.escapedEvidence($0) + "." }.joined(separator: "\n\n") }
 
     static func shown(_ definition: NativeToolDefinition, _ subject: NativeCardSubject?) -> String {
-        guard let subject else { return definition.title }
-        return subject.service?.shownWords ?? NativeCardChoices.wants(subject, phrase: definition.title)
+        guard let subject else { return definition.serviceName == nil ? definition.title : NativeToolTurnRecord.shown(definition, [:]) }
+        if let service = subject.service { return service.shownWords }
+        let words = NativeCardChoices.wants(subject, phrase: subject.phrase ?? definition.title)
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     static func shown(_ call: NativeChatToolCall, _ definition: NativeToolDefinition?) -> String {
@@ -71,7 +73,7 @@ struct NativeReplyMatch: Sendable {
 
 extension NativeCompanionPromiseCheck {
     func match(_ record: NativeToolTurnRecord) -> NativeReplyMatch {
-        NativeReplyMatch(asked: assignment, done: record.did, notDone: record.notDone, line: NativeReplyMatch.line(record.notRun.map(NativeToolLoop.escapedEvidence)), ask: { try await asked($0) })
+        NativeReplyMatch(asked: assignment, done: record.did, notDone: record.notDone, line: NativeReplyMatch.line(record.notRun), ask: { try await asked($0) })
     }
 }
 
@@ -84,7 +86,7 @@ extension NativeCompanionRun {
             NativeReplyMatch.named(definition(named: proposal.function)?.title ?? proposal.action.title, argumentsJSON: proposal.argumentsJSON)
         }
         func shown(_ proposal: NativeEffectProposal) -> String {
-            guard let definition = definition(named: proposal.function), let arguments = try? definition.validatedArguments(proposal.argumentsJSON) else { return proposal.action.title }
+            guard let definition = definition(named: proposal.function), let arguments = try? definition.validatedArguments(proposal.argumentsJSON) else { return NativeToolRepair.unknownStep }
             return NativeReplyMatch.shown(definition, cardSubject(definition, arguments, action: proposal.action))
         }
         func approvedTooLate(_ record: NativeEffectRecord) -> Bool {

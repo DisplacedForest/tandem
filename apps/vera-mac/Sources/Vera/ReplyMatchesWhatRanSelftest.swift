@@ -220,9 +220,9 @@ enum ReplyMatchesWhatRanSelftest {
         let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
         let text = try harness.result(done)["report"] as? String ?? ""
         let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
-        let name = staysConnected ? "\u{201C}Turn off\u{201D} in Lamp house" : NativeActionClass.networkSends.title
+        let name = staysConnected ? "\u{201C}Turn off\u{201D} in Lamp house" : NativeToolRepair.unknownStep
         try require(text == "Both are off.\n\nNot run: " + name + ".",
-                    "\(dsh ? "DSH" : "plain"): only the declined action is named, the way its card named it: \(text)")
+                    "\(dsh ? "DSH" : "plain"): only the declined action is named, as its card named it while it's connected: \(text)")
         try require(lists.done.count == 1 && lists.done[0].contains("desk") && lists.notDone.count == 1 && lists.notDone[0].contains("porch"),
                     "\(dsh ? "DSH" : "plain"): the check can tell the two apart: \(lists)")
     }
@@ -249,6 +249,7 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func names() throws {
+        var phrases = 0
         func tool(_ id: String, _ title: String, _ action: NativeActionClass) -> NativeToolDefinition {
             NativeToolDefinition(id: id, name: "fixture", title: title, description: "Fixture", parameters: .object(["type": .string("object")]),
                                  confirmation: .required, effect: .write, action: action, isAvailable: { true }, execute: { _ in .null })
@@ -261,6 +262,18 @@ enum ReplyMatchesWhatRanSelftest {
         mail.governed = true
         mail.ruleSubjects = { _ in [NativeRuleTarget.make(.recipient, "dana@example.com")].compactMap { $0.map { [$0] } } }
         try require(shown(mail) == "Send an email to dana@example.com", "A send names who it was for, as its card does: \(shown(mail))")
+        var lookup = NativeToolDefinition(id: "garden", name: "garden_status", title: "Garden: garden_status", description: "Fixture",
+                                          parameters: .object(["type": .string("object")]), confirmation: .none, effect: .read, isAvailable: { true }, execute: { _ in .null })
+        lookup.serviceName = "Garden"
+        try require(shown(lookup) == "A lookup in Garden", "A refused lookup never shows its raw name: \(shown(lookup))")
+        for reminder in NativeRemindersTools.definitions(service: SelfTestRemindersService()) {
+            guard let phrase = reminder.wants, reminder.effect == .write else { continue }
+            let name = NativeReplyMatch.shown(NativeChatToolCall(id: "one", name: reminder.name, arguments: "{}"), reminder)
+            try require(name.lowercased() == phrase.lowercased() && name.first?.isUppercase == true, "An action uses its card's own phrase: \(name), \(phrase)")
+            phrases += 1
+        }
+        try require(phrases > 0, "The reminder cards have their own phrases")
+        try require(!NativeReplyMatch.line(["**Lamp** [Open](https://example.com)"]).contains("**Lamp**"), "Outside names are escaped wherever the line goes")
         var record = NativeToolTurnRecord()
         record.refused(Data("a".utf8), "A", shown: "[Open](https://example.com)")
         record.refused(Data("b".utf8), "B", shown: "Send an email")
