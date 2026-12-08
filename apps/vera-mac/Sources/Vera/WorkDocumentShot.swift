@@ -2,7 +2,8 @@ import Foundation
 
 @MainActor
 enum WorkDocumentShot {
-    static let views: Set<String> = ["document-beside-chat", "document-beside-chat-finished", "document-beside-chat-narrow"]
+    static let views: Set<String> = ["document-beside-chat", "document-beside-chat-finished", "document-beside-chat-narrow",
+                                     "document-beside-companion"]
     static let title = "Raised bed planting plan"
     static let request = "Write me a planting plan for the three raised beds, with what goes where and when to sow."
     static let reply = "I'll write the planting plan for your three raised beds."
@@ -21,7 +22,7 @@ enum WorkDocumentShot {
         "1. Clear the beds and fork in a bucket of compost per square metre.\n2. Rake level and mark the rows with string.\n3. Sow the radishes and the first lettuce row.\n4. Put the pea supports up now, before anything is in the way.",
     ]
 
-    static func store(finished: Bool) -> ChatStore {
+    static func store(finished: Bool, companion: Bool = false) -> ChatStore {
         let store = ChatStore()
         let conversationID = "document-beside-chat-shot"
         store.nativeTaskEngine.set(OngoingWorkFixture.engineBase)
@@ -46,7 +47,13 @@ enum WorkDocumentShot {
                 messages.append(answer)
             }
             store.nativeTaskReferences = [reference]
-            store.conversations.insert(Conversation(id: conversationID, title: "Raised beds", messages: messages, updatedAt: start), at: 0)
+            if companion {
+                store.conversations.insert(Conversation(id: conversationID, title: "Ada", messages: messages, updatedAt: start,
+                                                        originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID), at: 0)
+                store.ensureVeraThread()
+            } else {
+                store.conversations.insert(Conversation(id: conversationID, title: "Raised beds", messages: messages, updatedAt: start), at: 0)
+            }
             store.selectedID = conversationID
             store.openWorkDocument = OpenWorkDocument(referenceID: reference.id, artifact: nil, conversationID: conversationID)
         }
