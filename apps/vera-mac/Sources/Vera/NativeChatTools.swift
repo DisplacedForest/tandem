@@ -1062,8 +1062,8 @@ struct NativeToolLoop: Sendable {
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
                             for call in last.toolCalls where definitions[call.name].map(NativeToolTurnRecord.makesChange) ?? true {
-                                turnRecord.miss(call.name + "\u{0}" + call.arguments,
-                                                NativeReplyMatch.named(definitions[call.name]?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments))
+                                turnRecord.miss(call, NativeReplyMatch.named(definitions[call.name]?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments),
+                                                unknown: definitions[call.name] == nil)
                             }
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
@@ -1422,15 +1422,11 @@ struct NativeToolLoop: Sendable {
                             }
                             let known = definitions[call.name]
                             let line = described ?? NativeReplyMatch.named(known?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments)
-                            let unknownID = NativeToolRepairs.unknownKey + NativeCompanionCheckpoint.actionIdentity(toolID: "", function: "", arguments: call.arguments)
-                            let missID = known == nil ? unknownID : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
                             let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
                             if state == .succeeded, !notStarted, !uncertain {
-                                turnRecord.recovered(unknownID)
-                                turnRecord.recovered(call.name)
-                                if changedNothing { turnRecord.recovered(missID) } else { turnRecord.did(missID, line) }
+                                if changedNothing { turnRecord.recovered(call) } else { turnRecord.did(call, line) }
                             } else if known.map(NativeToolTurnRecord.makesChange) ?? true || refused, !uncertain {
-                                turnRecord.miss(missID, line)
+                                turnRecord.miss(call, line, unknown: known == nil)
                             }
                             if changeRetried, let promise, let settled = unsettledChange() { await promise.settle(settled) }
                             if usesStart { otherToolRan = true }

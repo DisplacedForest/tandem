@@ -6,11 +6,26 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         let line: String
     }
 
+    struct CallEntry: Equatable, Sendable {
+        let name: String
+        let arguments: String
+        let line: String
+        let unknown: Bool
+
+        init(_ call: NativeChatToolCall, _ line: String, unknown: Bool = false) {
+            name = call.name
+            let parsed = try? NativeJSONValue(any: JSONSerialization.jsonObject(with: Data(call.arguments.utf8), options: .fragmentsAllowed))
+            arguments = parsed.map(NativeEffectProposal.canonicalArguments) ?? call.arguments
+            self.line = line
+            self.unknown = unknown
+        }
+    }
+
     private(set) var changed: [Entry] = []
     private(set) var looked: [Entry] = []
     private(set) var unsureOf: [Entry] = []
-    private(set) var performed: [Entry] = []
-    private(set) var missed: [Entry] = []
+    private(set) var performed: [CallEntry] = []
+    private(set) var missed: [CallEntry] = []
 
     var did: [String] { performed.map(\.line) }
     var notDone: [String] { missed.map(\.line) }
@@ -42,17 +57,21 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         unsureOf.append(Entry(id: id, line: line))
     }
 
-    mutating func did(_ id: String, _ line: String) {
-        missed.removeAll { $0.id == id }
-        performed.append(Entry(id: id, line: line))
+    mutating func did(_ call: NativeChatToolCall, _ line: String) {
+        recovered(call)
+        performed.append(CallEntry(call, line))
     }
 
-    mutating func miss(_ id: String, _ line: String) {
-        guard !missed.contains(where: { $0.id == id }) else { return }
-        missed.append(Entry(id: id, line: line))
+    mutating func miss(_ call: NativeChatToolCall, _ line: String, unknown: Bool) {
+        let entry = CallEntry(call, line, unknown: unknown)
+        guard !missed.contains(where: { $0.name == entry.name && $0.arguments == entry.arguments }) else { return }
+        missed.append(entry)
     }
 
-    mutating func recovered(_ id: String) { missed.removeAll { $0.id == id } }
+    mutating func recovered(_ call: NativeChatToolCall) {
+        let entry = CallEntry(call, "")
+        missed.removeAll { $0.arguments == entry.arguments && ($0.name == entry.name || $0.unknown) }
+    }
 
     static func makesChange(_ definition: NativeToolDefinition) -> Bool {
         definition.effect == .write || definition.id == NativeTaskTools.toolID

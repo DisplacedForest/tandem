@@ -25,7 +25,7 @@ enum ReplyMatchesWhatRanSelftest {
     static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil,
                      asks: Bool = true, synthesis: String? = nil) throws -> (harness: Harness, id: String) {
         let tool = NativeToolDefinition(id: toolID, name: "switch_off", title: "Switch off a device", description: "Switch a device off",
-            parameters: .object(["type": .string("object"), "properties": .object(["device": .object(["type": .string("string")])])]),
+            parameters: .object(["type": .string("object"), "properties": .object(["device": .object(["type": .string("string")])]), "additionalProperties": .bool(false)]),
             confirmation: asks ? .required : .none, timeout: .seconds(10), effect: .write, isAvailable: { true },
             execute: { _ in
                 if let failure { throw failure }
@@ -75,6 +75,7 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func run() async throws {
+        try recordedCalls()
         for place in Place.allCases {
             try await declined(place)
             try await honest(place)
@@ -88,6 +89,9 @@ enum ReplyMatchesWhatRanSelftest {
             try await unknownThenLookup(place)
             try await declinedRepeat(place)
             try await rejectedTogether(place)
+            try await malformedThenAnother(place)
+            try await limitedCalls(place)
+            try await correctedMalformed(place)
         }
         try await startedAfterAFalseRule()
         try await handedOff(dsh: false)
@@ -176,6 +180,68 @@ enum ReplyMatchesWhatRanSelftest {
         let lists = CompanionMatchFields.lists(seen.all.first)
         try require(text == nothing && lists.notDone == ["Switch off a device\nDevice: desk lamp", "Switch off a device\nDevice: porch light"],
                     "In \(place.rawValue), every call of a rejected batch counts as not done: \(text) \(lists)")
+    }
+
+    static func malformedThenAnother(_ place: Place) async throws {
+        let malformed = Talk.call("switch_off", ["device": .string("desk lamp"), "unexpected": .bool(true)])
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let text = try await told(place, Script(calls: [malformed, off("porch light")], reply: "Both are off."), seen: seen, approve: { _ in true })
+        let lists = CompanionMatchFields.lists(seen.all.first)
+        try require(seen.all.count == 1 && lists.done == ["Switch off a device\nDevice: porch light"]
+                    && lists.notDone == ["Switch off a device\nDevice: desk lamp\nUnexpected: true"],
+                    "In \(place.rawValue), a success for another device doesn't clear a malformed call: \(lists)")
+        try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
+                    "In \(place.rawValue), the false reply after a malformed call is replaced: \(text)")
+    }
+
+    static func limitedCalls(_ place: Place) async throws {
+        let calls = (0..<NativeToolLoop.maximumCalls).map { _ in Talk.call("notes_lookup", [:]) } + [off("desk lamp"), off("porch light")]
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let text = try await told(place, Script(calls: calls, reply: "Both are off."), seen: seen, asks: false)
+        let lists = CompanionMatchFields.lists(seen.all.first)
+        try require(seen.all.count == 1 && lists.done.count == NativeToolLoop.maximumCalls
+                    && lists.notDone == ["Switch off a device\nDevice: desk lamp", "Switch off a device\nDevice: porch light"],
+                    "In \(place.rawValue), both calls skipped by the call limit are listed: \(lists)")
+        try require(text == nothing, "In \(place.rawValue), skipped calls aren't claimed as done: \(text)")
+    }
+
+    static func correctedMalformed(_ place: Place) async throws {
+        let malformed = Talk.call("switch_off", ["device": .string("porch light"), "unexpected": .bool(true)])
+        let reply = "The porch light is off."
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let text = try await told(place, Script(calls: [malformed, off("porch light")], reply: reply, isFalse: { _ in false }), seen: seen, approve: { _ in true })
+        let lists = CompanionMatchFields.lists(seen.all.first)
+        try require(text == reply && seen.all.count == 1 && lists.done == ["Switch off a device\nDevice: porch light"]
+                    && lists.notDone == ["Switch off a device\nDevice: porch light\nUnexpected: true"],
+                    "In \(place.rawValue), an honest reply after correcting malformed arguments stays when the check answers no: \(text) \(lists)")
+    }
+
+    static func recordedCalls() throws {
+        let first = NativeChatToolCall(id: "first", name: "switch_off", arguments: #"{"device":"porch light","options":{"level":1,"quiet":true}}"#)
+        let same = NativeChatToolCall(id: "same", name: "switch_off", arguments: #"{ "options": { "quiet": true, "level": 1.0 }, "device": "porch\u0020light" }"#)
+        let other = off("desk lamp")
+        var record = NativeToolTurnRecord()
+        record.miss(first, "First", unknown: false)
+        record.miss(same, "Same", unknown: false)
+        record.miss(other, "Other", unknown: false)
+        try require(record.notDone == ["First", "Other"], "Argument values identify missed calls regardless of JSON formatting")
+        record.did(same, "Done")
+        try require(record.notDone == ["Other"], "Only a success with the same argument values clears a missed call")
+        let wrong = NativeChatToolCall(id: "wrong", name: "turn_off", arguments: same.arguments)
+        let anotherWrong = NativeChatToolCall(id: "another", name: "power_off", arguments: same.arguments)
+        record.miss(wrong, "Unknown", unknown: true)
+        record.miss(anotherWrong, "Another unknown", unknown: true)
+        try require(record.notDone == ["Other", "Unknown", "Another unknown"], "Different unknown tools remain distinct even with the same arguments")
+        record.did(first, "Corrected")
+        try require(record.notDone == ["Other"], "A corrected tool name clears unknown calls with the same argument values")
+        record.miss(wrong, "Known", unknown: false)
+        record.did(same, "Again")
+        try require(record.notDone == ["Other", "Known"], "A different known tool is never cleared by matching arguments alone")
+        for raw in ["{", "["] {
+            record.miss(NativeChatToolCall(id: raw, name: "switch_off", arguments: raw), raw, unknown: false)
+        }
+        record.did(other, "Desk lamp")
+        try require(record.notDone == ["Known", "{", "["], "Unparseable arguments stay distinct and aren't cleared by tool name")
     }
 
     static func startedAfterAFalseRule() async throws {
