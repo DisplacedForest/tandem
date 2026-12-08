@@ -20,6 +20,13 @@ struct NativeOutputRules: Equatable, Sendable {
     var isEmpty: Bool { characters.isEmpty && !emoji }
 
     func allows(_ character: Character) -> Bool { !forbidden.contains(character) }
+
+    var dashesOnly: NativeOutputRules {
+        var rules = self
+        rules.characters.remove("!")
+        rules.emoji = false
+        return rules
+    }
 }
 
 enum NativeOutputCheck {
@@ -139,10 +146,19 @@ enum NativeOutputCheck {
         let end = final ? text.endIndex : settledEnd(text, protected: protected)
         var output = Written()
         var ranges = protected[...]
+        let cellRules = rules.dashesOnly
+        var rows = (cellRules.isEmpty ? [] : correctableRows(text)).compactMap { Range($0, in: text) }[...]
         var index = text.startIndex
         while index < end {
             while let range = ranges.first, range.upperBound <= index { ranges.removeFirst() }
             if let range = ranges.first, range.lowerBound <= index {
+                while let row = rows.first, row.lowerBound < range.upperBound {
+                    rows.removeFirst()
+                    guard row.lowerBound >= index, row.upperBound <= range.upperBound else { continue }
+                    output.add(text[index..<row.lowerBound])
+                    output.add(correctedRow(text[row], rules: cellRules, final: final || row.upperBound < text.endIndex))
+                    index = row.upperBound
+                }
                 output.add(text[index..<range.upperBound])
                 index = range.upperBound
                 continue
@@ -183,6 +199,52 @@ enum NativeOutputCheck {
         }
         let blank = output.text.allSatisfy(\.isWhitespace)
         return final && blank ? text : output.text
+    }
+
+    private static func correctableRows(_ text: String) -> [NSRange] {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        var blocks = NativeTaskDelivery.protectedRanges(ns).filter { ns.range(of: "\n", options: [], range: $0).location != NSNotFound }
+        for match in documents?.matches(in: text, range: whole) ?? []
+        where Artifact.make(attrs: ns.substring(with: match.range(at: 1)), body: "").type != .markdown {
+            blocks.append(match.range)
+        }
+        let leading = outerRow?.matches(in: text, range: whole).map(\.range) ?? []
+        var rows: [NSRange] = []
+        for row in (tables(ns) + leading).sorted(by: { ($0.location, $1.length) < ($1.location, $0.length) }) where rows.last?.location != row.location {
+            let content = ns.substring(with: row)
+            let indented = content.hasPrefix("    ") || content.hasPrefix("\t")
+            if !indented, content.contains(emDash) || content.contains(enDash), !blocks.contains(where: { NSIntersectionRange($0, row).length > 0 }) { rows.append(row) }
+        }
+        return rows
+    }
+
+    private static let outerRow = try? NSRegularExpression(pattern: "(?m)^[ \\t]*\\|.*$")
+
+    private static func correctedRow(_ row: Substring, rules: NativeOutputRules, final: Bool) -> String {
+        var cells: [Substring] = []
+        var start = row.startIndex
+        var escaped = false
+        for index in row.indices {
+            if row[index] == "|", !escaped {
+                cells.append(row[start..<index])
+                start = row.index(after: index)
+            }
+            escaped = row[index] == "\\" && !escaped
+        }
+        cells.append(row[start...])
+        let opensTheLine = cells.count > 1 && !cells[0].allSatisfy(\.isWhitespace)
+        return cells.enumerated().map { position, cell in
+            guard cell.contains(where: { rules.characters.contains($0) }) else { return String(cell) }
+            let settled = final || position < cells.count - 1
+            let lead = cell.prefix(while: \.isWhitespace)
+            let body = cell.dropFirst(lead.count)
+            let trail = settled ? String(body.reversed().prefix(while: \.isWhitespace).reversed()) : ""
+            let words = String(body.dropLast(trail.count))
+            var fixed = corrected(words, rules: rules, final: settled)
+            if position == 0, opensTheLine, let first = words.first, rules.characters.contains(first), fixed.hasPrefix("-") { fixed = "\\" + fixed }
+            return lead + fixed + trail
+        }.joined(separator: "|")
     }
 
     private static func correctDash(in output: inout Written, source: Substring, following: Character?, rules: NativeOutputRules) {

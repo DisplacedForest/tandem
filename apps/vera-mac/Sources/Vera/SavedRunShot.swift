@@ -43,6 +43,7 @@ enum SavedRunShot {
         let content: AnyView
         let size: CGSize
         let scratch: URL
+        var shown: [Message]? = nil
     }
 
     static func written(_ path: String) -> String {
@@ -367,13 +368,14 @@ enum SavedRunShot {
             ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                            rules: store.companionRulesSummary, activity: [], results: [])
             : nil
-        let content = AnyView(ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
-                                       height: size.height, width: size.width)
+        let shot = ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
+                            height: size.height, transcript: saved.messages, width: size.width)
+        let content = AnyView(shot
             .environment(\.renderSafe, true)
             .environmentObject(store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)
             .background(Theme.bg))
-        return Prepared(store: store, content: content, size: size, scratch: scratch)
+        return Prepared(store: store, content: content, size: size, scratch: scratch, shown: shot.shotMessages)
     }
 }
