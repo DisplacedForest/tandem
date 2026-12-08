@@ -45,7 +45,7 @@ enum SavedRunShotSelftest {
     }
 
     static func run() async throws {
-        let folder = FileManager.default.temporaryDirectory
+        let folder = (AppLocations.headlessRoot ?? AppLocations.scratchParent(ProcessInfo.processInfo.environment))
             .appendingPathComponent("tandem-saved-run-selftest-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer {
@@ -133,6 +133,28 @@ enum SavedRunShotSelftest {
                 try check(!refused.description.isEmpty && refused.code != 0, "a refusal is a sentence with a failing exit")
             }
         }
+        let elsewhere = home.appendingPathComponent("Downloads", isDirectory: true)
+        try check(SavedRunShot.refusal(elsewhere.appendingPathComponent("missing-run.sqlite").path) == .notAFile
+                  && !NativeToolEvalKeptStore.refuses(elsewhere.appendingPathComponent("kept-runs", isDirectory: true)),
+                  "a place in the home folder outside the app's settings and data is not treated as real data")
+        let scratchStorage = folder.appendingPathComponent("scratch-settings", isDirectory: true)
+        try manager.createDirectory(at: scratchStorage, withIntermediateDirectories: true)
+        let scratchDatabase = scratchStorage.appendingPathComponent(AppLocations.databaseName)
+        try manager.copyItem(at: saved.file, to: scratchDatabase)
+        try check(SavedRunShot.refusal(scratchDatabase.path) == nil, "a database a scratch run of the app wrote is accepted")
+        let hardLink = folder.appendingPathComponent("same-file.png")
+        try manager.linkItem(at: saved.file, to: hardLink)
+        for output in [saved.file.path, saved.file.path + "-wal", goodLink.path, hardLink.path,
+                       folder.appendingPathComponent("second/../run.sqlite").path] {
+            try check(SavedRunShot.replaces(output: output, store: saved.file.path), "a picture is never written over the saved file: \(output)")
+        }
+        try manager.removeItem(at: hardLink)
+        try check(!SavedRunShot.replaces(output: folder.appendingPathComponent("picture.png").path, store: saved.file.path),
+                  "a picture beside the saved file is fine")
+        do {
+            _ = try SavedRunShot.request(view: SavedRunShot.chat, arguments: ["--store", saved.file.path], output: goodLink.path)
+            throw Failure(description: "Saved run pictures: a picture aimed at the saved file was accepted")
+        } catch is SavedRunShot.Refused {}
         let accepted = try SavedRunShot.request(view: SavedRunShot.list, arguments: ["--store", saved.file.path + ":" + goodLink.path, "--no-pane"])
         try check(accepted.stores.count == 2 && !accepted.pane && accepted.conversation == nil, "several saved files are read from one argument")
     }
@@ -141,7 +163,7 @@ enum SavedRunShotSelftest {
         guard let home = AppLocations.accountHome else { throw Failure(description: "Saved run pictures: the account's home folder is unknown") }
         let config = AppLocations.realConfigFolder(home: home)
         let data = AppLocations.dataFolder(home: home)
-        for refused in [config, config.appendingPathComponent("kept"), data, data.appendingPathComponent("kept"), home,
+        for refused in [config, config.appendingPathComponent("kept"), data, data.appendingPathComponent("kept"),
                         folder.appendingPathComponent("linked-settings").appendingPathComponent("kept")] {
             try check(NativeToolEvalKeptStore.refuses(refused), "a folder to keep runs in is refused inside real settings or data: \(refused.path)")
         }

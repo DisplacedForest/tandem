@@ -45,20 +45,44 @@ enum SavedRunShot {
         let scratch: URL
     }
 
+    static func touchesRealData(_ url: URL, home: URL?) -> Bool {
+        guard let home, let starts = NativeToolEvalFiles.ancestries(url) else { return true }
+        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
+        let standIn = AppLocations.standInHome
+        return (starts + [resolved]).contains { start in
+            AppLocations.touchesRealFiles(start, home: home) || standIn.map { AppLocations.touchesRealFiles(start, home: $0) } == true
+        }
+    }
+
     static func refusal(_ path: String, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
                         headless: URL? = AppLocations.headlessRoot) -> Refusal? {
         guard !path.isEmpty else { return .notAFile }
         let url = NativeToolEvalFiles.absolute(URL(fileURLWithPath: path))
-        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
-        let standIn = AppLocations.standInHome.map { AppLocations.touchesRealFiles(resolved, home: $0) } == true
-        if NativeToolEvalFiles.holdsRealFiles(url, home: home)
-            || home.map({ AppLocations.touchesRealFiles(resolved, home: $0) }) ?? true || standIn
-            || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless)
-            || NativeToolEvalFiles.holdsAppStorage(url) {
+        if touchesRealData(url, home: home) || NativeToolEvalFiles.refusesOutput(url, locations: locations, headless: headless) {
             return .realData
         }
+        let resolved = URL(fileURLWithPath: AppLocations.canonicalPath(url))
         guard AppLocations.fileType(resolved.path) == S_IFREG else { return .notAFile }
         return nil
+    }
+
+    static func identity(_ path: String) -> [UInt64]? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return [UInt64(info.st_dev), UInt64(info.st_ino)]
+    }
+
+    static func replaces(output: String, store: String) -> Bool {
+        let target = NativeToolEvalFiles.absolute(URL(fileURLWithPath: output))
+        let written = AppLocations.canonicalPath(target.deletingLastPathComponent()) + "/" + target.lastPathComponent
+        let settled = AppLocations.canonicalPath(target)
+        let source = AppLocations.canonicalPath(NativeToolEvalFiles.absolute(URL(fileURLWithPath: store)))
+        return AppLocations.databaseSiblingSuffixes.contains { suffix in
+            let file = source + suffix
+            if [written, settled].contains(where: { $0.caseInsensitiveCompare(file) == .orderedSame }) { return true }
+            guard let one = identity(file), let other = identity(settled) else { return false }
+            return one == other
+        }
     }
 
     static func sentence(_ refusal: Refusal, path: String) -> String {
@@ -70,7 +94,7 @@ enum SavedRunShot {
         }
     }
 
-    static func request(view: String, arguments: [String]) throws -> Request {
+    static func request(view: String, arguments: [String], output: String? = nil) throws -> Request {
         guard let joined = NativeToolEval.value(storeFlag, in: arguments), !joined.isEmpty else {
             throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
         }
@@ -80,6 +104,9 @@ enum SavedRunShot {
         }
         for path in stores {
             if let refused = refusal(path) { throw Refused(description: sentence(refused, path: path)) }
+            if let output, replaces(output: output, store: path) {
+                throw Refused(description: "The picture would be written over the saved run in \(path), so no picture was drawn. Pick another place for it.")
+            }
         }
         let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
         return Request(view: view, stores: stores, conversation: conversation, pane: !arguments.contains(noPaneFlag))
@@ -87,7 +114,7 @@ enum SavedRunShot {
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
         do {
-            let png = try picture(try request(view: view, arguments: arguments), appearance: appearance)
+            let png = try picture(try request(view: view, arguments: arguments, output: path), appearance: appearance)
             try png.write(to: AppLocations.checkedOutput(path))
             print("wrote \(path)")
             exit(0)
@@ -122,7 +149,8 @@ enum SavedRunShot {
     }
 
     static func scratchFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
+        let parent = AppLocations.headlessRoot ?? AppLocations.scratchParent(ProcessInfo.processInfo.environment)
+        let folder = parent
             .appendingPathComponent("tandem-saved-run-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
