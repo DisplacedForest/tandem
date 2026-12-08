@@ -328,6 +328,8 @@ struct NativeRuleRecord: Codable, Equatable, Identifiable, Sendable {
 
     var serviceTagged: Bool { action == .serviceChanges && target?.kind == .service }
 
+    var onlySkipsAsking: Bool { effect == .allow && target?.kind == .conditions }
+
     var wholeTool: Bool { toolID != nil && (target == nil || serviceTagged) }
 
     var plainTarget: NativeRuleTarget? { serviceTagged ? nil : target }

@@ -611,10 +611,20 @@ struct NativeTaskDecision: Codable, Equatable, Hashable, Sendable {
     var never: String? = nil
     var service: NativeServiceTool? = nil
     var notice: String? = nil
+    var arguments: String? = nil
+
+    var called: [String: NativeJSONValue]? {
+        guard let arguments, let data = arguments.data(using: .utf8) else { return nil }
+        return try? NativeJSONValue.piRead(data).piObject
+    }
 
     func accepts(_ choice: String) -> Bool {
         let parts = NativeCardChoices.split(choice)
         guard choices.contains(parts.choice) else { return false }
+        if parts.choice == NativeCardChoices.serviceWhen {
+            guard let free = NativeCardChoices.whenFree(choice), let called else { return false }
+            return NativeCardChoices.freeable(free, of: called)
+        }
         guard parts.choice == NativeCardChoices.serviceAlways else { return true }
         return service.map { ServiceAllowConfirm.tool($0).accepts(parts.confirmed) } ?? false
     }

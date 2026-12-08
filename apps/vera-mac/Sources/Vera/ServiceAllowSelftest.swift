@@ -145,7 +145,8 @@ enum ServiceAllowSelftest {
         _ = try asked.create("Post the update")
         let paused = try await asked.runUntilSettled()
         let decision = try asked.decision(paused)
-        try require(decision["choices"] as? [String] == ["decline", "never", NativeCardChoices.serviceAlways, "approve"], "The handed-off card holds one standing allow: \(decision)")
+        try require(decision["choices"] as? [String] == ["decline", "never", "allow_when", NativeCardChoices.serviceAlways, "approve"],
+                    "The handed-off card holds allow when and one allow everywhere: \(decision)")
         let shown = try JSONDecoder().decode(NativeServiceTool.self, from: try JSONSerialization.data(withJSONObject: decision["service"] ?? [:]))
         try require(shown.tool == "post_update" && shown.service == "Synthetic tracker" && shown.detail == "Synthetic post_update", "The card carries what the confirm shows: \(shown)")
         try asked.reply(paused, "allow_always", digest: decision["digest"] as? String)

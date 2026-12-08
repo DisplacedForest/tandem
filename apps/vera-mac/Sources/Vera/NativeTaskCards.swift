@@ -97,11 +97,12 @@ struct NativeTaskCardView: View {
                 SourcesRow(sources: NativeResearchReportSafety.sources(card.sources), numbered: false)
             }
             if isApproval {
-                CardAnswerRow(answers: (companionThread || card.isCompanion) && card.service != nil ? CardAnswers() : CardAnswers.task(choices: card.offeredChoices, covers: card.covers, neverTitle: card.neverTitle, service: card.service),
+                CardAnswerRow(answers: (companionThread || card.isCompanion) && card.service != nil ? CardAnswers() : CardAnswers.task(choices: card.offeredChoices, covers: card.covers, neverTitle: card.neverTitle, service: card.service, arguments: card.arguments),
                               allowApprove: onDecide != nil, allowDecline: onDecide != nil,
                               onAllow: { answer(NativeCardChoiceKind.allowOnce.rawValue) },
                               onDecline: { answer(NativeCardChoiceKind.decline.rawValue) },
-                              onItem: { answer($0) }, onConfirmed: { _, confirmed in answer(NativeCardChoices.confirmedWire(confirmed)) })
+                              onItem: { answer($0) }, onConfirmed: { _, confirmed in answer(NativeCardChoices.confirmedWire(confirmed)) },
+                              onPicked: { _, free in answer(NativeCardChoices.whenWire(free)) })
                     .id(card.details ?? card.id)
             } else if let question = CardQuestion.make(choices: card.offeredChoices,
                                                        stop: card.canCancel && onCancel != nil ? (stopTitle ?? card.stopTitle) : nil,

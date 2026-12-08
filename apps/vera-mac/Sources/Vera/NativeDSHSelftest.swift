@@ -515,7 +515,8 @@ enum NativeDSHSelftest {
         try await handedOffShortReport()
         try await handedOffApprovedCard()
         try await handedOffServiceSetting()
-        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, a changed send asks, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval, always allow everywhere sets the service's setting and a failed write keeps the card)")
+        try await handedOffServiceCondition()
+        print("  DSH handed-off restrictions OK (ruled out across boundaries, compaction and restart, one spend across restart and a duplicate batch, a changed send asks, unread list retried and saved, too large for the model to read, long messages read whole, list kept when set aside mid-step, a short answer keeps the whole not run line, an unsure change runs once after approval, always allow everywhere sets the service's setting and a failed write keeps the card, always allow when saves one rule for the ticked details)")
     }
 
     static func handedOffServiceSetting() async throws {
@@ -553,6 +554,72 @@ enum NativeDSHSelftest {
         try require(done.state == .completed && connection.count("post_update") == 1 && saved.all.isEmpty
                     && written.all == [NativeServiceSetting(tag: server.ruleTag, toolID: id, allowed: true)],
                     "Through DSH always allow everywhere sets the tool in the service's settings, saves no rule and runs once")
+    }
+
+    static func handedOffServiceCondition() async throws {
+        let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([ServiceConditionPickSelftest.tool()], reads: [], acts: ["post_update"])
+        let id = server.toolID("post_update")
+        let turns = NativeChatRulesCounter()
+        let rig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
+            turns.hit()
+            return turns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-1") : .text("Posted the update.")
+        })
+        let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
+        let thread = rig.harness.thread
+        let written = ServiceSettingsWritten()
+        let saved = ServiceAllowSaved()
+        var environment = rig.harness.environment
+        environment.context = { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: thread.current, tools: tools) }
+        environment.writeSetting = { written.write($0) }
+        environment.saveRules = { saved.add($0); return true }
+        _ = try NativeHandedOffFixture.create(rig, said: "Post the update", refusals: nil)
+        let log = NativeHandedOffDriverLog()
+        let waiting = try await handedOffSettle(environment, rig.model, log)
+        let decision = try rig.harness.decision(waiting)
+        let arguments = decision["arguments"] as? String
+        try require(waiting.state == .needsDecision && (decision["choices"] as? [String])?.contains("allow_when") == true
+                    && arguments == "{\"domain\":\"light\",\"name\":\"Porch light\"}",
+                    "Through DSH a service change offers allow when with the call's arguments")
+        let value = NativeTaskDecision(id: "d", prompt: "p", choices: decision["choices"] as? [String] ?? [], arguments: arguments)
+        try require(value.accepts(NativeCardChoices.whenWire(["name"])) && !value.accepts("allow_when") && !value.accepts(NativeCardChoices.whenWire(["colour"]))
+                    && !value.accepts("allow_when:[\"name\",\"name\"]") && !value.accepts(NativeCardChoices.whenWire(["domain", "name"])),
+                    "Through DSH only a fitting answer is accepted")
+        try rig.harness.reply(waiting, NativeCardChoices.whenWire(["colour"]), digest: decision["digest"] as? String)
+        let again = try await handedOffSettle(environment, rig.model, log)
+        try require(again.state == .needsDecision && connection.count("post_update") == 0 && saved.all.isEmpty,
+                    "Through DSH an unknown name asks again and saves nothing")
+        try rig.harness.reply(again, NativeCardChoices.whenWire(["name"]), digest: try rig.harness.decision(again)["digest"] as? String)
+        let done = try await handedOffSettle(environment, rig.model, log)
+        let expected = NativeCardChoices.condition(binding: server.ruleTag, arguments: ["name": .string("Porch light"), "domain": .string("light")], free: ["name"])
+        try require(done.state == .completed && connection.count("post_update") == 1 && saved.all.count == 1 && saved.all[0].target == expected
+                    && saved.all[0].scope == .everywhere && written.all.isEmpty,
+                    "Through DSH the picked answer saves one conditions record, writes no setting and runs once")
+
+        let olderTurns = NativeChatRulesCounter()
+        let olderRig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
+            olderTurns.hit()
+            return olderTurns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-2") : .text("Posted the update.")
+        })
+        let olderThread = olderRig.harness.thread
+        let olderSaved = ServiceAllowSaved()
+        var olderEnvironment = olderRig.harness.environment
+        olderEnvironment.context = { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: olderThread.current, tools: tools) }
+        olderEnvironment.saveRules = { olderSaved.add($0); return true }
+        _ = try NativeHandedOffFixture.create(olderRig, said: "Post the update", refusals: nil)
+        let olderLog = NativeHandedOffDriverLog()
+        let older = try ServiceConditionPickSelftest.olderCard(olderRig.harness.store, try await handedOffSettle(olderEnvironment, olderRig.model, olderLog))
+        let before = connection.count("post_update")
+        try olderRig.harness.reply(older, NativeCardChoices.whenWire(["name"]), digest: try olderRig.harness.decision(older)["digest"] as? String)
+        let asked = try await handedOffSettle(olderEnvironment, olderRig.model, olderLog)
+        try require(asked.state == .needsDecision && olderSaved.all.isEmpty && connection.count("post_update") == before,
+                    "Through DSH a picked answer to a card that never offered it saves nothing and runs nothing")
+        let fresh = try olderRig.harness.decision(asked)
+        try require((fresh["choices"] as? [String])?.contains("allow_when") == true && fresh["arguments"] as? String == "{\"domain\":\"light\",\"name\":\"Porch light\"}",
+                    "Through DSH the card asked again offers allow when with the call's arguments")
+        try olderRig.harness.reply(asked, NativeCardChoices.whenWire(["name"]), digest: fresh["digest"] as? String)
+        let finished = try await handedOffSettle(olderEnvironment, olderRig.model, olderLog)
+        try require(finished.state == .completed && olderSaved.all.count == 1 && olderSaved.all[0].target?.kind == .conditions && connection.count("post_update") == before + 1,
+                    "Through DSH the same answer to the new card saves one conditions record and runs once")
     }
 
     static func handedOffApprovedCard() async throws {
