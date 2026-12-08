@@ -322,6 +322,7 @@ struct SidebarChatEntry: View {
 
 @MainActor
 enum TranscriptRevealTiming {
+    static var delay: Duration = .milliseconds(80)
     static var hold: Duration = .milliseconds(300)
 }
 
@@ -597,7 +598,7 @@ struct ChatPane: View {
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
         let request = store.revealRequest
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await Task.sleep(for: TranscriptRevealTiming.delay)
             guard showsItsSection, store.pendingHighlightMessageID == id, store.revealRequest == request,
                   store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }

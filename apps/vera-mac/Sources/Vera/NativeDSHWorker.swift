@@ -88,9 +88,9 @@ enum NativeDSHWorker {
         return changed
     }
 
-    static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
+    static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String, correction: String? = nil) async throws -> NativeTaskStepResult {
         do {
-            return try unfinished(try await run.conclude(&checkpoint, text: text))
+            return try unfinished(try await run.conclude(&checkpoint, text: text, correction: correction))
         } catch let failure as NativeDSHFailure {
             return try failed(&checkpoint, failure)
         }
@@ -299,7 +299,10 @@ enum NativeDSHWorker {
             if let content = boundary.content, !content.isEmpty {
                 checkpoint.note = NativeTaskNote(text: NativeCompanionWorker.cut(content, scalars: NativeCompanionWorker.noteScalars), at: environment.now().timeIntervalSince1970)
             }
-            if closing { return try await close(run, &checkpoint, text: boundary.content ?? "") }
+            if closing {
+                let content = boundary.content ?? ""
+                return try await close(run, &checkpoint, text: content, correction: try await run.correction(checkpoint, text: content))
+            }
             if boundary.type == "final" { return try await run.settle(&checkpoint, text: boundary.content ?? "") }
             return try run.progress(checkpoint)
         } catch is CancellationError where run.heldProbe() {
