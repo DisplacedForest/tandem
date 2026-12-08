@@ -363,9 +363,12 @@ enum NativeTaskDeliverySelftest {
         let stoppedPlain = try cardless("canceled", true)
         try require(queuedPlain && runningPlain && stoppingPlain && stoppedPlain,
                     "Other work in the companion's conversation draws no card while queued, running, stopping or stopped: \(queuedPlain) \(runningPlain) \(stoppingPlain) \(stoppedPlain)")
-        store.reloadNativeTaskReferences()
+        let writing = try await harness.wait {
+            store.reloadNativeTaskReferences()
+            return store.companionBackgroundWork.current?.kind == .writing
+        }
         let working = store.companionBackgroundWork
-        try require(working.current?.kind == .writing && working.conversationLine == nil,
+        try require(writing && working.current?.kind == .writing && working.conversationLine == nil,
                     "The document's card names it, so the line above the composer doesn't name it again: \(String(describing: working.conversationLine?.words))")
         let item = store.companionOverviewModel().activity.first { $0.source == .task(reference.id) }
         try require(item?.canStop == true, "The companion's own list still offers Stop for the running work")

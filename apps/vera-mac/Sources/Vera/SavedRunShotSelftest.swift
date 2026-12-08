@@ -87,6 +87,12 @@ enum SavedRunShotSelftest {
         defer { try? FileManager.default.removeItem(at: closed.scratch) }
         try check(closed.store.openWorkDocument == nil && closed.store.selectedID == saved.conversationID, "the pane stays closed when asked")
 
+        try check(closed.shown?.map(\.id) == saved.messageIDs && prepared.shown?.map(\.id) == saved.messageIDs,
+                  "the picture draws the saved messages and nothing from the built-in example chat, with the pane open or closed")
+        let bare = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.companion, stores: [saved.file.path], conversation: nil, pane: false))
+        defer { try? FileManager.default.removeItem(at: bare.scratch) }
+        try check(bare.shown?.map(\.id) == saved.messageIDs, "the companion picture with the pane closed draws only the saved messages")
+
         let companion = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.companion, stores: [saved.file.path], conversation: nil, pane: true))
         defer { try? FileManager.default.removeItem(at: companion.scratch) }
         try check(companion.store.veraThreadID == saved.conversationID && companion.store.section == .vera
