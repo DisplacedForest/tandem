@@ -47,6 +47,7 @@ struct NativeCompanionPromiseCheck: Sendable {
         case unknown
         case work
         case change(NativeActionClass?)
+        case preference
     }
 
     static let unjudgedLine = "Nothing was started."
@@ -56,9 +57,10 @@ struct NativeCompanionPromiseCheck: Sendable {
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
     var startsWork = true
     var settle: @Sendable (String?) async -> Void = { _ in }
+    var kept: @Sendable () async -> String? = { nil }
 
-    func unchanged(_ rule: NativeActionClass?) -> String {
-        NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] })
+    func unchanged(_ rule: NativeActionClass?, kept: String?) -> String {
+        NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
     }
 
     static func noted(_ content: String) -> String {
@@ -68,8 +70,8 @@ struct NativeCompanionPromiseCheck: Sendable {
         return appended
     }
 
-    func verdict(_ reply: String) async throws -> Verdict {
-        let messages = NativeCompanionClaim.messages(said: assignment, reply: reply)
+    func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
+        let messages = NativeCompanionClaim.messages(said: assignment, reply: reply, kept: kept)
         let judge = judge
         do {
             let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
@@ -80,6 +82,7 @@ struct NativeCompanionPromiseCheck: Sendable {
             case .promise?: return .promise
             case .work?: return .work
             case .change?: return .change(NativeCompanionClaim.parse(text)?.rule)
+            case .preference?: return .preference
             case nil: return .unknown
             }
         } catch is CancellationError {

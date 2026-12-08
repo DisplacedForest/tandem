@@ -867,11 +867,12 @@ struct NativeToolLoop: Sendable {
                     var workRetried = false
                     var heldLine: String? = nil
                     var claimedRule: NativeActionClass? = nil
+                    var kept: String? = nil
                     var profileChanged = false
                     var quietRounds = 0
                     func unsettledChange() -> String? {
                         guard changeRetried, !profileChanged, let promise else { return nil }
-                        return promise.unchanged(claimedRule)
+                        return promise.unchanged(claimedRule, kept: kept)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
                         NativeToolTurnSnapshot(content: unsettledChange() == nil && heldLine == nil ? text : "", activities: shown)
@@ -948,12 +949,13 @@ struct NativeToolLoop: Sendable {
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
                             var startForThem = false
+                            if let promise, activities.isEmpty || changeRetried { kept = await promise.kept() }
                             if let settled = unsettledChange() {
                                 content = settled
                             } else if let held = heldLine, empty || unfinished {
                                 content = held
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
-                                let verdict = try await promise.verdict(last.content)
+                                let verdict = try await promise.verdict(last.content, kept: kept)
                                 try Task.checkCancellation()
                                 let canStart = promise.startsWork && definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
                                     && round < Self.maximumRounds && !startedForThem
@@ -963,10 +965,10 @@ struct NativeToolLoop: Sendable {
                                     carriedOn = true
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
-                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionPromise.carryOnNote)
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionPromise.carryOnNote, kept: kept))
                                     content = ""
                                     if !promise.startsWork {
-                                        heldLine = NativeCompanionPromise.nothingDone
+                                        heldLine = NativeCompanionClaim.nothingDone(kept: kept)
                                         await promise.settle(heldLine)
                                         continuation.yield(working(content, activities))
                                     }
@@ -975,9 +977,9 @@ struct NativeToolLoop: Sendable {
                                     workRetried = true
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
-                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.workCarryOnNote)
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionClaim.workCarryOnNote, kept: kept))
                                     content = ""
-                                    heldLine = NativeCompanionPromise.nothingDone
+                                    heldLine = NativeCompanionClaim.nothingDone(kept: kept)
                                     await promise.settle(heldLine)
                                     continuation.yield(working(content, activities))
                                     continue
@@ -996,19 +998,21 @@ struct NativeToolLoop: Sendable {
                                         }
                                         try Task.checkCancellation()
                                     }
-                                    if clear { startForThem = true } else { content = NativeCompanionPromise.nothingDone }
+                                    if clear { startForThem = true } else { content = NativeCompanionClaim.nothingDone(kept: kept) }
                                 case .change(let rule) where round < Self.maximumRounds && definitions[NativeCompanionProfileTools.name] != nil:
                                     changeRetried = true
                                     claimedRule = rule
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
-                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.changeCarryOnNote)
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.carryOn(NativeCompanionClaim.changeCarryOnNote, kept: kept))
                                     content = ""
-                                    await promise.settle(promise.unchanged(rule))
+                                    await promise.settle(promise.unchanged(rule, kept: kept))
                                     continuation.yield(working(content, activities))
                                     continue
                                 case .change(let rule):
-                                    content = promise.unchanged(rule)
+                                    content = promise.unchanged(rule, kept: kept)
+                                case .preference:
+                                    if kept == nil { content = NativeCompanionClaim.preferenceNotSaved }
                                 case .unknown:
                                     content = heldLine ?? NativeCompanionPromiseCheck.noted(content)
                                 case .finished:
