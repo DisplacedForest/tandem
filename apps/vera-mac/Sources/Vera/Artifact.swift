@@ -45,6 +45,11 @@ struct Artifact: Identifiable, Hashable, Codable {
         return (clean.trimmingCharacters(in: .whitespacesAndNewlines), artifacts)
     }
 
+    var shownLanguage: String? {
+        let name = language.trimmingCharacters(in: .whitespaces)
+        return type == .code && !name.isEmpty ? name : nil
+    }
+
     static func make(attrs: String, body: String) -> Artifact {
         let a = parseAttrs(attrs)
         let lang = a["language"] ?? a["lang"] ?? ""

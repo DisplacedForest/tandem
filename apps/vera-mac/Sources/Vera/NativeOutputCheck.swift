@@ -127,11 +127,24 @@ enum NativeOutputCheck {
     private struct Written {
         var text = ""
         var lastOnLine: Character?
+        var heading = false
+        private var opening = ""
+        private var colon = false
+
+        init(heading: Bool = false) { self.heading = heading }
+
+        var wantsColon: Bool { !colon && (heading || opening.range(of: "^ {0,3}#{1,6}[ \\t]", options: .regularExpression) != nil) }
 
         mutating func add(_ piece: some StringProtocol) {
             text += piece
             let line = piece.lastIndex(where: \.isNewline).map { piece[piece.index(after: $0)...] }
-            if line != nil { lastOnLine = nil }
+            if line != nil {
+                lastOnLine = nil
+                opening = ""
+                colon = false
+            }
+            if opening.count < 10 { opening += String((line ?? piece[...]).prefix(10)) }
+            if (line ?? piece[...]).contains(":") { colon = true }
             if let last = (line ?? piece[...]).last(where: { !$0.isWhitespace }) { lastOnLine = last }
         }
 
@@ -140,11 +153,11 @@ enum NativeOutputCheck {
         }
     }
 
-    static func corrected(_ text: String, rules: NativeOutputRules, final: Bool = true) -> String {
+    static func corrected(_ text: String, rules: NativeOutputRules, final: Bool = true, heading: Bool = false) -> String {
         guard !rules.isEmpty else { return text }
         let protected = protectedRanges(text).compactMap { Range($0, in: text) }
         let end = final ? text.endIndex : settledEnd(text, protected: protected)
-        var output = Written()
+        var output = Written(heading: heading)
         var ranges = protected[...]
         let cellRules = rules.dashesOnly
         var rows = (cellRules.isEmpty ? [] : correctableRows(text)).compactMap { Range($0, in: text) }[...]
@@ -263,7 +276,8 @@ enum NativeOutputCheck {
         }
         output.dropSpaces()
         guard let following, !following.isNewline, !stops.contains(following) else { return }
-        output.add(stops.contains(previous) && previous != ")" ? " " : ", ")
+        let joins = output.wantsColon && rules.allows(":") ? ": " : ", "
+        output.add(stops.contains(previous) && previous != ")" ? " " : joins)
     }
 
     private static func correctMark(in output: inout Written, source: Substring, before: Character?, following: Character?, beyond: Character?,

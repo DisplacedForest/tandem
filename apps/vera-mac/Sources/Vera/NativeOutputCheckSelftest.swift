@@ -78,6 +78,9 @@ enum NativeOutputCheckSelftest {
             ("- **Beds** \(dash) six of them", "- **Beds**, six of them"),
             ("Really? \(dash) yes.", "Really? yes."),
             ("\(dash) first\n\(dash) second", "- first\n- second"),
+            ("# Sowing Windows \(dash) Peas, Beans\n\nText \(dash) here.", "# Sowing Windows: Peas, Beans\n\nText, here."),
+            ("### Step 1: Dig \(dash) slowly", "### Step 1: Dig, slowly"), ("## Peas \(dash) early \(dash) or late", "## Peas: early, or late"), ("## 1990\(dash)2000", "## 1990-2000"),
+            ("## **Beds**\(dash)first\n#tag \(dash) not one", "## **Beds**: first\n#tag, not one"), ("## March \(short) May", "## March - May"),
             ("Done \(dash).", "Done."),
             ("Wait \(dash)\nthen go.", "Wait\nthen go."),
             ("From 1990\(dash)2000.", "From 1990-2000."),
@@ -340,7 +343,7 @@ enum NativeOutputCheckSelftest {
         try require(NativeDocumentWorker.assemble(title: "Report", checkpoint: small, rules: identity.outputRules()) == "# Report\n\n## Status\n\n\(party)\n",
                     "A section that is only an emoji isn't emptied")
         let document = NativeDocumentWorker.assemble(title: "My title \(dash) kept", checkpoint: checkpoint, rules: identity.outputRules())
-        try require(document == "# My title \(dash) kept\n\n## Beds, first\n\nDig, then rest.\n", "A document's headings and sections are corrected and its title kept: \(document)")
+        try require(document == "# My title \(dash) kept\n\n## Beds: first\n\nDig, then rest.\n", "A document's headings and sections are corrected and its title kept: \(document)")
         for way in NativeCompanionPromiseFixture.Way.allCases {
             var harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text("# Beds\n\nDig \(dash) then rest! \(party)") }
             _ = try NativePreferenceStore(database: harness.repository.database).add(statement: "Plain punctuation", kind: .style,
