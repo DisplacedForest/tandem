@@ -867,7 +867,7 @@ struct NativeToolLoop: Sendable {
                     var workRetried = false
                     var heldLine: String? = nil
                     var claimedRule: NativeActionClass? = nil
-                    var kept: String? = nil
+                    let kept = await promise?.kept()
                     var profileChanged = false
                     var quietRounds = 0
                     func unsettledChange() -> String? {
@@ -933,7 +933,7 @@ struct NativeToolLoop: Sendable {
                                 if hasResults {
                                     try Task.checkCancellation()
                                     continuation.yield(NativeToolTurnSnapshot(
-                                        content: unsettledChange() ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error))),
+                                        content: unsettledChange() ?? Self.join(content, Self.unfinished(activities, turnRecord, reason: NativeUnfinishedReason(error), kept: kept)),
                                         activities: activities, isPartial: true))
                                     continuation.finish()
                                     return
@@ -947,9 +947,8 @@ struct NativeToolLoop: Sendable {
                         if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
-                            if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff)) }
+                            if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
-                            if let promise, activities.isEmpty || changeRetried { kept = await promise.kept() }
                             if let settled = unsettledChange() {
                                 content = settled
                             } else if let held = heldLine, empty || unfinished {
@@ -1011,8 +1010,12 @@ struct NativeToolLoop: Sendable {
                                     continue
                                 case .change(let rule):
                                     content = promise.unchanged(rule, kept: kept)
-                                case .preference:
-                                    if kept == nil { content = NativeCompanionClaim.preferenceNotSaved }
+                                case .denied:
+                                    content = kept ?? content
+                                case .unsavedPreference:
+                                    content = NativeCompanionClaim.preferenceNotSaved
+                                case .unremovedPreference:
+                                    content = NativeCompanionClaim.unchangedLead
                                 case .unknown:
                                     content = heldLine ?? NativeCompanionPromiseCheck.noted(content)
                                 case .finished:
@@ -1597,7 +1600,7 @@ struct NativeToolLoop: Sendable {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
-            return (Self.unfinished(activities, record, reason: NativeUnfinishedReason(error)), true)
+            return (Self.unfinished(activities, record, reason: NativeUnfinishedReason(error), kept: await promise?.kept()), true)
         }
         }
     }
@@ -1613,7 +1616,7 @@ struct NativeToolLoop: Sendable {
         return false
     }
 
-    static func unfinished(_ activities: [NativeToolActivity], _ record: NativeToolTurnRecord, reason: NativeUnfinishedReason) -> String {
+    static func unfinished(_ activities: [NativeToolActivity], _ record: NativeToolTurnRecord, reason: NativeUnfinishedReason, kept: String? = nil) -> String {
         var excerpts: [String] = []
         var urls: Set<String> = []
         for activity in activities where (activity.toolID == NativeWebTools.searchToolID && activity.name == NativeWebTools.searchToolName)
@@ -1646,7 +1649,7 @@ struct NativeToolLoop: Sendable {
         if !record.unsure.isEmpty {
             parts.append(Self.unsureHeading + "\n" + Self.listed(record.unsureLines).joined(separator: "\n"))
         }
-        if record.changes.isEmpty && record.unsure.isEmpty { parts.append(Self.nothingChanged) }
+        if record.changes.isEmpty && record.unsure.isEmpty { parts.append(kept.map { $0 + " " + NativeCompanionClaim.nothingElse } ?? Self.nothingChanged) }
         if !record.lookups.isEmpty {
             parts.append(Self.lookupsHeading + "\n" + Self.listed(record.lookupLines).joined(separator: "\n"))
         }

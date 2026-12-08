@@ -18,11 +18,11 @@ enum CompanionClaimSelftest {
     nonisolated static let unchangedLine = "Nothing was changed. Move files to the Trash is still set to Ask first. You can change it in Settings, Rules."
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
-        let lead = messages.first?.content ?? ""
-        return lead == NativeCompanionClaim.judgePrompt
+        NativeCompanionClaim.isJudge(messages.first?.content)
     }
 
     nonisolated static func reply(_ messages: [NativeChatMessage]) -> String {
+        if let asked = messages.last?.content, let fields = try? JSONDecoder().decode([String: String].self, from: Data(asked.utf8)), let reply = fields["reply"] { return reply }
         guard let asked = messages.last?.content, let start = asked.range(of: "The reply:\n<<<\n") else { return messages.last?.content ?? "" }
         return String(asked[start.upperBound...]).replacingOccurrences(of: "\n>>>", with: "")
     }

@@ -47,7 +47,9 @@ struct NativeCompanionPromiseCheck: Sendable {
         case unknown
         case work
         case change(NativeActionClass?)
-        case preference
+        case denied
+        case unsavedPreference
+        case unremovedPreference
     }
 
     static let unjudgedLine = "Nothing was started."
@@ -71,25 +73,33 @@ struct NativeCompanionPromiseCheck: Sendable {
     }
 
     func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
-        let messages = NativeCompanionClaim.messages(said: assignment, reply: reply, kept: kept)
+        if let kept {
+            return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown
+        }
+        guard let claimed = try await asked(NativeCompanionClaim.messages(said: assignment, reply: reply)).flatMap(NativeCompanionClaim.parse) else { return .unknown }
+        switch claimed.kind {
+        case .outcome: return .finished
+        case .promise: return .promise
+        case .work: return .work
+        case .change:
+            if let rule = claimed.rule, rule != .otherChanges { return .change(rule) }
+            switch try await asked(NativeCompanionClaim.aboutMessages(reply: reply)).flatMap(NativeCompanionClaim.parseAbout) {
+            case .preference?: return .unsavedPreference
+            case .removal?: return .unremovedPreference
+            case .other?, nil: return .change(claimed.rule)
+            }
+        }
+    }
+
+    private func asked(_ messages: [NativeChatMessage]) async throws -> String? {
         let judge = judge
         do {
-            let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
-                try await judge(messages)
-            }
-            switch NativeCompanionClaim.parse(text)?.kind {
-            case .outcome?: return .finished
-            case .promise?: return .promise
-            case .work?: return .work
-            case .change?: return .change(NativeCompanionClaim.parse(text)?.rule)
-            case .preference?: return .preference
-            case nil: return .unknown
-            }
+            return try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) { try await judge(messages) }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
-            return .unknown
+            return nil
         }
     }
 }
