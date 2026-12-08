@@ -12,7 +12,7 @@ enum NativeStrayCall {
     private static let opening = pattern("(?m)(?:^|(?<=>))[ \\t]*(?::::|`{3,}[ \\t]*|~{3,}[ \\t]*)vera-artifact\\b")
     private static let artifact = pattern("\\A<function=vera-artifact((?:[^>\"\\n]|\"[^\"\\n]*\")*)>?")
     private static let parameter = pattern("<parameter=([\\w.:-]+)[^>\\n]*>([\\s\\S]*?)</parameter>")
-    private static let openParameter = pattern("<parameter[^>\\n]*>[\\s\\S]*\\z")
+    private static let looseParameter = pattern("<parameter=([\\w.:-]+)[^>\\n]*>([\\s\\S]*?)(?:</parameter>|(?=<parameter=)|(?=</function>)|(?=</tool_call>)|\\z)")
     private static let markup = pattern("</?(?:tool_call|function|parameter|invoke)[^>\\n]*>")
     private static let closers = pattern("(?:\\s*</(?:parameter|function|invoke|tool_call)>)+\\s*\\z")
     private static let partialClosers = pattern("(?:\\s*</(?:parameter|function|invoke|tool_call)>)*\\s*</?\\w*\\z")
@@ -65,10 +65,9 @@ enum NativeStrayCall {
         let text = ns.substring(from: lead)
         if arriving, last, ["<function", ":::vera-artifact", "{"].contains(where: { $0.hasPrefix(text) }) { return ("", ns.length) }
         if json?.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
-            let close = ns.range(of: end)
-            let used = close.location != NSNotFound ? close.location + close.length : lead + (balanced(text).map { (String(text[..<$0]) as NSString).length } ?? (text as NSString).length)
-            let call = close.location != NSNotFound ? ns.substring(with: NSRange(location: lead, length: close.location - lead)) : ns.substring(with: NSRange(location: lead, length: used - lead))
-            return (writing(call), used)
+            guard let close = balanced(text) else { return ("", arriving && last ? ns.length : 0) }
+            let call = String(text[..<close])
+            return writing(call).map { ($0, lead + (call as NSString).length) } ?? ("", 0)
         }
         guard text.hasPrefix("<function") else {
             let first = opening?.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length))
@@ -88,11 +87,16 @@ enum NativeStrayCall {
         if let match = artifact?.firstMatch(in: call, range: NSRange(location: 0, length: length)) {
             let header = (call as NSString).substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
             let rest = (call as NSString).substring(from: match.range.length)
-            if !header.isEmpty { return (written(header, trimmed(rest)), used) }
-            var values = pairs(parameter, in: rest) + pairs(attribute, in: rest)
+            if !header.isEmpty {
+                let lines = trimmed(rest).components(separatedBy: "\n")
+                let close = lines.firstIndex { $0.trimmingCharacters(in: .whitespaces) == ":::" } ?? lines.count
+                return (written(header, lines[..<close].joined(separator: "\n")) + lines.dropFirst(close + 1).map { "\n" + $0 }.joined(), used)
+            }
+            let outside = without(looseParameter, in: rest)
+            var values = pairs(looseParameter, in: rest) + pairs(attribute, in: outside)
             let heading = values.filter { settings.contains($0.0) }.map { $0.0 + "=\"" + $0.1.replacingOccurrences(of: "\"", with: "'") + "\"" }.joined(separator: " ")
             values.removeAll { settings.contains($0.0) }
-            return (written(heading, (values.map(\.1) + [free(rest)]).filter { !$0.isEmpty }.joined(separator: "\n\n")), used)
+            return (written(heading, (values.map(\.1) + [free(outside)]).filter { !$0.isEmpty }.joined(separator: "\n\n")), used)
         }
         return (free(call), used)
     }
@@ -111,14 +115,14 @@ enum NativeStrayCall {
     }
 
     private static func written(_ heading: String, _ body: String) -> String {
-        var lines = body.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
-        if lines.last?.trimmingCharacters(in: .whitespaces) == ":::" { lines.removeLast() }
+        let lines = body.trimmingCharacters(in: .newlines).components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) == ":::" ? " " + $0 : $0 }
         guard lines.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else { return "" }
         return "\n\n:::vera-artifact " + heading + "\n" + lines.joined(separator: "\n") + "\n:::\n"
     }
 
-    private static func writing(_ call: String) -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(call.utf8)) as? [String: Any], object["name"] as? String == "vera-artifact" else { return "" }
+    private static func writing(_ call: String) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(call.utf8)) as? [String: Any], let name = object["name"] as? String else { return nil }
+        guard name == "vera-artifact" else { return "" }
         let given = object["arguments"] as? [String: Any]
             ?? (object["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
         let values = given.compactMap { key, value in (value as? String).map { (key, $0) } }.sorted { $0.0 < $1.0 }
@@ -134,8 +138,8 @@ enum NativeStrayCall {
     }
 
     private static func free(_ text: String) -> String {
-        let left = [parameter, openParameter, markup, attribute].reduce(text) { without($1, in: $0) }.trimmingCharacters(in: .whitespacesAndNewlines)
-        return left.isEmpty || left.hasPrefix("{") ? "" : "\n\n" + left
+        let left = [parameter, markup, attribute].reduce(text) { without($1, in: $0) }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return left.isEmpty || (try? JSONSerialization.jsonObject(with: Data(left.utf8))) is [String: Any] ? "" : "\n\n" + left
     }
 
     private static func trimmed(_ text: String) -> String { without(closers, in: text) }

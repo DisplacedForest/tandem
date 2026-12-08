@@ -303,6 +303,9 @@ enum ReplyClaimEveryChatSelftest {
                      "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=content>\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>",
                      "Here it is.<tool_call>{\"name\": \"vera-artifact\", \"arguments\": {\"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}}</tool_call>",
                      "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=content>\n" + letterBody + "\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n<parameter=content>\n" + letterBody,
+                     "Here it is.<tool_call>\n{\"name\": \"look\", \"arguments\": {}}\n:::" + header + "\n" + letterBody + "\n:::\n</tool_call>",
                      "Here it is.<tool_call>\n:::" + header + "\n" + letterBody + "\n</tool_call>",
                      "Here it is.\n:::" + header + "\n" + letterBody + "\n<tool_call>\n<function=x>\n</function>\n</tool_call>",
                      "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n:::\n</function>\n</tool_call>",
@@ -314,9 +317,11 @@ enum ReplyClaimEveryChatSelftest {
                 try require(!["<", "tool", "function", "parameter", "{", "name"].contains { shown.contains($0) }, "No part of a tag shows while it arrives: \(shown)")
             }
         }
-        for (text, left) in [(garbled, ""), ("I'll make it." + garbled, "I'll make it."), ("<tool_call>\n<function=Artifacts>\n<parameter=title>\nSoup", ""), ("Tips.<tool_call> Start early.", "Tips. Start early."),
+        for (text, left) in [(garbled, ""), ("I'll make it." + garbled, "I'll make it."), ("<tool_call>\n<function=Artifacts>\n<parameter=title>\nSoup", "\n\nSoup"), ("Tips.<tool_call> Start early.", "Tips. Start early."),
                              ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("<tool_call>{braces} stay", "{braces} stay"),
-                             ("<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n</tool_call>", ""), ("<tool_call>{\"name\": \"look\"}\nDone", "\nDone"),
+                             ("<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n</tool_call>", "\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n"),
+                             ("<tool_call>{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n\nThe answer is four.", "{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n\nThe answer is four."),
+                             ("<tool_call>{\"name\": \"look\"}\n\nThe answer is four.\n</tool_call>", "\n\nThe answer is four.\n"), ("<tool_call>{\"name\": \"look\"}\nDone", "\nDone"),
                              ("<function=look>\n<parameter=q>\na\n</parameter>\n</function>\n</tool_call>", ""), ("<tool_call>\n<function=x>\nHere is the answer.", "\n\nHere is the answer."),
                              ("<tool_call><function=a></function>\nKeep this.\n<tool_call><function=b></function></tool_call> End.", "\nKeep this.\n End.")] {
             try require(NativeStrayCall.removed(text) == left, "Only the model's own words stay: \(NativeStrayCall.removed(text))")

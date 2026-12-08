@@ -38,7 +38,7 @@ struct Message: Identifiable, Hashable {
 
     var interruptionNote: String? {
         let note = failure.map(SavedWording.current) ?? "The response was interrupted"
-        return text.contains(note) ? nil : note
+        return note == NativeToolLoop.unfinishedLead && text.contains(note) ? nil : note
     }
 
     /// Build an assistant message from raw reply text, splitting out artifacts then any `vera:ask` block.
