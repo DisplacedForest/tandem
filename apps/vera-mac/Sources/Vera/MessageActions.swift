@@ -94,10 +94,12 @@ enum MessageActions {
     static func offered(companionThread: Bool) -> Bool { companionThread }
 
     static func copiedText(_ message: Message) -> String {
-        message.role == .user ? message.text : AssistantBody.copiedText(message)
+        if let document = NativeTaskDelivery.onlyDocument(message) { return document.report }
+        return message.role == .user ? message.text : AssistantBody.copiedText(message)
     }
 
     static func selectableText(_ message: Message) -> String {
+        if let document = NativeTaskDelivery.onlyDocument(message) { return document.title }
         let shown = message.role == .user ? message.text : AssistantBody.shownText(message)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard message.role == .assistant, let parsed = try? AttributedString(markdown: shown, options: options) else { return shown }

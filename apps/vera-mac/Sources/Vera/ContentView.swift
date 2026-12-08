@@ -1068,6 +1068,7 @@ struct MessageRow: View {
                             ranAt: cardRanAt,
                             onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
                             onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
+                            .modifier(DocumentMessageActions(message: message, companionThread: companionThread))
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)

@@ -95,6 +95,7 @@ enum NativeTaskDeliverySelftest {
         try lines()
         try failed()
         try companion()
+        try titles()
         try await document()
         try stoppedAndDeleted()
         try scheduled()
@@ -660,9 +661,12 @@ enum NativeTaskDeliverySelftest {
     }
 
     static func work(_ repository: LocalChatRepository, workerType: String = "research", title: String? = "Quiet reading spaces",
-                     scheduled: Bool = false, conversationID: String = UUID().uuidString, scheduleID: String? = nil) throws -> Work {
+                     scheduled: Bool = false, conversationID: String = UUID().uuidString, scheduleID: String? = nil,
+                     request given: NativeResearchTaskRequest? = nil) throws -> Work {
         let request: NativeResearchTaskRequest
-        if workerType == "companion" {
+        if let given {
+            request = given
+        } else if workerType == "companion" {
             request = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Compare quiet reading spaces", mode: scheduled ? "scheduled" : "manual"))
         } else {
             request = try NativeResearchTaskRequest(objective: "Compare quiet reading spaces", deliverables: ["A short comparison"],
@@ -922,6 +926,9 @@ enum NativeTaskDeliverySelftest {
                             "The conversation shows only the document card: \(AssistantBody.shownText(shown))")
                 try require(CompanionPanelView.recent([shown]).count == 1 && CompanionPanelView.shownText(shown) == shown.delivery?.title
                             && !CompanionPanelView.shownText(shown).isEmpty, "The small window shows the document's title: \(CompanionPanelView.shownText(shown))")
+                try require(MessageActions.selectableText(shown) == shown.delivery?.title && MessageReplyQuote.source(shown) == shown.delivery?.title
+                            && MessageActions.copiedText(shown) == "# Reading plan\n\nWeek one: Bates Hall.",
+                            "Replying quotes the document's title and Copy takes the document: \(MessageReplyQuote.source(shown))")
                 try require(NativeTurnHistoryMessage(shown).text.contains("I compared three reading rooms."), "Later replies still get its first lines")
             }
             try require(AssistantBody.shownText(answer) == answer.text && CompanionPanelView.shownText(answer) == answer.text, "A result that isn't a document shows its text as before")
@@ -937,6 +944,46 @@ enum NativeTaskDeliverySelftest {
                                                               stop: ["reason": "left", "step": "Send the email to the library"]))
         let none = try repository.deliverTaskMessages(id: handOff.reference.id)
         try require(none.isEmpty && hasCard(try replyMessage(repository, handOff)), "A hand-off stop keeps its card and gets no message")
+    }
+
+    static func titles() throws {
+        let instruction = "Check with the courier when the user's parcel arrives. Use the connected tools."
+        let said = "Check with the courier when my parcel of bulbs arrives and tell me the day."
+        func reference(_ title: String?, said: String?, report: String, keep: Bool) throws -> NativeTaskReference {
+            let repository = try memoryRepository()
+            let request = try ChatStore.companionRequest(instruction, said: said).titled(title)
+            let work = try self.work(repository, request: request)
+            let finished = try snapshot(work.reference, remote: work.remote, state: "completed",
+                result: ["kind": "companion_report", "query": instruction, "title": instruction, "report": report, "summary": "Here it is.", "sources": [],
+                         "keep": keep, "shape": NativeCompanionShape.decide(keep: keep, text: report)])
+            _ = try save(repository, work, finished)
+            return try repository.taskReference(id: work.reference.id) ?? work.reference
+        }
+        let sheet = "Here is the count.\n\n```\n# not this\n```\n\n## **Garden** Shed Stock Sheet ##\n\nSeed trays: 14"
+        let short = "Check with the courier when my parcel of bulbs arrives and tell me the day"
+        let cases: [(String?, String?, String, Bool, String)] = [
+            ("Parcel of bulbs", said, sheet, true, "Parcel of bulbs"),
+            ("Parcel\nof  bulbs", said, "No date yet.", false, "Parcel of bulbs"),
+            (nil, said, sheet, true, "Garden Shed Stock Sheet"),
+            (nil, said, "Seed trays: 14", true, short),
+            (nil, said, "No date yet.", false, short),
+            ("  ", said, "No date yet.", false, short),
+        ]
+        for (title, said, report, keep, expected) in cases {
+            let reference = try reference(title, said: said, report: report, keep: keep)
+            guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The work has a snapshot") }
+            let shown = try NativeTaskProjection.display(reference: reference, snapshot: snapshot)
+            let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)
+            try require(reference.request.instructionTitle == NativeResearchTaskRequest.shortTitle(instruction), "What the companion is told about the work stays its instruction")
+            try require(OngoingWork.item(reference).title == expected && shown.card.title == expected && (shown.artifact?.title ?? expected) == expected,
+                        "The list, the card and the document are named for the person: \(OngoingWork.item(reference).title) / \(shown.card.title)")
+            try require(message?.text.contains("the user's") == false && message?.delivery?.title.contains("the user's") == false
+                        && (!keep || message?.delivery?.title == expected), "The delivered message never shows the instruction: \(message?.text ?? "-")")
+        }
+        let long = String(repeating: "word ", count: 80)
+        let cut = try ChatStore.companionRequest(instruction, said: said).titled(long)
+        try require((cut.title ?? "").unicodeScalars.count <= 200 && cut.title?.hasPrefix("word word") == true && cut.dot == (try ChatStore.companionRequest(instruction, said: said)).dot,
+                    "A title that's too long is cut instead of refused, and the work itself is unchanged")
     }
 
     static func document() async throws {
