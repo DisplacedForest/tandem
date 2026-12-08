@@ -327,7 +327,7 @@ enum WorkDocumentSelftest {
         try check(!early.result, "a document with fewer written sections than asked for isn't stopped")
         let pressed = await quick { await NativeToolEvalStopPartway.stop(writingStore, repository: writing, conversationID: live.conversationID,
                                                                            until: soon(), after: 2) }
-        try check(pressed.result && pressed.fast, "a document with enough written sections is stopped")
+        try check(pressed.result && pressed.fast, "a document with enough written sections is the one picked to stop")
     }
 
     static func stopping() throws {
@@ -400,17 +400,15 @@ enum WorkDocumentSelftest {
         try check(MenuAccessSelftest.buttons(ended, store: store, config: config) == 1,
                   "a stopped document's card with something written offers Open document and nothing else")
         let stoppedCard = try NativeTaskProjection.display(reference: stopped, snapshot: stopped.snapshot).card
-        let under = NativeTaskCardView.underHeading(stoppedCard.milestone, card: stoppedCard, companionThread: false)
+        let under = NativeTaskCardView.underHeading(stoppedCard.milestone, card: stoppedCard)
         try check(stoppedCard.milestone.hasPrefix("Stopped. Saved") && under.hasPrefix("Saved") && !under.contains("Stopped"),
                   "a stopped document's card says stopped once, in its heading: \(under)")
-        try check(NativeTaskCardView.underHeading(stoppedCard.milestone, card: stoppedCard, companionThread: true) == stoppedCard.milestone,
-                  "where the card has no heading, the line keeps saying it stopped")
         var asking = running
         asking.snapshot = try snapshot(running, state: "needs_decision", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]],
                                        decision: ["id": "again", "prompt": "The last step didn't finish.", "choices": ["retry"]])
         let retry = NativeDisplayBlocksView(blocks: [try card(asking)], onCancel: { _ in }, onRetry: { _ in }, onOpenDocument: { _ in })
-        try check(MenuAccessSelftest.buttons(retry, store: store, config: config) == 3,
-                  "a document waiting to be tried again still offers Open document beside its two answers")
+        try check(MenuAccessSelftest.buttons(retry, store: store, config: config) == 2,
+                  "a document waiting to be tried again keeps its two answers and nothing else")
         var halting = running
         halting.snapshot = try snapshot(running, state: "running", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
         halting.cancelRequested = true
@@ -424,7 +422,7 @@ enum WorkDocumentSelftest {
         var unwritten = running
         unwritten.snapshot = try snapshot(running, state: "canceled", checkpoint: ["phase": "outline"])
         let unwrittenCard = try NativeTaskProjection.display(reference: unwritten, snapshot: unwritten.snapshot).card
-        try check(NativeTaskCardView.underHeading(unwrittenCard.milestone, card: unwrittenCard, companionThread: false) == unwrittenCard.milestone,
+        try check(NativeTaskCardView.underHeading(unwrittenCard.milestone, card: unwrittenCard) == unwrittenCard.milestone,
                   "a document stopped before anything was written keeps its whole sentence: \(unwrittenCard.milestone)")
         let bare = NativeDisplayBlocksView(blocks: [try card(stopped)], onCancel: { _ in }, onOpenDocument: { _ in }, canOpenDocument: { _ in false })
         try check(MenuAccessSelftest.buttons(bare, store: store, config: config) == 0,

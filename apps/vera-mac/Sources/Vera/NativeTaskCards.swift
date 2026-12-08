@@ -123,7 +123,7 @@ struct NativeTaskCardView: View {
                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                 }
             }
-            if let onOpen, !isApproval, question != nil || !card.canCancel, card.status != .completed {
+            if let onOpen, !isApproval, question == nil, !card.canCancel, card.status != .completed {
                 Button(WorkDocument.openTitle, action: onOpen)
                     .buttonStyle(ConversationButtonStyle(kind: .secondary))
             }
@@ -156,7 +156,7 @@ struct NativeTaskCardView: View {
         if plainDetails, isApproval, let service = card.service {
             return .literal(CompanionPermissionText.question(service: service.service, action: service.tool, details: card.details))
         }
-        let underHeading = Self.underHeading(card.milestone, card: card, companionThread: companionThread)
+        let underHeading = companionThread ? card.milestone : Self.underHeading(card.milestone, card: card)
         if underHeading != card.milestone { return .literal(underHeading) }
         let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
         return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
@@ -169,8 +169,8 @@ struct NativeTaskCardView: View {
 
     static let stoppedLead = "Stopped. "
 
-    static func underHeading(_ milestone: String, card: NativeTaskCardPresentation, companionThread: Bool) -> String {
-        guard !companionThread, card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
+    static func underHeading(_ milestone: String, card: NativeTaskCardPresentation) -> String {
+        guard card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
         let rest = String(milestone.dropFirst(stoppedLead.count))
         return rest.isEmpty ? milestone : rest
     }

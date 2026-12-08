@@ -129,7 +129,7 @@ extension ChatStore {
     func hasWrittenDocument(card value: String) -> Bool {
         guard let id = UUID(uuidString: value), let reference = nativeTaskReferences.first(where: { $0.id == id }),
               let checkpoint = reference.snapshot?.checkpoint else { return false }
-        return checkpoint.outline.indices.contains { WorkDocument.body($0, in: checkpoint) != nil }
+        return WorkDocument.writtenSections(checkpoint) > 0
     }
 
     func closeWorkDocument() { openWorkDocument = nil }
