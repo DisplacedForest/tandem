@@ -49,11 +49,11 @@ struct ContentView: View {
                 Group {
                     switch store.section {
                     case .vera:
-                        CompanionProfileLayout(state: $companionProfile, shown: companionThread) { ChatPane() }
+                        CompanionProfileLayout(state: $companionProfile, shown: companionThread) { ChatPane(companion: true) }
                     case .chat:
                         VStack(spacing: 0) {
                             ConversationTopBar(conversation: store.selected)
-                            ChatPane()
+                            ChatPane(companion: false)
                         }
                     case .pulse: PulseView()
                     case .memory: MemoryView()
@@ -310,6 +310,7 @@ struct SidebarChatEntry: View {
 // MARK: - Chat pane
 
 struct ChatPane: View {
+    var companion: Bool? = nil
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
     @Environment(\.isEnabled) private var enabled
@@ -516,7 +517,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingTask(_ proxy: ScrollViewProxy) {
-        guard store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
+        guard showsItsSection, store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
               let reference = store.nativeTaskReferences.first(where: { $0.id.uuidString == taskID }),
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
@@ -560,13 +561,16 @@ struct ChatPane: View {
         }
     }
 
+    private var showsItsSection: Bool { companion.map { $0 == (store.section == .vera) } ?? true }
+
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
-        guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
+        guard showsItsSection, store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
         let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard store.pendingHighlightMessageID == id, store.revealRequest == request, store.revealBelongs(to: revealPane) else { return }
+            guard showsItsSection, store.pendingHighlightMessageID == id, store.revealRequest == request,
+                  store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
