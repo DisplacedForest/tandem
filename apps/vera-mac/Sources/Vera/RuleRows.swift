@@ -216,11 +216,17 @@ enum RuleRows {
 
     static func visible(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy { scalar in
-            guard scalar == " " || (!scalar.properties.isDefaultIgnorableCodePoint && !scalar.properties.isWhitespace && scalar != "\u{2800}") else { return false }
+            guard scalar != " " else { return true }
+            guard !scalar.properties.isDefaultIgnorableCodePoint, !scalar.properties.isWhitespace else { return false }
             switch scalar.properties.generalCategory {
-            case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: return false
-            case .spaceSeparator: return scalar == " "
-            default: return true
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber,
+                 .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation,
+                 .mathSymbol, .currencySymbol, .modifierSymbol:
+                return true
+            default:
+                return false
             }
         }
     }

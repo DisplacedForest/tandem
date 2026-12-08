@@ -255,58 +255,39 @@ enum NativeServiceGrants {
         servers.map { NativeServiceGrantPeer(tag: $0.ruleTag, name: NativeToolRepair.plain($0.name), host: $0.endpoint.host) }
     }
 
-    static func lookalikes(_ value: NativeJSONValue) -> [NativeJSONValue] {
-        func scalars(_ value: NativeJSONValue) -> [NativeJSONValue] {
-            switch value {
-            case .string(let text):
-                var found: [NativeJSONValue] = []
-                if text == RuleRows.emptyValue { found.append(.null) }
-                if text == "true" || text == "false" { found.append(.bool(text == "true")) }
-                if let number = Double(text), RuleRows.shownValue(.number(number)) == text { found.append(.number(number)) }
-                if let data = text.data(using: .utf8), let parsed = try? NativeJSONValue.piRead(data), case .object = parsed,
-                   NativeEffectProposal.canonicalArguments(parsed) == text { found.append(parsed) }
-                if text.contains(RuleRows.listJoiner) {
-                    found.append(.array(text.components(separatedBy: RuleRows.listJoiner).map { NativeJSONValue.string($0) }))
-                }
-                return found
-            case .null, .bool, .number: return [.string(RuleRows.shownValue(value))]
-            case .object: return [.string(NativeEffectProposal.canonicalArguments(value))]
-            case .array(let items) where items.count > 1: return [.string(RuleRows.shownValue(value))]
-            case .array: return []
-            }
+    static func spoken(_ value: NativeJSONValue, as name: String, in validator: NativeMCPJSONSchema) -> Bool {
+        func plainText(_ item: NativeJSONValue) -> String? {
+            guard case .string(let text) = item, RuleRows.showsWhole(item), RuleRows.visible(text) else { return nil }
+            return text
         }
-        let base: [NativeJSONValue]
-        if case .array(let items) = value, items.count == 1 { base = [items[0]] + scalars(items[0]) } else { base = [value] + scalars(value) }
-        if case .array(let items) = value, items.count > 1 {
-            var lists: [[NativeJSONValue]] = [[]]
-            for item in items {
-                let options = [item] + scalars(item).filter { option in
-                    if case .array = option { return false }
-                    return true
-                }
-                lists = options.count == 1 ? lists.map { $0 + [item] } : lists.flatMap { list in options.map { list + [$0] } }
-            }
-            let swapped = lists.map { NativeJSONValue.array($0) }.filter { !NativeServiceConditions.same($0, value) }
-            return scalars(value) + swapped
+        switch validator.textShape(name) {
+        case .text(let nullable)?:
+            guard let text = plainText(value) else { return false }
+            return !(nullable && text == RuleRows.emptyValue)
+        case .list?:
+            guard case .array(let items) = value, !items.isEmpty, RuleRows.showsWhole(value) else { return false }
+            let texts = items.compactMap(plainText)
+            guard texts.count == items.count else { return false }
+            return !regroupings(texts).contains { validator.admits(.array($0.map { NativeJSONValue.string($0) }), as: name) }
+        case nil:
+            return false
         }
-        let wrapped = base.compactMap { item -> NativeJSONValue? in
-            if case .array = item { return nil }
-            return .array([item])
-        }
-        return (base + wrapped).filter { !NativeServiceConditions.same($0, value) }
     }
 
-    static func unmistakable(_ value: NativeJSONValue, as name: String, in validator: NativeMCPJSONSchema) -> Bool {
-        !lookalikes(value).contains { validator.admits($0, as: name) }
-    }
-
-    static func visible(_ value: NativeJSONValue) -> Bool {
-        switch value {
-        case .string(let text): return RuleRows.visible(text)
-        case .array(let items): return items.allSatisfy(visible)
-        case .object(let members): return members.allSatisfy { RuleRows.visible($0.key) && visible($0.value) }
-        case .number, .bool, .null: return true
+    static func regroupings(_ texts: [String]) -> [[String]] {
+        guard texts.count > 1 else { return [] }
+        var found: [[String]] = []
+        var open: [([String], Int)] = [([], 0)]
+        while let (made, from) = open.popLast() {
+            if from == texts.count {
+                if made.count < texts.count { found.append(made) }
+                continue
+            }
+            for end in (from + 1)...texts.count {
+                open.append((made + [texts[from..<end].joined(separator: RuleRows.listJoiner)], end))
+            }
         }
+        return found
     }
 
     static func candidate(_ proposal: NativeServiceGrantProposal, services: [NativeServiceGrantService],
@@ -318,8 +299,8 @@ enum NativeServiceGrants {
         guard proposal.pinned.keys.allSatisfy(tool.validator.declares), proposal.free.allSatisfy(tool.validator.declares) else { return nil }
         guard tool.validator.isolatesProperties, proposal.pinned.allSatisfy({ tool.validator.admits($0.value, as: $0.key) }) else { return nil }
         guard proposal.pinned.values.allSatisfy(RuleRows.showsWhole) else { return nil }
-        guard proposal.pinned.allSatisfy({ unmistakable($0.value, as: $0.key, in: tool.validator) }) else { return nil }
-        guard proposal.pinned.allSatisfy({ RuleRows.visible($0.key) && visible($0.value) }), proposal.free.allSatisfy(RuleRows.visible) else { return nil }
+        guard proposal.pinned.allSatisfy({ spoken($0.value, as: $0.key, in: tool.validator) }) else { return nil }
+        guard proposal.pinned.keys.allSatisfy(RuleRows.visible), proposal.free.allSatisfy(RuleRows.visible) else { return nil }
         var made = NativeServiceGrantCandidate(tag: service.tag, toolID: tool.id, tool: tool.tool, pinned: proposal.pinned, free: proposal.free)
         let everyone = peers ?? services.map { NativeServiceGrantPeer(tag: $0.tag, name: $0.name, host: $0.host) }
         let namesakes = everyone.filter { $0.tag != service.tag && NativeMCPAuthority.sameName($0.name, service.name) }

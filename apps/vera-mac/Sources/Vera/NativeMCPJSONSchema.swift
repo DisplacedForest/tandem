@@ -82,6 +82,70 @@ struct NativeMCPJSONSchema: Sendable {
 
     func property(_ name: String) -> NativeJSONValue? { Self.exactValue(name, in: declared) }
 
+    enum TextShape: Equatable, Sendable {
+        case text(nullable: Bool)
+        case list
+    }
+
+    private static let textKeywords: Set<String> = ["type", "enum", "const", "description", "title", "default", "examples", "minLength", "maxLength",
+                                                    "pattern", "format", "anyOf", "oneOf"]
+    private static let listKeywords: Set<String> = ["type", "items", "description", "title", "default", "examples", "minItems", "maxItems", "uniqueItems"]
+    private static let nullKeywords: Set<String> = ["type", "description", "title"]
+
+    static func textOnly(_ schema: NativeJSONValue) -> Bool? {
+        guard case .object(let object) = schema, object.keys.allSatisfy(textKeywords.contains) else { return nil }
+        if case .array(let members)? = object["enum"] {
+            guard members.allSatisfy({ member in
+                switch member {
+                case .string, .null: return true
+                default: return false
+                }
+            }) else { return nil }
+        } else if object["enum"] != nil {
+            return nil
+        }
+        if let constant = object["const"] {
+            guard case .string = constant else { return nil }
+        }
+        let branches = [object["anyOf"], object["oneOf"]].compactMap { $0 }
+        if !branches.isEmpty {
+            guard branches.count == 1, object["type"] == nil, case .array(let forms) = branches[0], !forms.isEmpty else { return nil }
+            var nullable = false
+            var text = false
+            for form in forms {
+                if case .object(let branch) = form, branch["type"] == .string("null"), branch.keys.allSatisfy(nullKeywords.contains) {
+                    nullable = true
+                } else if let inner = textOnly(form) {
+                    text = true
+                    nullable = nullable || inner
+                } else {
+                    return nil
+                }
+            }
+            return text ? nullable : nil
+        }
+        switch object["type"] {
+        case .string("string")?: return false
+        case .array(let types)?:
+            let names = types.compactMap(\.piString)
+            guard names.count == types.count, names.count == 2, Set(names) == ["string", "null"] else { return nil }
+            return true
+        default: return nil
+        }
+    }
+
+    static func textList(_ schema: NativeJSONValue) -> Bool {
+        guard case .object(let object) = schema, object.keys.allSatisfy(listKeywords.contains), object["type"] == .string("array"),
+              let items = object["items"], case .object = items else { return false }
+        return textOnly(items) == false
+    }
+
+    func textShape(_ name: String) -> TextShape? {
+        guard let property = property(name) else { return nil }
+        if let nullable = Self.textOnly(property) { return .text(nullable: nullable) }
+        return Self.textList(property) ? .list : nil
+    }
+
     private static let isolating: Set<String> = ["type", "properties", "required", "additionalProperties", "$schema", "$defs", "definitions"]
 
     var isolatesProperties: Bool {

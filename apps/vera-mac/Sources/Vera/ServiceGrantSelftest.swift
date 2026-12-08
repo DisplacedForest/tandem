@@ -139,6 +139,9 @@ enum ServiceGrantSelftest {
                                         "name": .object(["type": .string("string")]),
                                         "where": .object(["type": .string("object")]),
                                         "target": .object(["type": .array([.string("string"), .string("null")])]),
+                                        "kinds": .object(["type": .string("array"), "items": .object(["type": .string("string"),
+                                                                                                                  "enum": .array([.string("light"), .string("switch")])])]),
+                                        "either": .object(["type": .array([.string("string"), .string("array")]), "items": .object(["type": .string("boolean")])]),
                                         "flags": .object(["type": .string("array"), "items": .object(["type": .array([.string("boolean"), .string("string")])])]),
                                         "names": .object(["type": .string("array"), "items": .object(["type": .string("string")])])])])
     }
@@ -177,7 +180,7 @@ enum ServiceGrantSelftest {
         try await namesakes()
         try await revalidation()
         try await namesakesAnywhere()
-        try await lookalikes()
+        try await textRule()
         try await settledByRule()
         try await saveFailure()
         try await replay()
@@ -357,10 +360,9 @@ enum ServiceGrantSelftest {
         for (name, service, tool, pinned) in unshown {
             try require(proposed(service, tool, pinned) == nil, "A pinned value that isn't shown whole makes no card: \(name)")
         }
-        try require(proposed(3, modeName, ["mode": .string("dim"), "where": .object(["level": .number(2)])]) != nil
-                    && proposed(3, modeName, ["mode": .string("dim"), "names": .array([.string("Porch"), .string("Hall")])]) != nil
+        try require(proposed(3, modeName, ["mode": .string("dim"), "names": .array([.string("Porch")])]) != nil
                     && proposed(1, "switch_off", ["domain": .string("light"), "name": .string(String(repeating: "n", count: 80))]) != nil,
-                    "A short object, a short list and a value at the limit still make a card")
+                    "A one-item text list and a value at the limit still make a card")
         try require(proposed(3, sceneName, ["mode": .string("dim")]) == nil, "A tool with a narrowing schema can't be proposed")
         func outcome(_ raw: String) -> NativeServiceGrantOutcome {
             let object = NativeRequestAuthorizer.object(raw, validator: NativeServiceGrantPrompt.validator, limit: NativeRequestAuthorizer.refusalReplyLimit)
@@ -396,8 +398,8 @@ enum ServiceGrantSelftest {
                     "A reply carrying an inexact number is unreadable and makes no card")
         let inexact = NativeServiceGrantProposal(service: 2, tool: "start_watering", pinned: ["minutes": .number(9_007_199_254_740_992)], free: ["bed"])
         let exact = NativeServiceGrantProposal(service: 2, tool: "start_watering", pinned: ["minutes": .number(10)], free: ["bed"])
-        try require(NativeServiceGrants.candidate(inexact, services: services) == nil && NativeServiceGrants.candidate(exact, services: services) != nil,
-                    "A pinned number past exact range makes no card")
+        try require(NativeServiceGrants.candidate(inexact, services: services) == nil && NativeServiceGrants.candidate(exact, services: services) == nil,
+                    "A number can't be fixed by saying it, in or past exact range")
         let statement = #"{"kind": "proposal", "service": 1, "tool": "switch_off", "pinned": {"domain": "\#(long)", "name": "\#(long)", "area": "\#(long)"}, "free": []}"#
         if case .proposals(let made)? = NativeServiceGrantPrompt.reply(NativeRequestAuthorizer.object(statement, validator: NativeServiceGrantPrompt.validator,
                                                                                                        limit: NativeRequestAuthorizer.refusalReplyLimit)) {
@@ -730,58 +732,49 @@ enum ServiceGrantSelftest {
         store.conversationTurnLoop?.cancel()
     }
 
-    static func lookalikes() async throws {
-        func schema(_ type: NativeJSONValue) throws -> NativeMCPJSONSchema {
-            try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": .object(["type": type, "items": .object(["type": .string("string")])])])]))
+    static func textRule() async throws {
+        func shape(_ property: String) throws -> NativeMCPJSONSchema.TextShape? {
+            let schema = try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": try NativeJSONValue.piRead(Data(property.utf8))])]))
+            return schema.textShape("x")
         }
-        func types(_ names: String...) -> NativeJSONValue { .array(names.map { .string($0) }) }
-        let pairs: [(String, NativeJSONValue, NativeJSONValue, NativeJSONValue)] = [
-            ("empty text and null", types("string", "null"), .string("empty"), .null),
-            ("true as text and as a boolean", types("string", "boolean"), .string("true"), .bool(true)),
-            ("false as text and as a boolean", types("string", "boolean"), .string("false"), .bool(false)),
-            ("3 as text and as a number", types("string", "number"), .string("3"), .number(3)),
-            ("a one-item list and its item", types("string", "array"), .string("Porch"), .array([.string("Porch")])),
-            ("joined text and a list", types("string", "array"), .string("Porch and Hall"), .array([.string("Porch"), .string("Hall")])),
-            ("an object and its text", types("string", "object"), .string(#"{"level":2}"#), .object(["level": .number(2)])),
+        let accepted: [(String, String, NativeMCPJSONSchema.TextShape)] = [
+            ("text", #"{"type": "string"}"#, .text(nullable: false)),
+            ("text from a list", #"{"type": "string", "enum": ["light", "fan"], "description": "d"}"#, .text(nullable: false)),
+            ("text or null", #"{"type": ["string", "null"]}"#, .text(nullable: true)),
+            ("text or null as alternatives", #"{"anyOf": [{"type": "string", "maxLength": 40}, {"type": "null"}], "default": null}"#, .text(nullable: true)),
+            ("a list of text", #"{"type": "array", "items": {"type": "string"}, "minItems": 1}"#, .list),
+            ("a list of chosen text", #"{"type": "array", "items": {"type": "string", "enum": ["light", "switch"]}}"#, .list),
         ]
-        for (name, type, one, other) in pairs {
-            let validator = try schema(type)
-            try require(!NativeServiceGrants.unmistakable(one, as: "x", in: validator) && !NativeServiceGrants.unmistakable(other, as: "x", in: validator),
-                        "Values that look alike are refused both ways: \(name)")
+        for (name, property, expected) in accepted {
+            try require(try shape(property) == expected, "An argument taking \(name) can be fixed by saying it")
         }
-        func list(_ items: NativeJSONValue) throws -> NativeMCPJSONSchema {
-            try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": .object(["type": .string("array"), "items": .object(["type": items])])])]))
+        let refused: [(String, String)] = [
+            ("no type", #"{"description": "anything"}"#),
+            ("text or a number", #"{"type": ["string", "number"]}"#),
+            ("text or a list", #"{"anyOf": [{"type": "string"}, {"type": "array"}]}"#),
+            ("text or a list of booleans", #"{"type": ["string", "array"], "items": {"type": "boolean"}}"#),
+            ("a list of booleans or text", #"{"type": "array", "items": {"type": ["boolean", "string"]}}"#),
+            ("a list with empty items", #"{"type": "array", "items": {"type": ["string", "null"]}}"#),
+            ("an empty schema", #"{}"#),
+            ("a number", #"{"type": "number"}"#),
+            ("an object", #"{"type": "object"}"#),
+            ("a boolean", #"{"type": "boolean"}"#),
+            ("a list of tuples", #"{"type": "array", "prefixItems": [{"type": "string"}], "items": {"type": "string"}}"#),
+        ]
+        for (name, property) in refused {
+            try require(try shape(property) == nil, "An argument taking \(name) can't be fixed by saying it")
         }
-        let boolOrText = try list(types("boolean", "string"))
-        try require(!NativeServiceGrants.unmistakable(.array([.bool(true), .bool(false)]), as: "x", in: boolOrText)
-                    && !NativeServiceGrants.unmistakable(.array([.string("true"), .string("false")]), as: "x", in: boolOrText),
-                    "Lists whose items look alike are refused both ways")
-        try require(!NativeServiceGrants.unmistakable(.array([.string("3"), .number(4)]), as: "x", in: try list(types("string", "number"))),
-                    "A mixed list whose items look alike is refused")
-        let textList = try list(.string("string"))
-        try require(NativeServiceGrants.unmistakable(.array([.string("true"), .string("false")]), as: "x", in: textList)
-                    && NativeServiceGrants.unmistakable(.array([.string("Porch"), .string("Hall")]), as: "x", in: textList)
-                    && NativeServiceGrants.unmistakable(.array([.number(3), .number(4)]), as: "x", in: try list(.string("number"))),
-                    "Lists of one plain type still pass")
-        let text = try schema(.string("string"))
-        for value in [NativeJSONValue.string("3"), .string("true"), .string("empty"), .string("Porch and Hall")] {
-            try require(NativeServiceGrants.unmistakable(value, as: "x", in: text), "A plain text argument can still be pinned to \(value)")
-        }
-        try require(NativeServiceGrants.unmistakable(.number(3), as: "x", in: try schema(.string("number")))
-                    && NativeServiceGrants.unmistakable(.null, as: "x", in: try schema(.string("null")))
-                    && NativeServiceGrants.unmistakable(.string("3.0"), as: "x", in: try schema(types("string", "number"))),
-                    "Plain typed values and text that renders differently still pass")
         for (name, text) in [("a zero-width space", "Porch\u{200B}light"), ("a right-to-left override", "Porch\u{202E}light"),
-                             ("a no-break space", "Porch\u{00A0}light"), ("a private-use character", "Porch\u{E000}"), ("a line separator", "Porch\u{2028}light")] {
-            try require(!RuleRows.visible(text), "Text holding \(name) isn't shown faithfully")
-        }
-        for (name, text) in [("a combining grapheme joiner", "Porch\u{034F} light"), ("a Hangul filler", "Porch\u{3164}light"),
+                             ("a no-break space", "Porch\u{00A0}light"), ("a private-use character", "Porch\u{E000}"), ("a line separator", "Porch\u{2028}light"),
+                             ("a combining grapheme joiner", "Porch\u{034F} light"), ("a Hangul filler", "Porch\u{3164}light"),
                              ("a Hangul choseong filler", "Porch\u{115F}light"), ("a variation selector", "Porch\u{FE0F}light"),
-                             ("a braille blank", "Porch\u{2800}light"), ("a Mongolian vowel separator", "Porch\u{180E}light")] {
-            try require(!RuleRows.visible(text), "Text holding \(name) is refused as invisible")
+                             ("a braille blank", "Porch\u{2800}light"), ("a Mongolian vowel separator", "Porch\u{180E}light"),
+                             ("an object replacement character", "Porch\u{FFFC} light"), ("an emoji", "Porch \u{1F337}")] {
+            try require(!RuleRows.visible(text), "Text holding \(name) is refused")
         }
-        try require(RuleRows.visible("Caf\u{E9} K\u{FC}che \u{706F}") && RuleRows.visible("Porch light") && RuleRows.visible("Cafe\u{301}"),
-                    "Accented, combining and non-Latin text still shows")
+        for text in ["Caf\u{E9} K\u{FC}che \u{706F}", "Porch light", "Cafe\u{301}", "50%", "A+B"] {
+            try require(RuleRows.visible(text), "Ordinary visible text passes: \(text)")
+        }
 
         let manager = try await connected()
         let store = try await store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: manager)
@@ -790,23 +783,30 @@ enum ServiceGrantSelftest {
             NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["mode": .string("dim")].merging(pinned) { $1 }, free: free),
                                           services: services)
         }
-        try require(proposed(["target": .string("empty")]) == nil && proposed(["target": .null]) == nil && proposed(["target": .string("Porch")]) != nil,
-                    "A pinned value that reads like another the argument also takes makes no card")
-        for text in ["Porch\u{200B}light", "Porch\u{202E}light", "Porch\u{00A0}light", "Porch\u{E000}"] {
+        try require(proposed(["target": .string("empty")]) == nil && proposed(["target": .null]) == nil && proposed(["target": .string("Porch")]) != nil
+                    && proposed(["name": .string("empty")]) != nil,
+                    "The empty word is refused only where the argument also takes null")
+        let notText: [(String, NativeJSONValue)] = [("where", .object(["level": .number(2)])), ("flags", .array([.bool(true), .bool(false)])),
+                                                    ("flags", .array([.string("true"), .string("false")])), ("either", .string("true and false")),
+                                                    ("either", .array([.bool(true), .bool(false)]))]
+        for (name, value) in notText {
+            try require(proposed([name: value]) == nil, "An argument that takes more than text can't be fixed: \(name) \(value)")
+        }
+        for (name, value) in [("a boolean", NativeJSONValue.bool(true)), ("a number", .number(3)), ("null", .null)] {
+            try require(proposed(["name": value]) == nil, "Only text can be fixed by saying it, not \(name)")
+        }
+        try require(proposed(["names": .array([.string("Porch"), .string("Hall")])]) == nil && proposed(["names": .array([.string("Porch")])]) != nil
+                    && proposed(["kinds": .array([.string("light"), .string("switch")])]) != nil,
+                    "A several-item list of free text reads like one item and is refused, while one item, or items from a fixed list, still make a card")
+        for text in ["Porch\u{200B}light", "Porch\u{202E}light", "Porch\u{00A0}light", "Porch\u{E000}", "Porch\u{034F}light", "Porch\u{3164}light", "Porch\u{FFFC} light"] {
             try require(proposed(["name": .string(text)]) == nil, "A pinned value holding a hidden or unusual character makes no card")
         }
-        try require(proposed(["name": .string("Caf\u{E9} K\u{FC}che \u{706F}")]) != nil, "Accented and non-Latin text still makes a card")
         for hidden in ["\u{034F}", "\u{3164}"] {
-            let names = services[2].tools.first { $0.remoteName == modeName }?.validator.declaredNames ?? []
-            try require(proposed(["name": .string("Porch" + hidden + "light")]) == nil
-                        && proposed(["where": .object(["lev" + hidden + "el": .number(2)])]) == nil
-                        && NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["mode": .string("dim"), "na" + hidden + "me": .string("x")], free: []), services: services) == nil
-                        && proposed([:], ["na" + hidden + "me"]) == nil && names.contains("name"),
-                        "An invisible character in a pinned value, an object key, a pinned name or a free name makes no card")
+            try require(NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["mode": .string("dim"), "na" + hidden + "me": .string("x")], free: []), services: services) == nil
+                        && proposed([:], ["na" + hidden + "me"]) == nil,
+                        "An invisible character in a pinned or free name makes no card")
         }
-        try require(proposed(["flags": .array([.bool(true), .bool(false)])]) == nil && proposed(["flags": .array([.string("true"), .string("false")])]) == nil
-                    && proposed(["names": .array([.string("true"), .string("false")])]) != nil,
-                    "A list whose items look alike makes no card, and a plain text list still does")
+        try require(proposed(["name": .string("Caf\u{E9} K\u{FC}che \u{706F}")]) != nil, "Accented and non-Latin text still makes a card")
     }
 
     static func settledByRule() async throws {
