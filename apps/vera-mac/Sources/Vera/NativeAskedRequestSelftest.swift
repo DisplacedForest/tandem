@@ -177,8 +177,8 @@ enum NativeAskedRequestSelftest {
         let harness = try NativeCompanionHarness(rules: [.networkSends: .ask]) { _ in .text("Done.") }
         guard let context = await harness.environment.context("manual") else { throw NativeTaskFixture.Failure.assertion("The companion context is ready") }
         var binding = NativeTaskAdmissionBinding(id: "garden-binding", admissionBase: URL(string: "https://provider.test/v1")!, enrollmentDigest: String(repeating: "a", count: 64))
-        binding.contextTokens = contextTokens
-        func assignment(_ dot: NativeCompanionTaskPayload) async throws -> String {
+        func assignment(_ dot: NativeCompanionTaskPayload, context tokens: Int = contextTokens) async throws -> String {
+            binding.contextTokens = tokens
             let id = try harness.store.create(workerType: "companion", payload: nativeTaskEncoded(NativeResearchTaskPayload(request: NativeResearchTaskRequest(dot: dot), nativeBinding: binding)),
                                               idempotencyKey: UUID().uuidString).id
             let run = NativeCompanionRun(task: try harness.store.get(id), dot: dot, context: context, environment: harness.environment, model: { _, _, _, _, _, _ in .text("Done.") })
@@ -193,6 +193,15 @@ enum NativeAskedRequestSelftest {
             let short = try await assignment(NativeCompanionTaskPayload(assignment: objective, mode: "manual", said: long, refusals: list, readsMessage: true))
             try require(!short.contains(last) && short.contains(refused) && short.utf8.count < 2_000, "a message that would crowd out the work is left out, and what was ruled out stays")
         }
+        let roomy = try await assignment(NativeCompanionTaskPayload(assignment: objective, mode: "manual", said: String(repeating: "a", count: 70_000) + typed, refusals: list, readsMessage: true), context: 262_144)
+        try require(roomy.contains(last) && roomy.contains(refused), "a model with more room gets the same message whole")
+        let change = "Make it Sunday instead, and leave out the sign-up sheet."
+        guard let changed = ChatStore.fittedChange("Plan the seed swap for Sunday", said: change, carried: NativeCompanionCarried(request: typed), refusals: list)?.request.dot else {
+            throw NativeTaskFixture.Failure.assertion("The change fits")
+        }
+        let after = try await assignment(changed)
+        try require(after.contains(change) && after.contains(last) && after.contains(refused) && after.components(separatedBy: NativeAskedRequest.wordsLead).count == 2,
+                    "changed work reads the message that changed it, with the first request carried as before: \(after)")
         let old = try await assignment(NativeCompanionTaskPayload(assignment: objective, mode: "manual", said: typed, refusals: list))
         try require(old == "Assignment:\n" + objective, "companion work started before this keeps its assignment: \(old)")
         let same = try await assignment(NativeCompanionTaskPayload(assignment: typed, mode: "manual", said: typed, readsMessage: true))
