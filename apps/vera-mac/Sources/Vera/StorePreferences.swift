@@ -5,6 +5,7 @@ extension NativePreferenceStore {
     static func identity(_ base: NativeWorkerIdentity, database: DatabaseQueue) -> NativeWorkerIdentity {
         var identity = base
         identity.preferences = NativePreferenceStore(database: database).activeStatements()
+        identity.outputRules = { NativePreferenceStore(database: database).outputRules() }
         return identity
     }
 

@@ -299,11 +299,11 @@ enum NativeDSHWorker {
             if let content = boundary.content, !content.isEmpty {
                 checkpoint.note = NativeTaskNote(text: NativeCompanionWorker.cut(content, scalars: NativeCompanionWorker.noteScalars), at: environment.now().timeIntervalSince1970)
             }
+            let reply = calls.isEmpty ? NativeOutputCheck.corrected(boundary.content ?? "", rules: environment.outputRules()) : ""
             if closing {
-                let content = boundary.content ?? ""
-                return try await close(run, &checkpoint, text: content, correction: try await run.correction(checkpoint, text: content))
+                return try await close(run, &checkpoint, text: reply, correction: try await run.correction(checkpoint, text: reply))
             }
-            if boundary.type == "final" { return try await run.settle(&checkpoint, text: boundary.content ?? "") }
+            if boundary.type == "final" { return try await run.settle(&checkpoint, text: reply) }
             return try run.progress(checkpoint)
         } catch is CancellationError where run.heldProbe() {
             var paused = prior
