@@ -51,7 +51,7 @@ enum NativeOutputCheck {
         "\\\\\\([^\\\\]*(?:\\\\(?![()])[^\\\\]*)*\\\\\\)",
         "\\\\\\[[^\\\\]*(?:\\\\(?![\\[\\]])[^\\\\]*)*\\\\\\]",
         "(?:\\d|\\)|(?<![\\p{L}\\p{N}])\\p{L})!(?=[ \\t]*[=+*/\u{00D7}\u{00F7}-])",
-        "(?:\\d|\\)|(?<![\\p{L}\\p{N}'\u{2019}])\\p{Ll})!(?=[ \\t]+\\p{Ll})",
+        "(?:\\d|\\)|(?<![\\p{L}\\p{N}'\u{2019}])\\p{L})!(?=[ \\t]+\\p{Ll}|[.,;:])",
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
     private static let documents = try? NSRegularExpression(pattern: "(?m)^:::vera-artifact([^\\n]*)\\n([\\s\\S]*?)(?:\\n:::\\s*$|\\z)")

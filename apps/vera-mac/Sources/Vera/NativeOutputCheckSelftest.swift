@@ -140,7 +140,7 @@ enum NativeOutputCheckSelftest {
             let fixed = NativeOutputCheck.corrected("Before \(dash) here.\n\n\(literal)\n\nAfter!", rules: all)
             try require(fixed == "Before, here.\n\n\(literal)\n\nAfter.", "Protected text stays byte for byte and the text around it is corrected: \(fixed)")
         }
-        for same in ["Use x != y here.", "The ! operator negates.", "There are 5! ways to arrange five books.", "Here n! = n * (n - 1)! and (n - 1)! * n works.", "Choose from n! orders.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
+        for same in ["Use x != y here.", "The ! operator negates.", "There are 5! ways to arrange five books.", "Here n! = n * (n - 1)! and (n - 1)! * n works.", "Choose from n! orders.", "There are N! possible permutations.", "The number of permutations is n!.", "It's 5!, so 120.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
                      "Copyright \u{00A9} 2026, step 1 of 3, #4 and 2 * 3."] {
             let fixed = NativeOutputCheck.corrected(same, rules: all)
             try require(fixed == same, "A sign that isn't punctuation stays: \(same) became \(fixed)")
