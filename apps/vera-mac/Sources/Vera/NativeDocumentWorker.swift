@@ -51,6 +51,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
     var condenseSize: Int?
     var condenseDivisor = 1
     var condenseStuck = false
+    var messageLeftOut: Bool?
     var unrevised: [Int] = []
     var oversize: [Int]?
     var reaskReason: String?
@@ -75,6 +76,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         case condenseSize = "condense_size"
         case condenseDivisor = "condense_divisor"
         case condenseStuck = "condense_stuck"
+        case messageLeftOut = "message_left_out"
         case reaskReason = "reask_reason"
         case splitting, rewrite
     }
@@ -131,6 +133,7 @@ struct NativeDocumentCheckpoint: Codable, Equatable, Sendable {
         condenseSize = try container.decodeIfPresent(Int.self, forKey: .condenseSize)
         condenseDivisor = max(1, try container.decodeIfPresent(Int.self, forKey: .condenseDivisor) ?? 1)
         condenseStuck = try container.decodeIfPresent(Bool.self, forKey: .condenseStuck) ?? false
+        messageLeftOut = try container.decodeIfPresent(Bool.self, forKey: .messageLeftOut)
         unrevised = try container.decodeIfPresent([Int].self, forKey: .unrevised) ?? []
         oversize = try container.decodeIfPresent([Int].self, forKey: .oversize)
         reaskReason = try container.decodeIfPresent(String.self, forKey: .reaskReason)
@@ -170,8 +173,8 @@ enum NativeDocumentWorker {
 
     static func step(_ task: NativeTaskRecord, exchange: NativeTaskGenerationExchange,
                      identity: NativeWorkerIdentity) async throws -> NativeTaskStepResult {
-        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(identity.typed)
         var checkpoint = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
+        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(checkpoint.messageLeftOut == true ? nil : identity.typed)
         do {
             return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task)
         } catch is NativeTaskExecutorUnavailable {
@@ -179,6 +182,11 @@ enum NativeDocumentWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue writing this document."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if payload.words != nil, NativeAskedRequest.crowded(failure) {
+                checkpoint = NativeDocumentCheckpoint()
+                checkpoint.messageLeftOut = true
+                return try progress(checkpoint)
+            }
             if failure.code == NativeRulePrompt.changedCode { return try progress(checkpoint) }
             if failure.code == "request_conflict", checkpoint.conflictStep != checkpoint.stepKey {
                 checkpoint.conflictStep = checkpoint.stepKey
@@ -859,6 +867,7 @@ enum NativeDocumentWorker {
                 }
                 let before = checkpoint.condenseSize ?? Int.max
                 guard size * 100 < before * Policy.condenseShrinkPercent else {
+                    if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
                     checkpoint.condenseStuck = true
                     return try pause(&checkpoint, condenseStuckMessage, cause: "condense_stuck")
                 }
@@ -881,6 +890,7 @@ enum NativeDocumentWorker {
         case NativeDocumentPhase.outline.rawValue:
             let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
             guard policy.fits(prompt) else {
+                if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
                 return try fail(&checkpoint, code: "input_limit", message: "The brief and inputs are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
             }
             let response = try await call("outline", prompt)
@@ -922,6 +932,7 @@ enum NativeDocumentWorker {
             }
             guard policy.fits(prompt) else {
                 guard checkpoint.bulletCount == nil else {
+                    if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
                     return try fail(&checkpoint, code: "input_limit", message: "The brief, inputs and outline are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
                 }
                 checkpoint.reaskReason = nil
@@ -1053,7 +1064,8 @@ enum NativeDocumentWorker {
 
     static func condensePartBytes(_ policy: Policy, payload: NativeResearchTaskPayload, identity: NativeWorkerIdentity, divisor: Int = 1) -> Int {
         let frame = Policy.encodedSize(condenseMessages(payload: payload, part: "", allowance: policy.replyCharacters, identity: identity))
-        let room = min(policy.wireBytes - frame, policy.replyCharacters * Policy.condenseInputMultiple)
+        var room = min(policy.wireBytes - frame, policy.replyCharacters * Policy.condenseInputMultiple)
+        if let left = payload.room(beside: condenseMessages(payload: payload, part: "", allowance: policy.replyCharacters, identity: identity).map(\.content).joined()) { room = min(room, left / 2) }
         return max(1, room / max(1, divisor))
     }
 

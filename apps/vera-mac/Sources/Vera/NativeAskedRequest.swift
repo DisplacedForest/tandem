@@ -5,6 +5,12 @@ enum NativeAskedRequest {
     static let wordsLead = "The person's request, in their own words. It's the whole request, including anything they added at the end:"
     static let ruledOutLead = "What they said not to do. None of this may happen in this work:"
 
+    static let crowdedCode = "message_too_large"
+
+    static func crowded(_ failure: NativeTaskGenerationFailure) -> Bool {
+        [crowdedCode, "input_limit", NativeRulePrompt.tooLargeCode].contains(failure.code)
+    }
+
     static func words(_ typed: String?, beside description: String) -> String? {
         let text = typed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty, text != description.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
@@ -47,10 +53,15 @@ extension NativeResearchTaskPayload {
         return copy
     }
 
+    func room(beside instructions: String, _ inputs: [String] = []) -> Int? {
+        guard words != nil, let contextTokens = nativeBinding?.contextTokens, contextTokens > 0 else { return nil }
+        let messages = ([instructions] + inputs).map { NativeTaskGenerationMessage(role: "user", content: $0) }
+        return NativeToolResultBudget.promptRoom(contextTokens, nativeBinding?.outputTokens) - NativeRulePrompt.requestBytes(messages)
+    }
+
     func crowds(instructions: String) -> Bool {
-        guard let words, let contextTokens = nativeBinding?.contextTokens, contextTokens > 0 else { return false }
-        let beside = NativeRulePrompt.requestBytes([NativeTaskGenerationMessage(role: "system", content: instructions), NativeTaskGenerationMessage(role: "user", content: query)])
-        return NativeResourcePolicy.wireCost(words) > (NativeToolResultBudget.promptRoom(contextTokens, nativeBinding?.outputTokens) - beside) / 2
+        guard let words, let room = room(beside: instructions, [query] + deliverables.filter { $0 != words }) else { return false }
+        return NativeResourcePolicy.wireCost(words) > room / 2
     }
 
     func key(_ attempt: String) -> String {

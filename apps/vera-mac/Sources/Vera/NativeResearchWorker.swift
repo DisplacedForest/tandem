@@ -34,6 +34,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
     var condenseSize: Int?
     var condenseDivisor = 1
     var condenseStuck = false
+    var messageLeftOut: Bool?
     var condenseCalls = 0
     var notesComplete = false
 
@@ -48,6 +49,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
         case condenseSize = "condense_size"
         case condenseDivisor = "condense_divisor"
         case condenseStuck = "condense_stuck"
+        case messageLeftOut = "message_left_out"
         case nextQuery = "next_query"
         case nativeUnavailable = "native_unavailable"
         case failureReason = "failure_reason"
@@ -80,6 +82,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
         condenseSize = try container.decodeIfPresent(Int.self, forKey: .condenseSize)
         condenseDivisor = max(1, try container.decodeIfPresent(Int.self, forKey: .condenseDivisor) ?? 1)
         condenseStuck = try container.decodeIfPresent(Bool.self, forKey: .condenseStuck) ?? false
+        messageLeftOut = try container.decodeIfPresent(Bool.self, forKey: .messageLeftOut)
         condenseCalls = try container.decodeIfPresent(Int.self, forKey: .condenseCalls) ?? 0
         notesComplete = try container.decodeIfPresent(Bool.self, forKey: .notesComplete) ?? false
     }
@@ -398,8 +401,8 @@ enum NativeResearchWorker {
 
     static func step(_ task: NativeTaskRecord, exchange: NativeTaskGenerationExchange,
                      search: NativeResearchSearch, identity: NativeWorkerIdentity) async throws -> NativeTaskStepResult {
-        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(identity.typed)
         var checkpoint = (try? JSONDecoder().decode(NativeResearchCheckpoint.self, from: task.checkpoint)) ?? NativeResearchCheckpoint()
+        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(checkpoint.messageLeftOut == true ? nil : identity.typed)
         do {
             return try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, search: search, identity: try identity.withCurrentRules())
         } catch is NativeTaskExecutorUnavailable {
@@ -407,6 +410,11 @@ enum NativeResearchWorker {
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this research."]))
         } catch let failure as NativeTaskGenerationFailure {
+            if payload.words != nil, NativeAskedRequest.crowded(failure) {
+                checkpoint = NativeResearchCheckpoint()
+                checkpoint.messageLeftOut = true
+                return try progress(checkpoint)
+            }
             if failure.code == NativeRulePrompt.changedCode { return try progress(checkpoint) }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 checkpoint.failureReason = failure.code
@@ -561,6 +569,7 @@ enum NativeResearchWorker {
                     return try progress(checkpoint)
                 }
                 guard size * 100 < (checkpoint.condenseSize ?? Int.max) * NativeResourcePolicy.condenseShrinkPercent else {
+                    if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
                     checkpoint.condenseStuck = true
                     return try pause(&checkpoint, condenseStuckMessage)
                 }

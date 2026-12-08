@@ -73,7 +73,7 @@ enum NativeAskedRequestSelftest {
     }
 
     static func harness(_ repository: LocalChatRepository, _ recorder: NativeTaskJobRecorder, tokens: Int = contextTokens, output: Int? = nil,
-                        rules: String? = nil) throws -> NativeTaskEngineHarness {
+                        rules: String? = nil, verbose: Bool = false) throws -> NativeTaskEngineHarness {
         let database = repository.database
         let search = NativeResearchSearch { _, _ in
             [NativeResearchSource(n: 0, title: "Seed swap guide", url: "https://garden.test/swap", content: "Volunteers need a table.")]
@@ -85,6 +85,10 @@ enum NativeAskedRequestSelftest {
                                         taskID: task.id, database: database)
         }, profileOutputLimit: output, profileContextTokens: tokens) { job in
             await recorder.record(job)
+            if verbose, job.phase.hasPrefix("condense") {
+                let long = String(repeating: "Keep every note. ", count: 320)
+                return .text(job.messages.first?.content.contains("JSON") == true || job.messages.first?.content.contains("{\"text\"") == true ? "{\"text\":\"" + long + "\"}" : long)
+            }
             if job.phase.hasPrefix("condense") { return .text(job.messages.first?.content.contains("JSON") == true ? "{\"text\":\"" + summary + "\"}" : summary) }
             if job.phase == "plan" { return .text(#"{"subquestions":["Which tables are needed?"]}"#) }
             if job.phase == "review" { return .text("{}") }
@@ -173,16 +177,23 @@ enum NativeAskedRequestSelftest {
     }
 
     static func savedRules(_ kind: String) async throws {
-        let repository = try LocalChatRepository(inMemory: true)
-        let recorder = NativeTaskJobRecorder()
         let rules = NativeRulePrompt.header + "\n- " + String(repeating: "Never order seeds without asking. ", count: 60)
-        let active = try harness(repository, recorder, tokens: 8_192, output: 2_048, rules: rules)
-        try await active.start()
-        let request = try NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: kind).ruling(out: NativeCarriedRefusals(items: [refused]))
-        let reference = try await active.service.submit(origin: try origin(repository, String(repeating: "Keep the garden notes. ", count: 560) + typed), request: request, profile: active.profile)
-        try require(try await active.wait(seconds: 30) { try active.state(reference) == .completed }, "\(kind) with saved rules finishes on a small model: \(String(describing: try repository.taskReference(id: reference.id)?.snapshot?.decision?.prompt))")
-        await active.stop()
-        try require(await recorder.all().contains { $0.phase.hasPrefix("condense") }, "the message is shortened sooner when rules need the room")
+        for (words, deliverables, verbose) in [(560, 0, false), (260, 10_000, false), (1_300, 0, false), (1_300, 0, true)] {
+            let repository = try LocalChatRepository(inMemory: true)
+            let recorder = NativeTaskJobRecorder()
+            let active = try harness(repository, recorder, tokens: 8_192, output: 2_048, rules: rules, verbose: verbose)
+            try await active.start()
+            let request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables == 0 ? [] : [String(repeating: "Six tables. ", count: deliverables / 12)], workerType: kind)
+                .ruling(out: NativeCarriedRefusals(items: [refused]))
+            let reference = try await active.service.submit(origin: try origin(repository, String(repeating: "Keep the garden notes. ", count: words) + typed), request: request, profile: active.profile)
+            let finished = try await active.wait(seconds: 30) { try active.state(reference) == .completed }
+            await active.stop()
+            let jobs = await recorder.all()
+            try require(finished, "\(kind) with saved rules finishes on a small model: \(words), \(deliverables), \(verbose), \(jobs.map(\.phase).suffix(6))")
+            try require(jobs.contains { $0.phase.hasPrefix("condense") }, "the message is shortened sooner when rules need the room: \(kind), \(words), \(deliverables), \(jobs.map { $0.phase + " " + String($0.messages.map(\.content).joined().utf8.count) })")
+            let final = jobs.last { ["synthesize", "outline"].contains($0.phase) }?.messages.map(\.content).joined() ?? ""
+            try require(final.contains(refused) && (!verbose || !final.contains(NativeAskedRequest.wordsLead)), "a message that can't be shortened enough is dropped, and what was ruled out stays")
+        }
     }
 
     static func unmarked(_ kind: String) async throws {
