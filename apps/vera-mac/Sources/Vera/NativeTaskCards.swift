@@ -175,7 +175,7 @@ struct NativeTaskCardView: View {
 
     static let stoppedLead = "Stopped. "
 
-    static let unfinishedLead = "Writing couldn't finish. "
+    static let unfinishedLead = NativeTaskProjection.unfinishedWriting + " "
 
     static func underHeading(_ milestone: String, card: NativeTaskCardPresentation) -> String {
         guard card.isDocument else { return milestone }
@@ -267,7 +267,7 @@ struct NativeDisplayBlocksView: View {
     }
 
     static func documentCard(_ card: NativeTaskCardPresentation) -> Bool {
-        card.isDocument && [.preparing, .queued, .working, .stopping, .stopped].contains(card.status)
+        card.isDocument && [.preparing, .queued, .working, .stopping, .stopped, .failed].contains(card.status)
     }
 
     private func connected(_ card: NativeTaskCardPresentation) -> Bool {

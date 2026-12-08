@@ -43,6 +43,11 @@ enum WorkDocumentShot {
                                                                     now: start.addingTimeInterval(240)) {
                     messages.append(delivered)
                 }
+            } else if failed, let snapshot = reference.snapshot,
+                      let delivered = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false,
+                                                                       now: start.addingTimeInterval(240)) {
+                messages.append(answer)
+                messages.append(delivered)
             } else {
                 answer.displayBlocks = [.taskCard(shown.card)]
                 messages.append(answer)

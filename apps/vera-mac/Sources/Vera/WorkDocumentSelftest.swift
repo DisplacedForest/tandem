@@ -314,7 +314,7 @@ enum WorkDocumentSelftest {
         defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
         MenuAccessSelftest.settle()
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
-        func ended(_ workerType: String, drafts: [String]) async throws -> (saved: Message?, store: ChatStore, told: Int) {
+        func ended(_ workerType: String, drafts: [String]) async throws -> (reply: Message?, told: [Message], store: ChatStore) {
             let repository = try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch)
             let work = try NativeTaskDeliverySelftest.work(repository, workerType: workerType, title: "Planting plan")
             let saved: [String: Any] = workerType == "document" ? ["phase": "draft", "outline": outline, "drafts": drafts] : [:]
@@ -326,37 +326,45 @@ enum WorkDocumentSelftest {
                 work.reference, remote: work.remote, state: "failed", checkpoint: saved))
             _ = try repository.deliverTaskMessages(id: work.reference.id)
             _ = try repository.deliverTaskMessages(id: work.reference.id)
-            let told = try NativeTaskDeliverySelftest.delivered(repository, work.conversationID).count
+            let told = try NativeTaskDeliverySelftest.delivered(repository, work.conversationID)
             let store = await NativeTaskDeliverySelftest.store(repository)
             store.select(work.conversationID)
             store.reloadNativeTaskReferences()
-            return (try NativeTaskDeliverySelftest.replyMessage(repository, work), store, told)
+            return (try NativeTaskDeliverySelftest.replyMessage(repository, work), told, store)
         }
         let written = try await ended("document", drafts: ["Bed one has lettuce.", "Sow in March."])
-        let card = NativeTaskDeliverySelftest.card(written.saved)
-        try check(card?.status == .failed && card?.canCancel == false, "a document that couldn't finish after writing sections keeps its card")
-        try check(written.told == 0, "with the card kept, no second message says the document couldn't finish: \(written.told)")
-        if let card {
-            let view = NativeDisplayBlocksView(blocks: [.taskCard(card)], onCancel: { _ in }, onOpenDocument: { _ in },
+        let arrived = written.told.first
+        let card = NativeTaskDeliverySelftest.card(arrived)
+        try check(written.told.count == 1 && !NativeTaskDeliverySelftest.hasCard(written.reply),
+                  "a document that couldn't finish is told once, and the card leaves the reply that started it: \(written.told.count)")
+        try check(card?.status == .failed && card?.canCancel == false && arrived?.text.isEmpty == true,
+                  "after writing sections, what arrives is its card and no separate sentence: \(arrived?.text ?? "none")")
+        let heard = arrived.map { NativeTurnHistoryMessage($0).text } ?? ""
+        try check(heard.contains("couldn't finish") && heard.contains("2 of 3"),
+                  "the companion is told in words that aren't shown: \(heard)")
+        if let card, let arrived {
+            try check(TranscriptVisibility.shows(arrived), "the card's message is drawn in the conversation")
+            let view = NativeDisplayBlocksView(blocks: arrived.displayBlocks, onCancel: { _ in }, onRetry: { _ in }, onOpenDocument: { _ in },
                                                canOpenDocument: { written.store.hasWrittenDocument(card: $0) })
             let offered = MenuAccessSelftest.buttons(view, store: written.store, config: config)
             try check(offered == 1 && written.store.hasWrittenDocument(card: card.id),
                       "that card offers Open document and nothing else: \(offered)")
             let line = NativeTaskCardView.underHeading(card.milestone, card: card)
             try check(line.hasPrefix("Saved 2") && !line.contains("couldn't"), "its line says what was saved, once: \(line)")
+            try check(NativeDisplayBlocksView.documentCard(card), "it draws as the same card in the companion's conversation")
             written.store.openWorkDocument(card: card.id)
             let shown = written.store.shownWorkDocument
             try check(shown?.text.contains("Sow in March.") == true && shown?.status.isEmpty == false,
                       "it opens what was written, with the line above the text")
         }
-        let empty = try await ended("document", drafts: [])
-        try check(!NativeTaskDeliverySelftest.hasCard(empty.saved) && empty.told == 1,
-                  "a document that couldn't finish before writing anything leaves no card and is told once, as before: \(empty.told)")
-        let blank = try await ended("document", drafts: [" "])
-        try check(!NativeTaskDeliverySelftest.hasCard(blank.saved), "an empty section doesn't keep the card")
-        let lookup = try await ended("research", drafts: [])
-        try check(!NativeTaskDeliverySelftest.hasCard(lookup.saved) && lookup.told == 1,
-                  "a lookup that couldn't finish leaves no card and is told once, as before: \(lookup.told)")
+        for (name, other) in [("a document that couldn't finish before writing anything", try await ended("document", drafts: [])),
+                              ("a document with only an empty section", try await ended("document", drafts: [" "])),
+                              ("a lookup that couldn't finish", try await ended("research", drafts: []))] {
+            let only = other.told.first
+            try check(other.told.count == 1 && !NativeTaskDeliverySelftest.hasCard(other.reply) && !NativeTaskDeliverySelftest.hasCard(only)
+                      && only?.text.isEmpty == false && only?.delivery?.unseen == nil,
+                      "\(name) is told once in a sentence, with no card, as before: \(other.told.count)")
+        }
     }
 
     static func stopsOnlyWriting() async throws {

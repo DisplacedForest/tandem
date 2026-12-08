@@ -156,7 +156,7 @@ enum NativeTaskProjection {
                 if dot {
                     card.milestone = "I couldn't finish this."
                 } else if document {
-                    let lead = neutral ? "The work couldn't finish." : "Writing couldn't finish."
+                    let lead = neutral ? "The work couldn't finish." : unfinishedWriting
                     card.milestone = saved.map { "\(lead) \($0)" } ?? lead
                 } else {
                     let lead = neutral ? "The work couldn't finish." : "Research couldn't finish."
@@ -283,6 +283,8 @@ enum NativeTaskProjection {
               let answer = card.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else { return nil }
         return NativeResearchArtifact(id: card.id, title: card.title, report: answer, sources: card.sources, kind: "document", scheduled: card.scheduled)
     }
+
+    static let unfinishedWriting = "Writing couldn't finish."
 
     static func documentProgress(_ checkpoint: NativeTaskCheckpoint) -> String? {
         let planned = checkpoint.outline.count

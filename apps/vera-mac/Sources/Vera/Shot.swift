@@ -785,7 +785,7 @@ enum Shot {
                          fullScreenShot: view == "chat-fullscreen",
                          mentions: view == "chats-mentions",
                          jumpToLatest: view == "chats-jump",
-                         height: size.height,
+                         height: WorkDocumentShot.views.contains(view) ? size.height : 760,
                          artifactSelection: artifactSeed?.selection,
                          artifactFilter: artifactSeed?.filter ?? .all,
                          artifactSearch: artifactSeed?.search ?? "",

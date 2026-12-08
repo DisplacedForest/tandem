@@ -643,7 +643,11 @@ extension SelfTest {
                        "drafts": ["Frost is likely.", "Cover the beds."]]
                     : ["sources": [["n": 1, "title": "Frost outlook", "url": "https://example.com/frost"]]]
                 for checkpoint in [[:], progress] {
-                    let delivered = NativeTaskDelivery.resultMessage(reference: reference, snapshot: try made("failed", checkpoint: checkpoint), scheduled: scheduled)?.text ?? ""
+                    let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: try made("failed", checkpoint: checkpoint), scheduled: scheduled)
+                    let carded = !scheduled && workerType == "document" && !checkpoint.isEmpty
+                    try require((message?.text.isEmpty == true) == carded && NativeTaskDeliverySelftest.hasCard(message) == carded,
+                                "Only a document from a chat that wrote sections arrives as its card: \(message?.text ?? "none")")
+                    let delivered = message.map { $0.delivery?.modelWords(shown: $0.text) ?? $0.text } ?? ""
                     if scheduled {
                         try require(!delivered.isEmpty && plain(delivered) && !delivered.lowercased().contains("looking into"),
                                     "A scheduled \(workerType) failure is delivered without a kind of work: \(delivered)")
