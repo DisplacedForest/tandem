@@ -21,12 +21,19 @@ enum CardShot {
         var garage = tool.service!
         garage.host = "garage.test"
         let other = NativeServiceGrantCandidate(tag: "shot-garage", toolID: "shot-garage", tool: garage, pinned: ["domain": .string("light")], free: ["name"])
-        var grant = NativeServiceGrant(id: "shot", said: said, candidates: variant.hasSuffix("choosing") ? [lights, other] : [lights])
+        var porch = tool.service!
+        porch.host = "porch.test"
+        let third = NativeServiceGrantCandidate(tag: "shot-porch", toolID: "shot-porch", tool: porch, pinned: ["domain": .string("light")], free: ["name"])
+        var hosted = lights
+        hosted.host = garage.host
+        hosted.tool = garage
+        let candidates = variant.hasSuffix("host") ? [hosted] : variant.hasSuffix("many") ? [lights, other, third] : variant.hasSuffix("choosing") ? [lights, other] : [lights]
+        var grant = NativeServiceGrant(id: "shot", said: said, candidates: candidates)
         switch variant {
         case "card-grant-saved":
             grant.state = .saved
             grant.saved = NativeServiceGrants.record(lights, said: said, conversationID: nil, messageID: nil)
-                .map { RuleRows.serviceToolSentence($0, places: RulePlaces()) }
+                .map { NativeServiceGrantCopy.placed(RuleRows.sentence($0, services: [lights.tool.service]), lights) }
         case "card-grant-declined": grant.state = .declined
         case "card-grant-stale": grant.state = .stale
         case "card-grant-unsaved": grant.failed = true
@@ -37,6 +44,9 @@ enum CardShot {
         return VStack(alignment: .leading, spacing: 22) {
             MessageRow(message: Message(role: .user, text: said))
             MessageRow(message: message, onServiceGrant: { _, _ in })
+            if case .menu(let items) = ServiceGrantCard.choices(grant) {
+                CardMenuPreview(heading: "Opens from Choose", items: items)
+            }
         }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -173,8 +183,8 @@ enum CardShot {
                     CardMenuPreview(heading: "Opens from the caret on Allow", items: answers.allowMenu)
                 }
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
-        case "card-grant-waiting", "card-grant-choosing", "card-grant-saved", "card-grant-declined", "card-grant-stale", "card-grant-unsaved":
-            size = CGSize(width: 760, height: variant.hasSuffix("choosing") ? 380 : 340)
+        case "card-grant-waiting", "card-grant-waiting-host", "card-grant-choosing", "card-grant-choosing-many", "card-grant-saved", "card-grant-declined", "card-grant-stale", "card-grant-unsaved":
+            size = CGSize(width: 760, height: variant.hasSuffix("many") ? 560 : variant.hasSuffix("choosing") ? 380 : 340)
             content = AnyView(grantCard(variant, store: store))
         case "card-scheduled-answer":
             store.section = .scheduled

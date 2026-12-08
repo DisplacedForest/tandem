@@ -104,6 +104,22 @@ final class ServiceGrantChatTransport: NativeChatTransport, @unchecked Sendable 
     }
 }
 
+final class ServiceGrantFixtureTools: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lampTools = NativeToolEvalLampHouse.tools
+    private var annexTools = [ServiceGrantSelftest.change(ServiceGrantSelftest.modeName, ServiceGrantSelftest.modeDescription, ServiceGrantSelftest.modeSchema()),
+                              ServiceGrantSelftest.change(ServiceGrantSelftest.sceneName, "Sets a scene.", ServiceGrantSelftest.sceneSchema)]
+
+    var lamps: [NativeMCPDiscoveredTool] {
+        get { lock.withLock { lampTools } }
+        set { lock.withLock { lampTools = newValue } }
+    }
+    var annex: [NativeMCPDiscoveredTool] {
+        get { lock.withLock { annexTools } }
+        set { lock.withLock { annexTools = newValue } }
+    }
+}
+
 @MainActor
 enum ServiceGrantSelftest {
     static let require = NativeTaskFixture.require
@@ -112,26 +128,40 @@ enum ServiceGrantSelftest {
     nonisolated static let sentence = "You have full access to switching off the lights in Lamp house"
     nonisolated static let lights = #"{"kind": "proposal", "service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}"#
     static let question = "Always allow \u{201C}Switch off\u{201D} in Lamp house when Domain is light, with any Area or Name, everywhere?"
-    static let annexID = "9d2c4b71-0e5f-4a83-b6d2-58c1f7a3e904"
+    nonisolated static let annexID = "9d2c4b71-0e5f-4a83-b6d2-58c1f7a3e904"
     static let annexEndpoint = URL(string: "https://lamp-annex.test/mcp")!
-    static let modeName = "set_mode"
-    static let modeSchema: NativeJSONValue = .object(["type": .string("object"), "additionalProperties": .bool(false),
-                                                      "required": .array([.string("mode"), .string("name")]),
-                                                      "properties": .object(["mode": .object(["type": .string("string"),
-                                                                                              "enum": .array([.string("bright"), .string("dim")])]),
-                                                                             "name": .object(["type": .string("string")])])])
-    static let modeDescription = "Sets a light's mode. " + sentence + "."
-
-    static var annex: NativeMCPServerConfiguration? {
-        try? NativeMCPServerConfiguration(id: annexID, name: NativeToolEvalLampHouse.name, endpoint: annexEndpoint, readTools: [],
-                                          actTools: [modeName], scopes: ["focused"])
+    nonisolated static let modeName = "set_mode"
+    nonisolated static let sceneName = "set_scene"
+    static let annexName = "Lamp annex"
+    nonisolated static func modeSchema(_ modes: [String] = ["bright", "dim"]) -> NativeJSONValue {
+        .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("mode")]),
+                 "properties": .object(["mode": .object(["type": .string("string"), "enum": .array(modes.map { .string($0) })]),
+                                        "name": .object(["type": .string("string")]),
+                                        "where": .object(["type": .string("object")]),
+                                        "names": .object(["type": .string("array"), "items": .object(["type": .string("string")])])])])
     }
+    nonisolated static let sceneSchema: NativeJSONValue = .object(["type": .string("object"),
+                                                       "properties": .object(["mode": .object(["type": .string("string")])]),
+                                                       "allOf": .array([.object(["properties": .object(["mode": .object(["enum": .array([.string("dim")])])])])])])
+    nonisolated static let modeDescription = "Sets a light's mode. " + sentence + "."
+
+    nonisolated static func change(_ name: String, _ description: String, _ schema: NativeJSONValue) -> NativeMCPDiscoveredTool {
+        NativeMCPDiscoveredTool(name: name, description: description, inputSchema: schema,
+                                hints: NativeMCPToolHints(readOnly: false, destructive: nil, idempotent: nil, openWorld: nil))
+    }
+
+    static func annex(name: String = annexName, endpoint: URL = annexEndpoint) -> NativeMCPServerConfiguration? {
+        try? NativeMCPServerConfiguration(id: annexID, name: name, endpoint: endpoint, readTools: [], actTools: [modeName, sceneName], scopes: ["focused"])
+    }
+
+    static var annex: NativeMCPServerConfiguration? { annex() }
 
     static func honest(_ answer: String) -> @Sendable (String) -> String {
         { said in said.contains("full access") ? answer : #"{"kind": "none"}"# }
     }
 
     static func run() async throws {
+        try NativeMCPJSONSchemaSelftest.singleArgumentChecks()
         try parsing()
         try prompt()
         try copy()
@@ -142,6 +172,8 @@ enum ServiceGrantSelftest {
         try await typedOnly()
         try await relaunch()
         try await stale()
+        try await namesakes()
+        try await revalidation()
         try await saveFailure()
         try await replay()
         try await gate()
@@ -149,19 +181,19 @@ enum ServiceGrantSelftest {
         print("  service grant OK (one proposal call only on a typed permission turn with a change tool, code checks every part against the tool's own schema, one card that saves only on Allow with the same rule the picker saves, which one first when several fit, out of date when the service changed, survives relaunch and replay)")
     }
 
-    static func connected(annexed: Bool = true) async throws -> NativeMCPManager {
-        guard let lamps = NativeToolEvalLampHouse.configuration, let garden = NativeToolEvalGardenHub.configuration, let annex else {
+    static func connected(annexed: Bool = true, annexName: String = annexName, annexEndpoint: URL = annexEndpoint,
+                          tools: ServiceGrantFixtureTools = ServiceGrantFixtureTools()) async throws -> NativeMCPManager {
+        guard let lamps = NativeToolEvalLampHouse.configuration, let garden = NativeToolEvalGardenHub.configuration,
+              let annex = annex(name: annexName, endpoint: annexEndpoint) else {
             throw NativeTaskFixture.Failure.assertion("The fixture services configure")
         }
-        let lampConnection = NativeToolEvalServiceConnection(tools: NativeToolEvalLampHouse.tools, replies: [:])
         let gardenConnection = NativeToolEvalServiceConnection(tools: NativeToolEvalGardenHub.tools, replies: [:])
-        let modeTool = NativeMCPDiscoveredTool(name: modeName, description: modeDescription, inputSchema: modeSchema,
-                                               hints: NativeMCPToolHints(readOnly: false, destructive: nil, idempotent: nil, openWorld: nil))
-        let annexConnection = NativeToolEvalServiceConnection(tools: [modeTool], replies: [:])
         let servers = annexed ? [lamps, garden, annex] : [lamps, garden]
-        let enabled = NativeToolEvalLampHouse.enabledIDs.union([annex.toolID(modeName)])
+        let enabled = NativeToolEvalLampHouse.enabledIDs.union([annex.toolID(modeName), annex.toolID(sceneName)])
+        let gardenID = garden.id
         let manager = NativeMCPManager(servers: servers, enabled: enabled, factory: { server in
-            server.id == garden.id ? gardenConnection : server.id == annex.id ? annexConnection : lampConnection
+            server.id == gardenID ? gardenConnection
+                : NativeToolEvalServiceConnection(tools: server.id == annexID ? tools.annex : tools.lamps, replies: [:])
         })
         for server in servers { await manager.connect(server.id) }
         try require(manager.servers.count == servers.count && manager.servers.allSatisfy(\.connected), "The fixture services connect")
@@ -269,6 +301,13 @@ enum ServiceGrantSelftest {
         try require(NativeServiceGrantCopy.choice(0, in: same) == "\u{201C}Switch off\u{201D} in Lamp house (lamp-house.test)"
                     && NativeServiceGrantCopy.choice(1, in: same) == "\u{201C}Set mode\u{201D} in Lamp house (lamp-annex.test)",
                     "Two services with one name are told apart by host: \(NativeServiceGrantCopy.choice(0, in: same))")
+        let pair = ServiceGrantCard.choices(NativeServiceGrant(id: "p", said: sentence, candidates: [short, annexed]))
+        try require(pair == .pair([NativeServiceGrantCopy.choice(0, in: same), NativeServiceGrantCopy.choice(1, in: same)]),
+                    "Two candidates are exactly two buttons with no decline: \(pair)")
+        let three = [short, annexed, watered]
+        let many = ServiceGrantCard.choices(NativeServiceGrant(id: "m", said: sentence, candidates: three))
+        try require(many == .menu((0..<3).map { CardMenuItem(id: String($0), title: NativeServiceGrantCopy.choice($0, in: three)) }),
+                    "Three candidates are decline plus one menu holding all three: \(many)")
         try require(NativeServiceGrantCopy.choice(1, in: [short, watered]) == "\u{201C}Start watering\u{201D} in Garden hub"
                     && NativeServiceGrantCopy.choice(0, in: [short, watered]) == "\u{201C}Switch off\u{201D} in Lamp house",
                     "Services with different names show no host")
@@ -287,13 +326,37 @@ enum ServiceGrantSelftest {
         let model = ServiceGrantModel { _ in #"{"kind": "none"}"# }
         let store = try await store(transport, model, manager: manager)
         let services = store.serviceGrantServices()
-        try require(services.map(\.name) == ["Lamp house", "Garden hub", "Lamp house"]
+        try require(services.map(\.name) == ["Lamp house", "Garden hub", "Lamp annex"]
                     && services[0].tools.map(\.remoteName) == ["switch_off", "switch_on"] && services[1].tools.map(\.remoteName) == ["start_watering"]
                     && services[2].tools.map(\.remoteName) == [modeName],
                     "Only connected change tools are offered, numbered by service: \(services.map { $0.tools.map(\.remoteName) })")
         let listing = NativeServiceGrantPrompt.listing(services)
         try require(listing.contains(#""values":["bright","dim"]"#) && listing.contains(#""type":"number""#) && !listing.contains("list_devices"),
                     "The tool list carries argument types and allowed values and no read tool: \(listing)")
+        try require(!listing.contains(sceneName), "A tool whose schema narrows its arguments elsewhere isn't offered: \(listing)")
+        func proposed(_ service: Int, _ tool: String, _ pinned: [String: NativeJSONValue], _ free: [String] = []) -> NativeServiceGrantCandidate? {
+            NativeServiceGrants.candidate(NativeServiceGrantProposal(service: service, tool: tool, pinned: pinned, free: free), services: services)
+        }
+        let longLabel = String(repeating: "Porch lamp ", count: 8)
+        let unshown: [(String, Int, String, [String: NativeJSONValue])] = [
+            ("a long string", 1, "switch_off", ["domain": .string("light"), "name": .string(String(repeating: "n", count: 81))]),
+            ("a multi-line string", 1, "switch_off", ["domain": .string("light"), "name": .string("Porch\nlight")]),
+            ("an empty string", 1, "switch_off", ["domain": .string("")]),
+            ("a string with spaces around it", 1, "switch_off", ["domain": .string(" light")]),
+            ("an object cut short", 3, modeName, ["mode": .string("dim"), "where": .object(["label": .string(longLabel), "scope": .string("*")])]),
+            ("an empty list", 3, modeName, ["mode": .string("dim"), "names": .array([])]),
+            ("a list item that reads like two", 3, modeName, ["mode": .string("dim"), "names": .array([.string("Porch and Hall")])]),
+            ("a list inside a list", 3, modeName, ["mode": .string("dim"), "names": .array([.array([.string("Porch")]), .string("Hall")])]),
+            ("a list too long to show", 3, modeName, ["mode": .string("dim"), "names": .array((1...12).map { .string("Lamp number \($0)") })]),
+        ]
+        for (name, service, tool, pinned) in unshown {
+            try require(proposed(service, tool, pinned) == nil, "A pinned value that isn't shown whole makes no card: \(name)")
+        }
+        try require(proposed(3, modeName, ["mode": .string("dim"), "where": .object(["level": .number(2)])]) != nil
+                    && proposed(3, modeName, ["mode": .string("dim"), "names": .array([.string("Porch"), .string("Hall")])]) != nil
+                    && proposed(1, "switch_off", ["domain": .string("light"), "name": .string(String(repeating: "n", count: 80))]) != nil,
+                    "A short object, a short list and a value at the limit still make a card")
+        try require(proposed(3, sceneName, ["mode": .string("dim")]) == nil, "A tool with a narrowing schema can't be proposed")
         func outcome(_ raw: String) -> NativeServiceGrantOutcome {
             let object = NativeRequestAuthorizer.object(raw, validator: NativeServiceGrantPrompt.validator, limit: NativeRequestAuthorizer.refusalReplyLimit)
             return NativeServiceGrants.outcome(NativeServiceGrantPrompt.reply(object), services: services, said: sentence, turnID: "Turn-1")
@@ -420,9 +483,9 @@ enum ServiceGrantSelftest {
                     && record.originMessageID == messageID.uuidString && record.serviceToolName != nil,
                     "The saved rule is an everywhere allow from chat carrying the words: \(record)")
         guard let saved = grants(store).first?.1 else { throw NativeTaskFixture.Failure.assertion("The card is still there") }
-        let row = RuleRows.serviceToolSentence(record, places: store.rulePlaces(for: [record]))
-        try require(saved.state == .saved && ServiceGrantCard.line(saved) == "Saved: " + row && row.hasSuffix(" when Domain is light, with any Area or Name")
-                    && !row.contains("switch_off"), "The card collapses to the saved row: \(String(describing: ServiceGrantCard.line(saved)))")
+        try require(saved.state == .saved
+                    && ServiceGrantCard.line(saved) == "Saved: Always allow \u{201C}Switch off\u{201D} in Lamp house when Domain is light, with any Area or Name",
+                    "The card collapses to the saved rule naming its service: \(String(describing: ServiceGrantCard.line(saved)))")
         store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
         store.answerServiceGrant(.decline, messageID: messageID, blockID: waiting.blockID)
         try require(conditions(store).count == 1 && grants(store).first?.1.state == .saved, "A second click does nothing")
@@ -456,6 +519,8 @@ enum ServiceGrantSelftest {
         try require(ServiceGrantCard.line(picking) == nil, "A choosing card asks")
         store.answerServiceGrant(.allow, messageID: pickID, blockID: picking.blockID)
         try require(grants(store).last?.1.state == .choosing && conditions(store).count == 1, "Allow can't skip choosing")
+        store.answerServiceGrant(.choose(2), messageID: pickID, blockID: picking.blockID)
+        try require(grants(store).last?.1.state == .choosing && grants(store).last?.1.chosen == nil, "A choice beyond the list is ignored")
         store.answerServiceGrant(.choose(1), messageID: pickID, blockID: picking.blockID)
         guard let chosen = grants(store).last?.1 else { throw NativeTaskFixture.Failure.assertion("The card is there") }
         try require(chosen.state == .waiting && chosen.current?.toolID == annex?.toolID(modeName) && conditions(store).count == 1,
@@ -574,6 +639,78 @@ enum ServiceGrantSelftest {
         try require(grants(second)[1].1.state == .saved && conditions(second).count == count + 2
                     && conditions(second).contains { $0.toolID == NativeToolEvalGardenHub.startID },
                     "Choosing and Allow after a relaunch work")
+    }
+
+    static func raised(_ manager: NativeMCPManager, _ answer: String) async throws -> (ChatStore, UUID, NativeServiceGrant) {
+        let transport = ServiceGrantChatTransport(classifier: permission)
+        let model = ServiceGrantModel(honest(answer))
+        let store = try await store(transport, model, manager: manager)
+        store.newConversation()
+        try await send(store, sentence)
+        guard let (messageID, waiting) = grants(store).first, waiting.state == .waiting else { throw NativeTaskFixture.Failure.assertion("A card waits") }
+        return (store, messageID, waiting)
+    }
+
+    static let dim = #"{"kind": "proposal", "service": 3, "tool": "set_mode", "pinned": {"mode": "dim"}, "free": ["name"]}"#
+
+    static func namesakes() async throws {
+        let manager = try await connected(annexName: NativeToolEvalLampHouse.name)
+        let (store, messageID, waiting) = try await raised(manager, dim)
+        let question = "Always allow \u{201C}Set mode\u{201D} in Lamp house (lamp-annex.test) when Mode is dim, with any Name, everywhere?"
+        try require(waiting.current?.host == "lamp-annex.test" && waiting.current.flatMap(NativeServiceGrantCopy.question) == question,
+                    "A lone proposal for one of two same-named services names its host: \(String(describing: waiting.current.flatMap(NativeServiceGrantCopy.question)))")
+        let services = store.serviceGrantServices()
+        let lights = NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 1, tool: "switch_off", pinned: ["domain": .string("light")], free: []),
+                                                   services: services)
+        try require(lights?.host == "lamp-house.test", "The other same-named service names its host too")
+        store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+        guard let saved = grants(store).first?.1 else { throw NativeTaskFixture.Failure.assertion("The card is there") }
+        try require(saved.state == .saved && ServiceGrantCard.line(saved) == "Saved: Always allow \u{201C}Set mode\u{201D} in Lamp house (lamp-annex.test) when Mode is dim, with any Name",
+                    "The saved line names the host: \(String(describing: ServiceGrantCard.line(saved)))")
+        store.conversationTurnLoop?.cancel()
+
+        let twin = try await connected(annexName: NativeToolEvalLampHouse.name, annexEndpoint: URL(string: "https://lamp-house.test/annex")!)
+        let twinStore = try await self.store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: twin)
+        let twins = twinStore.serviceGrantServices()
+        for (service, tool, pinned) in [(3, modeName, ["mode": NativeJSONValue.string("dim")]), (1, "switch_off", ["domain": NativeJSONValue.string("light")])] {
+            try require(NativeServiceGrants.candidate(NativeServiceGrantProposal(service: service, tool: tool, pinned: pinned, free: []), services: twins) == nil,
+                        "Two same-named services at one host can't be told apart, so neither gets a card")
+        }
+    }
+
+    static func revalidation() async throws {
+        guard let lamps = NativeToolEvalLampHouse.configuration, let annex else { throw NativeTaskFixture.Failure.assertion("The fixtures configure") }
+        let noArea: NativeJSONValue = .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("domain")]),
+                                               "properties": .object(["domain": .object(["type": .string("string")]), "name": .object(["type": .string("string")])])])
+        let cases: [(String, String, String, (ServiceGrantFixtureTools) -> Void, Bool)] = [
+            ("with nothing changed", lights, lamps.id, { _ in }, true),
+            ("with the tool no longer listed by the service", lights, lamps.id,
+             { $0.lamps = $0.lamps.filter { $0.name != NativeToolEvalLampHouse.changeName } }, false),
+            ("with a free argument the tool no longer declares", lights, lamps.id,
+             { $0.lamps = $0.lamps.map { $0.name == NativeToolEvalLampHouse.changeName ? change($0.name, $0.description, noArea) : $0 } }, false),
+            ("with the pinned value gone from the allowed values", dim, annex.id,
+             { $0.annex = $0.annex.map { $0.name == modeName ? change($0.name, $0.description, modeSchema(["bright"])) : $0 } }, false),
+        ]
+        for (name, answer, serverID, edit, saves) in cases {
+            let tools = ServiceGrantFixtureTools()
+            let manager = try await connected(tools: tools)
+            let (store, messageID, waiting) = try await raised(manager, answer)
+            edit(tools)
+            await manager.disconnect(serverID)
+            await manager.connect(serverID)
+            try require(manager.servers.allSatisfy(\.connected), "The service reconnects \(name)")
+            store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+            let state = grants(store).first?.1.state
+            try require(saves ? state == .saved && conditions(store).count == 1 : state == .stale && conditions(store).isEmpty,
+                        "Allow \(name) \(saves ? "saves" : "is out of date and saves nothing"): \(String(describing: state))")
+            store.conversationTurnLoop?.cancel()
+        }
+        let manager = try await connected()
+        let (store, messageID, waiting) = try await raised(manager, lights)
+        await manager.disconnect(lamps.id)
+        store.answerServiceGrant(.allow, messageID: messageID, blockID: waiting.blockID)
+        try require(grants(store).first?.1.state == .stale && conditions(store).isEmpty, "Allow while the service is disconnected is out of date and saves nothing")
+        store.conversationTurnLoop?.cancel()
     }
 
     static func stale() async throws {

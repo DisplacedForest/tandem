@@ -26,9 +26,13 @@ extension ChatStore {
         attachDisplayBlock(.serviceGrant(grant), turn: turn)
     }
 
-    func serviceGrantStillSetUp(_ candidate: NativeServiceGrantCandidate) -> Bool {
-        guard let servers = nativeMCP?.servers, servers.contains(where: { $0.configuration.ruleTag == candidate.tag }) else { return false }
-        return Self.serviceTags(servers)[candidate.toolID] == candidate.tag
+    func serviceGrantStillHolds(_ candidate: NativeServiceGrantCandidate) -> Bool {
+        let services = serviceGrantServices()
+        guard let index = services.firstIndex(where: { $0.tag == candidate.tag }),
+              let tool = services[index].tools.first(where: { $0.id == candidate.toolID }) else { return false }
+        let proposal = NativeServiceGrantProposal(service: index + 1, tool: tool.remoteName, pinned: candidate.pinned, free: candidate.free)
+        guard let current = NativeServiceGrants.candidate(proposal, services: services) else { return false }
+        return current.tag == candidate.tag && current.toolID == candidate.toolID && current.host == candidate.host
     }
 
     func answerServiceGrant(_ answer: NativeServiceGrantAnswer, messageID: UUID, blockID: String) {
@@ -49,7 +53,7 @@ extension ChatStore {
             show(.declined)
         case .allow:
             guard grant.state == .waiting, let candidate = grant.current else { return }
-            guard serviceGrantStillSetUp(candidate),
+            guard serviceGrantStillHolds(candidate),
                   let record = NativeServiceGrants.record(candidate, said: grant.said, conversationID: conversation.id,
                                                           messageID: messageID.uuidString) else {
                 show(.stale)
@@ -59,7 +63,7 @@ extension ChatStore {
                 show(.waiting, failed: true)
                 return
             }
-            grant.saved = RuleRows.serviceToolSentence(saved, places: rulePlaces(for: [saved]))
+            grant.saved = NativeServiceGrantCopy.placed(RuleRows.sentence(saved, services: rulePlaces(for: [saved]).serviceNames(for: saved)), candidate)
             show(.saved)
         }
     }

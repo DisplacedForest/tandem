@@ -222,6 +222,18 @@ enum NativeMCPJSONSchemaSelftest {
         }
         let expensive = try NativeMCPJSONSchema(.object(["items": .object(["allOf": .array(Array(repeating: .bool(true), count: 256))])]))
         try fails(.resourceLimit) { try expensive.validate(.array(Array(repeating: .null, count: 1_000))) }
+        try singleArgumentChecks()
+    }
+
+    static func singleArgumentChecks() throws {
+        var checks = 0
+        func check(_ condition: Bool) throws {
+            checks += 1
+            guard condition else { throw TestFailure.assertion(1000 + checks) }
+        }
+        func json(_ raw: String) throws -> NativeJSONValue {
+            try NativeJSONValue.piDecode(JSONSerialization.jsonObject(with: Data(raw.utf8), options: [.fragmentsAllowed]))
+        }
         try singleArguments(check, json)
     }
 
@@ -247,5 +259,15 @@ enum NativeMCPJSONSchemaSelftest {
         var deep: NativeJSONValue = .null
         for _ in 0..<50 { deep = .array([deep]) }
         try check(!tool.admits(deep, as: "anything"))
+        try check(tool.isolatesProperties)
+        try check(try NativeMCPJSONSchema(json(#"{"type":"object","title":"t","description":"d","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false}"#)).isolatesProperties)
+        for narrowed in [#"{"type":"object","properties":{"mode":{"type":"string"}},"allOf":[{"properties":{"mode":{"enum":["dim"]}}}]}"#,
+                         ##"{"$defs":{"base":{"type":"object","properties":{"mode":{"enum":["dim"]}}}},"$ref":"#/$defs/base","properties":{"mode":{"type":"string"}}}"##,
+                         #"{"type":"object","properties":{"mode":{"type":"string"}},"anyOf":[{"required":["mode"]}]}"#,
+                         #"{"type":"object","properties":{"mode":{"type":"string"}},"minProperties":1}"#,
+                         #"{"type":"object","properties":{"mode":{"type":"string"}},"not":{"required":["mode"]}}"#,
+                         #"{"type":"object"}"#, "true"] {
+            try check(!(try NativeMCPJSONSchema(json(narrowed))).isolatesProperties)
+        }
     }
 }

@@ -82,6 +82,14 @@ struct NativeMCPJSONSchema: Sendable {
 
     func property(_ name: String) -> NativeJSONValue? { Self.exactValue(name, in: declared) }
 
+    private static let isolating: Set<String> = ["type", "properties", "required", "additionalProperties", "$schema", "$defs", "definitions"]
+
+    var isolatesProperties: Bool {
+        guard case .object(let root) = schema, case .object? = root["properties"] else { return false }
+        if let type = root["type"], type != .string("object") { return false }
+        return root.keys.allSatisfy { Self.isolating.contains($0) || Self.annotations.contains($0) }
+    }
+
     func validateResult(_ value: NativeJSONValue) throws {
         guard !Self.holdsLongNumber(value) else { return }
         do { try validate(value) } catch Failure.resourceLimit { return }

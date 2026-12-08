@@ -31,17 +31,68 @@ struct ServiceGrantCard: View {
         }
     }
 
-    private var choices: some View {
+    enum Choices: Equatable {
+        case pair([String])
+        case menu([CardMenuItem])
+    }
+
+    static let chooseTitle = "Choose"
+
+    static func choices(_ grant: NativeServiceGrant) -> Choices {
+        let labels = grant.candidates.indices.map { NativeServiceGrantCopy.choice($0, in: grant.candidates) }
+        guard labels.count > 2 else { return .pair(labels) }
+        return .menu(labels.enumerated().map { CardMenuItem(id: String($0.offset), title: $0.element) })
+    }
+
+    private func pick(_ index: Int, _ title: String, wide: Bool) -> some View {
+        Button { onAnswer?(.choose(index)) } label: {
+            Text(verbatim: title).lineLimit(1).frame(maxWidth: wide ? .infinity : nil)
+        }
+        .buttonStyle(ConversationButtonStyle(kind: .secondary))
+        .disabled(onAnswer == nil)
+        .accessibilityLabel(CardSplitButton.spoken(title, context: NativeServiceGrantCopy.which))
+    }
+
+    @ViewBuilder private var choices: some View {
         let question = NativeServiceGrantCopy.which
-        return HStack(alignment: .bottom, spacing: 8) {
-            Spacer(minLength: 0)
-            CardSplitButton(title: CardAnswers().declineTitle, kind: .secondary, enabled: onAnswer != nil, context: question, items: [],
-                            onPrimary: { onAnswer?(.decline) }, onItem: { _ in })
-            VStack(alignment: .trailing, spacing: 6) {
-                ForEach(grant.candidates.indices, id: \.self) { index in
-                    CardSplitButton(title: NativeServiceGrantCopy.choice(index, in: grant.candidates), kind: .secondary, enabled: onAnswer != nil,
-                                    context: question, items: [], onPrimary: { onAnswer?(.choose(index)) }, onItem: { _ in })
+        switch Self.choices(grant) {
+        case .pair(let labels):
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    ForEach(labels.indices, id: \.self) { index in pick(index, labels[index], wide: false).fixedSize() }
                 }
+                VStack(spacing: 8) {
+                    ForEach(labels.indices, id: \.self) { index in pick(index, labels[index], wide: true) }
+                }
+            }
+        case .menu(let items):
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                CardSplitButton(title: CardAnswers().declineTitle, kind: .secondary, enabled: onAnswer != nil, context: question, items: [],
+                                onPrimary: { onAnswer?(.decline) }, onItem: { _ in })
+                Menu {
+                    ForEach(items) { item in
+                        Button(item.title) { if let index = Int(item.id) { onAnswer?(.choose(index)) } }
+                            .accessibilityLabel(CardSplitButton.spoken(item.title, context: question))
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(Self.chooseTitle).font(.system(size: 12, weight: .semibold))
+                        InterfaceIconView(icon: .expand, size: InterfaceIconSize.mark).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Theme.onSage)
+                    .padding(.horizontal, 14).frame(height: CardSplitButton.height)
+                    .background(Capsule().fill(Theme.sage))
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.button)
+                .buttonStyle(CardSegmentStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(onAnswer == nil)
+                .opacity(onAnswer == nil ? 0.45 : 1)
+                .accessibilityLabel(CardSplitButton.spoken(Self.chooseTitle, context: question))
             }
         }
     }

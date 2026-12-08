@@ -6,6 +6,9 @@ struct NativeServiceGrantCandidate: Codable, Hashable, Sendable {
     var tool: NativeServiceTool
     var pinned: [String: NativeJSONValue]
     var free: [String]
+    var host: String? = nil
+
+    var service: String { host.map { "\(tool.service) (\($0))" } ?? tool.service }
 
     var target: NativeRuleTarget? { NativeCardChoices.condition(tool, binding: tag, pinned: pinned, free: free) }
     var statement: String? { target.flatMap { NativeCardChoices.whenStatement(tool.words, target: $0) } }
@@ -88,6 +91,7 @@ struct NativeServiceGrantTool: Sendable {
 struct NativeServiceGrantService: Sendable {
     let tag: String
     let name: String
+    var host: String? = nil
     let tools: [NativeServiceGrantTool]
 }
 
@@ -114,7 +118,7 @@ enum NativeServiceGrantCopy {
 
     static func question(_ candidate: NativeServiceGrantCandidate) -> String? {
         guard let target = candidate.target else { return nil }
-        return CardAnswers.shown("Always allow \(candidate.tool.quotedTool) in \(candidate.tool.service)" + RuleRows.conditions(target) + ", everywhere?")
+        return CardAnswers.shown("Always allow \(candidate.tool.quotedTool) in \(candidate.service)" + RuleRows.conditions(target) + ", everywhere?")
     }
 
     static func said(_ words: String) -> String? {
@@ -130,6 +134,7 @@ enum NativeServiceGrantCopy {
 
     static func choice(_ index: Int, in candidates: [NativeServiceGrantCandidate]) -> String {
         let candidate = candidates[index]
+        if candidate.host != nil { return "\(candidate.tool.quotedTool) in \(candidate.service)" }
         let label = "\(candidate.tool.quotedTool) in \(candidate.tool.service)"
         let shared = candidates.indices.contains { $0 != index && candidates[$0].tool.service == candidate.tool.service }
         guard shared, let host = candidate.tool.host, !host.isEmpty else { return label }
@@ -137,6 +142,11 @@ enum NativeServiceGrantCopy {
     }
 
     static func savedLine(_ sentence: String) -> String { savedLead + sentence }
+
+    static func placed(_ sentence: String, _ candidate: NativeServiceGrantCandidate) -> String {
+        guard candidate.host != nil, let range = sentence.range(of: " in \(candidate.tool.service)") else { return sentence }
+        return sentence.replacingCharacters(in: range, with: " in \(candidate.service)")
+    }
 }
 
 enum NativeServiceGrantPrompt {
@@ -220,7 +230,7 @@ enum NativeServiceGrants {
                          shown: (NativeMCPToolRecord) -> NativeServiceTool) -> [NativeServiceGrantService] {
         var order: [String] = []
         var grouped: [String: [NativeMCPToolRecord]] = [:]
-        for record in records where change.contains(record.id) && record.validator != nil {
+        for record in records where change.contains(record.id) && record.validator?.isolatesProperties == true {
             if grouped[record.server.id] == nil { order.append(record.server.id) }
             grouped[record.server.id, default: []].append(record)
         }
@@ -231,7 +241,7 @@ enum NativeServiceGrants {
                 return NativeServiceGrantTool(id: record.id, remoteName: record.remoteName, description: record.description,
                                               validator: validator, tool: shown(record))
             }
-            return NativeServiceGrantService(tag: server.ruleTag, name: NativeToolRepair.plain(server.name), tools: tools)
+            return NativeServiceGrantService(tag: server.ruleTag, name: NativeToolRepair.plain(server.name), host: server.endpoint.host, tools: tools)
         }
     }
 
@@ -241,8 +251,15 @@ enum NativeServiceGrants {
         let named = service.tools.filter { $0.remoteName.utf8.elementsEqual(proposal.tool.utf8) }
         guard named.count == 1, let tool = named.first else { return nil }
         guard proposal.pinned.keys.allSatisfy(tool.validator.declares), proposal.free.allSatisfy(tool.validator.declares) else { return nil }
-        guard proposal.pinned.allSatisfy({ tool.validator.admits($0.value, as: $0.key) }) else { return nil }
-        let made = NativeServiceGrantCandidate(tag: service.tag, toolID: tool.id, tool: tool.tool, pinned: proposal.pinned, free: proposal.free)
+        guard tool.validator.isolatesProperties, proposal.pinned.allSatisfy({ tool.validator.admits($0.value, as: $0.key) }) else { return nil }
+        guard proposal.pinned.values.allSatisfy(RuleRows.showsWhole) else { return nil }
+        var made = NativeServiceGrantCandidate(tag: service.tag, toolID: tool.id, tool: tool.tool, pinned: proposal.pinned, free: proposal.free)
+        let namesakes = services.indices.filter { $0 != proposal.service - 1 && services[$0].name == service.name }
+        if !namesakes.isEmpty {
+            guard let host = service.host?.lowercased(), !host.isEmpty,
+                  !namesakes.contains(where: { services[$0].host?.lowercased() == host }) else { return nil }
+            made.host = service.host
+        }
         guard NativeServiceGrantCopy.question(made) != nil else { return nil }
         return made
     }

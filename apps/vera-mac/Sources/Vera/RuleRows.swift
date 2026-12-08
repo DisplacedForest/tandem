@@ -206,10 +206,32 @@ enum RuleRows {
         case .bool(let flag): text = flag ? "true" : "false"
         case .null: text = emptyValue
         case .array(let items) where items.count == 1: return shownValue(items[0])
-        case .array(let items): return items.map(shownValue).joined(separator: " and ")
+        case .array(let items): return items.map(shownValue).joined(separator: listJoiner)
         case .object: text = plain(NativeEffectProposal.canonicalArguments(value))
         }
         return text.count > shownValueLimit ? String(text.prefix(shownValueLimit - 3)) + "..." : text
+    }
+
+    static let listJoiner = " and "
+
+    static func showsWhole(_ value: NativeJSONValue) -> Bool {
+        switch value {
+        case .string(let string): return !string.isEmpty && plain(string) == string && string.count <= shownValueLimit
+        case .number(let number): return number.isFinite && shownValue(value).count <= shownValueLimit
+        case .bool, .null: return true
+        case .array(let items):
+            let plainItems = items.allSatisfy { item in
+                switch item {
+                case .array, .object: return false
+                case .string(let string): return showsWhole(item) && !string.contains(listJoiner)
+                case .number, .bool, .null: return showsWhole(item)
+                }
+            }
+            return !items.isEmpty && plainItems && shownValue(value).count <= shownValueLimit && items.map(shownValue).joined(separator: listJoiner).count <= shownValueLimit
+        case .object:
+            let text = NativeEffectProposal.canonicalArguments(value)
+            return plain(text) == text && text.count <= shownValueLimit
+        }
     }
 
     static func either(_ names: [String]) -> String {
