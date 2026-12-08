@@ -387,7 +387,7 @@ enum DocumentDownloadSelftest {
 
         let taskItems = try wordItems(try unzip(try await offMain(.word, DocumentDownloadContent(title: "T", text: sample, sources: [])), in: root))
         let seal = item(taskItems, "Seal the door gap")
-        try check(seal?.marker == nil && seal?.text.hasPrefix(DocumentStyledText.checked) == true, "A task item in Word shows its checkbox alone")
+        try check(seal?.marker == nil && seal?.text.hasPrefix(DocumentStyledText.checked) == true, "A checklist item in Word shows its checkbox alone")
 
         let switching = out.appendingPathComponent("switching.md")
         let slow = DocumentDownloadFlow(choose: { _, _ in switching }, convert: { (format, content, paper) throws(DocumentDownloadError) -> Data in
