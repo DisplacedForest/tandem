@@ -17,10 +17,8 @@ enum NativeCompanionShape {
     }
 
     static func parseKeep(_ reply: String) -> Bool {
-        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let decoded = try? JSONDecoder().decode([String: Bool].self, from: Data(trimmed.utf8)),
-              decoded.count == 1, let keep = decoded["keep"] else { return false }
-        return keep
+        guard let keep = NativeCompanionClaim.object(reply, keys: ["keep"])?["keep"] as? NSNumber, CFGetTypeID(keep) == CFBooleanGetTypeID() else { return false }
+        return keep.boolValue
     }
 
     static func decide(keep: Bool, text: String) -> String {

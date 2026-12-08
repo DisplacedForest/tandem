@@ -357,10 +357,11 @@ extension SelfTest {
 
     private static func companionShape() throws {
         let require = NativeTaskFixture.require
-        try require(NativeCompanionShape.parseKeep("{\"keep\": true}") && NativeCompanionShape.parseKeep("  {\"keep\":true}\n"),
-                    "A strict keep reply reads as true")
+        try require(NativeCompanionShape.parseKeep("{\"keep\": true}") && NativeCompanionShape.parseKeep("  {\"keep\":true}\n")
+                        && NativeCompanionShape.parseKeep("```json\n{\"keep\": true}\n```") && NativeCompanionShape.parseKeep("```\n{\"keep\": true}\n```"),
+                    "A keep reply reads as true, also inside a code block")
         for reply in ["{\"keep\": false}", "yes", "", "{\"keep\": \"true\"}", "{\"keep\": 1}", "{\"keep\": true, \"why\": true}",
-                      "[true]", "```json\n{\"keep\": true}\n```", "{\"Keep\": true}"] {
+                      "[true]", "```json\n{\"keep\": false}\n```", "```json\nyes\n```", "# A guide\n\n```json\n{\"keep\": true}\n```", "{\"Keep\": true}"] {
             try require(!NativeCompanionShape.parseKeep(reply), "\(reply) does not read as a request to keep")
         }
         let decide = NativeCompanionShape.decide
