@@ -95,6 +95,17 @@ enum CardShot {
             var messages = base.messages
             if let first = messages.indices.first(where: { messages[$0].role == .user }) { messages[first] = Message(role: .user, text: "Turn off the porch light.") }
             content = AnyView(ShotView(store: store, section: .chat, cardChat: CardShotChat(messages: messages, confirmation: request), width: size.width))
+        case "card-service-declined":
+            let base = self.chat("card-service", store: store)
+            let definition = IntegrationsShotFixture.changeDefinition(store)
+            let call = NativeChatToolCall(id: "card-declined", name: definition.name, arguments: "{\"name\":\"Porch light\"}")
+            let declined = NativeToolActivity(id: call.id, toolID: definition.id, name: definition.name, title: definition.title, round: 1, request: call.arguments,
+                                              result: "{\"error\":\"\(NativeToolLoop.declinedMessage)\"}", state: .failed, confirmationRequired: true)
+            var record = NativeToolTurnRecord()
+            record.refused(Data(call.id.utf8), definition.title, shown: NativeReplyMatch.shown(call, definition))
+            let reply = NativeCompanionPromiseCheck(assignment: "", judge: { _ in "" }).match(record).line
+            let messages = base.messages.filter { $0.role == .user } + [Message(role: .assistant, text: reply, toolActivities: [declined])]
+            content = AnyView(ShotView(store: store, section: .chat, cardChat: CardShotChat(messages: messages, confirmation: base.confirmation), width: size.width))
         case "card-service-handed-unsaved":
             size = CGSize(width: 1180, height: 1040)
             seedServiceTask(store)

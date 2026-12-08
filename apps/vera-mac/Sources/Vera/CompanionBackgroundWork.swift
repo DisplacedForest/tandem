@@ -55,6 +55,7 @@ struct CompanionBackgroundWork: Equatable, Sendable {
     var running = 0
     var needsAnswer = 0
     var current: CompanionCurrentWork?
+    var conversationLine: CompanionCurrentWork?
 
     var isEmpty: Bool { running == 0 && needsAnswer == 0 }
 }
@@ -82,7 +83,16 @@ extension ChatStore {
         var work = CompanionBackgroundWork()
         var waiting: [CompanionBackgroundTarget] = []
         var newest: (started: Date, order: Int)?
-        func take(_ started: Date, _ order: Int, _ current: @autoclosure () -> CompanionCurrentWork) {
+        var newestLine: (started: Date, order: Int)?
+        var lineRunning = 0
+        func take(_ started: Date, _ order: Int, carded: Bool = false, _ current: @autoclosure () -> CompanionCurrentWork) {
+            if !carded {
+                lineRunning += 1
+                if newestLine.map({ ($0.started, $0.order) <= (started, order) }) ?? true {
+                    newestLine = (started, order)
+                    work.conversationLine = current()
+                }
+            }
             if let newest, (newest.started, newest.order) > (started, order) { return }
             newest = (started, order)
             work.current = current()
@@ -110,7 +120,8 @@ extension ChatStore {
                     ?? runStart[reference.id] ?? .distantPast
                 let type = CompanionCurrentWork.shownWorkerType(reference)
                 let phase = reference.snapshot?.checkpoint.phase
-                take(started, index, CompanionCurrentWork(kind: CompanionCurrentWork.kind(workerType: type, phase: phase),
+                take(started, index, carded: type == "document" && reference.origin.conversationID == threadID,
+                     CompanionCurrentWork(kind: CompanionCurrentWork.kind(workerType: type, phase: phase),
                                                           words: CompanionCurrentWork.words(workerType: type, phase: phase, title: display.card.title)))
             }
         }
@@ -128,6 +139,7 @@ extension ChatStore {
         }
         let more = max(0, work.running - 1)
         work.current?.more = more
+        work.conversationLine?.more = max(0, lineRunning - 1)
         return (work, waiting)
     }
 
