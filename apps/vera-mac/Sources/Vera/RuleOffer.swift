@@ -68,7 +68,7 @@ enum RuleOffer {
         switch decision {
         case .allowOnce: return .approved(why)
         case .decline, .never: return .declined(why)
-        case .allowHere, .allowAlways, .allowSchedule: return .standing
+        case .allowHere, .allowAlways, .allowSchedule, .allowWhen: return .standing
         }
     }
 

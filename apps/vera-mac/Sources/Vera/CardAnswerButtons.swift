@@ -14,15 +14,27 @@ struct CardAnswers: Equatable {
     var allowMenu: [CardMenuItem] = []
     var declineMenu: [CardMenuItem] = []
     var confirms: [String: ServiceAllowConfirm] = [:]
+    var picks: [String: ServiceConditionPicker] = [:]
 
     enum Route: Equatable {
         case send(String)
         case confirm(String, ServiceAllowConfirm)
+        case pick(String, ServiceConditionPicker)
     }
 
-    func route(_ id: String) -> Route { confirms[id].map { .confirm(id, $0) } ?? .send(id) }
+    func route(_ id: String) -> Route {
+        if let picker = picks[id] { return .pick(id, picker) }
+        return confirms[id].map { .confirm(id, $0) } ?? .send(id)
+    }
 
-    static let allowOrder: [NativeCardChoiceKind] = [.allowHere, .allowSchedule, .allowAlways]
+    func withoutPicks() -> CardAnswers {
+        var answers = self
+        answers.allowMenu.removeAll { picks[$0.id] != nil }
+        answers.picks = [:]
+        return answers
+    }
+
+    static let allowOrder: [NativeCardChoiceKind] = [.allowHere, .allowSchedule, .allowWhen, .allowAlways]
     static let displayLimit = 400
 
     static func shown(_ text: String?) -> String? {
@@ -33,11 +45,17 @@ struct CardAnswers: Equatable {
     static func chat(_ request: NativeToolConfirmationRequest) -> CardAnswers {
         var answers = CardAnswers()
         guard let subject = request.subject else { return answers }
-        if let scope = shown(NativeCardChoices.scope(subject)) {
-            for kind in allowOrder {
-                guard let choice = request.choices.first(where: { $0.kind == kind }) else { continue }
-                answers.allowMenu.append(CardMenuItem(id: kind.rawValue, title: choice.title, note: scope))
+        let scope = shown(NativeCardChoices.scope(subject))
+        for kind in allowOrder {
+            guard let choice = request.choices.first(where: { $0.kind == kind }) else { continue }
+            if kind == .allowWhen {
+                guard let picker = ServiceConditionPicker.chat(subject) else { continue }
+                answers.allowMenu.append(CardMenuItem(id: kind.rawValue, title: choice.title))
+                answers.picks[kind.rawValue] = picker
+                continue
             }
+            guard let scope else { continue }
+            answers.allowMenu.append(CardMenuItem(id: kind.rawValue, title: choice.title, note: scope))
         }
         if let service = subject.service { answers.confirms[NativeCardChoiceKind.allowAlways.rawValue] = .tool(service) }
         if NativeCardChoices.declineMenu, let never = request.choices.first(where: { $0.kind == .never }), shown(never.title) != nil {
@@ -73,14 +91,20 @@ struct CardAnswers: Equatable {
         title == wholeNever || title == commandsNever || (title.hasPrefix(sendStart) && title.hasSuffix(scopeEnd))
     }
 
-    static func task(choices: [String], covers: String?, neverTitle: String?, run: Bool = false, service: NativeServiceTool? = nil) -> CardAnswers {
+    static func task(choices: [String], covers: String?, neverTitle: String?, run: Bool = false, service: NativeServiceTool? = nil,
+                     arguments: String? = nil) -> CardAnswers {
         var answers = CardAnswers()
+        if let service, service.fits, choices.contains(NativeCardChoices.serviceWhen),
+           let picker = ServiceConditionPicker.task(service, arguments: arguments) {
+            answers.allowMenu.append(CardMenuItem(id: NativeCardChoices.serviceWhen, title: NativeCardChoices.whenTitle))
+            answers.picks[NativeCardChoices.serviceWhen] = picker
+        }
         if let service, service.fits, choices.contains(NativeCardChoices.serviceAlways) {
             answers.allowMenu.append(CardMenuItem(id: NativeCardChoices.serviceAlways, title: NativeCardChoices.alwaysTitle(service), note: NativeCardChoices.everything(service)))
             answers.confirms[NativeCardChoices.serviceAlways] = .tool(service)
         }
         if let scope = shown(covers) {
-            for kind in allowOrder where choices.contains(kind.rawValue) {
+            for kind in allowOrder where kind != .allowWhen && choices.contains(kind.rawValue) {
                 var title = NativeCardChoices.wireTitle(kind.rawValue) ?? kind.rawValue
                 if run, kind == .allowHere { title = "Always allow for this run" }
                 answers.allowMenu.append(CardMenuItem(id: kind.rawValue, title: title, note: scope))
@@ -217,17 +241,25 @@ struct CardAnswerRow: View {
     let onDecline: () -> Void
     let onItem: (String) -> Void
     var onConfirmed: (String, ServiceAllowConfirmed) -> Void = { _, _ in }
+    var onPicked: (String, [String]) -> Void = { _, _ in }
     @State private var asking: Asking?
+    @State private var picking: Picking?
 
     private struct Asking: Identifiable {
         let id: String
         let confirm: ServiceAllowConfirm
     }
 
+    private struct Picking: Identifiable {
+        let id: String
+        let picker: ServiceConditionPicker
+    }
+
     private func choose(_ id: String) {
         switch answers.route(id) {
         case .send(let id): onItem(id)
         case .confirm(let id, let confirm): asking = Asking(id: id, confirm: confirm)
+        case .pick(let id, let picker): picking = Picking(id: id, picker: picker)
         }
     }
 
@@ -238,6 +270,12 @@ struct CardAnswerRow: View {
                             onPrimary: onDecline, onItem: choose)
             CardSplitButton(title: answers.allowTitle, kind: even ? .secondary : .primary, isDefault: defaultApproval, enabled: allowApprove,
                             context: context, items: answers.allowMenu, onPrimary: onAllow, onItem: choose)
+                .sheet(item: $picking) { picked in
+                    ServiceConditionPickerSheet(picker: picked.picker, onAllow: { free in
+                        picking = nil
+                        onPicked(picked.id, free)
+                    }, onCancel: { picking = nil })
+                }
         }
         .sheet(item: $asking) { asked in
             ServiceAllowConfirmSheet(confirm: asked.confirm, onAllow: { confirmed in

@@ -45,19 +45,20 @@ enum NativeCardChoiceKind: String, CaseIterable, Sendable {
     case allowHere = "allow_here"
     case allowSchedule = "allow_schedule"
     case allowAlways = "allow_always"
+    case allowWhen = "allow_when"
     case never
     case decline
 
     var approves: Bool {
         switch self {
-        case .allowOnce, .allowHere, .allowSchedule, .allowAlways: return true
+        case .allowOnce, .allowHere, .allowSchedule, .allowAlways, .allowWhen: return true
         case .never, .decline: return false
         }
     }
 
     var saves: Bool {
         switch self {
-        case .allowHere, .allowSchedule, .allowAlways, .never: return true
+        case .allowHere, .allowSchedule, .allowAlways, .allowWhen, .never: return true
         case .allowOnce, .decline: return false
         }
     }
@@ -95,6 +96,8 @@ enum NativeCardCoverage: Equatable, Sendable {
 enum NativeCardChoices {
     static let commandNever = "never_commands"
     static let serviceAlways = "allow_service_tool"
+    static let serviceWhen = NativeCardChoiceKind.allowWhen.rawValue
+    static let whenTitle = "Always allow when\u{2026}"
 
     static func wire(_ choice: NativeCardChoice, subject: NativeCardSubject) -> String {
         if choice.kind == .never && subject.toolID == NativeCommandTools.toolID { return commandNever }
@@ -111,7 +114,20 @@ enum NativeCardChoices {
 
     static func confirmedWire(_ confirmed: ServiceAllowConfirmed) -> String { serviceAlways + ":" + confirmed.digest }
 
+    static func whenWire(_ free: [String]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: free.sorted(), options: [.withoutEscapingSlashes])) ?? Data("[]".utf8)
+        return serviceWhen + ":" + String(decoding: data, as: UTF8.self)
+    }
+
+    static func whenFree(_ wire: String) -> [String]? {
+        let lead = serviceWhen + ":"
+        guard wire.hasPrefix(lead) else { return nil }
+        let data = Data(wire.utf8.dropFirst(lead.utf8.count))
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String]
+    }
+
     static func split(_ wire: String) -> (choice: String, confirmed: ServiceAllowConfirmed?) {
+        if whenFree(wire) != nil { return (serviceWhen, nil) }
         let lead = serviceAlways + ":"
         guard wire.hasPrefix(lead), wire.count > lead.count else { return (wire, nil) }
         return (serviceAlways, ServiceAllowConfirmed(digest: String(wire.dropFirst(lead.count))))
@@ -136,6 +152,7 @@ enum NativeCardChoices {
         case NativeCardChoiceKind.allowHere.rawValue: return "Always allow for this"
         case NativeCardChoiceKind.allowSchedule.rawValue: return "Always allow for this schedule"
         case NativeCardChoiceKind.allowAlways.rawValue, serviceAlways: return "Always allow everywhere"
+        case serviceWhen: return whenTitle
         case NativeCardChoiceKind.never.rawValue: return "Never allow it for this"
         case commandNever: return "Never run commands for this"
         case NativeCardChoiceKind.decline.rawValue: return "Decline"
@@ -232,7 +249,9 @@ enum NativeCardChoices {
             if let service = subject.service {
                 let never = NativeCardChoice(kind: .never, title: "Never allow \(service.quotedTool) \(place.neverWords)")
                 let always = NativeCardChoice(kind: .allowAlways, title: alwaysTitle(service))
-                return [decline] + (service.fits ? [never] : []) + (standing && service.fits ? [always] : []) + [once]
+                let when = NativeCardChoice(kind: .allowWhen, title: whenTitle)
+                let wide = standing && service.fits
+                return [decline] + (service.fits ? [never] : []) + (wide && whenShown(subject) ? [when] : []) + (wide ? [always] : []) + [once]
             }
         case .folders, .sendTargets:
             break
@@ -287,7 +306,7 @@ enum NativeCardChoices {
     static func scope(_ kind: NativeCardChoiceKind, place: NativeCardPlace) -> NativeRuleScope? {
         switch kind {
         case .allowHere, .never: return place.hereScope
-        case .allowAlways: return .everywhere
+        case .allowAlways, .allowWhen: return .everywhere
         case .allowSchedule:
             guard case .task(_, _, let scheduleID?) = place else { return nil }
             return .schedule(scheduleID)
@@ -298,6 +317,42 @@ enum NativeCardChoices {
     static func serviceTag(_ subject: NativeCardSubject) -> NativeRuleTarget? {
         guard subject.action == .serviceChanges else { return nil }
         return subject.targets.first { $0.kind == .service }
+    }
+
+    static func call(_ subject: NativeCardSubject) -> NativeServiceConditions.Call? {
+        guard subject.service != nil, let tag = serviceTag(subject) else { return nil }
+        return subject.targets.lazy.filter { $0.kind == .conditions }.compactMap { NativeServiceConditions.parsedCall($0.value) }
+            .first { $0.binding.utf8.elementsEqual(tag.value.utf8) }
+    }
+
+    static func freeable(_ free: [String], of arguments: [String: NativeJSONValue]) -> Bool {
+        var seen: Set<[UInt8]> = []
+        guard free.allSatisfy({ seen.insert(Array($0.utf8)).inserted }) else { return false }
+        guard free.allSatisfy({ name in arguments.keys.contains { $0.utf8.elementsEqual(name.utf8) } }) else { return false }
+        return free.count < arguments.count
+    }
+
+    static func condition(binding: String, arguments: [String: NativeJSONValue], free: [String]) -> NativeRuleTarget? {
+        guard freeable(free, of: arguments) else { return nil }
+        let pinned = arguments.filter { key, _ in !free.contains { $0.utf8.elementsEqual(key.utf8) } }
+        guard let text = NativeServiceConditions.rule(binding: binding, pinned: pinned, free: free) else { return nil }
+        return NativeRuleTarget.make(.conditions, text)
+    }
+
+    static func condition(_ subject: NativeCardSubject, free: [String]) -> NativeRuleTarget? {
+        guard let call = call(subject), let target = condition(binding: call.binding, arguments: call.arguments, free: free),
+              whenStatement(subject, target: target) != nil else { return nil }
+        return target
+    }
+
+    static func whenStatement(_ subject: NativeCardSubject, target: NativeRuleTarget) -> String? {
+        let statement = "Always allow: \(subject.service?.words ?? subject.toolTitle)" + RuleRows.conditions(target)
+        return statement.count <= NativeRuleRecord.maximumStatementCharacters ? statement : nil
+    }
+
+    static func whenShown(_ subject: NativeCardSubject) -> Bool {
+        guard let target = condition(subject, free: []) else { return false }
+        return CardAnswers.shown(RuleRows.conditions(target)) != nil
     }
 
     static let notSaved = "The change couldn't be saved, so nothing was changed. Try again."
@@ -314,7 +369,7 @@ enum NativeCardChoices {
 
     static func lead(_ kind: NativeCardChoiceKind, place: NativeCardPlace) -> String {
         switch kind {
-        case .allowAlways: return "Always allow"
+        case .allowAlways, .allowWhen: return "Always allow"
         case .allowSchedule: return "For this schedule, allow"
         case .allowHere:
             if case .chat = place { return "In this chat, allow" }
@@ -324,7 +379,7 @@ enum NativeCardChoices {
     }
 
     static func records(_ kind: NativeCardChoiceKind, subject: NativeCardSubject, place: NativeCardPlace, originMessageID: String?,
-                        originToolCallID: String? = nil, now: Date = Date()) -> [NativeRuleRecord] {
+                        originToolCallID: String? = nil, now: Date = Date(), free: [String]? = nil) -> [NativeRuleRecord] {
         guard kind.saves, !writesSetting(kind, subject: subject),
               offered(subject, place: place).contains(where: { $0.kind == kind }) || earlierWires(subject).contains(kind.rawValue),
               let scope = scope(kind, place: place) else { return [] }
@@ -334,6 +389,10 @@ enum NativeCardChoices {
                              origin: .confirmCard, originConversationID: place.conversationID, originMessageID: originMessageID,
                              originToolCallID: originMessageID == nil ? nil : originToolCallID,
                              reason: "You chose this on a confirmation card.", createdAt: now)
+        }
+        if kind == .allowWhen {
+            guard let free, let target = condition(subject, free: free), let statement = whenStatement(subject, target: target) else { return [] }
+            return [record(subject.action, tool: subject.toolID, target: target, statement: statement)]
         }
         let covered = coverage(subject)
         if kind == .never {

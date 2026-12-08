@@ -47,6 +47,9 @@ struct NativeCompanionPromiseCheck: Sendable {
         case unknown
         case work
         case change(NativeActionClass?)
+        case denied
+        case unsavedPreference
+        case unremovedPreference
     }
 
     static let unjudgedLine = "Nothing was started."
@@ -56,37 +59,48 @@ struct NativeCompanionPromiseCheck: Sendable {
     var choices: [NativeActionClass: NativeRuleChoice] = [:]
     var startsWork = true
     var settle: @Sendable (String?) async -> Void = { _ in }
+    var kept: @Sendable () async -> String? = { nil }
 
-    func unchanged(_ rule: NativeActionClass?) -> String {
-        NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] })
+    func unchanged(_ rule: NativeActionClass?, kept: String?) -> String {
+        NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
     }
 
-    static func noted(_ content: String) -> String {
-        let appended = content + "\n\n" + unjudgedLine
+    static func noted(_ content: String, kept: String? = nil) -> String {
+        let line = kept.map { $0 + " " + unjudgedLine } ?? unjudgedLine
+        let appended = content + "\n\n" + line
         let shown = VeraAsk.parse(Artifact.parse(appended).clean).clean
-        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(unjudgedLine) else { return unjudgedLine + "\n\n" + content }
+        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(line) else { return line + "\n\n" + content }
         return appended
     }
 
-    func verdict(_ reply: String) async throws -> Verdict {
-        let messages = NativeCompanionClaim.messages(said: assignment, reply: reply)
+    func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
+        if let kept {
+            return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown
+        }
+        guard let claimed = try await asked(NativeCompanionClaim.messages(said: assignment, reply: reply)).flatMap(NativeCompanionClaim.parse) else { return .unknown }
+        switch claimed.kind {
+        case .outcome: return .finished
+        case .promise: return .promise
+        case .work: return .work
+        case .change:
+            if let rule = claimed.rule, rule != .otherChanges { return .change(rule) }
+            switch try await asked(NativeCompanionClaim.aboutMessages(reply: reply)).flatMap(NativeCompanionClaim.parseAbout) {
+            case .preference?: return .unsavedPreference
+            case .removal?: return .unremovedPreference
+            case .other?, nil: return .change(claimed.rule)
+            }
+        }
+    }
+
+    private func asked(_ messages: [NativeChatMessage]) async throws -> String? {
         let judge = judge
         do {
-            let text = try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) {
-                try await judge(messages)
-            }
-            switch NativeCompanionClaim.parse(text)?.kind {
-            case .outcome?: return .finished
-            case .promise?: return .promise
-            case .work?: return .work
-            case .change?: return .change(NativeCompanionClaim.parse(text)?.rule)
-            case nil: return .unknown
-            }
+            return try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) { try await judge(messages) }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
-            return .unknown
+            return nil
         }
     }
 }

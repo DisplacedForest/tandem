@@ -50,11 +50,11 @@ struct ContentView: View {
                 Group {
                     switch store.section {
                     case .vera:
-                        CompanionProfileLayout(state: $companionProfile, shown: companionThread) { ChatPane() }
+                        CompanionProfileLayout(state: $companionProfile, shown: companionThread) { ChatPane(companion: true) }
                     case .chat:
                         VStack(spacing: 0) {
                             ConversationTopBar(conversation: store.selected)
-                            ChatPane()
+                            ChatPane(companion: false)
                         }
                     case .pulse: PulseView()
                     case .memory: MemoryView()
@@ -321,6 +321,7 @@ struct SidebarChatEntry: View {
 // MARK: - Chat pane
 
 struct ChatPane: View {
+    var companion: Bool? = nil
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
     @Environment(\.isEnabled) private var enabled
@@ -450,6 +451,10 @@ struct ChatPane: View {
                                    store.resolveTurnConfirmation(msg.id, decision: decision,
                                        requestID: confirmation?.id, token: confirmationToken, confirmed: confirmed)
                                },
+                               onToolPicked: { free in
+                                   store.resolveTurnConfirmation(msg.id, decision: .allowWhen,
+                                       requestID: confirmation?.id, token: confirmationToken, free: free)
+                               },
                                onRuleOffer: { blockID, answer, confirmed in
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
@@ -523,7 +528,7 @@ struct ChatPane: View {
     }
 
     private func revealPendingTask(_ proxy: ScrollViewProxy) {
-        guard store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
+        guard showsItsSection, store.revealBelongs(to: revealPane), let taskID = store.pendingTaskReveal, let convo = conversation, !convo.messages.isEmpty,
               let reference = store.nativeTaskReferences.first(where: { $0.id.uuidString == taskID }),
               reference.origin.conversationID == convo.id else { return }
         store.pendingTaskReveal = nil
@@ -580,13 +585,16 @@ struct ChatPane: View {
         }
     }
 
+    private var showsItsSection: Bool { companion.map { $0 == (store.section == .vera) } ?? true }
+
     private func revealPendingSource(_ proxy: ScrollViewProxy) {
-        guard store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
+        guard showsItsSection, store.revealBelongs(to: revealPane), let id = store.pendingHighlightMessageID,
               conversation?.messages.contains(where: { $0.id == id }) == true else { return }
         let request = store.revealRequest
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
-            guard store.pendingHighlightMessageID == id, store.revealRequest == request, store.revealBelongs(to: revealPane) else { return }
+            guard showsItsSection, store.pendingHighlightMessageID == id, store.revealRequest == request,
+                  store.revealBelongs(to: revealPane) else { return }
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
@@ -965,6 +973,7 @@ struct MessageRow: View {
     var attachmentStore: NativeAttachmentStore? = nil
     var pendingConfirmation: NativeToolConfirmationRequest? = nil
     var onToolDecision: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
+    var onToolPicked: (([String]) -> Void)? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var companionThread = false
 
@@ -1007,7 +1016,8 @@ struct MessageRow: View {
                                 detail: NativeToolConfirmationBar.detail(for: pendingConfirmation, assistantName: CompanionSentence.placeholder),
                                 actor: companionThread ? CompanionSentence.placeholder : "Tandem",
                                 onDecision: { onToolDecision?($0 ? .allowOnce : .decline, nil) },
-                                onChoice: { onToolDecision?($0, $1) }, companionThread: companionThread)
+                                onChoice: { onToolDecision?($0, $1) }, onPicked: onToolPicked,
+                                companionThread: companionThread)
                         }
                     }
                     if companionThread {
@@ -1016,7 +1026,8 @@ struct MessageRow: View {
                                 prompt: NativeToolConfirmationBar.prompt(for: pendingConfirmation),
                                 actor: CompanionSentence.placeholder,
                                 onDecision: { onToolDecision?($0 ? .allowOnce : .decline, nil) },
-                                onChoice: { onToolDecision?($0, $1) }, companionThread: true)
+                                onChoice: { onToolDecision?($0, $1) }, onPicked: onToolPicked,
+                                companionThread: true)
                         } else if let status = NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
@@ -1399,6 +1410,7 @@ struct NativeToolConfirmationBar: View {
     var allowDecline = true
     var onDecision: (Bool) -> Void
     var onChoice: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
+    var onPicked: (([String]) -> Void)? = nil
     var companionThread = false
     @Environment(\.renderSafe) private var renderSafe
 
@@ -1453,7 +1465,8 @@ struct NativeToolConfirmationBar: View {
     }
 
     var answers: CardAnswers {
-        onChoice == nil || (companionThread && request.subject?.service != nil) ? CardAnswers() : CardAnswers.chat(request)
+        if onChoice == nil || (companionThread && request.subject?.service != nil) { return CardAnswers() }
+        return onPicked == nil ? CardAnswers.chat(request).withoutPicks() : CardAnswers.chat(request)
     }
 
     private var sentenceLine: CompanionLine {
@@ -1519,7 +1532,8 @@ struct NativeToolConfirmationBar: View {
                           allowDecline: allowDecline,
                           onAllow: { onDecision(true) }, onDecline: { onDecision(false) },
                           onItem: { id in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, nil) } },
-                          onConfirmed: { id, confirmed in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, confirmed) } })
+                          onConfirmed: { id, confirmed in if let kind = NativeCardChoiceKind(rawValue: id) { onChoice?(kind, confirmed) } },
+                          onPicked: { _, free in onPicked?(free) })
                 .id(request.id + (request.digest ?? ""))
         }
         .padding(14)

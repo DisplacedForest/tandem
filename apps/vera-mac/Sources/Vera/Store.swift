@@ -2702,6 +2702,7 @@ final class ChatStore: ObservableObject {
         check.settle = { [weak self] line in
             await self?.settleCompanionChange(line, turn: turn)
         }
+        check.kept = { [weak self] in await self?.keptPreference(turn) }
         return check
     }
 

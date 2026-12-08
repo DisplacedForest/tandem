@@ -127,6 +127,7 @@ enum NativeTaskProjection {
             if dot, !retryPending { card.covers = CardAnswers.shown(decision.covers) }
             if dot, !retryPending { card.neverTitle = CardAnswers.shown(decision.never) }
             if dot, !retryPending { card.service = decision.service }
+            if dot, !retryPending { card.arguments = decision.arguments }
             if dot, !retryPending { card.notice = CardAnswers.shown(decision.notice) }
         case .failed:
             card.status = .failed
@@ -190,6 +191,7 @@ enum NativeTaskProjection {
             card.status = .completed
             card.sources = companionSources
             card.why = result.why
+            if NativeTaskOutcome.shown(snapshot) == .partial { card.leftUndone = true }
             if let stop = result.stop, stop.drawable {
                 card.stop = stop
                 card.milestone = ""
@@ -197,13 +199,13 @@ enum NativeTaskProjection {
             }
             if result.shape == NativeCompanionShape.answer {
                 let answer = result.report.trimmingCharacters(in: .whitespacesAndNewlines)
-                card.milestone = answer.isEmpty ? "Finished." : ""
+                card.milestone = answer.isEmpty && !card.partlyDone ? "Finished." : ""
                 card.answer = answer.isEmpty ? nil : answer
                 return (card, nil)
             }
             let summary = CitationResolver.scan(result.summary ?? "", known: Set(companionSources.map(\.n))).text
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            card.milestone = summary.isEmpty ? "Finished." : String(summary.prefix(280))
+            card.milestone = summary.isEmpty ? (card.partlyDone ? "" : "Finished.") : String(summary.prefix(280))
             guard !result.report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (card, nil) }
             return (card, NativeResearchArtifact(
                 id: snapshot.id, title: reference.request.displayTitle,

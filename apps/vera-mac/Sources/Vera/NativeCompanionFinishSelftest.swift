@@ -876,7 +876,7 @@ extension SelfTest {
         let wide = "a" + String(repeating: "\u{0301}", count: 7000)
         var noted = NativeCompanionCheckpoint()
         noted.threadID = "companion-thread-1"
-        for index in 0..<64 { noted.note(wide, index.isMultiple(of: 2) ? "done" : "not done", reason: wide) }
+        for index in 0..<64 { noted.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), wide, index.isMultiple(of: 2) ? "done" : "not done", reason: wide) }
         try require(noted.effects.count == 64 && noted.effects.allSatisfy {
                         $0.title.unicodeScalars.count == NativeCompanionWorker.noteScalars
                             && $0.reason?.unicodeScalars.count == NativeCompanionWorker.noteScalars
@@ -987,7 +987,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let wide = String(repeating: "\u{1D538}", count: 400)
         var checkpoint = NativeCompanionCheckpoint()
-        for _ in 0..<64 { checkpoint.note(wide, "done") }
+        for _ in 0..<64 { checkpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), wide, "done") }
         let notices = ["Left undone, because scheduled and self-started runs can only read: Post a garden note.",
                        "Not run: Post a garden note. This needs your approval first."]
         let stop = NativeTaskStop(reason: NativeTaskStop.left, step: String(repeating: "\u{1D538}", count: NativeTaskStop.stepScalars),
@@ -1010,7 +1010,7 @@ extension SelfTest {
                     "A described step is cut by scalars: \(described.unicodeScalars.count)")
         var checkpoint = NativeCompanionCheckpoint()
         checkpoint.threadID = "companion-thread-1"
-        for _ in 0..<64 { checkpoint.note(described, "done") }
+        for _ in 0..<64 { checkpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), described, "done") }
         let earlier = NativeCompanionWorker.earlierLine(done: Array(repeating: described, count: 200), unsure: Array(repeating: described, count: 200))
         try require((earlier?.unicodeScalars.count ?? 0) == NativeTaskStop.stepScalars / 4, "The earlier steps line is cut")
         let stop = NativeTaskStop(reason: NativeTaskStop.left, step: String(repeating: "\u{1D538}", count: NativeTaskStop.stepScalars), earlier: earlier)
@@ -1042,7 +1042,7 @@ extension SelfTest {
         var checkpoint = NativeCompanionCheckpoint()
         for index in 0..<64 {
             let head = "Post garden note \(index) "
-            checkpoint.note(head + String(repeating: "b", count: NativeCompanionWorker.noteScalars), NativeReadOnlyRun.outcome,
+            checkpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), head + String(repeating: "b", count: NativeCompanionWorker.noteScalars), NativeReadOnlyRun.outcome,
                             reason: "This needs your approval first, so it was not done.")
         }
         guard let undone = NativeReadOnlyRun.undone(checkpoint.effects.map(\.title)),

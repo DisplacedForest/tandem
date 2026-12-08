@@ -54,12 +54,25 @@ extension ChatStore {
         return (try? projectionRepository.taskProjection(id: uuid))?.snapshot?.decision
     }
 
-    func scheduleRunTitle(_ run: NativeScheduleRun) -> String {
+    func scheduleRunCard(_ run: NativeScheduleRun) -> NativeTaskCardPresentation? {
         guard run.outcome == .completed, let id = run.taskReferenceID, let uuid = UUID(uuidString: id),
               let projectionRepository = repository as? any NativeTaskProjectionRepository,
-              let reference = try? projectionRepository.taskReference(id: uuid) else { return run.outcome.title }
+              let reference = try? projectionRepository.taskReference(id: uuid) else { return nil }
         let snapshot = (try? projectionRepository.taskProjection(id: uuid))?.snapshot ?? reference.snapshot
-        return Self.scheduleRunTitle(run, card: (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card)
+        return (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card
+    }
+
+    func scheduleRunTitle(_ run: NativeScheduleRun) -> String {
+        Self.scheduleRunTitle(run, card: scheduleRunCard(run))
+    }
+
+    func scheduleRunSymbol(_ run: NativeScheduleRun) -> String {
+        Self.scheduleRunSymbol(run, card: scheduleRunCard(run))
+    }
+
+    nonisolated static func scheduleRunSymbol(_ run: NativeScheduleRun, card: NativeTaskCardPresentation?) -> String {
+        guard run.outcome == .completed else { return run.outcome.symbol }
+        return card?.completion?.symbol ?? run.outcome.symbol
     }
 
     nonisolated static func scheduleRunTitle(_ run: NativeScheduleRun, card: NativeTaskCardPresentation?) -> String {

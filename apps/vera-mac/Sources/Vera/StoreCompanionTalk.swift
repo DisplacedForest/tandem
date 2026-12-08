@@ -66,6 +66,12 @@ extension ChatStore {
         return Array((ongoing + ended).prefix(CompanionTalkTools.listLimit))
     }
 
+    nonisolated static func companionTalkChoice(_ wire: String) -> (title: String, buttonOnly: Bool)? {
+        guard let title = NativeTaskCardPresentation.choiceTitle(wire) else { return nil }
+        let kind = NativeCardChoices.kind(wire: wire)
+        return (title, kind?.approves == true || kind?.saves == true)
+    }
+
     private func companionTalkEntry(_ reference: NativeTaskReference) -> CompanionTalkEntry? {
         let (snapshot, connectionNote) = companionTalkSnapshot(reference)
         guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot, connectionNote: connectionNote) else { return nil }
@@ -73,7 +79,7 @@ extension ChatStore {
         let workerType = CompanionCurrentWork.shownWorkerType(reference)
         let title = CompanionTalkTools.clipped(card.title, CompanionTalkTools.titleLimit)
         let what = CompanionCurrentWork.words(workerType: workerType, phase: snapshot?.checkpoint.phase, title: title)
-        let phase = companionTalkPhase(card.status, state: snapshot?.state)
+        let phase = Self.companionTalkPhase(card.status, snapshot: snapshot)
         var spoken: [String: String] = [:]
         var buttonOnly: [String: String] = [:]
         var question: String?
@@ -83,11 +89,8 @@ extension ChatStore {
             let shown = CompanionSavedText.plain(SavedWording.question(decision.prompt, scheduled: reference.request.scheduleID != nil), name: companionName, appWritten: reference.createRequest.workerType == "companion")
             question = CompanionTalkTools.clipped(shown, CompanionTalkTools.questionLimit)
             for wire in decision.choices where !NativeTaskProjection.carryOnChoices.contains(wire) {
-                guard let choiceTitle = NativeTaskCardPresentation.choiceTitle(wire) else { continue }
-                let kind = NativeCardChoices.kind(wire: wire)
-                let approves = kind?.approves == true
-                let saves = kind?.saves == true
-                if approves || saves { buttonOnly[choiceTitle] = wire } else { spoken[choiceTitle] = wire }
+                guard let talk = Self.companionTalkChoice(wire) else { continue }
+                if talk.buttonOnly { buttonOnly[talk.title] = wire } else { spoken[talk.title] = wire }
             }
         }
         let waitingNote = phase.ongoing ? CompanionHoldCopy.changeWaiting : CompanionHoldCopy.changeResting
@@ -97,22 +100,24 @@ extension ChatStore {
             ?? conversations.first { $0.id == reference.origin.conversationID }?.messages.first { $0.id == reference.origin.userMessageID }?
                 .createdAt.timeIntervalSince1970
             ?? 0
+        let undone = phase == .partlyFinished ? CompanionTalkTools.undone(snapshot) : (left: nil, unsure: nil)
         return CompanionTalkEntry(referenceID: reference.id, what: what, phase: phase,
                                   why: phase == .couldNotFinish ? companionTalkWhy(reference, snapshot: snapshot) : nil,
                                   note: noteText.flatMap { $0.isEmpty ? nil : $0 }, question: question, decisionID: decisionID,
                                   spoken: spoken, buttonOnly: buttonOnly, canStop: (card.canCancel && phase.ongoing) || reference.pendingChange != nil, date: date,
                                   canSetAside: card.canSetAside == true && phase.ongoing, canPickUp: card.canPickUp == true,
-                                  changePending: reference.pendingChange != nil)
+                                  changePending: reference.pendingChange != nil, leftUndone: undone.left, unsure: undone.unsure)
     }
 
-    private func companionTalkPhase(_ status: NativeTaskCardPresentation.Status, state: NativeTaskState?) -> CompanionTalkPhase {
+    nonisolated static func companionTalkPhase(_ status: NativeTaskCardPresentation.Status, snapshot: NativeTaskSnapshot?) -> CompanionTalkPhase {
+        let state = snapshot?.state
         switch status {
         case .preparing: return .starting
         case .queued: return state == .blocked ? .waitingToContinue : .going
         case .working: return .going
         case .stopping: return .stopping
         case .needsInput: return .waiting
-        case .completed: return .finished
+        case .completed: return snapshot.map { NativeTaskOutcome.shown($0) == .partial } == true ? .partlyFinished : .finished
         case .stopped: return .stopped
         case .failed: return .couldNotFinish
         case .setAside: return .setAside
@@ -264,7 +269,7 @@ extension ChatStore {
         let settled = snapshot?.state == .canceled
         let endedFirst = snapshot.map { $0.state.isTerminal && $0.state != .canceled } ?? false
         if endedFirst {
-            return CompanionTalkTools.refusal(snapshot?.state == .completed ? CompanionTalkCopy.alreadyFinished : CompanionTalkCopy.alreadyEnded)
+            return CompanionTalkTools.refusal(CompanionTalkTools.ended(snapshot))
         }
         var (doneTitles, unsure) = CompanionTalkTools.effects(CompanionTalkTools.oldestFirst(projected, reference.snapshot))
         let saved = [projected, reference.snapshot].compactMap { $0?.checkpoint.effects }.max { $0.count < $1.count } ?? []

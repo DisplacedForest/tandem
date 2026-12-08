@@ -63,6 +63,28 @@ enum CardShot {
             if variant.hasSuffix("long") { tool.detail = Array(repeating: "Turns off a device, or everything of one kind in one area. Anything grouped with it is turned off too.", count: 5).joined(separator: "\n\n") }
             content = AnyView(ServiceAllowConfirmSheet(confirm: .tool(tool), onAllow: { _ in }, onCancel: {})
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        case "card-service-when-menus":
+            size = CGSize(width: 640, height: 460)
+            let request = whenRequest(store)
+            let answers = CardAnswers.chat(request)
+            content = AnyView(VStack(alignment: .trailing, spacing: 14) {
+                NativeToolConfirmationBar(request: request, actor: "Tandem", onDecision: { _ in }, onChoice: { _, _ in }, onPicked: { _ in })
+                HStack(alignment: .top, spacing: 12) {
+                    CardMenuPreview(heading: "Opens from the caret on Decline", items: answers.declineMenu)
+                    CardMenuPreview(heading: "Opens from the caret on Allow", items: answers.allowMenu)
+                }
+            }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        case "card-service-when-one", "card-service-when-three":
+            let three = variant.hasSuffix("three")
+            size = CGSize(width: 520, height: three ? 360 : 240)
+            let tool = IntegrationsShotFixture.changeDefinition(store).service!
+            let arguments: [String: NativeJSONValue] = three
+                ? ["name": .string("Porch light"), "area": .string("Porch"), "domain": .string("light")]
+                : ["name": .string("Porch light")]
+            var picker = ServiceConditionPicker(service: tool, arguments: arguments)!
+            if three { picker.toggle("name") }
+            content = AnyView(ServiceConditionPickerSheet(picker: picker, onAllow: { _ in }, onCancel: {})
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         case "card-service-handed-menus":
             size = CGSize(width: 640, height: 420)
             content = AnyView(serviceTask(store))
@@ -325,6 +347,18 @@ enum CardShot {
         return built
     }
 
+    static func whenRequest(_ store: ChatStore) -> NativeToolConfirmationRequest {
+        let definition = IntegrationsShotFixture.changeDefinition(store)
+        let (activity, subject) = ruledActivity(definition, rules: .defaults, id: "card-service-when",
+                                                request: "{\"name\":\"Porch light\",\"area\":\"Porch\",\"domain\":\"light\"}",
+                                                ask: "Turn off the porch light.", conversationID: "card-chat")
+        var request = NativeToolConfirmationRequest(activity: activity)
+        request.subject = subject
+        request.choices = NativeCardChoices.offered(subject, place: .chat(conversationID: "card-chat"))
+        request.covers = NativeCardChoices.covers(subject)
+        return request
+    }
+
     static func serviceTask(_ store: ChatStore) -> some View {
         let definition = IntegrationsShotFixture.changeDefinition(store)
         let subject = NativeCardSubject(action: .serviceChanges, toolID: definition.id, toolTitle: definition.title, service: definition.service)
@@ -421,7 +455,7 @@ enum CardShot {
 
     static func stopResult(_ variant: String, title: String) throws -> [String: Any] {
         var checkpoint = NativeCompanionCheckpoint()
-        if variant == "card-stop-left-earlier" { checkpoint.note("Edit a file: plan.md", "done") }
+        if variant == "card-stop-left-earlier" { checkpoint.note(action: "plan", "Edit a file: plan.md", "done") }
         let effects = NativeCompanionWorker.effectsLine(checkpoint)
         let earlier = NativeCompanionWorker.earlierLine(checkpoint)
         let step: NativeTaskStepResult

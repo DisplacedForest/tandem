@@ -200,7 +200,7 @@ enum RuleRows {
     static func shownValue(_ value: NativeJSONValue) -> String {
         let text: String
         switch value {
-        case .string(let string): text = plain(string)
+        case .string(let string): text = plain(string).isEmpty ? emptyValue : plain(string)
         case .number(let number):
             text = number == number.rounded() && abs(number) < 1e15 ? String(Int64(number)) : String(number)
         case .bool(let flag): text = flag ? "true" : "false"
@@ -229,7 +229,12 @@ enum RuleRows {
 
     static func toolName(_ record: NativeRuleRecord) -> String {
         guard let range = record.statement.range(of: ": ") else { return fallbackTool }
-        let name = plain(String(record.statement[range.upperBound...]))
+        var saved = plain(String(record.statement[range.upperBound...]))
+        if let target = record.target, target.kind == .conditions {
+            let detail = plain(conditions(target))
+            if !detail.isEmpty, saved.hasSuffix(detail) { saved = plain(String(saved.dropLast(detail.count))) }
+        }
+        let name = saved
         return name.isEmpty ? fallbackTool : name
     }
 

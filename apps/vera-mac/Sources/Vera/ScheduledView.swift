@@ -212,11 +212,12 @@ private struct ScheduleDetail: View {
                         Text("No runs yet.").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                     ForEach(runs) { run in
-                        ScheduleRunRow(run: run, title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run),
+                        ScheduleRunRow(run: run, symbol: store.scheduleRunSymbol(run), title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run),
                                        onOpen: run.conversationID == nil || renderSafe ? nil : { store.openScheduleRun(run) },
                                        onStop: run.outcome.isOpen && run.taskReferenceID != nil && !renderSafe ? { store.stopScheduleRun(run) } : nil,
                                        choices: store.scheduleRunDecision(run)?.choices ?? (run.outcome == .waiting ? ["retry"] : []),
                                        covers: store.scheduleRunDecision(run)?.covers, neverTitle: store.scheduleRunDecision(run)?.never, service: store.scheduleRunDecision(run)?.service,
+                                       arguments: store.scheduleRunDecision(run)?.arguments,
                                        literal: store.scheduleRunDecision(run)?.details,
                                        onChoose: renderSafe ? nil : { store.answerScheduleRun(run, choice: $0) })
                     }
@@ -252,6 +253,7 @@ private struct ScheduleControlButtons: View {
 
 private struct ScheduleRunRow: View {
     let run: NativeScheduleRun
+    let symbol: String
     let title: String
     let note: CompanionLine
     let onOpen: (() -> Void)?
@@ -260,6 +262,7 @@ private struct ScheduleRunRow: View {
     var covers: String? = nil
     var neverTitle: String? = nil
     var service: NativeServiceTool? = nil
+    var arguments: String? = nil
     var literal: String? = nil
     let onChoose: ((String) -> Void)?
 
@@ -269,7 +272,7 @@ private struct ScheduleRunRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: run.outcome.symbol).font(.system(size: 13)).foregroundStyle(Theme.textSecondary).frame(width: 18).padding(.top, 2)
+            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.textSecondary).frame(width: 18).padding(.top, 2)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -295,11 +298,12 @@ private struct ScheduleRunRow: View {
                         .accessibilityLabel("Action details: " + literal)
                 }
                 if isApproval {
-                    CardAnswerRow(answers: CardAnswers.task(choices: choices, covers: covers, neverTitle: neverTitle, run: true, service: service),
+                    CardAnswerRow(answers: CardAnswers.task(choices: choices, covers: covers, neverTitle: neverTitle, run: true, service: service, arguments: arguments),
                                   defaultApproval: false, allowApprove: onChoose != nil, allowDecline: onChoose != nil,
                                   onAllow: { onChoose?(NativeCardChoiceKind.allowOnce.rawValue) },
                                   onDecline: { onChoose?(NativeCardChoiceKind.decline.rawValue) },
-                                  onItem: { onChoose?($0) }, onConfirmed: { _, confirmed in onChoose?(NativeCardChoices.confirmedWire(confirmed)) })
+                                  onItem: { onChoose?($0) }, onConfirmed: { _, confirmed in onChoose?(NativeCardChoices.confirmedWire(confirmed)) },
+                                  onPicked: { _, free in onChoose?(NativeCardChoices.whenWire(free)) })
                         .id(run.id)
                 } else if let question {
                     if let decline = question.decline {
