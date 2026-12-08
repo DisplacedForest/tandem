@@ -73,7 +73,7 @@ extension ChatStore {
         let workerType = CompanionCurrentWork.shownWorkerType(reference)
         let title = CompanionTalkTools.clipped(card.title, CompanionTalkTools.titleLimit)
         let what = CompanionCurrentWork.words(workerType: workerType, phase: snapshot?.checkpoint.phase, title: title)
-        let phase = companionTalkPhase(card.status, state: snapshot?.state)
+        let phase = Self.companionTalkPhase(card.status, snapshot: snapshot)
         var spoken: [String: String] = [:]
         var buttonOnly: [String: String] = [:]
         var question: String?
@@ -105,14 +105,15 @@ extension ChatStore {
                                   changePending: reference.pendingChange != nil)
     }
 
-    private func companionTalkPhase(_ status: NativeTaskCardPresentation.Status, state: NativeTaskState?) -> CompanionTalkPhase {
+    nonisolated static func companionTalkPhase(_ status: NativeTaskCardPresentation.Status, snapshot: NativeTaskSnapshot?) -> CompanionTalkPhase {
+        let state = snapshot?.state
         switch status {
         case .preparing: return .starting
         case .queued: return state == .blocked ? .waitingToContinue : .going
         case .working: return .going
         case .stopping: return .stopping
         case .needsInput: return .waiting
-        case .completed: return .finished
+        case .completed: return snapshot.map { NativeTaskOutcome.shown($0) == .partial } == true ? .partlyFinished : .finished
         case .stopped: return .stopped
         case .failed: return .couldNotFinish
         case .setAside: return .setAside

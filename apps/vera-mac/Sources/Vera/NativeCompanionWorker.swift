@@ -54,6 +54,7 @@ struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {
     var title: String
     var outcome: String
     var reason: String? = nil
+    var action: String? = nil
 }
 
 struct NativeCompanionPending: Codable, Equatable, Hashable, Sendable {
@@ -89,9 +90,15 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dshRevision: String?
     var dsh: Bool?
     var dshOpening: String?
+    var undoneActions: [String]?
+    var effectsTracked: Bool?
+    var earlierUndone: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
+        case undoneActions = "undone_actions"
+        case effectsTracked = "effects_tracked"
+        case earlierUndone = "earlier_undone"
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
         case refusals = "refusals_read"
@@ -212,9 +219,30 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         return known.filter { refs.contains($0.n) }.sorted { $0.n < $1.n }.map { ["n": $0.n, "title": $0.label, "url": $0.url] }
     }
 
-    mutating func note(_ title: String, _ outcome: String, reason: String? = nil) {
+    static func actionIdentity(toolID: String, function: String, arguments: String) -> String {
+        let parsed = try? NativeJSONValue(any: JSONSerialization.jsonObject(with: Data(arguments.utf8), options: .fragmentsAllowed))
+        let canonical = parsed.map(NativeEffectProposal.canonicalArguments) ?? arguments
+        let body = NativeEffectProposal.canonicalArguments(.array([.string(toolID), .string(function), .string(canonical)]))
+        return SHA256.hash(data: Data(body.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var unresolvedActions: Set<String>? {
+        effectsTracked == true || undoneActions != nil ? Set(undoneActions ?? []) : nil
+    }
+
+    mutating func note(action: String, _ title: String, _ outcome: String, reason: String? = nil, alreadyDone: Bool = false) {
+        let finished = NativeTaskOutcome.finishedEffects.contains(outcome)
+        if unresolvedActions == nil && (!finished || effects.contains { !NativeTaskOutcome.finishedEffects.contains($0.outcome) }) {
+            earlierUndone = effects.contains { !NativeTaskOutcome.finishedEffects.contains($0.outcome) } ? true : nil
+            effectsTracked = true
+        }
+        if var undone = unresolvedActions {
+            if finished || alreadyDone { undone.remove(action) } else { undone.insert(action) }
+            undoneActions = undone.isEmpty ? nil : undone.sorted()
+            effectsTracked = true
+        }
         effects.append(NativeCompanionEffectNote(title: NativeCompanionWorker.cut(title, scalars: NativeCompanionWorker.noteScalars), outcome: outcome,
-                                                 reason: reason.map { NativeCompanionWorker.cut($0, scalars: NativeCompanionWorker.noteScalars) }))
+                                                 reason: reason.map { NativeCompanionWorker.cut($0, scalars: NativeCompanionWorker.noteScalars) }, action: action))
         if effects.count > NativeResourcePolicy.companionEffects { effects.removeFirst(effects.count - NativeResourcePolicy.companionEffects) }
     }
 }
@@ -710,9 +738,14 @@ enum NativeCompanionWorker {
         return body
     }
 
+    struct OutcomeReference: Sendable {
+        let task: String
+        let receipts: [String]
+    }
+
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
-                       notices: [String] = []) throws -> NativeTaskStepResult {
+                       notices: [String] = [], reference: OutcomeReference? = nil) throws -> NativeTaskStepResult {
         let title = cut(assignment.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", scalars: NativeResourcePolicy.headingCharacters)
         var done = checkpoint
         done.pending = nil
@@ -731,6 +764,13 @@ enum NativeCompanionWorker {
             var result: [String: Any] = ["kind": "companion_report", "query": assignment, "title": title, "report": body,
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
+            if let reference {
+                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), undoneActions: checkpoint.unresolvedActions,
+                                                      stopped: stop != nil || checkpoint.earlierUndone == true || checkpoint.finishing == true,
+                                                      notices: !notices.isEmpty)
+                result["outcome"] = NativeTaskOutcome(status: status, summary: summary, task: reference.task, artifact: keep == true ? reference.task : nil,
+                                                      sources: checkpoint.cited(body).count, receipts: lean ? [] : reference.receipts).object
+            }
             if let keep { result["shape"] = NativeCompanionShape.decide(keep: keep, text: body); result["keep"] = keep }
             if let why, !lean { result["why"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(why)) }
             if let stop {
@@ -827,6 +867,10 @@ struct NativeCompanionResultRoom: Equatable, Sendable {
 
 struct NativeCompanionRun {
     let task: NativeTaskRecord
+    func outcomeReference() -> NativeCompanionWorker.OutcomeReference {
+        let receipts = ((try? environment.ledger.records(taskID: task.id)) ?? []).filter { $0.state == .completed }.map(\.digest)
+        return NativeCompanionWorker.OutcomeReference(task: task.id, receipts: receipts)
+    }
     let dot: NativeCompanionTaskPayload
     let context: NativeCompanionWorkerContext
     let environment: NativeCompanionWorkerEnvironment
@@ -1171,9 +1215,14 @@ struct NativeCompanionRun {
         if checkpoint.keep == nil {
             checkpoint.keep = try await classify(checkpoint)
         }
-        let notices = [NativeReadOnlyRun.undone(checkpoint.effects.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
-                       NativeCompanionWorker.notRunLine(checkpoint.effects)].compactMap { $0 }
-        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices)
+        let unresolved = checkpoint.effects.filter { note in
+            guard let action = note.action, let undone = checkpoint.unresolvedActions else { return true }
+            return undone.contains(action)
+        }
+        let notices = [NativeReadOnlyRun.undone(unresolved.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
+                       NativeCompanionWorker.notRunLine(unresolved)].compactMap { $0 }
+        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices,
+                                                reference: outcomeReference())
     }
 
     func classify(_ checkpoint: NativeCompanionCheckpoint) async throws -> Bool {
@@ -1326,17 +1375,26 @@ struct NativeCompanionRun {
         return NativeTaskStop(reason: reason, step: step, earlier: NativeCompanionWorker.earlierLine(done: done, unsure: unsure))
     }
 
+    func actionIdentity(_ call: NativeTaskGenerationToolCall, proposal: NativeEffectProposal? = nil) -> String {
+        let tool = context.tools.first { $0.name == call.name }
+        let arguments = tool.flatMap { try? $0.validatedArguments(call.arguments) }
+            .map { NativeEffectProposal.canonicalArguments(.object($0)) } ?? call.arguments
+        return NativeCompanionCheckpoint.actionIdentity(toolID: proposal?.toolID ?? tool?.id ?? call.name,
+                                                       function: proposal?.function ?? tool?.name ?? call.name, arguments: proposal?.argumentsJSON ?? arguments)
+    }
+
     func handOff(_ checkpoint: inout NativeCompanionCheckpoint, call: NativeTaskGenerationToolCall, title: String, action: NativeActionClass?,
                  why: NativeRuleWhy?) throws -> NativeTaskStepResult {
         let reason = why ?? NativeRuleWhy(kind: .unsaved, action: action ?? .otherChanges, handsOff: true)
-        checkpoint.note(title, "handed to you")
+        checkpoint.note(action: actionIdentity(call), title, "handed to you")
         checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(reason)))
         let effects = NativeCompanionWorker.effectsLine(checkpoint)
         let text = CompanionSavedText.sanitized(NativeCompanionWorker.handOffText(title: title, why: reason, places: places,
                                                                                   companion: nil) + effects)
         let stop = stopped(NativeTaskStop.left, call: call, record: nil, title: title, checkpoint)
         return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text,
-                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop)
+                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop,
+                                                reference: outcomeReference())
     }
 
     func answerOutstanding(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
@@ -1363,7 +1421,7 @@ struct NativeCompanionRun {
         }
         func count(_ problem: NativeToolCallProblem, title: String) {
             let answer = repairs.answer(problem, key: repairKey)
-            if repairs.isClosed(repairKey) { checkpoint.note(title, NativeToolRepair.neverRanOutcome, reason: NativeToolRepair.reason(problem.fault)) }
+            if repairs.isClosed(repairKey) { checkpoint.note(action: actionIdentity(call), title, NativeToolRepair.neverRanOutcome, reason: NativeToolRepair.reason(problem.fault)) }
             refuse(answer)
         }
         guard let definition = definition(named: call.name) else {
@@ -1373,7 +1431,7 @@ struct NativeCompanionRun {
         }
         if let refusal = readOnlyRefusal(definition) {
             let arguments = (try? definition.validatedArguments(call.arguments)) ?? [:]
-            checkpoint.note(NativeCompanionWorker.describe(definition, arguments), NativeReadOnlyRun.outcome, reason: unasked(definition, arguments))
+            checkpoint.note(action: actionIdentity(call), NativeCompanionWorker.describe(definition, arguments), NativeReadOnlyRun.outcome, reason: unasked(definition, arguments))
             checkpoint.answer(call, NativeCompanionWorker.message(refusal))
             return nil
         }
@@ -1392,7 +1450,7 @@ struct NativeCompanionRun {
             if gate == .allowed {
                 try await read(call, definition, arguments, &checkpoint)
             } else {
-                checkpoint.note(NativeCompanionWorker.describe(definition, arguments), "not done", reason: gate.reason)
+                checkpoint.note(action: actionIdentity(call), NativeCompanionWorker.describe(definition, arguments), "not done", reason: gate.reason)
                 checkpoint.answer(call, NativeCompanionWorker.message(gate.sentence))
             }
             return nil
@@ -1412,7 +1470,7 @@ struct NativeCompanionRun {
         let fault = NativeToolRepair.named(NativeToolRepair.handlerFault(message), definition, raw: call.arguments)
         let answer = repairs.answer(fault, key: call.name)
         if repairs.isClosed(call.name) {
-            checkpoint.note(NativeToolRepair.described(definition, raw: call.arguments), NativeToolRepair.neverRanOutcome,
+            checkpoint.note(action: actionIdentity(call), NativeToolRepair.described(definition, raw: call.arguments), NativeToolRepair.neverRanOutcome,
                             reason: NativeToolRepair.reason(fault.fault))
             checkpoint.finishing = true
         }
@@ -1436,6 +1494,11 @@ struct NativeCompanionRun {
                 var requested: String?
                 if case .string(let address)? = arguments["url"] { requested = address.trimmingCharacters(in: .whitespacesAndNewlines) }
                 let value = checkpoint.numbered(raw, definition: definition, requested: requested)
+                if !NativeToolLoop.resultFailed(raw, toolName: definition.name), var undone = checkpoint.unresolvedActions {
+                    undone.remove(actionIdentity(call))
+                    checkpoint.undoneActions = undone.isEmpty ? nil : undone.sorted()
+                    checkpoint.effectsTracked = true
+                }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return
             } catch {
@@ -1466,7 +1529,7 @@ struct NativeCompanionRun {
         if let existing = try environment.ledger.record(taskID: task.id, idempotencyKey: key) {
             switch existing.state {
             case .completed:
-                checkpoint.note(title, NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) ? "failed" : "done")
+                checkpoint.note(action: actionIdentity(call, proposal: existing.proposal), title, NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) ? "failed" : "done")
                 checkpoint.answer(call, NativeCompanionWorker.bounded(existing.receipt ?? .null,
                                                                       bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
@@ -1482,11 +1545,11 @@ struct NativeCompanionRun {
         let earlier = try NativeCompanionWorker.earlier(environment.ledger, taskID: task.id, key: key, definition: definition, arguments: arguments)
         switch earlier {
         case .declined:
-            checkpoint.note(title, "declined")
+            checkpoint.note(action: actionIdentity(call), title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
             return nil
         case .happened:
-            checkpoint.note(title, "not done", reason: NativeCompanionWorker.alreadyHappenedReason)
+            checkpoint.note(action: actionIdentity(call), title, "not done", reason: NativeCompanionWorker.alreadyHappenedReason, alreadyDone: true)
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.alreadyHappenedAnswer))
             return nil
         case .unsure(let open):
@@ -1497,14 +1560,14 @@ struct NativeCompanionRun {
         let afterDecline = earlier == .asks
         if let preflight = definition.preflight {
             do { try preflight(arguments) } catch {
-                checkpoint.note(title, "not done")
+                checkpoint.note(action: actionIdentity(call), title, "not done")
                 checkpoint.answer(call, NativeCompanionWorker.message("Not done: \(error.localizedDescription)"))
                 return nil
             }
         }
         let gate = try await restriction(definition, arguments, key: key, &checkpoint)
         if gate == .ruledOut {
-            checkpoint.note(title, "not done", reason: gate.reason)
+            checkpoint.note(action: actionIdentity(call), title, "not done", reason: gate.reason)
             checkpoint.answer(call, NativeCompanionWorker.message(gate.sentence))
             return nil
         }
@@ -1577,7 +1640,7 @@ struct NativeCompanionRun {
         if stopProbe() {
             try? environment.ledger.markUncertain(digest: record.digest, reason: "stopped")
             try? environment.ledger.observe(digest: record.digest, .absent)
-            checkpoint.note(title, "not done")
+            checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.stoppedBeforeRun))
             return try progress(checkpoint)
         }
@@ -1613,7 +1676,7 @@ struct NativeCompanionRun {
                 return try await reconcile(uncertain, call: call, definition: definition, &checkpoint)
             }
             try environment.ledger.settle(digest: record.digest, receipt: value, modelClaim: nil)
-            checkpoint.note(title, NativeCompanionWorker.ranWithFailure(value) ? "failed" : "done")
+            checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, NativeCompanionWorker.ranWithFailure(value) ? "failed" : "done")
             checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: limit))
             return nil
         } catch {
@@ -1621,7 +1684,7 @@ struct NativeCompanionRun {
                                                        unsureAfterBoundary: true)
             if outcome == .uncertain("stopped"), stopProbe() || heldProbe() || Task.isCancelled {
                 try? environment.ledger.markUncertain(digest: record.digest, reason: "stopped")
-                checkpoint.note(title, "unconfirmed")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "unconfirmed")
                 checkpoint.answer(call, NativeCompanionWorker.message("Stopped by the person before a result came back."))
                 return try progress(checkpoint)
             }
@@ -1629,16 +1692,16 @@ struct NativeCompanionRun {
                 try environment.ledger.markUncertain(digest: record.digest, reason: reason)
                 try environment.ledger.observe(digest: record.digest, .absent)
                 if case .invalidArguments? = error as? NativeToolError {
-                    checkpoint.note(title, "not done")
+                    checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                     countFault(call, definition, error.localizedDescription, &checkpoint)
                     return nil
                 }
                 if let refusal = error as? NativeRuleRefusal {
-                    checkpoint.note(title, "not done", reason: sentence(refusal.why))
+                    checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done", reason: sentence(refusal.why))
                     checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(refusal.why)))
                     return nil
                 }
-                checkpoint.note(title, "not done")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                 checkpoint.answer(call, NativeCompanionWorker.message("Not done: \(error.localizedDescription)"))
                 return nil
             }
@@ -1659,19 +1722,19 @@ struct NativeCompanionRun {
             return try handOff(&checkpoint, call: call, title: title, action: action, why: why)
         case .ruleAsks where why != nil:
             guard let why else { return nil }
-            checkpoint.note(title, "not done", reason: sentence(why))
+            checkpoint.note(action: actionIdentity(call), title, "not done", reason: sentence(why))
             checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(why)))
         case .declined:
-            checkpoint.note(title, "declined")
+            checkpoint.note(action: actionIdentity(call), title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
         case .expired:
-            checkpoint.note(title, "not done")
+            checkpoint.note(action: actionIdentity(call), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: the approval expired. Propose it again only if it is still needed."))
         case .staleRules, .staleGrants, .grantSpent:
-            checkpoint.note(title, "not done")
+            checkpoint.note(action: actionIdentity(call), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: the person's rules or folder access changed. Propose it again only if it is still needed."))
         case .digestMismatch, .notFound, .alreadySettled, .ruleAsks, .instructionSpent:
-            checkpoint.note(title, "not done")
+            checkpoint.note(action: actionIdentity(call), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("Not run: this action was not approved as proposed."))
         }
         return nil
@@ -1683,12 +1746,12 @@ struct NativeCompanionRun {
             NativeCompanionWorker.describe(definitionTitle, (try? definitionTitle.validatedArguments(call.arguments)) ?? [:])
         } ?? record.proposal.function
         if case .object(let fields)? = record.receipt, case .string(let observed)? = fields["observed"], observed == "absent" {
-            checkpoint.note(title, "not done")
+            checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
             checkpoint.answer(call, NativeCompanionWorker.message("This did not happen. Propose it again only if it is still needed; it will need the usual approval."))
             return nil
         }
         if readOnlyRefusal(record.proposal) != nil {
-            checkpoint.note(title, "unconfirmed")
+            checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "unconfirmed")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeReadOnlyRun.unchecked))
             return nil
         }
@@ -1700,11 +1763,11 @@ struct NativeCompanionRun {
             try environment.ledger.observe(digest: record.digest, observation)
             switch observation {
             case .applied(let receipt):
-                checkpoint.note(title, "done")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "done")
                 checkpoint.answer(call, NativeCompanionWorker.bounded(receipt, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
             case .absent:
-                checkpoint.note(title, "not done")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                 checkpoint.answer(call, NativeCompanionWorker.message("This did not happen. Propose it again only if it is still needed; it will need the usual approval."))
                 return nil
             case .unknown:
@@ -1764,7 +1827,7 @@ struct NativeCompanionRun {
             let title = pending.title ?? record.proposal.function
             switch record.state {
             case .completed:
-                checkpoint.note(title, NativeCompanionWorker.ranWithFailure(record.receipt ?? .null) ? "failed" : "done")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, NativeCompanionWorker.ranWithFailure(record.receipt ?? .null) ? "failed" : "done")
                 checkpoint.answer(call, NativeCompanionWorker.bounded(record.receipt ?? .null,
                                                                       bytes: NativeCompanionWorker.remainingLimit(checkpoint, cap: NativeResourcePolicy.companionAnswerBytes, budget: environment.budget)))
                 return nil
@@ -1774,7 +1837,7 @@ struct NativeCompanionRun {
                 break
             }
             if let refusal = readOnlyRefusal(record.proposal) {
-                checkpoint.note(title, NativeReadOnlyRun.outcome)
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, NativeReadOnlyRun.outcome)
                 checkpoint.answer(call, NativeCompanionWorker.message(refusal))
                 return nil
             }
@@ -1799,7 +1862,7 @@ struct NativeCompanionRun {
                     let drafts = NativeCardChoices.records(.never, subject: shown, place: cardPlace(standing), originMessageID: nil)
                     if !drafts.isEmpty { _ = environment.saveRules(drafts) }
                 }
-                checkpoint.note(title, "declined")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "declined")
                 checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
                 return nil
             }
@@ -1815,13 +1878,13 @@ struct NativeCompanionRun {
             }
             guard let definition = definition(named: call.name), let arguments = try? definition.validatedArguments(call.arguments),
                   NativeEffectProposal.canonicalArguments(.object(arguments)) == record.proposal.argumentsJSON, definition.id == record.proposal.toolID else {
-                checkpoint.note(title, "not done")
+                checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                 checkpoint.answer(call, NativeCompanionWorker.message("Not run: this action is no longer available as approved."))
                 return nil
             }
             if let preflight = definition.preflight {
                 do { try preflight(arguments) } catch {
-                    checkpoint.note(title, "not done")
+                    checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                     checkpoint.answer(call, NativeCompanionWorker.message("Not done: \(error.localizedDescription)"))
                     return nil
                 }
@@ -1832,7 +1895,7 @@ struct NativeCompanionRun {
             if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
                 guard environment.now() <= record.proposal.expiresAt || record.proposal.turnID != nil else {
                     if record.state == .proposed { try? environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
-                    checkpoint.note(title, "not done")
+                    checkpoint.note(action: actionIdentity(call, proposal: record.proposal), title, "not done")
                     checkpoint.answer(call, NativeCompanionWorker.message("Not run: this approval expired, so nothing was saved."))
                     return nil
                 }
@@ -1861,22 +1924,23 @@ struct NativeCompanionRun {
                                       why: approved.why, &checkpoint)
         case "reconcile":
             guard let digest = pending.digest, let call = call(pending.callID, checkpoint) else { return nil }
+            let proposal = (try? environment.ledger.record(digest: digest))?.proposal
             let title = pending.title ?? "an earlier step"
             switch action {
             case "it_happened":
                 try? environment.ledger.observe(digest: digest, .applied(.object(["confirmed_by": .string("person")])))
-                checkpoint.note(title, "done, confirmed by you")
+                checkpoint.note(action: actionIdentity(call, proposal: proposal), title, "done, confirmed by you")
                 checkpoint.answer(call, NativeCompanionWorker.message("The person checked and confirmed this happened. Do not repeat it."))
                 return nil
             case "it_did_not":
                 try? environment.ledger.observe(digest: digest, .absent)
-                checkpoint.note(title, "not done")
+                checkpoint.note(action: actionIdentity(call, proposal: proposal), title, "not done")
                 checkpoint.answer(call, NativeCompanionWorker.message("The person checked and this did not happen. Propose it again only if it is still needed; it will need the usual approval."))
                 return nil
             case "stop":
                 let stop = stopped(NativeTaskStop.unconfirmed, call: call, record: try? environment.ledger.record(digest: digest), title: title,
                                    checkpoint)
-                checkpoint.note(title, "unconfirmed")
+                checkpoint.note(action: actionIdentity(call, proposal: proposal), title, "unconfirmed")
                 for remaining in checkpoint.outstandingCalls {
                     checkpoint.answer(remaining, NativeCompanionWorker.message("Not run: the person asked to stop."))
                 }
@@ -1884,7 +1948,7 @@ struct NativeCompanionRun {
                 return try await conclude(&checkpoint, text: text, stop: stop)
             default:
                 if let record = try environment.ledger.record(digest: digest), readOnlyRefusal(record.proposal) != nil {
-                    checkpoint.note(title, "unconfirmed")
+                    checkpoint.note(action: actionIdentity(call, proposal: proposal), title, "unconfirmed")
                     checkpoint.answer(call, NativeCompanionWorker.message(NativeReadOnlyRun.unchecked))
                     return nil
                 }

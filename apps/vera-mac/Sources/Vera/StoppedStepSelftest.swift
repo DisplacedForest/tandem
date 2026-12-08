@@ -108,7 +108,7 @@ extension SelfTest {
         try require(carriedOn["stop"] == nil && (carriedOn["report"] as? String ?? "").hasPrefix("Finished the assignment."),
                     "A decline no longer stops the work: it carries on to the model's own answer")
         var olderCheckpoint = NativeCompanionCheckpoint()
-        olderCheckpoint.note("Water a bed", "declined")
+        olderCheckpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), "Water a bed", "declined")
         let olderStep = try NativeCompanionWorker.report(olderCheckpoint, assignment: "Water the north bed", text: "Stopped because you declined: Water a bed.",
                                                          keep: true, stop: NativeTaskStop(reason: NativeTaskStop.declined, step: "Water a bed\n" + card, earlier: nil))
         let declinedResult = try NativeTaskStore.object(olderStep.result ?? NativeTaskStore.emptyObject)

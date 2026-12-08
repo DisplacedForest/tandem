@@ -178,6 +178,43 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    enum Completion: Equatable, Sendable {
+        case stopped, needsYou, partly, done
+
+        var title: String {
+            switch self {
+            case .stopped: return NativeTaskCardPresentation.workStopped
+            case .needsYou: return RefusalCopy.needsYou
+            case .partly: return NativeTaskCardPresentation.partlyDoneTitle
+            case .done: return "Work done"
+            }
+        }
+
+        var icon: InterfaceIcon {
+            switch self {
+            case .stopped, .partly: return .stopped
+            case .needsYou: return .needsYou
+            case .done: return .done
+            }
+        }
+
+        var glyph: OngoingWorkItem.Glyph {
+            switch self {
+            case .stopped, .partly: return .partly
+            case .needsYou: return .needsYou
+            case .done: return .done
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .stopped, .partly: return "stop.circle"
+            case .needsYou: return "questionmark.circle"
+            case .done: return "checkmark.circle"
+            }
+        }
+    }
+
     var id: String
     var title: String
     var status: Status
@@ -200,8 +237,10 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var canPickUp: Bool? = nil
     var scheduled: Bool? = nil
     var notStarted: Bool? = nil
+    var leftUndone: Bool? = nil
 
     static let workStopped = "Work stopped"
+    static let partlyDoneTitle = "Partly done"
     static let waitingTitle = "Waiting to reconnect"
     static let waitingLine = "Saved here. It carries on when Tandem reconnects."
     static let notStartedTitle = "Hasn't started yet"
@@ -219,7 +258,18 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var stoppedHere: Bool { stoppedStep.map { $0.reason != NativeTaskStop.left } ?? false }
     var needsYou: Bool { isCompanion && status == .completed && !stoppedHere && (why != nil || stoppedStep != nil) }
 
-    func listState(_ otherwise: String) -> String { needsYou || stoppedHere ? statusTitle : otherwise }
+    var completion: Completion? {
+        guard isCompanion && status == .completed else { return nil }
+        return stoppedHere ? .stopped : needsYou ? .needsYou : leftUndone == true ? .partly : .done
+    }
+
+    var partlyDone: Bool { completion == .partly }
+
+    var listGlyph: OngoingWorkItem.Glyph {
+        completion?.glyph ?? OngoingWork.presentation(status: status, document: isDocument, hasArtifact: false).glyph
+    }
+
+    func listState(_ otherwise: String) -> String { completion != nil && completion != .done ? statusTitle : otherwise }
     var statusTitle: String {
         if notStarted == true { return Self.notStartedTitle }
         if asksRetry { return Status.failed.title }
@@ -247,13 +297,13 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         case .working: return "Working on it"
         case .stopping: return "Stopping the work"
         case .stopped: return Self.workStopped
-        case .completed: return stoppedHere ? Self.workStopped : needsYou ? RefusalCopy.needsYou : "Work done"
+        case .completed: return completion?.title ?? "Work done"
         case .needsInput: return "Needs your answer"
         case .queued, .failed, .setAside, .newer: return status.title(document: false)
         }
     }
     var statusIcon: InterfaceIcon {
-        notStarted == true ? .scheduled : needsYou ? .needsYou : stoppedHere ? Status.stopped.icon : status.icon(document: isDocument)
+        notStarted == true ? .scheduled : completion?.icon ?? status.icon(document: isDocument)
     }
     var stopTitle: String { notStarted == true ? "Stop" : readsAsWork ? "Stop work" : isDocument ? "Stop writing" : "Stop research" }
 }

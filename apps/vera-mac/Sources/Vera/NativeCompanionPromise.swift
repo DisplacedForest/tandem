@@ -32,6 +32,7 @@ enum NativeCompanionPromise {
         changed.event = "failed"
         changed.checkpoint = try checkpoint.encoded()
         changed.data = try NativeTaskStore.canonical(["message": nothingDone, "reason": "worker_error"])
+        changed.result = try NativeTaskOutcome.restated(result.result, as: .failed)
         return changed
     }
 

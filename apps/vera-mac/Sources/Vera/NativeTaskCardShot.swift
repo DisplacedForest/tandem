@@ -48,18 +48,35 @@ enum NativeTaskCardShot {
                       PulseSource(n: 2, title: "Account reference", url: "https://name:secret@example.com/reference")])
     }
 
+    static func unfinishedWork() -> some View {
+        VStack(spacing: 12) {
+            ForEach(OngoingWorkFixture.unfinishedReferences()) { reference in
+                OngoingWorkCard(item: OngoingWork.item(reference), action: {})
+            }
+        }
+        .padding(20)
+    }
+
     static func render(view: String, to path: String, appearance: String) {
         let scheme: ColorScheme = appearance == "light" ? .light : .dark
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let narrow = view.hasSuffix("-narrow")
         let variant = narrow ? String(view.dropLast("-narrow".count)) : view
         let content: AnyView
-        if variant == "task-card-report" || variant == "task-card-report-unsafe" {
+        if variant == "work-list-unfinished" {
+            content = AnyView(unfinishedWork())
+        } else if variant == "task-card-report" || variant == "task-card-report-unsafe" {
             content = AnyView(NativeResearchReportView(artifact: variant.hasSuffix("-unsafe") ? unsafeReport : report))
         } else {
             content = AnyView(NativeTaskCardShotSurface(variant: variant))
         }
-        let size = NSSize(width: narrow ? 620 : 1000, height: 760)
+        let size: NSSize
+        if variant == "work-list-unfinished" {
+            let sizing = NSHostingView(rootView: content.frame(width: 440))
+            size = NSSize(width: 440, height: sizing.fittingSize.height)
+        } else {
+            size = NSSize(width: narrow ? 620 : 1000, height: 760)
+        }
         let hosting = NSHostingView(rootView: content
             .frame(width: size.width, height: size.height)
             .background(Theme.bg)
@@ -147,6 +164,14 @@ struct NativeTaskCardShotSurface: View {
             result.milestone = "Stopped before this step: Pay the renewal invoice."
             result.canCancel = false
             result.why = NativeRuleWhy(kind: .held, action: .payments, handsOff: true, item: .payments)
+        case "task-card-partly-done":
+            result.title = "Get the seed swap ready"
+            result.workerType = "companion"
+            result.status = .completed
+            result.milestone = ""
+            result.answer = "The table plan and sign-up sheet are ready. The volunteer email wasn't sent because you declined it."
+            result.leftUndone = true
+            result.canCancel = false
         case "task-card-offline":
             break
         case "task-card-document":
@@ -246,7 +271,9 @@ struct NativeTaskCardShotSurface: View {
             .padding(.bottom, 12)
             HStack {
                 Spacer(minLength: 100)
-                Text("Compare insulation options for the workshop. I need costs and tradeoffs.")
+                Text(variant == "task-card-partly-done"
+                     ? "Get the seed swap ready: plan the tables, make the sign-up sheet and email the volunteers."
+                     : "Compare insulation options for the workshop. I need costs and tradeoffs.")
                     .font(.system(size: 14))
                     .padding(14)
                     .foregroundStyle(Theme.textPrimary)
@@ -254,23 +281,26 @@ struct NativeTaskCardShotSurface: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14))
             }
             VStack(alignment: .leading, spacing: 12) {
-                Text(card.isDocument ? "I'll write that up. We can keep talking here." : "I'll look into that. We can keep talking here.")
+                Text(variant == "task-card-partly-done" ? "I'm on it."
+                     : card.isDocument ? "I'll write that up. We can keep talking here." : "I'll look into that. We can keep talking here.")
                     .font(.system(size: 14))
                 NativeDisplayBlocksView(
                     blocks: blocks, engineConfigured: variant != "task-card-offline",
                     onCancel: { _ in }, onRetry: { _ in }, onDecide: { _, _ in })
             }
-            HStack {
-                Spacer()
-                Text("While that's running, help me plan the measurements.")
+            if variant != "task-card-partly-done" {
+                HStack {
+                    Spacer()
+                    Text("While that's running, help me plan the measurements.")
+                        .font(.system(size: 14))
+                        .padding(14)
+                        .foregroundStyle(Theme.textPrimary)
+                        .background(Theme.userBubble)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+                Text("Start with the wall lengths and ceiling height. Note the doors and windows separately.")
                     .font(.system(size: 14))
-                    .padding(14)
-                    .foregroundStyle(Theme.textPrimary)
-                    .background(Theme.userBubble)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
             }
-            Text("Start with the wall lengths and ceiling height. Note the doors and windows separately.")
-                .font(.system(size: 14))
             Spacer(minLength: 0)
         }
         .foregroundStyle(Theme.textPrimary)

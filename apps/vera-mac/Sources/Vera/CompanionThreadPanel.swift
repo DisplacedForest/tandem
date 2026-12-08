@@ -221,12 +221,11 @@ struct CompanionThreadPanel: View {
     }
 
     private func activityRow(_ item: CompanionActivityItem) -> some View {
-        let glyph = OngoingWork.presentation(status: item.status, document: item.isDocument, hasArtifact: item.hasArtifact).glyph
         let new = CompanionOverviewModel.isNew(item, since: newSince)
         let line = item.line
         return Button { navigationError = nil; selectedID = item.id } label: {
             HStack(spacing: 10) {
-                OngoingWorkGlyph(glyph: glyph)
+                OngoingWorkGlyph(glyph: item.glyph)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.warmTextPrimary)
                         .lineLimit(2).multilineTextAlignment(.leading)

@@ -1,7 +1,7 @@
 import Foundation
 
 enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
-    case starting, going, waitingToContinue, stopping, waiting, finished, stopped, couldNotFinish, setAside, newer
+    case starting, going, waitingToContinue, stopping, waiting, finished, partlyFinished, stopped, couldNotFinish, setAside, newer
 
     var words: String {
         switch self {
@@ -11,6 +11,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
         case .stopping: return "stopping"
         case .waiting: return "waiting for an answer"
         case .finished: return "finished"
+        case .partlyFinished: return "partly finished, with something left undone"
         case .stopped: return "stopped"
         case .couldNotFinish: return "couldn't finish"
         case .setAside: return "put aside"
@@ -21,7 +22,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
     var ongoing: Bool {
         switch self {
         case .starting, .going, .waitingToContinue, .stopping, .waiting, .setAside, .newer: return true
-        case .finished, .stopped, .couldNotFinish: return false
+        case .finished, .partlyFinished, .stopped, .couldNotFinish: return false
         }
     }
 }

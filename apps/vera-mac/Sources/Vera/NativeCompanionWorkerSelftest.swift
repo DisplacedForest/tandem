@@ -1309,7 +1309,7 @@ extension SelfTest {
                     "Declining that one too finishes the work with neither step run")
 
         var checkpoint = NativeCompanionCheckpoint()
-        checkpoint.note("Run a command: make build", "failed")
+        checkpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), "Run a command: make build", "failed")
         try require(NativeCompanionWorker.effectsLine(checkpoint).contains("may have changed") && !NativeCompanionWorker.effectsLine(checkpoint).contains("Nothing was changed"),
                     "A failed command is reported as something that may have changed, never as nothing")
     }

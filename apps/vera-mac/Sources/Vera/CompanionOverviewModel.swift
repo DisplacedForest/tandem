@@ -20,6 +20,11 @@ struct CompanionActivityItem: Identifiable, Equatable, Sendable {
     var cadence: String? = nil
     var canSetAside = false
     var canPickUp = false
+    var completion: NativeTaskCardPresentation.Completion? = nil
+
+    var glyph: OngoingWorkItem.Glyph {
+        completion?.glyph ?? OngoingWork.presentation(status: status, document: isDocument, hasArtifact: hasArtifact).glyph
+    }
 
     var line: String { cadence ?? state }
     var needsDecision: Bool { status == .needsInput }
@@ -88,7 +93,8 @@ struct CompanionOverviewModel: Equatable, Sendable {
         let state = card.listState(card.status == .completed && hasArtifact ? "Ready to open" : card.statusTitle)
         return CompanionActivityItem(id: reference.id.uuidString, title: card.title, state: state, status: card.status,
                                      isDocument: document, hasArtifact: hasArtifact, decision: decision, date: date, source: .task(reference.id),
-                                     canOpen: true, canStop: card.canCancel, canSetAside: card.canSetAside == true, canPickUp: card.canPickUp == true)
+                                     canOpen: true, canStop: card.canCancel, canSetAside: card.canSetAside == true, canPickUp: card.canPickUp == true,
+                                     completion: card.completion)
     }
 
     static func runStatus(_ outcome: NativeScheduleOutcome) -> NativeTaskCardPresentation.Status {
