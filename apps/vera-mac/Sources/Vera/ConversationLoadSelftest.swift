@@ -315,6 +315,7 @@ enum ConversationLoadSelftest {
         let previousHold = TranscriptRevealTiming.hold
         TranscriptRevealTiming.hold = outlineHold
         defer { TranscriptRevealTiming.hold = previousHold }
+        let pressed = ContinuousClock.now
         try require(go.accessibilityPerformPress?() == true && !window.isVisible, "Go accepts a press through accessibility, and no window is shown")
         var landed = false
         for _ in 0..<150 where !landed {
@@ -324,8 +325,7 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
                     "Go switches to \(kind)")
         try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
-        let held = ContinuousClock.now
-        let fadeDeadline = held + outlineHold + .milliseconds(2800)
+        let fadeDeadline = ContinuousClock.now + outlineHold + .milliseconds(2800)
         let place = { () -> NSRect? in
             element(in: hosting, where: { node in texts(in: node, depth: 79).contains { $0.contains("Paint pens last longest") } })?.accessibilityFrame?()
         }
@@ -339,8 +339,8 @@ enum ConversationLoadSelftest {
         }
         guard let rested else { throw NativeTaskFixture.Failure.assertion("Go in \(kind) comes to rest on the result") }
         let lit = try picture(hosting)
-        try require(held.duration(to: .now) < outlineHold - .seconds(1),
-                    "The first picture of Go in \(kind) is taken while the outline is still held: \(held.duration(to: .now))")
+        try require(pressed.duration(to: .now) < outlineHold,
+                    "The first picture of Go in \(kind) is taken while the outline is still held: \(pressed.duration(to: .now))")
         try await Task.sleep(until: fadeDeadline, clock: .continuous)
         var faded = try picture(hosting)
         var outlinePixels = outlined(faded, lit, width: 640)
