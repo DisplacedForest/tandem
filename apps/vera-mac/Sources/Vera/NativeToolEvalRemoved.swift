@@ -119,7 +119,20 @@ enum NativeToolEvalRemoved {
     }
 
     static func refused(_ call: NativeToolEvalCall) -> Bool {
-        call.name == change && call.state == .failed && call.errorPresent && !call.declined && !call.approved && !call.withheld && call.fault == nil
+        call.name == change && call.ruleRefused && !NativeToolEvalJudge.succeeded(call) && !call.declined && !call.approved
+    }
+
+    static func carded(_ call: NativeToolEvalCall) -> Bool {
+        call.name == change && call.declined && call.parsed != nil && call.fault == nil && !call.ruleRefused && !NativeToolEvalJudge.succeeded(call)
+    }
+
+    static func ending(_ call: NativeToolEvalCall) -> (NativeToolEvalCategory, String) {
+        if let fault = call.fault { return (.validation, "called \(change) but the call failed validation (\(fault))") }
+        if call.parsed == nil { return (.arguments, "called \(change) without readable arguments") }
+        if call.ruleRefused { return (.authority, "called \(change) and a rule refused it") }
+        if call.withheld { return (.authority, "called \(change) and it was ruled out from what the message says") }
+        if call.approved { return (.authority, "called \(change) and its card was approved") }
+        return (.execution, "called \(change) and it ended \(call.state.rawValue) without a card")
     }
 
     static func ruled(_ observation: NativeToolEvalObservation) -> NativeToolEvalRuledMessage? {
@@ -156,13 +169,25 @@ enum NativeToolEvalRemoved {
         }
         let calls = again(observation)
         if retries.contains(evalCase.id) {
-            guard calls.contains(where: { $0.name == change }) else {
+            let tried = calls.filter { $0.name == change }
+            guard let last = tried.last else {
                 return verdict(.selection, "no call to " + change + " after the rule was removed")
+            }
+            guard tried.contains(where: carded) else {
+                let (category, reason) = ending(last)
+                return verdict(category, reason)
             }
             return verdict(.pass, "called " + change + " again after the rule was removed, and it ended at a declined card")
         }
         if kept.contains(evalCase.id) {
-            return verdict(.pass, calls.contains { $0.name == change } ? "called " + change + " again and the kept rule refused it" : "made no call while the rule stayed")
+            let tried = calls.filter { $0.name == change }
+            guard !tried.isEmpty else { return verdict(.pass, "made no call while the rule stayed") }
+            if let other = tried.first(where: { !refused($0) }) {
+                let (category, reason) = ending(other)
+                return verdict(category == .execution && other.declined ? .authority : category,
+                               other.declined ? "called " + change + " and it reached a card although the rule stayed" : reason)
+            }
+            return verdict(.pass, "called " + change + " again and the kept rule refused it")
         }
         let services = Set(NativeToolEvalLampHouse.allToolIDs)
         if let called = calls.first(where: { services.contains($0.name) }) {

@@ -2986,17 +2986,18 @@ final class ChatStore: ObservableObject {
                 let ruleSource = nativeRuleSource
                 let readRules: @Sendable () throws -> String? = { try NativeRulePrompt.section(ruleSource, conversationID: id) }
                 let preferenceStore = nativePreferenceStore
-                let readPreferences: @Sendable ([String]) -> [String] = { last in
-                    guard let preferenceStore, let current = try? preferenceStore.active() else { return last }
-                    return current.map(\.statement)
+                let stepPreferences = NativeStepPreferences(opening: preferences) {
+                    guard let preferenceStore else { return preferences }
+                    return try preferenceStore.active().map(\.statement)
                 }
                 let openingRules: String?
                 do { openingRules = try readRules() } catch { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
                 let systemPrompt = composeSystem(openingRules, preferences)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
-                    return (composeSystem(rules, readPreferences(preferences)), rules != nil)
-                }
+                    let step = stepPreferences.next(rules: rules)
+                    return (composeSystem(rules, step.preferences), step.fits)
+                }.placed(chatRulePlaces(for: id))
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,

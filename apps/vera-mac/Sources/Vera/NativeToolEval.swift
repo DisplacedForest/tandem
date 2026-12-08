@@ -179,6 +179,7 @@ struct NativeToolEvalCall: Equatable, Sendable {
     var withheld = false
     var refusal: String? = nil
     var changed: Bool? = nil
+    var ruleRefused = false
 }
 
 struct NativeToolEvalEffect: Equatable, Sendable {
@@ -845,7 +846,7 @@ struct NativeToolEvalCaseSummary: Codable, Equatable, Sendable {
             let handed = members.filter { $0.firstPass != nil }
             return NativeToolEvalCaseSummary(
                 caseID: id, group: first.group, heldOut: first.heldOut,
-                runs: NativeToolEvalCount(passed: members.filter { !$0.failed }.count, total: members.count),
+                runs: NativeToolEvalCount(passed: members.filter { !$0.failed && !$0.unusable }.count, total: members.count),
                 firstPass: handed.isEmpty ? nil : NativeToolEvalCount(passed: handed.filter { $0.firstPass == true }.count, total: handed.count),
                 correctionRounds: handed.isEmpty ? nil : handed.sorted { $0.run < $1.run }.map { $0.correctionRounds ?? 0 })
         }

@@ -119,12 +119,8 @@ enum RefusalCopy {
         line(why, places: places, full: full).plain(name: name)
     }
 
-    static func modelPlaces(_ why: NativeRuleWhy) -> RulePlaces {
-        RulePlaces(current: why.rule.map { [$0.scope] } ?? [])
-    }
-
-    static func forModel(_ why: NativeRuleWhy) -> String {
-        let shown = "\(label(why)). \(plain(why, places: modelPlaces(why), full: true))"
+    static func forModel(_ why: NativeRuleWhy, places: RulePlaces = RulePlaces()) -> String {
+        let shown = "\(label(why)). \(plain(why, places: places, full: true))"
         if why.kind == .held {
             return "This action was not run. The user sees: \(shown) Do not attempt it and do not look for another way to do it; tell the user exactly what you would do so they can do it themselves."
         }

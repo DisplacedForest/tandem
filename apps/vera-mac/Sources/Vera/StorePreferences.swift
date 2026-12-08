@@ -20,6 +20,28 @@ extension NativePreferenceStore {
     }
 }
 
+final class NativeStepPreferences: @unchecked Sendable {
+    private let lock = NSLock()
+    private let opening: [String]
+    private var last: [String]
+    private let read: @Sendable () throws -> [String]
+
+    init(opening: [String], read: @escaping @Sendable () throws -> [String]) {
+        self.opening = opening
+        last = opening
+        self.read = read
+    }
+
+    func next(rules: String?) -> (preferences: [String], fits: Bool) {
+        let fresh = try? read()
+        let current = lock.withLock { () -> [String] in
+            if let fresh { last = fresh }
+            return last
+        }
+        return (current, rules != nil || current != opening)
+    }
+}
+
 extension ChatStore {
     var nativePreferenceStore: NativePreferenceStore? {
         (repository as? LocalChatRepository).map { NativePreferenceStore(database: $0.database) }
