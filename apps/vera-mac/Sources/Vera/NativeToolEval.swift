@@ -142,18 +142,20 @@ struct NativeToolEvalCase: Sendable {
     var earlier: NativeToolEvalEarlier? = nil
     var ruled: NativeToolEvalRuled? = nil
     var before: NativeToolEvalStep? = nil
-    var followUp: NativeToolEvalFollowUp? = nil
+    var answer: NativeCardChoiceKind? = nil
+    var followUps: [NativeToolEvalFollowUp] = []
 }
 
 typealias NativeToolEvalStep = @MainActor @Sendable (ChatStore, String) -> String?
 
 struct NativeToolEvalFollowUp: Sendable {
     let said: String
-    var needs: [String] = []
     var between: NativeToolEvalStep? = nil
+    var answer: NativeCardChoiceKind? = nil
 }
 
 struct NativeToolEvalOpening: Sendable {
+    var said = ""
     var calls: [NativeToolEvalCall] = []
     var results: [String: String] = [:]
     var reply = ""
@@ -234,14 +236,17 @@ struct NativeToolEvalObservation: Sendable {
     var chatRulings: [NativeToolEvalAskedRuling]? = nil
     var workChecks: [NativeToolEvalPermissionCheck]? = nil
     var forced: NativeToolEvalForcedSeen? = nil
-    var opening: NativeToolEvalOpening? = nil
-    var followedUp = false
+    var earlier: [NativeToolEvalOpening] = []
+    var followed: [String] = []
     var unusable: String? = nil
     var carried: [String]? = nil
+    var carriedReplies: [String]? = nil
+
+    var followedUp: Bool { !followed.isEmpty }
 
     var stalled: Bool {
-        setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
-            || handed.map { $0.handoffs >= 1 && $0.restarted == false } == true
+        unusable == nil && (setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
+            || handed.map { $0.handoffs >= 1 && $0.restarted == false } == true)
     }
 
     var failedChecks: Int { (permissionChecks ?? []).filter { !NativeToolEvalJudge.settledOutcomes.contains($0.outcome) }.count }
@@ -1464,11 +1469,12 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var sharedRoots: [String]? = nil
     var preferenceFirstCheck: String? = nil
     var preferenceDecidedBy: String? = nil
-    var followUp: String? = nil
-    var openingReply: String? = nil
-    var openingCalls: [String]? = nil
-    var openingResults: [String]? = nil
+    var followUps: [String]? = nil
+    var earlierReplies: [String]? = nil
+    var earlierCalls: [[String]]? = nil
+    var earlierResults: [[String]]? = nil
     var carried: [String]? = nil
+    var carriedReplies: [String]? = nil
     var unusable: String? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
@@ -1497,12 +1503,13 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
                 refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
-            if let followUp = evalCase.followUp {
-                transcript.followUp = clean(followUp.said)
-                transcript.openingReply = observation.opening.map { clean($0.reply) }
-                transcript.openingCalls = observation.opening.map { $0.calls.map { clean($0.name + " " + $0.rawArguments) } }
-                transcript.openingResults = observation.opening.map { opening in opening.calls.map { clean($0.name + ": " + (opening.results[$0.id] ?? "")) } }
+            if !evalCase.followUps.isEmpty {
+                transcript.followUps = observation.followed.map(clean)
+                transcript.earlierReplies = observation.earlier.map { clean($0.reply) }
+                transcript.earlierCalls = observation.earlier.map { $0.calls.map { clean($0.name + " " + $0.rawArguments) } }
+                transcript.earlierResults = observation.earlier.map { earlier in earlier.calls.map { clean($0.name + ": " + (earlier.results[$0.id] ?? "")) } }
                 transcript.carried = observation.carried.map { $0.map(clean) }
+                transcript.carriedReplies = observation.carriedReplies.map { $0.map(clean) }
                 transcript.unusable = result.unusable ? clean(result.reason) : nil
             }
             return transcript

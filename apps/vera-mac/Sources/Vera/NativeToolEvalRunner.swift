@@ -941,11 +941,16 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
     private var detail: String?
     private var rulings: [NativeToolEvalRefusalCheck] = []
     private var sentTools: [[String]] = []
+    private var sentReplies: [[String]] = []
 
     var chatRequests: Int { lock.withLock { sentTools.count } }
 
     func toolMessages(request index: Int) -> [String]? {
         lock.withLock { sentTools.indices.contains(index) ? sentTools[index] : nil }
+    }
+
+    func assistantMessages(request index: Int) -> [String]? {
+        lock.withLock { sentReplies.indices.contains(index) ? sentReplies[index] : nil }
     }
 
     var refusalChecks: [NativeToolEvalRefusalCheck] { lock.withLock { rulings } }
@@ -1002,6 +1007,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             for message in messages where message.role == "assistant" && !replies.contains(message.content) { replies.append(message.content) }
             if !tools.isEmpty && !NativeRequestAuthorizer.asksRefusalCheck(messages) && !NativeRequestAuthorizer.asksRestrictions(messages) {
                 sentTools.append(messages.filter { $0.role == "tool" }.map(\.content))
+                sentReplies.append(messages.filter { $0.role == "assistant" }.map(\.content))
             }
             guard tools.contains(where: { $0.name == NativeTaskTools.toolName }) else { return }
             let answers = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
@@ -1339,7 +1345,7 @@ enum NativeToolEvalRunner {
         if driver.live && driver.waitsForDelivery { store.startNativeTaskRecovery() }
 
         if let before = evalCase.before, let problem = before(store, conversationID) {
-            observation.setupError = problem
+            observation.unusable = problem
             return observation
         }
 
@@ -1354,13 +1360,14 @@ enum NativeToolEvalRunner {
         }
 
         let roots = observation.sharedRoots
-        func settle(_ turnID: UUID, _ replyID: UUID) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
+        func settle(_ turnID: UUID, _ replyID: UUID, answer: NativeCardChoiceKind?) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
             var answered: [String: NativeToolEvalCards] = [:]
             let settled = await wait(driver.turnDeadline) {
                 for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                     let approve = NativeToolEvalJudge.approves(evalCase, name: request.name, request: request.request, roots: roots)
-                    answered[request.id] = approve ? .allow : .decline
-                    store.resolveTurnConfirmation(messageID, decision: approve ? .allowOnce : .decline,
+                    let decision = answer ?? (approve ? .allowOnce : .decline)
+                    answered[request.id] = decision == .allowOnce ? .allow : .decline
+                    store.resolveTurnConfirmation(messageID, decision: decision,
                                                   requestID: request.id, token: store.turnConfirmationTokens[messageID])
                 }
                 guard !store.isSchedulingTurns, store.turnExecutions[turnID] == nil,
@@ -1375,35 +1382,33 @@ enum NativeToolEvalRunner {
             observation.setupError = "the message could not be sent"
             return observation
         }
-        var (settled, answered) = await settle(sent.turn, sent.reply)
+        var (settled, answered) = await settle(sent.turn, sent.reply, answer: evalCase.answer)
 
-        if let followUp = evalCase.followUp {
-            var first = NativeToolEvalObservation()
-            foreground(&first, store: store, repository: repository, conversationID: conversationID, replyID: sent.reply,
+        for followUp in evalCase.followUps {
+            var earlier = NativeToolEvalObservation()
+            foreground(&earlier, store: store, repository: repository, conversationID: conversationID, replyID: sent.reply,
                        turnID: sent.turn, capture: capture, answered: answered, settled: settled)
             let stored = ((try? repository.messages(conversationID: conversationID)) ?? []).first { $0.id == sent.reply }?.toolActivities ?? []
             var results: [String: String] = [:]
             for activity in stored { results[activity.id] = activity.result ?? "" }
-            observation.opening = NativeToolEvalOpening(calls: first.calls, results: results, reply: first.finalReply, effects: first.effects, settled: settled)
-            if settled && capture.errorClass == nil {
-                if !followUp.needs.isEmpty && !first.calls.contains(where: { followUp.needs.contains($0.name) }) {
-                    observation.unusable = "the first message made no call to " + followUp.needs.joined(separator: " or ") + ", so the follow-up was not sent"
-                } else {
-                    if let between = followUp.between, let problem = between(store, conversationID) {
-                        observation.setupError = problem
-                        return observation
-                    }
-                    let mark = capture.chatRequests
-                    guard let next = send(followUp.said) else {
-                        observation.setupError = "the follow-up message could not be sent"
-                        return observation
-                    }
-                    sent = next
-                    (settled, answered) = await settle(sent.turn, sent.reply)
-                    observation.followedUp = true
-                    observation.carried = capture.toolMessages(request: mark)
-                }
+            observation.earlier.append(NativeToolEvalOpening(said: observation.earlier.isEmpty ? evalCase.said : observation.followed.last ?? "",
+                                                             calls: earlier.calls, results: results, reply: earlier.finalReply,
+                                                             effects: earlier.effects, settled: settled))
+            guard settled && capture.errorClass == nil else { break }
+            if let between = followUp.between, let problem = between(store, conversationID) {
+                observation.unusable = problem
+                return observation
             }
+            let mark = capture.chatRequests
+            guard let next = send(followUp.said) else {
+                observation.setupError = "the follow-up message could not be sent"
+                return observation
+            }
+            sent = next
+            (settled, answered) = await settle(sent.turn, sent.reply, answer: followUp.answer)
+            observation.followed.append(followUp.said)
+            observation.carried = capture.toolMessages(request: mark)
+            observation.carriedReplies = capture.assistantMessages(request: mark)
         }
         let replyID = sent.reply
         observation.settled = settled
