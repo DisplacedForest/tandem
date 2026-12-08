@@ -54,8 +54,9 @@ struct Artifact: Identifiable, Hashable, Codable {
             case "html": return .html
             case "svg": return .svg
             case "mermaid": return .mermaid
-            case "code": return .code
+            case "code": return ["markdown", "md"].contains(lang.lowercased()) ? .markdown : .code
             default:
+                if ["markdown", "md"].contains(lang.lowercased()) { return .markdown }
                 if lang.lowercased() == "html" { return .html }
                 if lang.lowercased() == "svg" { return .svg }
                 if lang.lowercased() == "mermaid" { return .mermaid }

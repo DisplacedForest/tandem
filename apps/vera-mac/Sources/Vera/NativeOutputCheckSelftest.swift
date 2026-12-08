@@ -169,7 +169,7 @@ enum NativeOutputCheckSelftest {
         }
         let quoted = NativeOutputCheck.corrected("| A | \"x \\| a\(short)b", rules: all, final: false)
         try require(!quoted.contains("a-b"), "An unfinished quotation in a cell waits, escaped pipe or not: \(quoted)")
-        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"md\" title=\"T\"\n| 3\(short)5 |\n:::"] {
+        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"text\" title=\"T\"\n| 3\(short)5 |\n:::"] {
             try require(NativeOutputCheck.corrected(untouched, rules: all) == untouched, "A table inside code or a quoted block stays: \(untouched)")
         }
         try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
@@ -185,6 +185,9 @@ enum NativeOutputCheckSelftest {
             let fixed = NativeOutputCheck.corrected(same, rules: all)
             try require(fixed == same, "A sign that isn't punctuation stays: \(same) became \(fixed)")
         }
+        let marked = NativeOutputCheck.corrected(":::vera-artifact type=\"code\" language=\"markdown\" title=\"Plan\"\nStep \(dash) go!\n\n| A |\n| --- |\n| 3\(short)5 |\n:::", rules: all)
+        try require(marked == ":::vera-artifact type=\"code\" language=\"markdown\" title=\"Plan\"\nStep, go.\n\n| A |\n| --- |\n| 3-5 |\n:::",
+                    "A written document marked as code is corrected like any other: \(marked)")
         let document = NativeOutputCheck.corrected(":::vera-artifact type=\"markdown\" title=\"A \(dash) B\"\nStep one \(dash) go!\n:::", rules: all)
         try require(document == ":::vera-artifact type=\"markdown\" title=\"A \(dash) B\"\nStep one, go.\n:::", "A written document's text is corrected and its marker kept: \(document)")
     }
