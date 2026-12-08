@@ -30,6 +30,7 @@ enum CardShot {
             : [:]
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { settings }, writeConfiguration: { _ in })
         var size = CGSize(width: 1180, height: 760)
+        var shownStore: ChatStore?
         let content: AnyView
         switch variant {
         case "card-command", "card-folder-edit", "card-folder-shared", "card-once-only", "card-send", "card-reminder", "card-schedule", "card-schedule-companion", "card-schedule-anything", "card-schedule-anything-own", "card-send-companion",
@@ -117,6 +118,10 @@ enum CardShot {
             let tool = IntegrationsShotFixture.changeDefinition(store)
             let subject = RuleOfferSubject.tool(id: tool.id, service: tool.service!)
             let state: NativeRuleOffer.State = variant.hasSuffix("allowed") ? .allowedHere : variant.hasSuffix("everywhere") ? .allowedEverywhere : .waiting
+            if state == .allowedEverywhere {
+                shownStore = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil,
+                                       nativeMCP: IntegrationsShotFixture.store(variant: "integrations-manage-allowed").config.nativeMCP)
+            }
             var message = Message(role: .assistant, text: "Done.")
             message.displayBlocks = [.ruleOffer(NativeRuleOffer(id: "shot", subject: subject, state: state))]
             content = AnyView(VStack(alignment: .leading, spacing: 22) {
@@ -170,7 +175,7 @@ enum CardShot {
             .environment(\.renderSafe, true)
             .environment(\.companionAppearance, companion)
             .environment(\.companionName, named ? NativeDotShotFixture.name : nil)
-            .environmentObject(store)
+            .environmentObject(shownStore ?? store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)
             .background(Theme.bg)

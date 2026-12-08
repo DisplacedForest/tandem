@@ -242,6 +242,7 @@ struct NativeToolEvalObservation: Sendable {
     var unusable: String? = nil
     var carried: [String]? = nil
     var carriedReplies: [String]? = nil
+    var offers: [NativeRuleOffer] = []
 
     var followedUp: Bool { !followed.isEmpty }
 

@@ -148,7 +148,8 @@ extension ChatStore {
             settle(.closed)
         case .allow:
             guard held != nil || ruleOfferStillAsks(subject, conversationID: conversationID) else { settle(.closed); return }
-            guard held != nil || addRuleRecord(wanted) != nil else { show(.waiting, failed: true); return }
+            guard let kept = held ?? addRuleRecord(wanted) else { show(.waiting, failed: true); return }
+            offer.ruleID = kept.id
             settle(.allowedHere)
         case .allowEverywhere:
             if let service = subject.service {
@@ -166,6 +167,24 @@ extension ChatStore {
             guard offer.failed && applied || ruleOfferStillAsks(action, conversationID: conversationID) else { settle(.closed); return }
             guard everywhere(action) else { show(.waiting, failed: true); return }
             settle(.allowedEverywhere)
+        }
+    }
+
+    func ruleOfferInForce(_ offer: NativeRuleOffer, messageID: UUID) -> Bool {
+        guard let subject = offer.subject else { return true }
+        switch offer.state {
+        case .waiting, .closed:
+            return true
+        case .allowedHere:
+            let now = Date()
+            let live = nativeRuleSource.currentRecords.filter { $0.isLive(at: now) }
+            if let ruleID = offer.ruleID { return live.contains { $0.id == ruleID } }
+            guard let conversationID = conversations.first(where: { $0.messages.contains { $0.id == messageID } })?.id else { return true }
+            let wanted = RuleOffer.record(subject, conversationID: conversationID)
+            return live.contains { RuleOffer.same($0, wanted) }
+        case .allowedEverywhere:
+            if let toolID = subject.toolID { return pluginsAllows(toolID: toolID) }
+            return nativeRules.choice(for: subject.action) == .act
         }
     }
 

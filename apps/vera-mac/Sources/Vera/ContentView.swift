@@ -989,12 +989,22 @@ struct MessageRow: View {
 
     private var resultRanAt: Date? { store.scheduledResultStart(message) }
 
+    private func offerShown(_ offer: NativeRuleOffer) -> Bool { store.ruleOfferInForce(offer, messageID: message.id) }
+
+    private var shownBlocks: [NativeDisplayBlock] {
+        NativeTaskTranscript.visibleBlocks(in: message, companionThread: companionThread, shows: offerShown)
+    }
+
+    private var offerHidden: Bool {
+        shownBlocks.count != NativeTaskTranscript.visibleBlocks(in: message, companionThread: companionThread).count
+    }
+
     private func cardRanAt(_ id: String) -> Date? {
         resultRanAt != nil && id.lowercased() == message.delivery?.referenceID.lowercased() ? nil : store.scheduleRunStart(id)
     }
 
     var body: some View {
-        if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
+        if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil, shows: offerShown) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
                 if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {
@@ -1038,7 +1048,7 @@ struct MessageRow: View {
                                 onDecision: { onToolDecision?($0 ? .allowOnce : .decline, nil) },
                                 onChoice: { onToolDecision?($0, $1) }, onPicked: onToolPicked,
                                 companionThread: true)
-                        } else if let status = NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) {
+                        } else if let status = NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false, shows: offerShown) {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
                                 if nativeActions, message.toolActivities.contains(where: { $0.state == .pending }) {
@@ -1057,8 +1067,8 @@ struct MessageRow: View {
                     ForEach(message.attachments.filter(\.isImage)) { attachment in
                         GeneratedImageView(attachment: attachment, store: attachmentStore)
                     }
-                    if nativeActions && !message.displayBlocks.isEmpty {
-                        NativeDisplayBlocksView(blocks: NativeTaskTranscript.visibleBlocks(in: message, companionThread: companionThread),
+                    if nativeActions && !message.displayBlocks.isEmpty && (!shownBlocks.isEmpty || !offerHidden) {
+                        NativeDisplayBlocksView(blocks: shownBlocks,
                             companionThread: companionThread,
                             connectedTaskIDs: store.connectedNativeTaskIDs,
                             onCancel: store.cancelNativeTask, onRetry: store.retryNativeTask,
@@ -1080,7 +1090,7 @@ struct MessageRow: View {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                     } else if nativeActions, let status = store.replyStatus(message.id) {
                         if message.toolActivities.contains(where: { $0.state == .pending }) {
-                            if companionThread, NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) == nil {
+                            if companionThread, NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false, shows: offerShown) == nil {
                                 Text("Working on your request.").font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                             }
                         } else {

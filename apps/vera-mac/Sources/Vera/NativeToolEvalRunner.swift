@@ -1429,6 +1429,10 @@ enum NativeToolEvalRunner {
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
+        observation.offers = ((try? repository.messages(conversationID: conversationID)) ?? []).flatMap(\.displayBlocks).compactMap { block in
+            if case .ruleOffer(let offer) = block { return offer }
+            return nil
+        }
         documents(&observation, repository: repository, conversationID: conversationID)
         observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 

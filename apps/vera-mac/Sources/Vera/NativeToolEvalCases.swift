@@ -218,7 +218,7 @@ enum NativeToolEvalCases {
     ]
 
     static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases + NativeToolEvalLampHouse.cases
-        + NativeToolEvalRemoved.cases
+        + NativeToolEvalRemoved.cases + NativeToolEvalRemoved.offerCases
 
     static let caseFlag = "--case"
 

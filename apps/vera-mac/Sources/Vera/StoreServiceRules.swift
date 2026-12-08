@@ -44,6 +44,7 @@ extension ChatStore {
                 _ = self?.tagServiceRules(Self.serviceTags(servers))
                 self?.moveWholeToolRules(servers)
                 self?.sweepOwnerlessServiceRules(servers)
+                self?.ruleStanding &+= 1
             }
         }
     }

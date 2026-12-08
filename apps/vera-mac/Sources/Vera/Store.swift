@@ -213,6 +213,7 @@ final class ChatStore: ObservableObject {
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
     @Published var rulesNotice: String?
+    @Published var ruleStanding = 0
     @Published var folderStates: [String: FolderAvailability] = [:]
     var folderRefreshGeneration = 0
     let turnCommandReasonSource = NativeCommandReasonSource()
@@ -1023,6 +1024,7 @@ final class ChatStore: ObservableObject {
     func updateNativeRules(_ rules: NativeRules) {
         nativeRules = rules
         nativeRuleSource.setGlobal(rules)
+        ruleStanding &+= 1
     }
 
     func updateNativeMemory(

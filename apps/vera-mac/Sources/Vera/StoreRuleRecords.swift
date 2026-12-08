@@ -133,6 +133,7 @@ extension ChatStore {
     }
 
     func announceRuleChange() {
+        ruleStanding &+= 1
         NotificationCenter.default.post(name: .ruleRecordsChanged, object: nil)
     }
 

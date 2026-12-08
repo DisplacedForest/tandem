@@ -548,6 +548,7 @@ enum SelfTest {
         if SelfTestGroup.runs(2) {
         do { try await runRuleOfferStore() } catch { print("SELFTEST ERROR: rule offer store \(error)"); exit(1) }
         do { try await runRuleOfferRelaunch() } catch { print("SELFTEST ERROR: rule offer relaunch \(error)"); exit(1) }
+        do { try await runRuleOfferStanding() } catch { print("SELFTEST ERROR: rule offer standing \(error)"); exit(1) }
         do { try await runNativeChatRules() } catch { print("SELFTEST ERROR: native chat rules \(error)"); exit(1) }
         do { try await runNativeChatRulesStore() } catch { print("SELFTEST ERROR: native chat rules store \(error)"); exit(1) }
         do { try await runRuleRows() } catch { print("SELFTEST ERROR: rule rows \(error)"); exit(1) }

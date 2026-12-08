@@ -13,20 +13,19 @@ enum NativeTaskTranscript {
         }
     }
 
-    static func visibleBlocks(in message: Message, companionThread: Bool) -> [NativeDisplayBlock] {
-        guard companionThread else { return message.displayBlocks }
-        return message.displayBlocks.filter { block in
+    static func visibleBlocks(in message: Message, companionThread: Bool, shows: (NativeRuleOffer) -> Bool = { _ in true }) -> [NativeDisplayBlock] {
+        message.displayBlocks.filter { block in
             switch block {
-            case .commandRun: return false
-            case .ruleOffer(let offer): return offer.subject?.service == nil
+            case .commandRun: return !companionThread
+            case .ruleOffer(let offer): return (!companionThread || offer.subject?.service == nil) && shows(offer)
             default: return true
             }
         }
     }
 
-    static func companionStatus(in message: Message, awaitingDecision: Bool) -> String? {
+    static func companionStatus(in message: Message, awaitingDecision: Bool, shows: (NativeRuleOffer) -> Bool = { _ in true }) -> String? {
         guard ToolCallParser.parse(message.text).clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !awaitingDecision, message.state != .interrupted, visibleBlocks(in: message, companionThread: true).isEmpty,
+              !awaitingDecision, message.state != .interrupted, visibleBlocks(in: message, companionThread: true, shows: shows).isEmpty,
               message.artifacts.isEmpty, message.attachments.isEmpty, message.ask == nil else { return nil }
         if message.toolActivities.contains(where: { $0.state == .pending }) { return "Working on your request." }
         if message.toolActivities.contains(where: { $0.state == .failed }) { return "I couldn't finish that request." }
@@ -40,12 +39,12 @@ enum NativeTaskTranscript {
         return nil
     }
 
-    static func showsCompanionMessage(_ message: Message, awaitingDecision: Bool) -> Bool {
+    static func showsCompanionMessage(_ message: Message, awaitingDecision: Bool, shows: (NativeRuleOffer) -> Bool = { _ in true }) -> Bool {
         message.role != .assistant || awaitingDecision || message.state != .complete
             || !ToolCallParser.parse(message.text).clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || message.ask != nil || !message.artifacts.isEmpty || !message.attachments.isEmpty || !message.sources.isEmpty
-            || !visibleBlocks(in: message, companionThread: true).isEmpty
-            || companionStatus(in: message, awaitingDecision: awaitingDecision) != nil
+            || !visibleBlocks(in: message, companionThread: true, shows: shows).isEmpty
+            || companionStatus(in: message, awaitingDecision: awaitingDecision, shows: shows) != nil
     }
 
     static func shownAsCommandRun(_ activity: NativeToolActivity, runs: [String]) -> Bool {

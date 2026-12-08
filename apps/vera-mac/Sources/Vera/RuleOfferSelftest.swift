@@ -547,8 +547,10 @@ extension SelfTest {
         guard let (messageID, offer) = waiting(third, id) else { throw NativeTaskFixture.Failure.assertion("The waiting offer survives a relaunch") }
         third.answerRuleOffer(.allow, messageID: messageID, blockID: offer.blockID, everywhere: { _ in false })
         let stored = try third.repository?.messages(conversationID: id).flatMap(\.displayBlocks) ?? []
-        try require(stored.contains(.ruleOffer(NativeRuleOffer(id: offer.id, action: .commands, state: .allowedHere)))
-                    && third.ruleRecords.contains { $0.scope == .conversation(id) && $0.action == .commands && $0.effect == .allow },
+        let saved = third.ruleRecords.first { $0.scope == .conversation(id) && $0.action == .commands && $0.effect == .allow }
+        var answered = NativeRuleOffer(id: offer.id, action: .commands, state: .allowedHere)
+        answered.ruleID = saved?.id
+        try require(saved != nil && stored.contains(.ruleOffer(answered)),
                     "An offer opened after a relaunch is answered and saved")
         third.conversationTurnLoop?.cancel()
         print("  rule offer relaunch OK (count survives, card answers after relaunch)")
