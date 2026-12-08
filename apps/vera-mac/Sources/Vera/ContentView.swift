@@ -324,6 +324,11 @@ struct SidebarChatEntry: View {
 
 // MARK: - Chat pane
 
+@MainActor
+enum TranscriptRevealTiming {
+    static var hold: Duration = .milliseconds(300)
+}
+
 struct ChatPane: View {
     var companion: Bool? = nil
     @EnvironmentObject var store: ChatStore
@@ -605,7 +610,7 @@ struct ChatPane: View {
             if let document { open(document) }
             highlightedMessageID = id
             highlightVisible = true
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(for: TranscriptRevealTiming.hold)
             withAnimation(.easeOut(duration: 1.8)) { highlightVisible = false }
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if highlightedMessageID == id { highlightedMessageID = nil }
