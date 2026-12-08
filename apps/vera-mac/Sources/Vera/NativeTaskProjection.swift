@@ -127,6 +127,7 @@ enum NativeTaskProjection {
             if dot, !retryPending { card.covers = CardAnswers.shown(decision.covers) }
             if dot, !retryPending { card.neverTitle = CardAnswers.shown(decision.never) }
             if dot, !retryPending { card.service = decision.service }
+            if dot, !retryPending { card.notice = CardAnswers.shown(decision.notice) }
         case .failed:
             card.status = .failed
             let again = neutral ? "Start the work again" : document ? "Start a new document" : "Start a new research request"

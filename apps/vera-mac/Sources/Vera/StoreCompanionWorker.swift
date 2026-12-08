@@ -76,6 +76,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             DispatchQueue.main.async { NotificationCenter.default.post(name: .ruleRecordsChanged, object: nil) }
             return saved
         }
+        environment.writeSetting = { [weak self] setting in
+            guard let store = self?.lock.withLock({ self?.store }) else { return false }
+            return await MainActor.run { store.writeServiceSetting(setting) }
+        }
         environment.recordsChanged = { [weak self] in
             guard let rules = self?.lock.withLock({ self?.rules }) else { return }
             ChatStore.reloadRules(rules, from: NativeRuleRecordStore(database: database))

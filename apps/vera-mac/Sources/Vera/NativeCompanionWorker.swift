@@ -41,6 +41,7 @@ struct NativeCompanionWorkerEnvironment: Sendable {
     var preferences: @Sendable () -> [String] = { [] }
     var recordsChanged: @Sendable () -> Void = {}
     var saveRules: @Sendable ([NativeRuleRecord]) -> Bool = { _ in false }
+    var writeSetting: @Sendable (NativeServiceSetting) async -> Bool = { _ in false }
     var instructionUses: NativeInstructionUseStore? = nil
     var checkObserved: NativeRequestAuthorizer.Observer? = nil
     var checkRecorded: NativeRequestAuthorizer.Recorder? = nil
@@ -1828,6 +1829,25 @@ struct NativeCompanionRun {
             let authority = self.authority()
             let approved = recordDecision(definition, arguments, authority, honoringLimitedUse: false)
             if approved.decision == .handOff { return try handOff(&checkpoint, call: call, title: title, action: approved.action, why: approved.why) }
+            if let shown, NativeCardChoices.writesSetting(chosen, subject: shown) {
+                guard environment.now() <= record.proposal.expiresAt || record.proposal.turnID != nil else {
+                    if record.state == .proposed { try? environment.ledger.decline(digest: digest, decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply) }
+                    checkpoint.note(title, "not done")
+                    checkpoint.answer(call, NativeCompanionWorker.message("Not run: this approval expired, so nothing was saved."))
+                    return nil
+                }
+                var written = false
+                if let setting = NativeCardChoices.setting(chosen, subject: shown) { written = await environment.writeSetting(setting) }
+                guard written else {
+                    var again = pending
+                    again.coverage = NativeCardChoices.signature(shown)
+                    checkpoint.pending = again
+                    var extra = approvalExtra(shown, title: asked?.title ?? record.proposal.function, digest: digest, authority: standing,
+                                              argumentsJSON: record.proposal.argumentsJSON)
+                    extra["notice"] = NativeCardChoices.notSaved
+                    return try NativeCompanionWorker.decide(checkpoint, approvalPrompt(shown, definition: asked, title: title), offered, extra: extra)
+                }
+            }
             let admission = try environment.ledger.admit(digest: digest, generation: task.generation, rulesRevision: authority.resolver.revision,
                                                          grantsRevision: authority.grantsRevision, decision: .ask,
                                                          decisionID: try environment.tasks.latestDecisionID(task.id), reply: reply,

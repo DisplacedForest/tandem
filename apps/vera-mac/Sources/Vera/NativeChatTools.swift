@@ -139,6 +139,7 @@ struct NativeToolConfirmationRequest: Equatable, Hashable, Identifiable, Sendabl
     var choices: [NativeCardChoice] = []
     var covers: String? = nil
     var digest: String? = nil
+    var notice: String? = nil
 
     init(activity: NativeToolActivity) {
         id = activity.id

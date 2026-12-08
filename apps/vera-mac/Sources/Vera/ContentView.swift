@@ -1480,6 +1480,11 @@ struct NativeToolConfirmationBar: View {
                         CompanionNamedText(template: detail)
                             .font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                     }
+                    if let notice = request.notice {
+                        Text(notice)
+                            .font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

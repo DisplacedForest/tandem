@@ -247,7 +247,7 @@ final class NativeMCPAccess: @unchecked Sendable {
                     continue
                 }
                 let server = server.asking(server.asksTools.union(server.carried(state.configuration)))
-                if server.offTools != state.configuration.offTools || server.permissions != state.configuration.permissions { revision += 1 }
+                if server.offTools != state.configuration.offTools || !server.permissions.covers(state.configuration.permissions) { revision += 1 }
                 if state.configuration == server {
                     next.append(state)
                 } else if state.configuration.sameService(server) || Self.keepsConnection(state, server) {

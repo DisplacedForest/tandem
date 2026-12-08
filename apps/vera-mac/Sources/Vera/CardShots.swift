@@ -60,12 +60,25 @@ enum CardShot {
         case "card-service-confirm", "card-service-confirm-long":
             size = CGSize(width: 520, height: variant.hasSuffix("long") ? 460 : 260)
             var tool = IntegrationsShotFixture.changeDefinition(store).service!
-            if variant.hasSuffix("long") { tool.detail = Array(repeating: "Removes an item, or everything of one kind in one place. Anything linked to it is removed too.", count: 5).joined(separator: "\n\n") }
+            if variant.hasSuffix("long") { tool.detail = Array(repeating: "Turns off a device, or everything of one kind in one area. Anything grouped with it is turned off too.", count: 5).joined(separator: "\n\n") }
             content = AnyView(ServiceAllowConfirmSheet(confirm: .tool(tool), onAllow: { _ in }, onCancel: {})
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         case "card-service-handed-menus":
             size = CGSize(width: 640, height: 420)
             content = AnyView(serviceTask(store))
+        case "card-service-unsaved":
+            let base = self.chat("card-service", store: store)
+            var request = base.confirmation
+            request.notice = NativeCardChoices.notSaved
+            var messages = base.messages
+            if let first = messages.indices.first(where: { messages[$0].role == .user }) { messages[first] = Message(role: .user, text: "Turn off the porch light.") }
+            content = AnyView(ShotView(store: store, section: .chat, cardChat: CardShotChat(messages: messages, confirmation: request), width: size.width))
+        case "card-service-handed-unsaved":
+            size = CGSize(width: 1180, height: 1040)
+            seedServiceTask(store)
+            let model = CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
+                                                     rules: store.companionRulesSummary, activity: [], results: [])
+            content = AnyView(ShotView(store: store, section: .vera, companionPanel: model, height: size.height))
         case "card-offer-service", "card-offer-service-allowed", "card-offer-service-everywhere":
             size = CGSize(width: 760, height: 320)
             let tool = IntegrationsShotFixture.changeDefinition(store)
@@ -74,7 +87,7 @@ enum CardShot {
             var message = Message(role: .assistant, text: "Done.")
             message.displayBlocks = [.ruleOffer(NativeRuleOffer(id: "shot", subject: subject, state: state))]
             content = AnyView(VStack(alignment: .leading, spacing: 22) {
-                MessageRow(message: Message(role: .user, text: "Remove the last one."))
+                MessageRow(message: Message(role: .user, text: "Turn off the porch light."))
                 MessageRow(message: message, onRuleOffer: { _, _, _ in })
             }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         case "card-task", "card-task-command", "card-task-asks", "card-asked-work":
@@ -358,6 +371,36 @@ enum CardShot {
             Message(role: .user, text: command ? "Rebuild the greenhouse PDF when you get a chance." : "Book the workshop inspection for Tuesday morning."),
             message,
         ]
+    }
+
+    static func seedServiceTask(_ store: ChatStore) {
+        store.dotProfile = NativeDotProfile(state: .active, setupCompleted: true)
+        store.openVeraThread()
+        guard let threadID = store.veraThreadID, let index = store.conversations.firstIndex(where: { $0.id == threadID }) else { return }
+        let definition = IntegrationsShotFixture.changeDefinition(store)
+        let subject = NativeCardSubject(action: .serviceChanges, toolID: definition.id, toolTitle: definition.title, service: definition.service)
+        let place = NativeCardPlace.task(taskID: "card-handed", conversationID: threadID, scheduleID: nil)
+        let offered = NativeCardChoices.offered(subject, place: place)
+        var decision: [String: Any] = [
+            "id": "card-decision", "prompt": NativeCardChoices.sentence(actor: CompanionSentence.placeholder, subject: subject, title: definition.title),
+            "choices": offered.map { NativeCardChoices.wire($0, subject: subject) },
+            "details": NativeCompanionWorker.shownDetails(definition.title, argumentsJSON: "{\"name\":\"Porch light\"}"),
+            "notice": NativeCardChoices.notSaved,
+        ]
+        if let never = offered.first(where: { $0.kind == .never })?.title { decision["never"] = never }
+        if let covers = NativeCardChoices.scope(subject) { decision["covers"] = covers }
+        if let service = definition.service, let data = try? JSONEncoder().encode(service), let object = try? JSONSerialization.jsonObject(with: data) {
+            decision["service"] = object
+        }
+        guard let reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: "Turn off the porch light", workerType: "companion",
+                                                                state: "needs_decision", decision: decision),
+              var display = try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot) else { return }
+        display.card.choices = reference.snapshot?.decision?.choices.filter { NativeTaskCardPresentation.choiceTitle($0) != nil }
+        store.nativeTaskEngine.set(engineURL)
+        store.nativeTaskReferences = [reference]
+        var message = Message(role: .assistant, text: "I'll turn off the porch light.")
+        message.displayBlocks = [.taskCard(display.card)]
+        store.conversations[index].messages = [Message(role: .user, text: "Turn off the porch light."), message]
     }
 
     static let askedWork = "Find three public libraries near the river with quiet reading spaces and compare them."

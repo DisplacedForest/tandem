@@ -272,6 +272,13 @@ extension ChatStore {
               let record = try? nativeRuleRecordStore?.record(id: id), RuleRows.widens(record) else { return false }
         if record.effect == .allow, RuleRows.wholeServiceTool(record) {
             guard let needed = RuleRows.confirm(record, places: rulePlaces(for: [record])), needed.accepts(confirmed) else { return false }
+            var widened = record
+            widened.scope = .everywhere
+            if Self.movable(widened) {
+                guard let toolID = record.toolID, let tag = ruleServiceTags()[toolID], record.serviceTag == nil || record.serviceTag == tag,
+                      writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { return false }
+                return revokeRuleRecord(id: id)
+            }
         }
         return updateRuleRecord(id: id) { $0.scope = .everywhere } != nil
     }

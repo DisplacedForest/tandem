@@ -81,6 +81,12 @@ struct NativeTaskCardView: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.bg))
                 .accessibilityLabel("Action details: " + (plainDetails ? CompanionPermissionText.savedDetails(details, service: card.service?.service) : details))
             }
+            if let notice = card.notice, card.status == .needsInput {
+                Text(notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let note = card.connectionNote.map(SavedWording.current) {
                 Text(note)
                     .font(.system(size: 11))

@@ -907,6 +907,8 @@ struct IntegrationsManageSheet: View {
     @State private var confirmingRemove = false
     @State private var permissions = NativeMCPStandingPermission()
     @State private var offTools: Set<String> = []
+    @State private var openedPermissions = NativeMCPStandingPermission()
+    @State private var openedOffTools: Set<String> = []
 
     static let defaultTimeout = "20"
 
@@ -926,8 +928,11 @@ struct IntegrationsManageSheet: View {
         _scopes = State(initialValue: fields.scopes)
         _authentication = State(initialValue: fields.authentication)
         if let timeout = fields.timeout { _timeout = State(initialValue: timeout) }
-        _permissions = State(initialValue: NativeMCPServerConfiguration.load(["native_mcp_servers": [row]]).0.first?.permissions ?? NativeMCPStandingPermission())
+        let opened = NativeMCPServerConfiguration.load(["native_mcp_servers": [row]]).0.first?.permissions ?? NativeMCPStandingPermission()
+        _permissions = State(initialValue: opened)
+        _openedPermissions = State(initialValue: opened)
         _offTools = State(initialValue: Set(row["off_tools"] as? [String] ?? []))
+        _openedOffTools = State(initialValue: Set(row["off_tools"] as? [String] ?? []))
     }
 
     private var existingRow: [String: Any]? {
@@ -1035,6 +1040,15 @@ struct IntegrationsManageSheet: View {
         }
         .padding(24).frame(width: 520)
         .onAppear(perform: load)
+        .onReceive(config.$raw) { raw in
+            guard loaded, let rows = raw["native_mcp_servers"] as? [[String: Any]],
+                  let row = rows.first(where: { ($0["id"] as? String)?.lowercased() == target.id }),
+                  let current = NativeMCPServerConfiguration.load(["native_mcp_servers": [row]]).0.first?.permissions,
+                  current != openedPermissions else { return }
+            let reconciled = NativeMCPStandingPermission.reconciling(opened: openedPermissions, edited: permissions, current: current)
+            openedPermissions = reconciled.opened
+            permissions = reconciled.edited
+        }
         .onReceive(NotificationCenter.default.publisher(for: .ruleRecordsChanged).receive(on: RunLoop.main)) { _ in rulesChanged &+= 1 }
         .confirmationDialog(IntegrationsText.removeQuestion(name),
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
@@ -1143,7 +1157,9 @@ struct IntegrationsManageSheet: View {
         scopes = fields.scopes
         authentication = fields.authentication
         permissions = NativeMCPServerConfiguration.load(["native_mcp_servers": [row]]).0.first?.permissions ?? NativeMCPStandingPermission()
+        openedPermissions = permissions
         offTools = Set(row["off_tools"] as? [String] ?? [])
+        openedOffTools = offTools
         if let seconds = fields.timeout { timeout = seconds }
     }
 
@@ -1167,8 +1183,10 @@ struct IntegrationsManageSheet: View {
         }
         var row = Self.row(existing, id: target.id, name: name, endpoint: changingAddress ? newAddress : existing["url"] as? String ?? endpoint, reads: reads, acts: acts,
                            scopes: scopes, seconds: seconds, authentication: authentication)
-        row = permissions.applying(to: row)
-        if offTools.isEmpty { row.removeValue(forKey: "off_tools") } else { row["off_tools"] = offTools.sorted() }
+        let current = NativeMCPServerConfiguration.load(["native_mcp_servers": [existing]]).0.first?.permissions ?? NativeMCPStandingPermission()
+        row = NativeMCPStandingPermission.carrying(from: openedPermissions, to: permissions, onto: current).applying(to: row)
+        let off = NativeMCPStandingPermission.carrying(from: openedOffTools, to: offTools, onto: Set(existing["off_tools"] as? [String] ?? []))
+        if off.isEmpty { row.removeValue(forKey: "off_tools") } else { row["off_tools"] = off.sorted() }
         do {
             try config.updateNativeMCPServer(row)
             onSaved(target.id)

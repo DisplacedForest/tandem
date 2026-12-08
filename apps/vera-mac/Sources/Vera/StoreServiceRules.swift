@@ -42,6 +42,7 @@ extension ChatStore {
         serviceRuleTags = nativeMCP?.$servers.sink { [weak self] servers in
             MainActor.assumeIsolated {
                 _ = self?.tagServiceRules(Self.serviceTags(servers))
+                self?.moveWholeToolRules(servers)
                 self?.sweepOwnerlessServiceRules(servers)
             }
         }

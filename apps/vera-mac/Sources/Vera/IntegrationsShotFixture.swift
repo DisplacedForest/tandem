@@ -58,7 +58,7 @@ enum IntegrationsShotFixture {
 
     static func changeDefinition(_ store: ChatStore) -> NativeToolDefinition {
         let seeded = self.store(variant: "integrations-reports")
-        return seeded.config.nativeMCP.authority.definitions(scope: "focused").first { $0.title.hasSuffix("remove_item") }!
+        return seeded.config.nativeMCP.authority.definitions(scope: "focused").first { $0.title.hasSuffix("turn_off") }!
     }
 
     static func store(variant: String) -> Seeded {
@@ -66,7 +66,7 @@ enum IntegrationsShotFixture {
         store.section = .integrations
         let manage = variant.hasPrefix("integrations-manage")
         let changes = variant == "integrations-changes" || manage
-        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" || variant == "integrations-manage-rules" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
+        var rows: [[String: Any]] = ["integrations-empty", "integrations-public"].contains(variant) ? [] : variant == "integrations-locked" ? [reportsRow.merging(["address_saved": true]) { $1 }] : variant.hasPrefix("integrations-long") ? [longRow, codeRow] : variant == "integrations-states" ? [docsRow, codeRow, installedRow] : variant == "integrations-listed" ? [installedRow, codeRow] : variant == "integrations-reports" || variant == "integrations-manage-reports" || variant == "integrations-manage-rules" || variant == "integrations-manage-allowed" ? [reportsRow] : variant == "integrations-signed-in" ? [signedInRow] : changes ? [codeRow] : [
             [
                 "id": wikiID, "name": "DeepWiki", "url": "https://mcp.deepwiki.com/mcp",
                 "read_tools": ["read_wiki_structure", "read_wiki_contents", "ask_question"],
@@ -135,7 +135,7 @@ enum IntegrationsShotFixture {
             manager.refresh()
         }
         if variant != "integrations-locked", let reports = servers.first(where: { $0.reportsTools }), var state = manager.authority.access.snapshot().first(where: { $0.id == reports.id }) {
-            let tools: [(String, String, Bool)] = [("read_items", "Reads every item.", true), ("update_item", "Changes one item.", false), ("remove_item", "Removes an item.", false)]
+            let tools: [(String, String, Bool)] = [("list_devices", "Lists every device.", true), ("turn_on", "Turns a device on.", false), ("turn_off", "Turns a device off.", false)]
             state.connected = variant != "integrations-states"
             state.status = state.connected ? "Connected" : "Not connected"
             state.tools = !state.connected ? [] : tools.map { name, description, readOnly in
@@ -145,19 +145,22 @@ enum IntegrationsShotFixture {
             manager.authority.access.update(state)
             manager.refresh()
         }
+        if variant == "integrations-manage-allowed", let reports = servers.first(where: { $0.id == reportsID }) {
+            _ = config.setNativeMCPPermission(NativeServiceSetting(tag: reports.ruleTag, toolID: reports.toolID("turn_off"), allowed: true))
+        }
         if variant == "integrations-manage-rules", let reports = servers.first(where: { $0.id == reportsID }) {
             store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: try? LocalChatRepository(inMemory: true), nativeMCP: manager)
             store.prepareRuleRecords()
             let evening = Conversation(id: "rules-evening", title: "Evening lights", messages: [], updatedAt: Date())
             store.conversations.insert(evening, at: 0)
             let tag = NativeRuleTarget.make(.service, reports.ruleTag)
-            store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: reports.toolID("update_item"), target: tag, effect: .allow,
-                                                 statement: "Always allow: update_item in Home Assistant", origin: .confirmCard, originConversationID: evening.id))
-            store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("remove_item"), target: tag,
-                                                 effect: .forbid, statement: "Never allow: remove_item in Home Assistant", origin: .confirmCard,
+            store.addRuleRecord(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: reports.toolID("turn_on"), target: tag, effect: .allow,
+                                                 statement: "Always allow: turn_on in Home Assistant", origin: .confirmCard, originConversationID: evening.id))
+            store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("turn_off"), target: tag,
+                                                 effect: .forbid, statement: "Never allow: turn_off in Home Assistant", origin: .confirmCard,
                                                  originConversationID: evening.id))
-            if let off = store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("update_item"),
-                                                              target: tag, effect: .forbid, statement: "Never allow: update_item in Home Assistant",
+            if let off = store.addRuleRecord(NativeRuleRecord(scope: .conversation(evening.id), action: .serviceChanges, toolID: reports.toolID("turn_on"),
+                                                              target: tag, effect: .forbid, statement: "Never allow: turn_on in Home Assistant",
                                                               origin: .confirmCard, originConversationID: evening.id)) {
                 _ = store.disableRuleRecord(id: off.id)
             }
@@ -171,7 +174,7 @@ enum IntegrationsShotFixture {
         switch variant {
         case "integrations-reconnecting", "integrations-failed":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: codeID)
-        case "integrations-reports", "integrations-manage-reports", "integrations-manage-rules", "integrations-signed-in", "integrations-locked":
+        case "integrations-reports", "integrations-manage-reports", "integrations-manage-rules", "integrations-manage-allowed", "integrations-signed-in", "integrations-locked":
             return Seeded(store: store, config: config, tab: .personal, search: "", selection: nil)
         case "integrations-public":
             return Seeded(store: store, config: config, tab: .catalogue, search: "", selection: "home-assistant")
