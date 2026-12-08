@@ -11,6 +11,7 @@ struct RulePlaces: Equatable, Sendable {
     var toolLabels: [String: String] = [:]
     var serviceNames: [String: String] = [:]
     var untitledTools: Set<String> = []
+    var current: Set<NativeRuleScope> = []
 
     func serviceNames(for record: NativeRuleRecord) -> [String] {
         guard let tag = record.serviceTag, let id = NativeServiceRuleTag.serviceID(tag) else { return Array(serviceNames.values) }
@@ -212,19 +213,44 @@ enum RuleRows {
         return text.count > shownValueLimit ? String(text.prefix(shownValueLimit - 3)) + "..." : text
     }
 
+    static let conditionLead = " when "
+    static let valueJoiner = " is "
+    static let conditionJoiner = ", "
+    static let freeLead = ", with any "
+    static let eitherJoiner = " or "
+
     static func either(_ names: [String]) -> String {
         guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " or " + last
+        return names.dropLast().joined(separator: conditionJoiner) + eitherJoiner + last
+    }
+
+    static func visible(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            guard scalar != " " else { return true }
+            guard !scalar.properties.isDefaultIgnorableCodePoint, !scalar.properties.isWhitespace else { return false }
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber,
+                 .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation,
+                 .mathSymbol, .currencySymbol, .modifierSymbol:
+                return true
+            case .otherSymbol:
+                return !["\u{FFFC}", "\u{2800}", "\u{1D159}"].contains(scalar)
+            default:
+                return false
+            }
+        }
     }
 
     static func conditions(_ target: NativeRuleTarget) -> String {
         guard target.kind == .conditions, let rule = NativeServiceConditions.rule(target.value) else { return "" }
         let pinned = rule.pinned.keys.sorted().compactMap { name in
-            rule.pinned[name].map { "\(argumentName(name)) is \(shownValue($0))" }
+            rule.pinned[name].map { argumentName(name) + valueJoiner + shownValue($0) }
         }
         let free = rule.free.sorted().map(argumentName)
-        let any = free.isEmpty ? "" : ", with any " + either(free)
-        return " when " + pinned.joined(separator: ", ") + any
+        let any = free.isEmpty ? "" : freeLead + either(free)
+        return conditionLead + pinned.joined(separator: conditionJoiner) + any
     }
 
     static func toolName(_ record: NativeRuleRecord) -> String {
@@ -242,6 +268,8 @@ enum RuleRows {
     static let goneService = "a service that's no longer here"
     static let goneTool = "a tool that's no longer here"
     static let lostChat = "in a chat that couldn't be loaded"
+    static let thisChat = "in this chat"
+    static let thisProject = "in this project"
     static let lostProject = "in a project that couldn't be loaded"
     static let lostSchedule = "for a schedule that couldn't be loaded"
 
@@ -327,10 +355,12 @@ enum RuleRows {
         switch scope {
         case .everywhere: return .literal(everywhere)
         case .conversation(let id):
+            if places.current.contains(scope) { return .literal(thisChat) }
             if id == places.companionThreadID { return .parts([.text("in "), .name, .text("'s thread")]) }
             let title = plain(places.chats[id] ?? "")
             return .literal(title.isEmpty ? lostChat : "in \(title)")
         case .project(let id):
+            if places.current.contains(scope) { return .literal(thisProject) }
             let name = plain(places.projects[id] ?? "")
             return .literal(name.isEmpty ? lostProject : "in the \(name) project")
         case .schedule(let id):

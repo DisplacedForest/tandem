@@ -1412,7 +1412,7 @@ struct NativeCompanionRun {
                  why: NativeRuleWhy?, proposal: NativeEffectProposal? = nil) throws -> NativeTaskStepResult {
         let reason = why ?? NativeRuleWhy(kind: .unsaved, action: action ?? .otherChanges, handsOff: true)
         checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "handed to you")
-        checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(reason)))
+        checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(reason, places: places)))
         let effects = NativeCompanionWorker.effectsLine(checkpoint)
         let text = CompanionSavedText.sanitized(NativeCompanionWorker.handOffText(title: title, why: reason, places: places,
                                                                                   companion: nil) + effects)
@@ -1718,7 +1718,7 @@ struct NativeCompanionRun {
                 }
                 if let refusal = error as? NativeRuleRefusal {
                     checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, "not done", reason: sentence(refusal.why))
-                    checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(refusal.why)))
+                    checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(refusal.why, places: places)))
                     return nil
                 }
                 checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, "not done")
@@ -1743,7 +1743,7 @@ struct NativeCompanionRun {
         case .ruleAsks where why != nil:
             guard let why else { return nil }
             checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "not done", reason: sentence(why))
-            checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(why)))
+            checkpoint.answer(call, NativeCompanionWorker.message(RefusalCopy.forModel(why, places: places)))
         case .declined:
             checkpoint.note(action: actionIdentity(call, proposal: proposal), kind: kind(call, proposal: proposal), title, "declined")
             checkpoint.answer(call, NativeCompanionWorker.message(NativeCompanionWorker.declinedAnswer))
