@@ -124,6 +124,10 @@ struct ContentView: View {
         }
         .onChange(of: companionProfile.isOpen) { _, open in
             if open, store.showCanvas { store.closeCanvas() }
+            if open, store.shownWorkDocument(in: revealPane) != nil { store.closeWorkDocument() }
+        }
+        .onChange(of: store.shownWorkDocument(in: revealPane)?.id) { _, shown in
+            if shown != nil { companionProfile.close(now: Date()) }
         }
         .environment(\.inspectMemorySource, { store.inspectMemoryCitation($0) })
         .sheet(item: $store.inspectedMemory) { MemoryDetailView(memory: $0, citedRevision: store.inspectedMemoryRevision, trace: store.inspectedMemoryTrace) }
@@ -150,7 +154,7 @@ struct ContentView: View {
         CompanionProfileState.available(section: store.section, companionThread: store.isVeraThread(store.selectedID))
     }
     private var wideEnoughForWork: Bool { windowWidth >= OngoingWorkMetrics.minimumWindowWidth }
-    private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument(in: revealPane) : nil }
+    private var shownDocument: WorkDocument? { chatSection ? store.shownWorkDocument(in: revealPane) : nil }
     private var documentWidth: CGFloat? { WorkDocumentMetrics.paneWidth(available: contentWidth) }
 
     private var deletionTitle: String {
@@ -569,7 +573,7 @@ struct ChatPane: View {
     }
 
     private func open(_ artifact: NativeResearchArtifact) {
-        if artifact.isDocument, !store.isVeraThread(conversation?.id) {
+        if artifact.isDocument {
             store.openWorkDocument(artifact, in: store.windowInUse ?? revealPane)
         } else {
             openedWorkReport = artifact
@@ -1056,8 +1060,8 @@ struct MessageRow: View {
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer,
                             ranAt: cardRanAt,
-                            onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0, in: revealPane) },
-                            onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0, in: revealPane) })
+                            onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
+                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)

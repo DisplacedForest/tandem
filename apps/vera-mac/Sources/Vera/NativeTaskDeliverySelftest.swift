@@ -345,7 +345,11 @@ enum NativeTaskDeliverySelftest {
             if hasCard(shownReply(store, origin)) || hasCard(savedReply) { cards += 1 }
             return try repository.taskProjection(id: reference.id)?.snapshot?.checkpoint.phase == "draft"
         }
-        try require(started && cards == 0, "Work running in the companion's conversation draws no card there: \(cards)")
+        try require(started && cards > 0, "A document running in the companion's conversation draws its card there, as in any chat: \(cards)")
+        let plain = try NativeTaskDeliverySelftest.work(repository, conversationID: thread)
+        let shownForLookup = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: plain.reference) }
+        let shownForDocument = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: reference) }
+        try require(!shownForLookup && shownForDocument, "Only documents draw a running card in the companion's conversation")
         store.reloadNativeTaskReferences()
         let item = store.companionOverviewModel().activity.first { $0.source == .task(reference.id) }
         try require(item?.canStop == true, "The companion's own list still offers Stop for the running work")
@@ -356,8 +360,8 @@ enum NativeTaskDeliverySelftest {
         }
         _ = try repository.projectTask(id: reference.id, snapshot: nil)
         let saved = try repository.messages(conversationID: thread).first { $0.id == origin.assistantMessageID }
-        try require(ended && cards == 0 && !hasCard(saved) && !hasCard(shownReply(store, origin)),
-                    "The companion's own Stop ends the work, and no card appears in the companion's conversation: \(cards)")
+        try require(ended, "The companion's own Stop ends the work")
+        _ = saved
         await harness.stop()
     }
 
