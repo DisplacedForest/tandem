@@ -154,7 +154,7 @@ enum CompanionTalkTools {
         var actions: [String] = []
         var latest: [String: NativeCompanionEffectNote] = [:]
         for note in snapshot?.checkpoint.effects ?? [] where note.undone {
-            guard let action = note.action, note.label != nil else { continue }
+            guard let action = note.action else { continue }
             if latest.updateValue(note, forKey: action) == nil { actions.append(action) }
         }
         let notes = actions.compactMap { latest[$0] }
@@ -163,23 +163,12 @@ enum CompanionTalkTools {
     }
 
     static func named(_ notes: [NativeCompanionEffectNote]) -> String? {
-        var labels: [String] = []
-        var counts: [String: Int] = [:]
-        for label in notes.compactMap(\.label) {
-            if counts[label] == nil { labels.append(label) }
-            counts[label, default: 0] += 1
+        let kinds = notes.compactMap { $0.kind.flatMap(NativeActionClass.init(rawValue:)) }
+        let words = NativeActionClass.allCases.compactMap { kind -> String? in
+            let count = kinds.filter { $0 == kind }.count
+            return count == 0 ? nil : count == 1 ? kind.title : "\(kind.title) (\(count) steps)"
         }
-        guard !labels.isEmpty else { return nil }
-        var shown: [String] = []
-        var left = notes.count
-        for label in labels {
-            let count = counts[label] ?? 1
-            let words = count == 1 ? label : "\(label) (\(count) times)"
-            guard (shown + [words]).joined(separator: "; ").count <= noteLimit else { break }
-            shown.append(words)
-            left -= count
-        }
-        return (shown + (left == 0 ? [] : [shown.isEmpty ? "\(left) steps" : "and \(left) more"])).joined(separator: "; ")
+        return words.isEmpty ? nil : words.joined(separator: "; ")
     }
 
     static func ended(_ snapshot: NativeTaskSnapshot?) -> String {
