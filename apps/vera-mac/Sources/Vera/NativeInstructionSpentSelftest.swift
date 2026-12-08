@@ -178,10 +178,10 @@ enum NativeInstructionSpentFixture {
         return made
     }
 
-    static func work(_ chat: Chat, index: Int, assignment: String = typed, said: String?, mode: String = "manual") throws -> String {
+    static func work(_ chat: Chat, index: Int, assignment: String = typed, said: String?, mode: String = "manual", readsMessage: Bool = false) throws -> String {
         let origin = NativeTaskOrigin(conversationID: chat.turn.conversationID, userMessageID: chat.turn.userMessageID,
                                       assistantMessageID: chat.turn.assistantMessageID, index: index)
-        let dot = try NativeCompanionTaskPayload(assignment: assignment, mode: mode, said: said)
+        let dot = try NativeCompanionTaskPayload(assignment: assignment, mode: mode, said: said, readsMessage: readsMessage)
         let request = try NativeResearchTaskRequest(dot: dot)
         guard let base = URL(string: "https://engine.test") else { throw NativeTaskFixture.Failure.assertion("The engine address parses") }
         let reference = try chat.repository.prepareTaskReference(origin: origin, engine: try NativeTaskEngineIdentity(base), request: request, profile: nil)

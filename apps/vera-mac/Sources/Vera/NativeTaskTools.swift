@@ -37,6 +37,7 @@ enum NativeTaskTools {
                            searchAvailable: @escaping @Sendable () -> Bool = { NativeWebSearch.resolvedBase() != nil },
                            allowedWorkerTypes: @escaping @Sendable () -> Set<String> = { NativeResearchTaskRequest.chatWorkerTypes },
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
+                           refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let kinds: [NativeJSONValue] = [.string("research"), .string("document")] + (general == nil ? [] : [.string(generalWorkerType)])
         var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
@@ -64,7 +65,7 @@ enum NativeTaskTools {
                       case .string(let objective) = arguments["objective"] else {
                     throw NativeToolError.invalidArguments(missingArguments)
                 }
-                let request: NativeResearchTaskRequest
+                var request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
                     guard NativeToolCallContext.otherToolRan == false else {
                         return .object(["message": .string(laterRound), "started": .bool(false)])
@@ -104,6 +105,10 @@ enum NativeTaskTools {
                         throw NativeToolError.failed(searchUnavailable)
                     }
                     request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables, workerType: workerType, title: title)
+                    if let refusals {
+                        let whole = try request.ruling(out: try await refusals())
+                        request = ChatStore.fitsStore(whole, profile: profile) ? whole : try request.ruling(out: .unread)
+                    }
                 }
                 var placed = origin
                 if general != nil, let position, position > 0 { placed.index = position }

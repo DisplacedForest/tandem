@@ -42,6 +42,7 @@ final class NativeDSHOrdinal: @unchecked Sendable {
 }
 
 enum NativeDSHWorker {
+    static let assumedContextTokens = 131_072
     static let unavailableMessage = "Some Tandem files are missing or damaged. Reinstall Tandem, then start this work again."
     static let stoppedMessage = "This work stopped before finishing. Earlier confirmed changes are saved."
     static let cutShortMessage = "The model's answer was cut off before it finished, so this work stopped. Earlier confirmed changes are saved."
@@ -236,7 +237,7 @@ enum NativeDSHWorker {
             let closing = checkpoint.finishing == true
             let states = NativeDSHStateStore(database: environment.tasks.database)
             let snapshot = try checkpoint.dshRevision.map { try JSONDecoder().decode(NativeTaskPlainJSON.self, from: states.load($0, taskID: task.id)) }
-            let contextTokens = payload.nativeBinding?.contextTokens ?? 131072
+            let contextTokens = payload.nativeBinding?.contextTokens ?? assumedContextTokens
             let outputTokens = payload.nativeBinding?.outputTokens ?? defaultOutputTokens(contextTokens: contextTokens)
             guard outputTokens < contextTokens else { throw NativeDSHFailure(code: "output_limit") }
             let offered = run.offered
@@ -247,7 +248,7 @@ enum NativeDSHWorker {
             let start = NativeDSHStart(snapshot: snapshot,
                 toolResults: checkpoint.transcript.filter { $0.role == "tool" },
                 systemPrompt: opening,
-                prompt: "Assignment:\n" + dot.assignment + NativeCompanionWorker.carriedSection(dot.carried) + NativeCompanionPromise.note(checkpoint),
+                prompt: run.assignmentText(checkpoint),
                 tools: offered, contextTokens: contextTokens, outputTokens: outputTokens)
             let round = checkpoint.rounds
             let attempt = checkpoint.attempt

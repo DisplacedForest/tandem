@@ -44,9 +44,9 @@ enum NativeWorkerOrigin {
         { (task: NativeTaskRecord) -> NativeWorkerIdentity in
             var identity = NativePreferenceStore.identity(identity(source.current, task: task, database: database), database: database)
             let conversationID = try? database.read { db in facts(task: task, db: db).conversationID }
-            let scheduleID = (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload))?.scheduleID
-            identity.readRules = source.ruleReader(conversationID: conversationID ?? nil, taskID: task.id, scheduleID: scheduleID)
-            return identity
+            let payload = try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
+            identity.readRules = source.ruleReader(conversationID: conversationID ?? nil, taskID: task.id, scheduleID: payload?.scheduleID)
+            return NativeAskedRequest.identity(identity, payload: payload, taskID: task.id, database: database)
         }
     }
 }
