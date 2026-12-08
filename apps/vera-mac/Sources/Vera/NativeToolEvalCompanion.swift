@@ -469,6 +469,7 @@ enum NativeToolEvalCompanion {
             return observation
         }
         defer { try? repository.database.close() }
+        defer { NativeToolEvalKeptStore.keep(repository, case: evalCase.id, run: runIndex) }
 
         var grants: [FolderGrant] = []
         var sharedPath: String?
