@@ -327,8 +327,10 @@ enum ConversationLoadSelftest {
         }
         try await Task.sleep(for: .milliseconds(3200))
         let faded = try picture(hosting)
-        try require(lit.contains { outlined(faded, $0, width: 640) > 200 },
-                    "Go in \(kind) outlines the result it landed on: \(outlined(faded, lit[0], width: 640))")
+        let held = zip(lit, lit.dropFirst()).contains { first, second in
+            outlined(faded, first, width: 640) > 200 && outlined(faded, second, width: 640) > 200 && outlined(second, first, width: 640) < 20
+        }
+        try require(held, "Go in \(kind) outlines the result it landed on, in place, and the outline fades: \(lit.map { outlined(faded, $0, width: 640) })")
         window.contentView = nil
     }
 
