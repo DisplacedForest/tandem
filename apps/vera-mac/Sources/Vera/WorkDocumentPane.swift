@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct OpenWorkDocument: Equatable, Sendable {
     var referenceID: UUID?
@@ -154,7 +155,16 @@ struct WorkDocumentPane: View {
     let document: WorkDocument
     var fills = false
     let onClose: () -> Void
+    var downloads = DocumentDownloadFlow(choose: DocumentDownloadFlow.chooseDestination)
     @Environment(\.renderSafe) private var renderSafe
+    @State private var notice: ArtifactExportNotice?
+    @State private var noticeDismissal: Task<Void, Never>?
+
+    static let downloadTitle = "Download"
+
+    var download: DocumentDownloadContent {
+        DocumentDownloadContent(title: document.title, text: document.text, sources: document.sources)
+    }
 
     private var resolved: ResolvedCitations {
         CitationResolver.resolve(text: document.text,
@@ -166,6 +176,10 @@ struct WorkDocumentPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
+            if let notice {
+                ArtifactExportStrip(notice: notice, renderSafe: renderSafe,
+                                    chooseAnother: { chooseAnother() }, dismiss: { dismissNotice() })
+            }
             scrolled {
                 VStack(alignment: .leading, spacing: 18) {
                     if !document.status.isEmpty {
@@ -190,6 +204,65 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
+        .onChange(of: document.id) { dismissNotice() }
+    }
+
+    private var downloadMenu: some View {
+        Menu {
+            ForEach(DocumentDownloadFormat.allCases, id: \.self) { format in
+                Button(format.title) { begin(format) }
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.down").font(.system(size: 13))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(Self.downloadTitle)
+        .accessibilityLabel(Self.downloadTitle)
+    }
+
+    private func begin(_ format: DocumentDownloadFormat) {
+        let content = download
+        let downloads = downloads
+        Task { @MainActor in
+            guard let found = await downloads.begin(format, content) else { return }
+            show(found)
+        }
+    }
+
+    private func chooseAnother() {
+        guard let attempt = notice?.attempt else { return }
+        let content = download
+        let downloads = downloads
+        Task { @MainActor in
+            guard let found = await downloads.chooseAnother(attempt, content) else { return }
+            show(found)
+        }
+    }
+
+    private func dismissNotice() {
+        noticeDismissal?.cancel()
+        noticeDismissal = nil
+        notice = nil
+    }
+
+    private func show(_ found: ArtifactExportNotice) {
+        noticeDismissal?.cancel()
+        noticeDismissal = nil
+        notice = found
+        guard !renderSafe else { return }
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: found.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        guard found.isSaved else { return }
+        noticeDismissal = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, notice == found else { return }
+            notice = nil
+            noticeDismissal = nil
+        }
     }
 
     @ViewBuilder
@@ -213,6 +286,7 @@ struct WorkDocumentPane: View {
             Text(document.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            if !document.text.isEmpty { downloadMenu }
             if !fills {
                 Button(action: onClose) { InterfaceIconView(icon: .close, size: InterfaceIconSize.regular) }
                     .buttonStyle(.plain)
