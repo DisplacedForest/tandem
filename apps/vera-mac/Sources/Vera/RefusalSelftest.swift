@@ -450,6 +450,7 @@ extension SelfTest {
         var plainCard = try JSONSerialization.jsonObject(with: JSONEncoder().encode(handed.card)) as? [String: Any] ?? [:]
         plainCard["why"] = nil
         plainCard["stop"] = nil
+        plainCard["leftUndone"] = nil
         let olderCard = try JSONDecoder().decode(NativeTaskCardPresentation.self, from: JSONSerialization.data(withJSONObject: plainCard))
         try require(card == handed.card && olderCard.why == nil && olderCard.statusTitle == "Work done",
                     "A saved card keeps its reason, and a card saved before reasons existed still reads as before")

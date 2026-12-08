@@ -32,7 +32,7 @@ enum CompanionHoldTools {
         switch entry.phase {
         case .setAside: return CompanionHoldCopy.alreadyAside
         case .finished: return CompanionTalkCopy.alreadyFinished
-        case .couldNotFinish, .stopped: return CompanionTalkCopy.alreadyEnded
+        case .partlyFinished, .couldNotFinish, .stopped: return CompanionTalkCopy.alreadyEnded
         case .stopping: return CompanionTalkCopy.alreadyStopping
         case .newer: return CompanionHoldCopy.newer
         default: return CompanionHoldCopy.notGoing
@@ -225,7 +225,7 @@ extension ChatStore {
         reloadNativeTaskReferences()
         guard let snapshot else { return CompanionTalkTools.refusal(failed) }
         if snapshot.state.isTerminal {
-            return CompanionTalkTools.refusal(snapshot.state == .completed ? CompanionTalkCopy.alreadyFinished : CompanionTalkCopy.alreadyEnded)
+            return CompanionTalkTools.refusal(CompanionTalkTools.ended(snapshot))
         }
         if resume {
             guard !snapshot.held, snapshot.state != .unknown else { return CompanionTalkTools.refusal(failed) }

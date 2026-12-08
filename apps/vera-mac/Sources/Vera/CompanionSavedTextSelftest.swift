@@ -612,7 +612,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         var refused = NativeCompanionCheckpoint()
         let hostileTitle = "Water a bed: " + CompanionSavedText.marker
-        refused.note(hostileTitle, NativeReadOnlyRun.outcome)
+        refused.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), hostileTitle, NativeReadOnlyRun.outcome)
         guard let appendix = NativeReadOnlyRun.undone(refused.effects.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)) else {
             throw NativeTaskFixture.Failure.assertion("A refused write is listed as left undone")
         }
