@@ -39,10 +39,13 @@ enum ConversationLoadSelftest {
         try await revealFromUnloaded()
         try await documentEntryOpensIt()
         try await staleAndLateReveals()
+        try await goLandsOnItsResult(companion: false)
+        try await goLandsOnItsResult(companion: true)
+        try await goLandsOnItsResult(companion: false, fromCompanion: true)
         try highlightShows()
         try await failedLoadShowsNextTime()
         try await returnSendsAfterTheKeyPress()
-        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, pressing a finished document entry through accessibility presents the document its card opens, pressing one with no document outlines its result, the document opens in the window that was pressed, an earlier reveal is cancelled either way round, a conversation that loads late still opens it, leaving drops it, the highlight shows over a result card, a failed load shows next time, Return sends after the key press)")
+        print("  conversation load OK (a delivery into a selected empty conversation loads every stored message, the finished entry reveals its result, pressing a finished document entry through accessibility presents the document its card opens, pressing one with no document outlines its result, the document opens in the window that was pressed, Go in All work lands on a far-back result and outlines it in an ordinary chat, in the companion's conversation and coming from it, an earlier reveal is cancelled either way round, a conversation that loads late still opens it, leaving drops it, the highlight shows over a result card, a failed load shows next time, Return sends after the key press)")
     }
 
     static func store(_ repository: any ChatRepository) async -> ChatStore {
@@ -108,6 +111,18 @@ enum ConversationLoadSelftest {
             if let found = element(in: child, depth: depth + 1, where: matches) { return found }
         }
         return nil
+    }
+
+    static func texts(in root: AnyObject, depth: Int = 0) -> [String] {
+        guard depth < 80 else { return [] }
+        var found: [String] = []
+        if let label = root.accessibilityLabel?(), !label.isEmpty { found.append(label) }
+        if let object = root as? NSObject, object.responds(to: NSSelectorFromString("accessibilityValue")),
+           let value = object.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? String, !value.isEmpty {
+            found.append(value)
+        }
+        for child in children(root) { found += texts(in: child, depth: depth + 1) }
+        return found
     }
 
     static func labels(in root: AnyObject, depth: Int = 0) -> [String] {
@@ -212,11 +227,104 @@ enum ConversationLoadSelftest {
         for _ in 0..<100 where opened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(opened.value == card, "Pressing the finished document entry presents exactly the document its Open document row opens: \(String(describing: opened.value?.title))")
         try await Task.sleep(for: .milliseconds(300))
+        try require(store.openWorkDocument?.artifact == card, "The finished entry opens its document beside the chat")
+        let owner = store.openWorkDocument?.pane
+        try require(owner != nil && store.shownWorkDocument(in: owner)?.finished == true && store.shownWorkDocument(in: UUID()) == nil,
+                    "The document shows in the window that was pressed and in no other")
         try require(otherOpened.value == nil, "Pressed in two windows one straight after the other, the document opens only in the last one pressed")
         try require(try entry("Winter reading plan, ", in: otherHosting).accessibilityPerformPress?() == true, "The other window's entry accepts a press")
         for _ in 0..<100 where otherOpened.value == nil { try await Task.sleep(for: .milliseconds(20)) }
         try require(otherOpened.value == card, "A press in the other window opens the document there")
         try require(!window.isVisible && !otherWindow.isVisible, "The test never shows a window")
+    }
+
+    static let goReport = "Paint pens last longest on plastic trays [1]. Wooden stakes fade within a season [2]. Printed tape peels when wet [3]."
+
+    struct GoHost: View {
+        @EnvironmentObject var store: ChatStore
+        let token: UUID
+
+        var body: some View {
+            HStack(spacing: 0) {
+                Group {
+                    if store.section == .vera {
+                        CompanionProfileLayout(state: .constant(CompanionProfileState(launchedAt: Date()))) { ChatPane(companion: true) }
+                    } else {
+                        VStack(spacing: 0) {
+                            ConversationTopBar(conversation: store.selected)
+                            ChatPane(companion: false)
+                        }
+                    }
+                }
+                .frame(width: 640)
+                OngoingWorkAllSheet(onGo: { store.revealOngoingWork($0, from: token) }).frame(width: 480)
+            }
+            .environment(\.revealPane, token)
+        }
+    }
+
+    static func goLandsOnItsResult(companion: Bool, fromCompanion: Bool = false) async throws {
+        let repository = try NativeTaskDeliverySelftest.memoryRepository()
+        let target = UUID().uuidString
+        if fromCompanion {
+            try repository.saveConversation(Conversation(id: UUID().uuidString, title: "Companion", messages: [], updatedAt: Date(),
+                                                         originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID))
+        }
+        if companion {
+            try repository.saveConversation(Conversation(id: target, title: "Companion", messages: [], updatedAt: Date(),
+                                                         originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID))
+        }
+        for turn in 0..<40 {
+            _ = try NativeTaskDeliverySelftest.origin(repository, request: "Earlier question number \(turn) about the library and the weather.",
+                                                      conversationID: target)
+        }
+        let work = try NativeTaskDeliverySelftest.work(repository, title: "Seed tray labels", conversationID: target)
+        _ = try NativeTaskDeliverySelftest.save(repository, work, try NativeTaskDeliverySelftest.research(work, report: goReport))
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        for turn in 0..<12 {
+            _ = try NativeTaskDeliverySelftest.origin(repository, request: "Later question number \(turn).", conversationID: target)
+        }
+        let elsewhere = try NativeTaskDeliverySelftest.origin(repository, request: "Write the garden walkthrough checklist.").conversationID
+        let store = await store(repository)
+        store.ensureVeraThread()
+        store.reloadNativeTaskReferences()
+        store.refreshNativeTaskDeliveries()
+        if fromCompanion {
+            store.openVeraThread()
+            store.section = .vera
+        } else {
+            store.select(elsewhere)
+            store.section = .chat
+        }
+        let kind = (companion ? "the companion's conversation" : "an ordinary chat") + (fromCompanion ? ", from the companion's conversation" : "")
+        try require((fromCompanion ? store.selectedID == store.veraThreadID : store.selectedID == elsewhere) && (store.conversations.first { $0.id == target }?.messages.isEmpty ?? true),
+                    "Go starts from another chat, with \(kind) not loaded")
+        let config = ConfigStore(writeConfiguration: { _ in })
+        _ = NSApplication.shared.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXManualAccessibility")
+        _ = NSApplication.shared.perform(Selector(("accessibilitySetValue:forAttribute:")), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        let hosting = NSHostingView(rootView: AnyView(GoHost(token: UUID()).environmentObject(store).environmentObject(config)))
+        hosting.frame = NSRect(x: 0, y: 0, width: 1120, height: 700)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(600))
+        guard let go = element(in: hosting, where: { $0.accessibilityLabel?() == "Go to Seed tray labels" && $0.accessibilityRole?() == .button }) else {
+            throw NativeTaskFixture.Failure.assertion("All work offers Go for the finished result in \(kind): \(labels(in: hosting).suffix(12))")
+        }
+        try require(go.accessibilityPerformPress?() == true && !window.isVisible, "Go accepts a press through accessibility, and no window is shown")
+        var landed = false
+        for _ in 0..<150 where !landed {
+            try await Task.sleep(for: .milliseconds(20))
+            landed = texts(in: hosting).contains { $0.contains("Paint pens last longest") }
+        }
+        try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
+                    "Go switches to \(kind)")
+        try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
+        let lit = try picture(hosting)
+        try await Task.sleep(for: .milliseconds(3200))
+        let faded = try picture(hosting)
+        try require(outlined(faded, lit, width: 640) > 200, "Go in \(kind) outlines the result it landed on: \(outlined(faded, lit, width: 640))")
+        window.contentView = nil
     }
 
     static func staleAndLateReveals() async throws {

@@ -170,11 +170,12 @@ struct OpenedWorkDocumentKey: PreferenceKey {
 
 struct WorkDocumentSheet: ViewModifier {
     @Binding var document: NativeResearchArtifact?
+    var inPane: NativeResearchArtifact? = nil
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $document) { NativeResearchReportView(artifact: $0) }
-            .preference(key: OpenedWorkDocumentKey.self, value: document)
+            .preference(key: OpenedWorkDocumentKey.self, value: document ?? inPane)
     }
 }
 
