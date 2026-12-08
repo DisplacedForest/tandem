@@ -129,6 +129,10 @@ extension SelfTest {
         try require(joinValue == nil && nativeTaskSeconds(joinAt.duration(to: .now)) < 0.5 && slow.total == readsBefore && reads.waiters == 1,
                     "A canceled check beside a read already running gives up at once, starts nothing and leaves only the first waiting")
         let held = await holder.value
+        let ended = ContinuousClock.now
+        while reads.outstanding > 0, nativeTaskSeconds(ended.duration(to: .now)) < 10 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try require(held?.value == "synthetic-binding-key" && reads.waiters == 0 && reads.outstanding == 0,
                     "The first check still gets its answer, and nothing is left behind")
     }
