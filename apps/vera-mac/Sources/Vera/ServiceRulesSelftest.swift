@@ -636,8 +636,9 @@ enum ServiceRulesSelftest {
         try require(NativeCardChoices.coverage(withTargets) == .wholeTool && NativeCardChoices.signature(withTargets) == NativeCardChoices.signature(without),
                     "The subject doesn't change what a card covers")
         let place = NativeCardPlace.chat(conversationID: "fixture-chat")
-        try require(NativeCardChoices.offered(withTargets, place: place) == NativeCardChoices.offered(without, place: place),
-                    "The subject doesn't change a card's choices")
+        let fuller = NativeCardChoices.offered(withTargets, place: place)
+        try require(fuller.filter { $0.kind != .allowWhen } == NativeCardChoices.offered(without, place: place) && fuller.contains { $0.kind == .allowWhen },
+                    "The call in the subject adds only allow when to a card's choices")
         let saved = NativeCardChoices.records(.never, subject: withTargets, place: place, originMessageID: nil)
         try require(saved.count == 1 && saved[0].target == liveTag && saved[0].toolID == clear.id, "A card's never carries the service's binding")
     }

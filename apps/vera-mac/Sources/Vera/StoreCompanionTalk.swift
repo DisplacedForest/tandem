@@ -66,6 +66,12 @@ extension ChatStore {
         return Array((ongoing + ended).prefix(CompanionTalkTools.listLimit))
     }
 
+    nonisolated static func companionTalkChoice(_ wire: String) -> (title: String, buttonOnly: Bool)? {
+        guard let title = NativeTaskCardPresentation.choiceTitle(wire) else { return nil }
+        let kind = NativeCardChoices.kind(wire: wire)
+        return (title, kind?.approves == true || kind?.saves == true)
+    }
+
     private func companionTalkEntry(_ reference: NativeTaskReference) -> CompanionTalkEntry? {
         let (snapshot, connectionNote) = companionTalkSnapshot(reference)
         guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot, connectionNote: connectionNote) else { return nil }
@@ -83,11 +89,8 @@ extension ChatStore {
             let shown = CompanionSavedText.plain(SavedWording.question(decision.prompt, scheduled: reference.request.scheduleID != nil), name: companionName, appWritten: reference.createRequest.workerType == "companion")
             question = CompanionTalkTools.clipped(shown, CompanionTalkTools.questionLimit)
             for wire in decision.choices where !NativeTaskProjection.carryOnChoices.contains(wire) {
-                guard let choiceTitle = NativeTaskCardPresentation.choiceTitle(wire) else { continue }
-                let kind = NativeCardChoices.kind(wire: wire)
-                let approves = kind?.approves == true
-                let saves = kind?.saves == true
-                if approves || saves { buttonOnly[choiceTitle] = wire } else { spoken[choiceTitle] = wire }
+                guard let talk = Self.companionTalkChoice(wire) else { continue }
+                if talk.buttonOnly { buttonOnly[talk.title] = wire } else { spoken[talk.title] = wire }
             }
         }
         let waitingNote = phase.ongoing ? CompanionHoldCopy.changeWaiting : CompanionHoldCopy.changeResting

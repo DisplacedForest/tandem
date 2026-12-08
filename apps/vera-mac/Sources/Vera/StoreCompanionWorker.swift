@@ -69,9 +69,11 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
         }
         environment.preferences = { NativePreferenceStore(database: database).activeStatements() }
         environment.saveRules = { [weak self] records in
+            let chat = self?.lock.withLock { self?.store }
+            let named: [NativeRuleRecord] = if let chat { await MainActor.run { records.map { chat.namedRuleRecord($0) } } } else { records }
             let store = NativeRuleRecordStore(database: database)
             var saved = true
-            for record in records where (try? store.add(record)) == nil { saved = false }
+            for record in named where (try? store.add(record)) == nil { saved = false }
             if let rules = self?.lock.withLock({ self?.rules }) { ChatStore.reloadRules(rules, from: store) }
             DispatchQueue.main.async { NotificationCenter.default.post(name: .ruleRecordsChanged, object: nil) }
             return saved

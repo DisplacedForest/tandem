@@ -37,7 +37,7 @@ final class NativeTurnExecution {
     var checkpointFailingSince: Date?
     var completing: NativeConversationTurn.State?
     var answers: [String: NativeCardAnswer] = [:]
-    var deferredChoices: [String: (decision: NativeCardChoiceKind, request: NativeToolConfirmationRequest)] = [:]
+    var deferredChoices: [String: (decision: NativeCardChoiceKind, request: NativeToolConfirmationRequest, free: [String]?)] = [:]
 
     init(_ record: NativeConversationTurn) { self.record = record }
 }
@@ -589,7 +589,7 @@ extension ChatStore {
         guard let execution = turnExecutions[turn.id], execution.record.attempt == turn.attempt,
               let deferred = execution.deferredChoices.removeValue(forKey: activity.id),
               deferred.decision == answer.kind, turnOwned(execution.record), let subject = deferred.request.subject else { return }
-        _ = saveCardChoice(deferred.decision, request: deferred.request, subject: subject, messageID: turn.assistantMessageID, turn: turn)
+        _ = saveCardChoice(deferred.decision, request: deferred.request, subject: subject, messageID: turn.assistantMessageID, turn: turn, free: deferred.free)
     }
 
     func awaitTurnConfirmation(_ activity: NativeToolActivity, turn: NativeConversationTurn, subject: NativeCardSubject? = nil,
@@ -628,9 +628,9 @@ extension ChatStore {
     }
 
     func saveCardChoice(_ choice: NativeCardChoiceKind, request: NativeToolConfirmationRequest, subject: NativeCardSubject,
-                        messageID: UUID, turn: NativeConversationTurn) -> NativeCardChoiceKind {
+                        messageID: UUID, turn: NativeConversationTurn, free: [String]? = nil) -> NativeCardChoiceKind {
         var decision = choice
-        let drafts = NativeCardChoices.records(decision, subject: subject, place: .chat(conversationID: turn.conversationID), originMessageID: nil)
+        let drafts = NativeCardChoices.records(decision, subject: subject, place: .chat(conversationID: turn.conversationID), originMessageID: nil, free: free)
         var saved = 0
         for (index, draft) in drafts.enumerated() {
             var record = draft
@@ -648,7 +648,7 @@ extension ChatStore {
     }
 
     func resolveTurnConfirmation(_ messageID: UUID, decision: NativeCardChoiceKind, requestID: String? = nil, token: UUID? = nil,
-                                 byPerson: Bool = true, confirmed: ServiceAllowConfirmed? = nil) {
+                                 byPerson: Bool = true, confirmed: ServiceAllowConfirmed? = nil, free: [String]? = nil) {
         guard let turn = conversationTurns.first(where: { $0.assistantMessageID == messageID }),
               let execution = turnExecutions[turn.id],
               requestID == nil || turnConfirmations[messageID]?.id == requestID,
@@ -656,8 +656,12 @@ extension ChatStore {
               let continuation = execution.continuation else { return }
         if let subject = turnConfirmations[messageID]?.subject, let needed = NativeCardChoices.confirmation(decision, subject: subject),
            !needed.accepts(confirmed) { return }
+        if decision == .allowWhen {
+            guard let subject = turnConfirmations[messageID]?.subject, let free, NativeCardChoices.condition(subject, free: free) != nil else { return }
+        }
         var chosen = decision
-        if let waiting = turnConfirmations[messageID], let subject = waiting.subject, NativeCardChoices.writesSetting(decision, subject: subject),
+        if let waiting = turnConfirmations[messageID], let subject = waiting.subject,
+           NativeCardChoices.writesSetting(decision, subject: subject) || decision == .allowWhen,
            Self.toolDecision(nativeRuleSource, store: nativeRuleRecordStore, conversationID: turn.conversationID, requestText: "",
                              toolID: subject.toolID, action: subject.action, subjects: [subject.targets]).decision == .handOff {
             chosen = .allowOnce
@@ -682,9 +686,9 @@ extension ChatStore {
         }
         if owned, decision.saves, let request, let subject = request.subject, !NativeCardChoices.writesSetting(decision, subject: subject) {
             if request.digest != nil, decision.approves {
-                execution.deferredChoices[request.id] = (decision, request)
+                execution.deferredChoices[request.id] = (decision, request, free)
             } else {
-                decision = saveCardChoice(decision, request: request, subject: subject, messageID: messageID, turn: turn)
+                decision = saveCardChoice(decision, request: request, subject: subject, messageID: messageID, turn: turn, free: free)
             }
         }
         if let request, request.toolID == NativeCommandTools.toolID, request.name == NativeCommandTools.runName,

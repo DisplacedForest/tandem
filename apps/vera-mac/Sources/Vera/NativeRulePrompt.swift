@@ -25,7 +25,7 @@ enum NativeRulePrompt {
     }
 
     static func statements(_ records: [NativeRuleRecord], context: NativeRuleContext?, now: Date) -> [String] {
-        records.filter { $0.isLive(at: now) && $0.remainingUses == nil && $0.scope.applies(in: context) }
+        records.filter { $0.isLive(at: now) && $0.remainingUses == nil && $0.scope.applies(in: context) && !$0.onlySkipsAsking }
             .sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id < $1.id }
             .map { line($0.statement) }
             .filter { !$0.isEmpty }

@@ -74,13 +74,16 @@ extension ChatStore {
         }
     }
 
+    func namedRuleRecord(_ record: NativeRuleRecord) -> NativeRuleRecord {
+        guard Self.serviceToolRule(record) else { return record }
+        var named = record
+        named.serviceToolName = RuleRows.serviceToolName(record, places: rulePlaces(for: [record])) ?? record.serviceToolName
+        return named
+    }
+
     @discardableResult
     func addRuleRecord(_ record: NativeRuleRecord) -> NativeRuleRecord? {
-        var named = record
-        if Self.serviceToolRule(record) {
-            named.serviceToolName = RuleRows.serviceToolName(record, places: rulePlaces(for: [record])) ?? record.serviceToolName
-        }
-        guard let store = nativeRuleRecordStore, let saved = try? store.add(named) else { return nil }
+        guard let store = nativeRuleRecordStore, let saved = try? store.add(namedRuleRecord(record)) else { return nil }
         reloadRuleRecords()
         announceRuleChange()
         return saved

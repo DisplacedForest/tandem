@@ -193,6 +193,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var neverTitle: String? = nil
     var service: NativeServiceTool? = nil
     var notice: String? = nil
+    var arguments: String? = nil
     var answer: String? = nil
     var why: NativeRuleWhy? = nil
     var stop: NativeTaskStop? = nil
