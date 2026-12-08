@@ -17,6 +17,7 @@ final class SelfTestComfyTransport: @unchecked Sendable {
     private var responses: [String: [(Data, Int)]] = [:]
     private var scriptedEvents: [ComfyUIEvent]? = nil
     private var holdEvents = false
+    private var finishesWithEvents = false
     private var failure: Error?
     private var historyResponses: [(String, Int)] = []
     private var promptID: String?
@@ -60,11 +61,18 @@ final class SelfTestComfyTransport: @unchecked Sendable {
         responses["\(method) \(path)", default: []].append((data, status))
     }
 
-    func events(_ events: [ComfyUIEvent]?, hold: Bool = false) {
+    func events(_ events: [ComfyUIEvent]?, hold: Bool = false, finishing: Bool = false) {
         lock.lock()
         defer { lock.unlock() }
         scriptedEvents = events
         holdEvents = hold
+        finishesWithEvents = finishing
+    }
+
+    private func nextEvent() -> ComfyUIEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        return scriptedEvents?.isEmpty == false ? scriptedEvents?.removeFirst() : nil
     }
 
     func fail(with error: Error?) {
@@ -80,6 +88,7 @@ final class SelfTestComfyTransport: @unchecked Sendable {
         responses = [:]
         scriptedEvents = nil
         holdEvents = false
+        finishesWithEvents = false
         failure = nil
         historyResponses = []
         promptID = nil
@@ -152,8 +161,18 @@ final class SelfTestComfyTransport: @unchecked Sendable {
                 lock.lock()
                 let events = scriptedEvents
                 let hold = holdEvents
+                let finishing = finishesWithEvents
                 lock.unlock()
                 guard let events else { return nil }
+                if finishing {
+                    return AsyncThrowingStream {
+                        guard let event = self.nextEvent() else {
+                            self.finishHistory()
+                            return nil
+                        }
+                        return event
+                    }
+                }
                 return AsyncThrowingStream { continuation in
                     for event in events { continuation.yield(event) }
                     if !hold { continuation.finish() }
@@ -299,12 +318,11 @@ extension SelfTest {
             {"{{id}}":{"status":{"status_str":"success","completed":true},"outputs":{"save":{"images":[{"filename":"tandem_00001_.png","subfolder":"","type":"output"}]}}}}
             """)
             transport.respond("GET", "view", status: 200, data: pngData)
-            transport.finishHistory()
             transport.events([
                 .progress(completed: 10, total: 40, promptID: nil),
                 .progress(completed: 40, total: 40, promptID: nil),
                 .finished(promptID: nil),
-            ])
+            ], finishing: true)
             let (success, progress) = try await run("Here is the door.")
             guard let activity = success?.activities.first, activity.state == .succeeded, activity.progress == nil,
                   success?.content == "Here is the door.",
