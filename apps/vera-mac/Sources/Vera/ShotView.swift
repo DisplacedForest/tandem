@@ -347,7 +347,7 @@ struct ShotView: View {
     }
 
     // Demo messages for the chat screenshot — includes a Vera structured-question card.
-    private var shotMessages: [Message] {
+    var shotMessages: [Message] {
         if let cardChat { return cardChat.messages }
         if let transcript { return transcript.filter(TranscriptVisibility.shows) }
         if dotHeader || companionPanel != nil || store.openWorkDocument != nil { return store.selected?.messages ?? [] }
