@@ -979,8 +979,11 @@ enum NativeDSHSelftest {
                 return turns.count == 1 ? NativeCompanionScriptedModel.call(name, arguments, id: "call-1") : .text("Sent the notes.")
             }
             work.checks { .text(NativeInstructionSpentFixture.yes) }
-            _ = try NativeInstructionSpentFixture.work(chat, index: 1, said: mode == "carried" ? typed : "")
+            _ = try NativeInstructionSpentFixture.work(chat, index: 1, assignment: "Pass on the notes", said: mode == "carried" ? typed : "", readsMessage: true)
             let done = try await handedOffSettle(environment, NativeHandedOffModel(work, ordinals: true), NativeHandedOffDriverLog())
+            let opening = work.allRequests.first?.map(\.content).joined() ?? ""
+            try require(!opening.isEmpty && opening.contains(NativeAskedRequest.wordsLead) == (mode != "missing"),
+                        "Through DSH the opening request has the typed message whether it was saved or read back: \(mode)")
             let rows = try NativeInstructionSpentFixture.rows(chat).count
             outcomes[mode] = [String(describing: done.state), String(chat.device.count), String(rows)]
             switch mode {

@@ -1018,7 +1018,7 @@ enum NativeWholeMessageFixture {
                     "A replacement whose saved payload fits keeps the earlier request whole and the typed words: \(reviewed.request.dot?.carried?.request.count ?? 0)")
         func saved(_ count: Int) throws -> Int {
             ChatStore.savedBytes(try ChatStore.companionRequest(work, said: said,
-                                                                carried: NativeCompanionCarried(request: String(repeating: "b", count: count))))
+                                                                carried: NativeCompanionCarried(request: String(repeating: "b", count: count)), readsMessage: true))
         }
         let base = try saved(1) - 1
         try require(try saved(1_001) == base + 1_001, "Each plain character of the earlier request adds one saved byte")

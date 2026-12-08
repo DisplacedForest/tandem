@@ -527,7 +527,8 @@ enum NativeResearchWorker {
         switch checkpoint.phase {
         case NativeResearchPhase.plan.rawValue:
             let material = [payload.query] + payload.deliverables
-            if !policy.legacy, checkpoint.question == nil, material.reduce(0, { $0 + NativeResourcePolicy.wireCost($1) }) > policy.materialBytes {
+            if !policy.legacy, checkpoint.question == nil,
+               material.reduce(0, { $0 + NativeResourcePolicy.wireCost($1) }) > policy.materialBytes || payload.crowds(instructions: synthesisPrompt(identity: identity)) {
                 startCondense(&checkpoint, target: "question", items: material, policy: policy, identity: identity)
                 return try progress(checkpoint)
             }

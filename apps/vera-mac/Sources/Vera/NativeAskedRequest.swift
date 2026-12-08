@@ -47,6 +47,12 @@ extension NativeResearchTaskPayload {
         return copy
     }
 
+    func crowds(instructions: String) -> Bool {
+        guard let words, let contextTokens = nativeBinding?.contextTokens, contextTokens > 0 else { return false }
+        let beside = NativeRulePrompt.requestBytes([NativeTaskGenerationMessage(role: "system", content: instructions), NativeTaskGenerationMessage(role: "user", content: query)])
+        return NativeResourcePolicy.wireCost(words) > (NativeToolResultBudget.promptRoom(contextTokens, nativeBinding?.outputTokens) - beside) / 2
+    }
+
     func key(_ attempt: String) -> String {
         words.map { piHash(Data((attempt + "\n" + $0).utf8)) } ?? attempt
     }

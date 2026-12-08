@@ -821,7 +821,8 @@ enum NativeDocumentWorker {
             }
         }
         if checkpoint.phase == NativeDocumentPhase.outline.rawValue, checkpoint.outline.isEmpty, !policy.legacy, checkpoint.condensed == nil,
-           materialSize(payload) > materialBudget(binding) || !policy.fits(messages(payload: payload, checkpoint: checkpoint, identity: identity)) {
+           materialSize(payload) > materialBudget(binding) || !policy.fits(messages(payload: payload, checkpoint: checkpoint, identity: identity))
+            || payload.crowds(instructions: messages(payload: payload, checkpoint: checkpoint, identity: identity).first?.content ?? "") {
             let briefFits = Policy.wireCost(payload.query) <= materialBudget(binding) / Policy.materialShareDivisor
             checkpoint.condenseBrief = !briefFits
             let items = (briefFits ? [] : [payload.query]) + payload.deliverables

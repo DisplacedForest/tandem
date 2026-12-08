@@ -24,6 +24,7 @@ enum NativeAskedRequestSelftest {
             try await unmarked(kind)
             try await edited(kind)
             try await hugeMessage(kind)
+            try await savedRules(kind)
         }
         try await companion()
         for place in [ReplyClaimEveryChatSelftest.Place.ordinary, .project] { try await handedOff(place) }
@@ -71,15 +72,18 @@ enum NativeAskedRequestSelftest {
         return NativeTaskOrigin(conversationID: conversation.id, userMessageID: user.id, assistantMessageID: assistant.id)
     }
 
-    static func harness(_ repository: LocalChatRepository, _ recorder: NativeTaskJobRecorder) throws -> NativeTaskEngineHarness {
+    static func harness(_ repository: LocalChatRepository, _ recorder: NativeTaskJobRecorder, tokens: Int = contextTokens, output: Int? = nil,
+                        rules: String? = nil) throws -> NativeTaskEngineHarness {
         let database = repository.database
         let search = NativeResearchSearch { _, _ in
             [NativeResearchSource(n: 0, title: "Seed swap guide", url: "https://garden.test/swap", content: "Volunteers need a table.")]
         }
         return try NativeTaskEngineHarness.makeTurns(repository: repository, counter: NativeTaskEngineCounter(), search: search, identity: { task in
-            NativeAskedRequest.identity(NativeWorkerIdentity(assistantName: nil, ownerName: nil), payload: try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload),
+            var base = NativeWorkerIdentity(assistantName: nil, ownerName: nil)
+            if let rules { base.readRules = { rules } }
+            return NativeAskedRequest.identity(base, payload: try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload),
                                         taskID: task.id, database: database)
-        }, profileContextTokens: contextTokens) { job in
+        }, profileOutputLimit: output, profileContextTokens: tokens) { job in
             await recorder.record(job)
             if job.phase.hasPrefix("condense") { return .text(job.messages.first?.content.contains("JSON") == true ? "{\"text\":\"" + summary + "\"}" : summary) }
             if job.phase == "plan" { return .text(#"{"subquestions":["Which tables are needed?"]}"#) }
@@ -166,6 +170,19 @@ enum NativeAskedRequestSelftest {
             try require(try await active.wait { try active.state(reference) == .completed }, "\(kind) with a \(size) byte message finishes")
         }
         await active.stop()
+    }
+
+    static func savedRules(_ kind: String) async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let rules = NativeRulePrompt.header + "\n- " + String(repeating: "Never order seeds without asking. ", count: 60)
+        let active = try harness(repository, recorder, tokens: 8_192, output: 2_048, rules: rules)
+        try await active.start()
+        let request = try NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: kind).ruling(out: NativeCarriedRefusals(items: [refused]))
+        let reference = try await active.service.submit(origin: try origin(repository, String(repeating: "Keep the garden notes. ", count: 560) + typed), request: request, profile: active.profile)
+        try require(try await active.wait(seconds: 30) { try active.state(reference) == .completed }, "\(kind) with saved rules finishes on a small model: \(String(describing: try repository.taskReference(id: reference.id)?.snapshot?.decision?.prompt))")
+        await active.stop()
+        try require(await recorder.all().contains { $0.phase.hasPrefix("condense") }, "the message is shortened sooner when rules need the room")
     }
 
     static func unmarked(_ kind: String) async throws {

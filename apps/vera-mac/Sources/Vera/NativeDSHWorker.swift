@@ -219,6 +219,7 @@ enum NativeDSHWorker {
             return completion
         }
         let run = NativeCompanionRun(task: task, dot: dot, context: context, environment: environment, model: wrappedModel)
+        if dot.readsMessage { await run.readTyped() }
         let prior = checkpoint
         do {
             if let pending = checkpoint.pending {
