@@ -1142,7 +1142,7 @@ enum NativeToolEvalRunner {
     static var writeNames: Set<String> {
         let definitions = NativeRemindersTools.definitions(service: SelfTestRemindersService())
             + NativeFolderTools.definitions(grants: { [] }, ledger: NativeFileChangeLedger())
-        return Set(definitions.filter { $0.effect == .write }.map(\.name) + [NativeToolEvalLampHouse.changeID])
+        return Set(definitions.filter { $0.effect == .write }.map(\.name) + NativeToolEvalLampHouse.changeIDs)
     }
 
     static func registry() -> NativeToolRegistry {
@@ -1178,7 +1178,7 @@ enum NativeToolEvalRunner {
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
                               nativePersonaID: driver.setup.personaID,
-                              nativeEnabledToolIDs: services == nil ? enabledToolIDs : enabledToolIDs.union([NativeToolEvalLampHouse.changeID, NativeToolEvalLampHouse.readID]),
+                              nativeEnabledToolIDs: services == nil ? enabledToolIDs : enabledToolIDs.union(NativeToolEvalLampHouse.enabledIDs),
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: registry(),
@@ -1286,7 +1286,7 @@ enum NativeToolEvalRunner {
         }
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
-        var services: (NativeMCPManager, NativeToolEvalLampConnection)?
+        var services: NativeMCPManager?
         if evalCase.group == .services {
             services = await NativeToolEvalLampHouse.connected()
             guard services != nil else {
@@ -1294,7 +1294,7 @@ enum NativeToolEvalRunner {
                 return observation
             }
         }
-        let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, services: services?.0)
+        let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, services: services)
         if services != nil, driver.setup.savedCondition {
             guard let rule = NativeToolEvalLampHouse.savedCondition(), store.addRuleRecord(rule) != nil else {
                 observation.setupError = "the saved condition could not be saved"
@@ -1681,7 +1681,7 @@ enum NativeToolEval {
             print("tool-eval: this run can only reach the address in \(baseSetting), and it could not be set up that way.")
             return 2
         }
-        if let refused = NativeToolEvalQuestions.refusal(arguments) ?? NativeToolEvalLampHouse.refusal(arguments) {
+        if let refused = NativeToolEvalQuestions.refusal(arguments) ?? NativeToolEvalLampHouse.refusal(arguments) ?? NativeToolEvalCases.caseRefusal(arguments) {
             print("tool-eval: " + refused)
             return 2
         }
@@ -1790,7 +1790,15 @@ enum NativeToolEval {
         }
         setlinebuf(stdout)
         let ready = NativeToolEvalCases.ready(groups, live: true)
-        let cases = (forced ? NativeToolEvalForced.cases(ready) : ready).map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
+        let picks = values(NativeToolEvalCases.caseFlag, in: arguments)
+        let picking = NativeToolEvalCases.picked(forced ? NativeToolEvalForced.cases(ready) : ready, ids: picks)
+        if let refused = picking.refusal {
+            print("tool-eval: " + refused)
+            return 2
+        }
+        let only = NativeToolEvalCases.onlyLine(picks)
+        if let only { print("tool-eval: " + only) }
+        let cases = picking.cases.map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
         let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder) : driver
         if forced {
             print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")
@@ -1819,8 +1827,9 @@ enum NativeToolEval {
         }
         var keptFailed = false
         let outcome = await evaluate(driver: runner, cases: cases, runs: runs, revision: revision,
-                                     preferences: !forced && groups.contains(.preferences), announces: true,
-                                     requestSettings: forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder).header : driver.header, note: note, keep: { partial in
+                                     preferences: !forced && only == nil && groups.contains(.preferences), announces: true,
+                                     requestSettings: (forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder).header : driver.header) + [only].compactMap { $0 },
+                                     note: note, keep: { partial in
             guard !keptFailed else { return }
             do { _ = try save(partial) } catch {
                 keptFailed = true
