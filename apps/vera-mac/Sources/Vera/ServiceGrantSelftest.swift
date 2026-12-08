@@ -139,6 +139,7 @@ enum ServiceGrantSelftest {
                                         "name": .object(["type": .string("string")]),
                                         "where": .object(["type": .string("object")]),
                                         "target": .object(["type": .array([.string("string"), .string("null")])]),
+                                        "flags": .object(["type": .string("array"), "items": .object(["type": .array([.string("boolean"), .string("string")])])]),
                                         "names": .object(["type": .string("array"), "items": .object(["type": .string("string")])])])])
     }
     nonisolated static let sceneSchema: NativeJSONValue = .object(["type": .string("object"),
@@ -748,6 +749,20 @@ enum ServiceGrantSelftest {
             try require(!NativeServiceGrants.unmistakable(one, as: "x", in: validator) && !NativeServiceGrants.unmistakable(other, as: "x", in: validator),
                         "Values that look alike are refused both ways: \(name)")
         }
+        func list(_ items: NativeJSONValue) throws -> NativeMCPJSONSchema {
+            try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": .object(["type": .string("array"), "items": .object(["type": items])])])]))
+        }
+        let boolOrText = try list(types("boolean", "string"))
+        try require(!NativeServiceGrants.unmistakable(.array([.bool(true), .bool(false)]), as: "x", in: boolOrText)
+                    && !NativeServiceGrants.unmistakable(.array([.string("true"), .string("false")]), as: "x", in: boolOrText),
+                    "Lists whose items look alike are refused both ways")
+        try require(!NativeServiceGrants.unmistakable(.array([.string("3"), .number(4)]), as: "x", in: try list(types("string", "number"))),
+                    "A mixed list whose items look alike is refused")
+        let textList = try list(.string("string"))
+        try require(NativeServiceGrants.unmistakable(.array([.string("true"), .string("false")]), as: "x", in: textList)
+                    && NativeServiceGrants.unmistakable(.array([.string("Porch"), .string("Hall")]), as: "x", in: textList)
+                    && NativeServiceGrants.unmistakable(.array([.number(3), .number(4)]), as: "x", in: try list(.string("number"))),
+                    "Lists of one plain type still pass")
         let text = try schema(.string("string"))
         for value in [NativeJSONValue.string("3"), .string("true"), .string("empty"), .string("Porch and Hall")] {
             try require(NativeServiceGrants.unmistakable(value, as: "x", in: text), "A plain text argument can still be pinned to \(value)")
@@ -760,7 +775,13 @@ enum ServiceGrantSelftest {
                              ("a no-break space", "Porch\u{00A0}light"), ("a private-use character", "Porch\u{E000}"), ("a line separator", "Porch\u{2028}light")] {
             try require(!RuleRows.visible(text), "Text holding \(name) isn't shown faithfully")
         }
-        try require(RuleRows.visible("Caf\u{E9} K\u{FC}che \u{706F}") && RuleRows.visible("Porch light"), "Accented and non-Latin text still shows")
+        for (name, text) in [("a combining grapheme joiner", "Porch\u{034F} light"), ("a Hangul filler", "Porch\u{3164}light"),
+                             ("a Hangul choseong filler", "Porch\u{115F}light"), ("a variation selector", "Porch\u{FE0F}light"),
+                             ("a braille blank", "Porch\u{2800}light"), ("a Mongolian vowel separator", "Porch\u{180E}light")] {
+            try require(!RuleRows.visible(text), "Text holding \(name) is refused as invisible")
+        }
+        try require(RuleRows.visible("Caf\u{E9} K\u{FC}che \u{706F}") && RuleRows.visible("Porch light") && RuleRows.visible("Cafe\u{301}"),
+                    "Accented, combining and non-Latin text still shows")
 
         let manager = try await connected()
         let store = try await store(ServiceGrantChatTransport(classifier: nothing), ServiceGrantModel { _ in "" }, manager: manager)
@@ -775,6 +796,17 @@ enum ServiceGrantSelftest {
             try require(proposed(["name": .string(text)]) == nil, "A pinned value holding a hidden or unusual character makes no card")
         }
         try require(proposed(["name": .string("Caf\u{E9} K\u{FC}che \u{706F}")]) != nil, "Accented and non-Latin text still makes a card")
+        for hidden in ["\u{034F}", "\u{3164}"] {
+            let names = services[2].tools.first { $0.remoteName == modeName }?.validator.declaredNames ?? []
+            try require(proposed(["name": .string("Porch" + hidden + "light")]) == nil
+                        && proposed(["where": .object(["lev" + hidden + "el": .number(2)])]) == nil
+                        && NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 3, tool: modeName, pinned: ["mode": .string("dim"), "na" + hidden + "me": .string("x")], free: []), services: services) == nil
+                        && proposed([:], ["na" + hidden + "me"]) == nil && names.contains("name"),
+                        "An invisible character in a pinned value, an object key, a pinned name or a free name makes no card")
+        }
+        try require(proposed(["flags": .array([.bool(true), .bool(false)])]) == nil && proposed(["flags": .array([.string("true"), .string("false")])]) == nil
+                    && proposed(["names": .array([.string("true"), .string("false")])]) != nil,
+                    "A list whose items look alike makes no card, and a plain text list still does")
     }
 
     static func settledByRule() async throws {

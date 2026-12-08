@@ -277,7 +277,18 @@ enum NativeServiceGrants {
         }
         let base: [NativeJSONValue]
         if case .array(let items) = value, items.count == 1 { base = [items[0]] + scalars(items[0]) } else { base = [value] + scalars(value) }
-        if case .array(let items) = value, items.count > 1 { return scalars(value) }
+        if case .array(let items) = value, items.count > 1 {
+            var lists: [[NativeJSONValue]] = [[]]
+            for item in items {
+                let options = [item] + scalars(item).filter { option in
+                    if case .array = option { return false }
+                    return true
+                }
+                lists = options.count == 1 ? lists.map { $0 + [item] } : lists.flatMap { list in options.map { list + [$0] } }
+            }
+            let swapped = lists.map { NativeJSONValue.array($0) }.filter { !NativeServiceConditions.same($0, value) }
+            return scalars(value) + swapped
+        }
         let wrapped = base.compactMap { item -> NativeJSONValue? in
             if case .array = item { return nil }
             return .array([item])

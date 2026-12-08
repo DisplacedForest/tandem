@@ -216,6 +216,7 @@ enum RuleRows {
 
     static func visible(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy { scalar in
+            guard scalar == " " || (!scalar.properties.isDefaultIgnorableCodePoint && !scalar.properties.isWhitespace && scalar != "\u{2800}") else { return false }
             switch scalar.properties.generalCategory {
             case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: return false
             case .spaceSeparator: return scalar == " "
