@@ -26,6 +26,7 @@ enum NativeAskedRequestSelftest {
             try await hugeMessage(kind)
             try await savedRules(kind)
         }
+        try await outlineRoom()
         try await companion()
         for place in [ReplyClaimEveryChatSelftest.Place.ordinary, .project] { try await handedOff(place) }
         print("  whole request in handed-off work OK (research, documents and companion work read the typed message and what it ruled out, long messages are shortened or left out, a restart keeps both, older work and messages nobody typed are unchanged)")
@@ -73,7 +74,7 @@ enum NativeAskedRequestSelftest {
     }
 
     static func harness(_ repository: LocalChatRepository, _ recorder: NativeTaskJobRecorder, tokens: Int = contextTokens, output: Int? = nil,
-                        rules: String? = nil, verbose: Bool = false) throws -> NativeTaskEngineHarness {
+                        rules: String? = nil, verbose: Bool = false, outline: [NativeDocumentSection]? = nil) throws -> NativeTaskEngineHarness {
         let database = repository.database
         let search = NativeResearchSearch { _, _ in
             [NativeResearchSource(n: 0, title: "Seed swap guide", url: "https://garden.test/swap", content: "Volunteers need a table.")]
@@ -92,7 +93,10 @@ enum NativeAskedRequestSelftest {
             if job.phase.hasPrefix("condense") { return .text(job.messages.first?.content.contains("JSON") == true ? "{\"text\":\"" + summary + "\"}" : summary) }
             if job.phase == "plan" { return .text(#"{"subquestions":["Which tables are needed?"]}"#) }
             if job.phase == "review" { return .text("{}") }
-            if job.phase == "outline" { return SectionTextFixture.plan(["Tables"]) }
+            if job.phase == "outline" {
+                if let outline { return .text(String(decoding: try nativeTaskEncoded(["sections": outline]), as: UTF8.self)) }
+                return SectionTextFixture.plan(["Tables"])
+            }
             if job.phase.hasPrefix("draft") || job.phase.hasPrefix("revise") { return .text("Set out six tables and a sign-up sheet.") }
             return .text("Volunteers need a table [1].")
         }
@@ -204,6 +208,41 @@ enum NativeAskedRequestSelftest {
             let final = jobs.last { ["synthesize", "outline"].contains($0.phase) }?.messages.map(\.content).joined() ?? ""
             try require(final.contains(refused) && (!verbose || !final.contains(NativeAskedRequest.wordsLead)), "a message that can't be shortened enough is dropped, and what was ruled out stays")
         }
+    }
+
+    static func outlineRoom() async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let words = String(repeating: "a", count: 4_000)
+        let outline = [NativeDocumentSection(heading: "Plan", instructions: String(repeating: "b", count: 21_000))]
+        let active = try harness(repository, recorder, tokens: 8_192, output: 4_096, outline: outline)
+        try await active.start()
+        let request = try NativeResearchTaskRequest(objective: "Write a plan", deliverables: [], workerType: "document", title: "Plan")
+            .ruling(out: NativeCarriedRefusals(items: [refused]))
+        let reference = try await active.service.submit(origin: try origin(repository, words), request: request, profile: active.profile)
+        let finished = try await active.wait { try active.state(reference) == .completed }
+        await active.stop()
+        try require(finished, "a plan that fits only without the message finishes")
+        guard let id = try repository.taskReference(id: reference.id)?.remoteTaskID else { throw NativeTaskFixture.Failure.assertion("The work has an id") }
+        let task = try active.engine.store.get(id)
+        let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
+        let identity = NativeAskedRequest.identity(NativeWorkerIdentity(assistantName: nil, ownerName: nil), payload: payload, taskID: id, database: repository.database)
+        let policy = NativeResourcePolicy(payload.nativeBinding)
+        var planned = NativeDocumentCheckpoint()
+        planned.outline = outline
+        planned.phase = NativeDocumentPhase.draft.rawValue
+        try require(!NativeDocumentWorker.sendable(payload: payload.reading(words), checkpoint: planned, identity: identity, fits: policy.fits)
+                    && NativeDocumentWorker.sendable(payload: payload, checkpoint: planned, identity: identity, fits: policy.fits),
+                    "the same accepted outline fits drafting only without the message")
+        let checkpoint = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)
+        let jobs = await recorder.all()
+        func text(_ job: NativeTaskGenerationJob) -> String { job.messages.map(\.content).joined(separator: "\n") }
+        try require(checkpoint.messageLeftOut == true && jobs.map(\.phase) == ["outline", "outline", "draft-0", "revise-0"],
+                    "the document restarts once before drafting, without asking for a shorter outline")
+        try require(jobs.first.map(text)?.contains(words) == true && jobs.allSatisfy { text($0).contains(refused) }
+                    && jobs.dropFirst().allSatisfy { !text($0).contains(words) && !text($0).contains(NativeAskedRequest.wordsLead) },
+                    "the final planning and writing requests keep what was ruled out and leave out the message")
+        try require(jobs.allSatisfy { policy.fits($0.messages) }, "every request in the restarted document fits")
     }
 
     static func unmarked(_ kind: String) async throws {

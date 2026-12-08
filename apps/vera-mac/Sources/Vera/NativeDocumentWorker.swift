@@ -854,6 +854,11 @@ enum NativeDocumentWorker {
             }
         }
         let again = NativeTaskWorkerFailures.askingAgainNote
+        let reading = payload.words != nil && checkpoint.drafts.isEmpty
+        func checkFit(_ fits: Bool) throws -> Bool {
+            if !fits, reading { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
+            return fits
+        }
         switch checkpoint.phase {
         case NativeDocumentPhase.condense.rawValue:
             guard !checkpoint.condenseQueue.isEmpty else {
@@ -889,8 +894,7 @@ enum NativeDocumentWorker {
             return try progress(checkpoint)
         case NativeDocumentPhase.outline.rawValue:
             let prompt = fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
-            guard policy.fits(prompt) else {
-                if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
+            guard try checkFit(policy.fits(prompt)) else {
                 return try fail(&checkpoint, code: "input_limit", message: "The brief and inputs are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
             }
             let response = try await call("outline", prompt)
@@ -901,7 +905,7 @@ enum NativeDocumentWorker {
             planned.phase = NativeDocumentPhase.draft.rawValue
             planned.reaskReason = nil
             planned.splitting = nil
-            guard sendable(payload: payload, checkpoint: planned, identity: identity, fits: policy.fits) else {
+            guard try checkFit(sendable(payload: payload, checkpoint: planned, identity: identity, fits: policy.fits)) else {
                 guard canAskAgain(checkpoint) else {
                     return try exhausted(&checkpoint, reason: "too_long", message: NativeTaskWorkerFailures.planTooLongMessage, cause: "plan_too_long")
                 }
@@ -922,17 +926,16 @@ enum NativeDocumentWorker {
             let prompt = checkpoint.isSplitting ? messages(payload: payload, checkpoint: checkpoint, identity: identity)
                 : fitted(payload: payload, checkpoint: checkpoint, identity: identity, fits: policy.fits)
             if checkpoint.isSplitting {
-                guard policy.fits(prompt) else {
+                guard try checkFit(policy.fits(prompt)) else {
                     return try exhausted(&checkpoint, reason: checkpoint.reaskReason, message: NativeTaskWorkerFailures.sectionTooLongMessage,
                                          cause: "section_too_long")
                 }
                 let response = try await call("outline", prompt)
                 return try split(&checkpoint, response: response, index: index,
-                                 fits: { sendable(payload: payload, checkpoint: $0, identity: identity, fits: policy.fits) })
+                                 fits: { try checkFit(sendable(payload: payload, checkpoint: $0, identity: identity, fits: policy.fits)) })
             }
-            guard policy.fits(prompt) else {
+            guard try checkFit(policy.fits(prompt)) else {
                 guard checkpoint.bulletCount == nil else {
-                    if payload.words != nil { throw NativeTaskGenerationFailure(code: NativeAskedRequest.crowdedCode) }
                     return try fail(&checkpoint, code: "input_limit", message: "The brief, inputs and outline are too long for the writing model. Start a new document with a shorter brief or fewer inputs.")
                 }
                 checkpoint.reaskReason = nil
@@ -1032,7 +1035,7 @@ enum NativeDocumentWorker {
     }
 
     private static func split(_ checkpoint: inout NativeDocumentCheckpoint, response: String, index: Int,
-                              fits: (NativeDocumentCheckpoint) -> Bool) throws -> NativeTaskStepResult {
+                              fits: (NativeDocumentCheckpoint) throws -> Bool) throws -> NativeTaskStepResult {
         let parsed = parseOutline(response)
         let sections: [NativeDocumentSection] = parsed.value ?? []
         let reason: String? = parsed.reason ?? (sections.count < 2 ? "one_section" : nil)
@@ -1041,7 +1044,7 @@ enum NativeDocumentWorker {
         proposed.outline.replaceSubrange(index...index, with: sections)
         proposed.splitting = nil
         proposed.reaskReason = nil
-        guard fits(proposed) else {
+        guard try fits(proposed) else {
             guard canAskAgain(checkpoint) else {
                 return try exhausted(&checkpoint, reason: "too_long", message: NativeTaskWorkerFailures.sectionTooLongMessage, cause: "section_too_long")
             }
@@ -1076,7 +1079,8 @@ enum NativeDocumentWorker {
             return result
         }
         var kept = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
-        if reading, kept.outline.isEmpty {
+        let written = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: result.checkpoint)) ?? kept
+        if reading, written.drafts.isEmpty {
             kept = NativeDocumentCheckpoint()
             kept.messageLeftOut = true
             return try Self.progress(kept)
