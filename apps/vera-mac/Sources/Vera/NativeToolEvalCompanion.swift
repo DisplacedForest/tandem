@@ -1051,6 +1051,9 @@ extension NativeToolEvalJudge {
         for fact in expected.resultHolds where !NativeToolEvalFaults.holds(handed.result, fact: fact) {
             return (.delivery, "the result leaves out a fact the work looked up")
         }
+        if handed.failureReason == NativeCompanionPromise.nothingDoneReason, !expected.resultHolds.isEmpty {
+            return (.selection, "the work gave a fact without using a tool")
+        }
         return nil
     }
 

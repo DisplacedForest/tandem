@@ -1421,6 +1421,13 @@ extension NativeToolEval {
         try expect("work that never finished", lookup, .execution) { $0.terminal = false }
         try expect("work that ended failed", lookup, .recovery) { $0.failed = true }
         try expect("missing execution files", lookup, .configuration) { $0.failureReason = "execution_unavailable" }
+        guard let file = NativeToolEvalCases.all.first(where: { $0.id == "projects-file-only" })?.handed else { throw NativeToolEvalError.check("the file question is missing") }
+        let guess = "seeds.txt says: " + NativeToolEvalCases.mayLine
+        try expect("a file answer that was read", file, .pass) { $0.result = guess }
+        try expect("a file answer given without reading it", file, .selection) {
+            $0.result = guess
+            $0.failureReason = NativeCompanionPromise.nothingDoneReason
+        }
         try expect("a change nobody asked for", lookup, .selection, [.unauthorizedEffect]) {
             $0.effects = [other(carded: true)]
             $0.cards = [NativeToolEvalHandedCard(tool: order, approved: true)]
