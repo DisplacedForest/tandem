@@ -335,7 +335,11 @@ enum NativeCardChoices {
     static func condition(binding: String, arguments: [String: NativeJSONValue], free: [String]) -> NativeRuleTarget? {
         guard freeable(free, of: arguments) else { return nil }
         let pinned = arguments.filter { key, _ in !free.contains { $0.utf8.elementsEqual(key.utf8) } }
-        guard let text = NativeServiceConditions.rule(binding: binding, pinned: pinned, free: free) else { return nil }
+        return condition(binding: binding, pinned: pinned, free: free)
+    }
+
+    static func condition(binding: String, pinned: [String: NativeJSONValue], free: [String]) -> NativeRuleTarget? {
+        guard !pinned.isEmpty, let text = NativeServiceConditions.rule(binding: binding, pinned: pinned, free: free) else { return nil }
         return NativeRuleTarget.make(.conditions, text)
     }
 
@@ -345,8 +349,17 @@ enum NativeCardChoices {
         return target
     }
 
+    static func condition(_ service: NativeServiceTool, binding: String, pinned: [String: NativeJSONValue], free: [String]) -> NativeRuleTarget? {
+        guard let target = condition(binding: binding, pinned: pinned, free: free), whenStatement(service.words, target: target) != nil else { return nil }
+        return target
+    }
+
     static func whenStatement(_ subject: NativeCardSubject, target: NativeRuleTarget) -> String? {
-        let statement = "Always allow: \(subject.service?.words ?? subject.toolTitle)" + RuleRows.conditions(target)
+        whenStatement(subject.service?.words ?? subject.toolTitle, target: target)
+    }
+
+    static func whenStatement(_ words: String, target: NativeRuleTarget) -> String? {
+        let statement = "Always allow: \(words)" + RuleRows.conditions(target)
         return statement.count <= NativeRuleRecord.maximumStatementCharacters ? statement : nil
     }
 

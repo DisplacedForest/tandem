@@ -88,6 +88,9 @@ enum NativePermissionCheckRecordFixture {
         case .confirmed:
             let confirmed = try await authorizer.confirms(said: said, action: actionText, earlier: nil)
             return confirmed ? "confirmed" : "not confirmed"
+        case .serviceGrant:
+            let found = await authorizer.proposal(NativeServiceGrantPrompt.messages(said: said, services: []), validator: NativeServiceGrantPrompt.validator)
+            return found == nil ? "no proposal" : "proposal"
         }
     }
 }

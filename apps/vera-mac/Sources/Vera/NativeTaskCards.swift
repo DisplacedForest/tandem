@@ -189,6 +189,7 @@ struct NativeDisplayBlocksView: View {
     var onDecide: ((String, String) -> Void)? = nil
     var highlightedTaskID: String? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
+    var onServiceGrant: ((String, NativeServiceGrantAnswer) -> Void)? = nil
     var ranAt: (String) -> Date? = { _ in nil }
     var onOpenDocument: ((String) -> Void)? = nil
     var onOpenArtifact: ((NativeResearchArtifact) -> Void)? = nil
@@ -225,6 +226,8 @@ struct NativeDisplayBlocksView: View {
                     NativeCommandRunCard(run: run)
                 case .ruleOffer(let offer):
                     RuleOfferCard(offer: offer, onAnswer: onRuleOffer.map { action in { action(block.id, $0, $1) } })
+                case .serviceGrant(let grant):
+                    ServiceGrantCard(grant: grant, onAnswer: onServiceGrant.map { action in { action(block.id, $0) } })
                 case .artifact(let artifact):
                     Button {
                         if let onOpenArtifact, artifact.isDocument { onOpenArtifact(artifact) } else { openReport = artifact }

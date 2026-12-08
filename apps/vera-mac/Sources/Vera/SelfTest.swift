@@ -663,6 +663,7 @@ enum SelfTest {
         do { try await ServiceRulesSelftest.run() } catch { print("SELFTEST ERROR: service rules \(error)"); exit(1) }
         do { try await ServiceSettingSelftest.run() } catch { print("SELFTEST ERROR: service settings \(error)"); exit(1) }
         do { try await ServiceConditionPickSelftest.run() } catch { print("SELFTEST ERROR: service condition pick \(error)"); exit(1) }
+        do { try await ServiceGrantSelftest.run() } catch { print("SELFTEST ERROR: service grant \(error)"); exit(1) }
         do { try await ServicePluginRulesSelftest.run() } catch { print("SELFTEST ERROR: service plugin rules \(error)"); exit(1) }
         do { try await ServiceRulesStoreSelftest.run() } catch { print("SELFTEST ERROR: service rules store \(error)"); exit(1) }
         do { try await NativeMCPChangesSelftest.run() }

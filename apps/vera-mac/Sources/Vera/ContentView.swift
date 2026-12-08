@@ -446,6 +446,9 @@ struct ChatPane: View {
                                onRuleOffer: { blockID, answer, confirmed in
                                    store.answerRuleOffer(answer, messageID: msg.id, blockID: blockID, config: config, confirmed: confirmed)
                                },
+                               onServiceGrant: { blockID, answer in
+                                   store.answerServiceGrant(answer, messageID: msg.id, blockID: blockID)
+                               },
                                companionThread: store.isVeraThread(convo.id))
                         .modifier(TranscriptHighlight(active: highlightedMessageID == msg.id && highlightVisible))
                         .id(msg.id)
@@ -946,6 +949,7 @@ struct MessageRow: View {
     var onToolDecision: ((NativeCardChoiceKind, ServiceAllowConfirmed?) -> Void)? = nil
     var onToolPicked: (([String]) -> Void)? = nil
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
+    var onServiceGrant: ((String, NativeServiceGrantAnswer) -> Void)? = nil
     var companionThread = false
 
     private var resultRanAt: Date? { store.scheduledResultStart(message) }
@@ -1026,6 +1030,7 @@ struct MessageRow: View {
                             onDecide: store.answerNativeTask,
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer,
+                            onServiceGrant: onServiceGrant,
                             ranAt: cardRanAt,
                             onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0) },
                             onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0) })

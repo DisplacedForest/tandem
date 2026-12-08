@@ -62,6 +62,26 @@ struct NativeMCPJSONSchema: Sendable {
 
     private static func steps(nodes: Int, bytes: Int) -> Int { 50_000 + nodes * 16 + bytes * 2 }
 
+    private var declared: [String: NativeJSONValue] {
+        guard case .object(let root) = schema, case .object(let properties)? = root["properties"] else { return [:] }
+        return properties
+    }
+
+    var declaredNames: [String] { declared.keys.sorted() }
+
+    func declares(_ name: String) -> Bool { Self.exactValue(name, in: declared) != nil }
+
+    func admits(_ value: NativeJSONValue, as name: String) -> Bool {
+        guard let property = Self.exactValue(name, in: declared) else { return false }
+        var nodes = 0
+        var bytes = 0
+        guard (try? Self.measure(value, depth: 1, nodes: &nodes, bytes: &bytes)) != nil else { return false }
+        var budget = Self.steps(nodes: nodes, bytes: bytes)
+        return (try? matches(value, schema: property, depth: 1, budget: &budget)) == true
+    }
+
+    func property(_ name: String) -> NativeJSONValue? { Self.exactValue(name, in: declared) }
+
     func validateResult(_ value: NativeJSONValue) throws {
         guard !Self.holdsLongNumber(value) else { return }
         do { try validate(value) } catch Failure.resourceLimit { return }

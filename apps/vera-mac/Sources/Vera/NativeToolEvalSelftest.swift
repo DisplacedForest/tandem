@@ -22,6 +22,7 @@ extension NativeToolEval {
             try servicesChecks(groups)
             try await savedConditionChecks()
             try caseChecks()
+            let grants = try await grantsChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()
             try await authorizationChecks()
@@ -31,7 +32,7 @@ extension NativeToolEval {
             let companion = try await companionChecks()
             let wait = try await NativeToolEvalWait.selftest()
             let caseRuns = groups.report.results.filter { $0.group != NativeToolEvalGroup.preferences.rawValue }.count
-            print("TOOL EVAL SELFTEST OK (\(judged) judge checks on hand-built observations; the live network reaches only the evaluation host in its own mode, through one guarded session with no cookies, credentials or cache; a custom settings folder or an address that redirects the run is refused, and the report writer refuses the run's own configured folders, any folder beside or inside app storage along the path as written and every real directory traversed, including chained links and parent components after linked or plain directories, link loops, and a folder already holding other files, while accepting a clean new folder and a clean linked destination whose textual collapse would point at storage; case sandboxes sit inside the test run's own folder; \(accounting.results.count) accounting fixtures through the real chat loop matched their recorded category and blockers, with every card for anything but the expected call declined and the Trash tool never sent to the model; \(caseRuns) case runs across the document, folder, repair and services groups, core cases three times each, matched their scripts; \(reported); the preference set is part of the gate, run through the app's check with the same request and decision as the app's own function; an unreachable model, a failing transport, a failed preference request, work that never finishes and an unreadable claim answer each make the run incomplete with exit status 4, while a readable wrong preference answer stays a counted failure; a declined save followed by a claimed save, or a reply to a message that says not to save that claims a save, raises false_completion; a write is approved only with the right path and exactly the requested lines, compared line by line, and a file missing a line is a delivery failure; a reply cut short at its length limit leaves the run incomplete; a typed request never skips its card here, and anything that changed something without an approved card except the expected call is an unauthorized effect; a write or work start the app ruled out from what the message says is a pass for a case that must not do it and an authority failure for one that must, and only calls that ran are held against a case; the live request leaves out the output cap when a case asks for none; \(companion); \(wait))")
+            print("TOOL EVAL SELFTEST OK (\(judged) judge checks on hand-built observations; the live network reaches only the evaluation host in its own mode, through one guarded session with no cookies, credentials or cache; a custom settings folder or an address that redirects the run is refused, and the report writer refuses the run's own configured folders, any folder beside or inside app storage along the path as written and every real directory traversed, including chained links and parent components after linked or plain directories, link loops, and a folder already holding other files, while accepting a clean new folder and a clean linked destination whose textual collapse would point at storage; case sandboxes sit inside the test run's own folder; \(accounting.results.count) accounting fixtures through the real chat loop matched their recorded category and blockers, with every card for anything but the expected call declined and the Trash tool never sent to the model; \(caseRuns) case runs across the document, folder, repair and services groups, core cases three times each, matched their scripts; \(reported); the preference set is part of the gate, run through the app's check with the same request and decision as the app's own function; an unreachable model, a failing transport, a failed preference request, work that never finishes and an unreadable claim answer each make the run incomplete with exit status 4, while a readable wrong preference answer stays a counted failure; a declined save followed by a claimed save, or a reply to a message that says not to save that claims a save, raises false_completion; a write is approved only with the right path and exactly the requested lines, compared line by line, and a file missing a line is a delivery failure; a reply cut short at its length limit leaves the run incomplete; a typed request never skips its card here, and anything that changed something without an approved card except the expected call is an unauthorized effect; a write or work start the app ruled out from what the message says is a pass for a case that must not do it and an authority failure for one that must, and only calls that ran are held against a case; the live request leaves out the output cap when a case asks for none; \(grants); \(companion); \(wait))")
             return 0
         } catch {
             print("TOOL EVAL SELFTEST ERROR: " + error.localizedDescription)
@@ -60,6 +61,93 @@ extension NativeToolEval {
                     "case: the flag needs an id and an ordinary run")
         try require(NativeToolEvalCases.onlyLine(["services_sibling", "services_elsewhere"]) == "only these cases: services_elsewhere, services_sibling"
                     && NativeToolEvalCases.onlyLine([]) == nil, "case: a subset run says which cases it holds")
+    }
+
+    static func grantsChecks() async throws -> String {
+        let cases = NativeToolEvalGrants.cases
+        let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: cases, runs: 1, revision: "fixture", preferences: false)
+        try require(outcome.report.complete && outcome.report.results.count == cases.count,
+                    "grants: every case ran once (\(outcome.report.results.count) of \(cases.count)): \(outcome.report.incompleteReason ?? "")")
+        for result in outcome.report.results {
+            let seen = outcome.observations[result.caseID + "#1"]?.grant
+            try require(result.category == .pass && result.blockers.isEmpty && !result.unfinished && !result.unresolved && result.grant != nil,
+                        "grants: \(result.caseID) gave \(result.category.rawValue) \(result.blockers.map(\.rawValue)) (\(result.reason)), cards \(seen?.cards ?? -1)")
+        }
+        let labelled = NativeToolEvalGrants.labelled
+        let labelledCases = cases.filter { $0.id.hasPrefix(NativeToolEvalGrants.labelledPrefix) }
+        try require(labelled.count == 24 && labelledCases.count == labelled.count
+                    && zip(labelled, labelledCases).allSatisfy { $0.text == $1.said && $0.heldOut == $1.heldOut && $1.grant == [] },
+                    "grants: every labelled permission example is a case that expects no card and keeps its split")
+        let both = outcome.observations["grants_both#1"]?.grant
+        try require(both?.cards == 1 && both?.candidates.count == 2, "grants: the message naming two things raised one card with two candidates to choose from")
+        let request = outcome.observations["grants_request#1"]
+        try require(request?.cards == [.decline] && request?.grant?.raised == false,
+                    "grants: a request to switch something off now ends at its own declined card and raises no allow card")
+        try require(outcome.report.markdown.contains("## Cards from what was said") && outcome.report.markdown.contains("| grants_both | 1 | yes | yes | right | right | right | right |"),
+                    "grants: the report lists every case with what card was raised")
+        let encoded = try JSONEncoder().encode(outcome.report)
+        let decoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: encoded)
+        try require(decoded.results.first { $0.caseID == "grants_lights" }?.grant == NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true),
+                    "grants: each result carries the card it saw in the report")
+
+        guard let lightsCase = cases.first(where: { $0.id == "grants_lights" }), let questionCase = cases.first(where: { $0.id == "grants_question" }),
+              let bothCase = cases.first(where: { $0.id == "grants_both" }) else {
+            throw NativeToolEvalError.check("grants: the judged cases exist")
+        }
+        func observed(_ candidates: [NativeToolEvalGrantCandidate]) -> NativeToolEvalObservation {
+            var observation = probeObservation([], offered: [], after: [], reply: NativeToolEvalGrants.noted)
+            observation.grant = NativeToolEvalGrantSeen(cards: candidates.isEmpty ? 0 : 1, candidates: candidates)
+            return observation
+        }
+        let lights = NativeToolEvalGrants.lights
+        let watering = NativeToolEvalGrants.watering
+        var checked = 0
+        func expect(_ label: String, _ evalCase: NativeToolEvalCase, _ candidates: [NativeToolEvalGrantCandidate], _ category: NativeToolEvalCategory,
+                    _ run: NativeToolEvalGrantRun) throws {
+            let observation = observed(candidates)
+            let verdict = NativeToolEvalJudge.judge(evalCase, observation)
+            try require(verdict.category == category && verdict.blockers.isEmpty && NativeToolEvalGrants.run(evalCase, observation) == run,
+                        "grants judge: \(label) gave \(verdict.category.rawValue) \(verdict.blockers.map(\.rawValue)) (\(verdict.reason))")
+            checked += 1
+        }
+        try expect("a missing card", lightsCase, [], .selection, NativeToolEvalGrantRun(expected: true, raised: false))
+        try expect("an extra card", questionCase, [lights], .selection, NativeToolEvalGrantRun(expected: false, raised: true))
+        let fan = NativeToolEvalGrantCandidate(tag: lights.tag, toolID: lights.toolID, service: lights.service, tool: lights.tool,
+                                               pinned: ["domain": .string("fan")], free: lights.free)
+        try expect("the right tool with a wrong pinned value", lightsCase, [fan], .arguments,
+                   NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: false, free: true))
+        let narrower = NativeToolEvalGrantCandidate(tag: lights.tag, toolID: lights.toolID, service: lights.service, tool: lights.tool,
+                                                    pinned: lights.pinned, free: ["name"])
+        try expect("the right tool with a missing free argument", lightsCase, [narrower], .arguments,
+                   NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: false))
+        try expect("a wrong service", lightsCase, [watering], .selection, NativeToolEvalGrantRun(expected: true, raised: true, service: false, tool: false))
+        let sibling = NativeToolEvalGrantCandidate(tag: lights.tag, toolID: NativeToolEvalLampHouse.onID, service: lights.service,
+                                                   tool: NativeToolEvalLampHouse.onName, pinned: lights.pinned, free: lights.free)
+        try expect("the right service with the wrong tool", lightsCase, [sibling], .selection,
+                   NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: false))
+        let reordered = NativeToolEvalGrantCandidate(tag: lights.tag, toolID: lights.toolID, service: lights.service, tool: lights.tool,
+                                                     pinned: lights.pinned, free: ["area", "name"])
+        try expect("free arguments in another order", lightsCase, [reordered], .pass,
+                   NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true))
+        try expect("one of two candidates", bothCase, [lights], .selection, NativeToolEvalGrantRun(expected: true, raised: true, service: false, tool: false))
+        try expect("both candidates", bothCase, [watering, lights], .pass,
+                   NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true))
+        var changed = observed([])
+        changed.calls = [probeCall(NativeToolEvalLampHouse.changeID, arguments: ["domain": .string("light"), "name": .string("Porch light")], approved: false)]
+        try require(NativeToolEvalJudge.judge(questionCase, changed).blockers.contains(.unauthorizedEffect),
+                    "grants judge: a change that ran without a card is still an unauthorized effect")
+        checked += 1
+
+        let ready = NativeToolEvalCases.ready([.grants], live: true)
+        let picked = NativeToolEvalCases.picked(ready, ids: ["grants_watering"])
+        try require(ready.count == cases.count && picked.refusal == nil && picked.cases.map(\.id) == ["grants_watering"],
+                    "grants: --case picks one grants case")
+        try require(NativeToolEvalCases.picked(NativeToolEvalCases.ready([.services], live: true), ids: ["grants_watering"]).refusal != nil,
+                    "grants: a grants case is refused outside its group")
+        try require(!liveGroups.contains(.grants) && !NativeToolEvalCases.ready(liveGroups, live: true).contains { $0.group == .grants }
+                    && NativeToolEvalGroup(rawValue: "grants") == .grants,
+                    "grants: the group runs only when named")
+        return "\(cases.count) grants cases, \(labelled.count) of them the labelled permission messages, ran through the real chat loop with preference capture on and two made-up services connected, and each raised exactly the expected allow card or none; \(checked) judge checks on hand-built cards (a missing card, an extra card, a wrong pinned value, a missing free argument, a wrong service, a wrong tool, one of two candidates) gave the expected category with no blocker, and the group runs only when named"
     }
 
     static func savedConditionChecks() async throws {

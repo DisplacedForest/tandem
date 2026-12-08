@@ -192,6 +192,7 @@ final class ChatStore: ObservableObject {
     var preferenceClassifierTimeout: Duration = .seconds(30)
     var instructionCheckTimeout: Duration = NativeRequestAuthorizer.standardDeadline
     var requestAuthorization: NativeRequestAuthorizer.Transport?
+    var serviceGrantModel: NativeRequestAuthorizer.Transport?
     var companionChangeSettled: (@MainActor (NativeConversationTurn, String?) -> Void)?
     let requestRestrictionCache = NativeRequestRestrictionCache()
     @Published var permissionCheckFailures = 0
@@ -2884,7 +2885,8 @@ final class ChatStore: ObservableObject {
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {
                     turnMessages[current].routeNote = conversations[location.conversation].messages[userIndex].routeNote
                 }
-                let preferenceOutcome = await capturePreference(for: turn, text: text, transport: nativeTransport, model: nativeConfig.model)
+                let preferenceOutcome = await capturePreference(for: turn, text: text, transport: nativeTransport, model: nativeConfig.model,
+                                                                authorizer: authorizer)
                 try await ensureTurnCurrent(turn)
                 var selectedMemories: [NativeMemoryRanked] = []
                 let retrieval = await retrieveApprovedMemory(text, history: turn.history.filter { $0.id != turn.userMessageID },

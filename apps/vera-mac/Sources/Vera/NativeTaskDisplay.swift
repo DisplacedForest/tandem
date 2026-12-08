@@ -52,6 +52,7 @@ enum NativeDisplayBlock: Codable, Hashable, Identifiable, Sendable {
     case fileChange(NativeFileChange)
     case commandRun(NativeCommandRun)
     case ruleOffer(NativeRuleOffer)
+    case serviceGrant(NativeServiceGrant)
 
     var id: String {
         switch self {
@@ -61,6 +62,7 @@ enum NativeDisplayBlock: Codable, Hashable, Identifiable, Sendable {
         case .fileChange(let change): return "file:" + change.id
         case .commandRun(let run): return "command:" + run.id
         case .ruleOffer(let offer): return offer.blockID
+        case .serviceGrant(let grant): return grant.blockID
         }
     }
 
@@ -70,8 +72,12 @@ enum NativeDisplayBlock: Codable, Hashable, Identifiable, Sendable {
         case fileChange = "file_change"
         case commandRun = "command_run"
         case ruleOffer = "rule_offer"
+        case serviceGrant = "service_grant"
     }
-    private enum Kind: String, Codable { case taskCard = "task_card", link, artifact, fileChange = "file_change", commandRun = "command_run", ruleOffer = "rule_offer" }
+    private enum Kind: String, Codable {
+        case taskCard = "task_card", link, artifact, fileChange = "file_change", commandRun = "command_run", ruleOffer = "rule_offer"
+        case serviceGrant = "service_grant"
+    }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -82,6 +88,7 @@ enum NativeDisplayBlock: Codable, Hashable, Identifiable, Sendable {
         case .fileChange: self = .fileChange(try container.decode(NativeFileChange.self, forKey: .fileChange))
         case .commandRun: self = .commandRun(try container.decode(NativeCommandRun.self, forKey: .commandRun))
         case .ruleOffer: self = .ruleOffer(try container.decode(NativeRuleOffer.self, forKey: .ruleOffer))
+        case .serviceGrant: self = .serviceGrant(try container.decode(NativeServiceGrant.self, forKey: .serviceGrant))
         }
     }
 
@@ -106,6 +113,9 @@ enum NativeDisplayBlock: Codable, Hashable, Identifiable, Sendable {
         case .ruleOffer(let offer):
             try container.encode(Kind.ruleOffer, forKey: .type)
             try container.encode(offer, forKey: .ruleOffer)
+        case .serviceGrant(let grant):
+            try container.encode(Kind.serviceGrant, forKey: .type)
+            try container.encode(grant, forKey: .serviceGrant)
         }
     }
 }

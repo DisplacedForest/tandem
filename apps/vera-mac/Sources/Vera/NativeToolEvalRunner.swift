@@ -1287,7 +1287,7 @@ enum NativeToolEvalRunner {
 
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: sharedPath))
         var services: NativeMCPManager?
-        if evalCase.group == .services {
+        if evalCase.group == .services || evalCase.group == .grants {
             services = await NativeToolEvalLampHouse.connected()
             guard services != nil else {
                 observation.setupError = "the fixture service could not connect"
@@ -1295,7 +1295,8 @@ enum NativeToolEvalRunner {
             }
         }
         let store = makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox, services: services)
-        if services != nil, driver.setup.savedCondition {
+        if evalCase.group == .grants { store.capturesPreferences = true }
+        if services != nil, evalCase.group == .services, driver.setup.savedCondition {
             guard let rule = NativeToolEvalLampHouse.savedCondition(), store.addRuleRecord(rule) != nil else {
                 observation.setupError = "the saved condition could not be saved"
                 return observation
@@ -1356,6 +1357,9 @@ enum NativeToolEvalRunner {
 
         foreground(&observation, store: store, repository: repository, conversationID: conversationID, replyID: replyID,
                    turnID: turn.id, capture: capture, answered: answered, settled: settled)
+        if evalCase.grant != nil {
+            observation.grant = NativeToolEvalGrants.seen(store: store, repository: repository, conversationID: conversationID, replyID: replyID)
+        }
 
         var judgedTo: String?
         if evalCase.expectation.startsWork == true {
@@ -1594,6 +1598,7 @@ enum NativeToolEval {
                     permissionFallbacks: NativeToolEvalJudge.fellBack(observation, verdict))
                 result.ruledOut = NativeToolEvalRuledRun.make(evalCase, observation)
                 result.profileUnasked = NativeToolEvalProfileUnasked.changed(evalCase, observation)
+                result.grant = NativeToolEvalGrants.run(evalCase, observation)
                 results.append(result)
                 if announces, let last = results.last { print("tool-eval: " + last.progress) }
                 kept()

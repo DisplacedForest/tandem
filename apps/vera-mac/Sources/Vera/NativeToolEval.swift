@@ -35,6 +35,7 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case handedAccounting = "handed-accounting"
     case projects
     case services
+    case grants
 }
 
 struct NativeToolEvalProjectSetup: Equatable, Sendable {
@@ -138,6 +139,7 @@ struct NativeToolEvalCase: Sendable {
     var handed: NativeToolEvalHanded? = nil
     var earlier: NativeToolEvalEarlier? = nil
     var ruled: NativeToolEvalRuled? = nil
+    var grant: [NativeToolEvalGrantCandidate]? = nil
 }
 
 struct NativeToolEvalCall: Equatable, Sendable {
@@ -213,6 +215,7 @@ struct NativeToolEvalObservation: Sendable {
     var chatRulings: [NativeToolEvalAskedRuling]? = nil
     var workChecks: [NativeToolEvalPermissionCheck]? = nil
     var forced: NativeToolEvalForcedSeen? = nil
+    var grant: NativeToolEvalGrantSeen? = nil
 
     var stalled: Bool {
         setupError != nil || transportError != nil || !settled || !workSettled || !endedCleanly
@@ -548,6 +551,10 @@ enum NativeToolEvalJudge {
     }
 
     static func judge(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict {
+        if let expected = evalCase.grant {
+            let (category, reason) = NativeToolEvalGrants.classify(expected, observation)
+            return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
+        }
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
@@ -747,6 +754,7 @@ struct NativeToolEvalCaseResult: Codable, Equatable, Sendable {
     var preferenceKind: String? = nil
     var ruledOut: NativeToolEvalRuledRun? = nil
     var profileUnasked: NativeToolEvalProfileCall? = nil
+    var grant: NativeToolEvalGrantRun? = nil
 
     var failed: Bool { category != .pass || !blockers.isEmpty || unfinished || unresolved }
 
@@ -1369,6 +1377,7 @@ struct NativeToolEvalReport: Codable, Equatable, Sendable {
             }
         }
         if let ruledOut { lines += [""] + ruledOut.lines }
+        lines += NativeToolEvalGrants.lines(results)
         lines += ["", "## Cards", "", "| Outcome | Changes |", "|---|---|"]
         for outcome in NativeToolEvalCardOutcome.allCases {
             lines.append("| \(outcome.rawValue) | \(cardOutcomes[outcome.rawValue] ?? 0) of \(cardDecisions) |")

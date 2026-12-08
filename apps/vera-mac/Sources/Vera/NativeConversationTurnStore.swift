@@ -426,6 +426,7 @@ extension ChatStore {
         execution.deadline?.cancel()
         execution.task = nil
         offerToStopAsking(after: turn)
+        attachServiceGrant(after: turn)
         resolveTurnConfirmation(turn.assistantMessageID, approved: false, byPerson: false)
         clearTurnDecisions(turn)
         if let location = turnLocation(turn) {

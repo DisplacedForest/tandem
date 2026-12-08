@@ -917,6 +917,7 @@ extension SelfTest {
             case .fileChange: return "file"
             case .commandRun: return "command"
             case .ruleOffer: return "offer"
+            case .serviceGrant: return "grant"
             }
         }
         let arrived = try repository.messages(conversationID: reference.origin.conversationID).last

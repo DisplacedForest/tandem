@@ -249,6 +249,7 @@ enum NativePermissionQuestion: String, Codable, Equatable, Sendable {
     case refusalList = "refusal_list"
     case ruledOut = "ruled_out"
     case confirmed
+    case serviceGrant = "service_grant"
 }
 
 enum NativePermissionCheckOutcome: Equatable, Sendable {
@@ -900,6 +901,26 @@ struct NativeRequestAuthorizer: Sendable {
         }
         await noted(.confirmed, source, asked)
         return source == .model && verdict == .authorized
+    }
+
+    func proposal(_ prompt: [NativeChatMessage], validator: NativeJSONSchema?, through chosen: Transport? = nil) async -> [String: NativeJSONValue]? {
+        guard await holds(prompt) else {
+            record?(NativePermissionCheckRecord(question: .serviceGrant, source: .failed(.tooLong), reply: nil, seconds: 0))
+            return nil
+        }
+        guard let asked = try? await ask(.serviceGrant, prompt, through: chosen) else { return nil }
+        let found: [String: NativeJSONValue]?
+        let source: NativeAuthorizationSource
+        switch asked.answer {
+        case .failed(let failure):
+            found = nil
+            source = .failed(failure)
+        case .reply(let reply):
+            found = Self.object(reply, validator: validator, limit: Self.refusalReplyLimit)
+            source = found == nil ? .failed(.invalidReply) : .model
+        }
+        record?(NativePermissionCheckRecord(question: .serviceGrant, source: source, reply: asked.reply, seconds: asked.seconds))
+        return found
     }
 
     static func chat(transport: any NativeChatTransport, model: String) -> Transport {

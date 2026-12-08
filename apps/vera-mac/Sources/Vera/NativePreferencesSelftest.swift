@@ -1120,10 +1120,19 @@ enum NativePreferencesSelftest {
         let asked = request("you can send emails without checking with me", turn: "p1", message: "pm1")
         let outcome = await NativePreferenceCapture.run(asked, store: store, classify: counter.classify)
         try require(outcome == .permission && store.active().isEmpty, "A permission request saves no preference")
-        try require(outcome.note == "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules.",
+        try require(outcome.note == "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules, or in Plugins.",
                     "A permission request is told plainly it wasn't saved")
-        try require(await NativePreferenceCapture.run(asked, store: store, classify: counter.classify) == .none && counter.calls == 1,
-                    "A replayed permission request isn't classified again and changes nothing")
+        try require(await NativePreferenceCapture.run(asked, store: store, classify: counter.classify) == .permission && counter.calls == 1
+                    && store.active().isEmpty,
+                    "A replayed permission request isn't classified again, changes nothing and keeps its outcome")
+        let record = try store.capture(turnID: "p1", userMessageID: "pm1")
+        try require(record?.held?.kind == .permission && record?.held?.grant == nil
+                    && NativePreferenceCapture.promptNote(.permission, record: record, store: store) == outcome.note,
+                    "A permission request with nothing proposed keeps the plain note when replayed")
+        try store.settleGrant(asked.key, .unlimited)
+        let settled = try store.capture(turnID: "p1", userMessageID: "pm1")
+        try require(NativePreferenceCapture.promptNote(.permission, record: settled, store: store) == NativePreferenceCaptureOutcome.grantUnlimitedNote,
+                    "A settled proposal outcome is what a replayed turn is told")
     }
 
     private static func turn(_ text: String, mode: NativeSessionMode = .chat, event: NativeCompanionEvent? = nil,

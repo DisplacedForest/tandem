@@ -147,11 +147,13 @@ struct NativePreferenceCaptureRecord: Equatable, Sendable {
 struct NativePreferenceHeld: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         case ask
+        case permission
     }
 
     var kind: Kind
     var candidates: [String] = []
     var saved: [String] = []
+    var grant: NativeServiceGrantOutcome? = nil
 
     func encodedJSON() -> String? {
         let encoder = JSONEncoder()
@@ -487,6 +489,19 @@ struct NativePreferenceStore: Sendable {
             }
             try db.execute(sql: "UPDATE native_preference_captures SET outcome = 'none' WHERE turn_id = ?", arguments: [turnID])
             return true
+        }
+    }
+
+    func settleGrant(_ key: NativePreferenceCaptureKey, _ outcome: NativeServiceGrantOutcome,
+                     stillCurrent: (Database) throws -> Bool = { _ in true }) throws {
+        guard let json = NativePreferenceHeld(kind: .permission, grant: outcome).encodedJSON() else { throw NativePreferenceStoreError(reason: .failed) }
+        try database.write { db in
+            guard try stillCurrent(db) else { throw NativePreferenceStoreError(reason: .stopped) }
+            try db.execute(sql: """
+                UPDATE native_preference_captures SET held_json = ?
+                WHERE turn_id = ? AND user_message_id = ? AND outcome = 'none' AND json_extract(held_json, '$.kind') = 'permission'
+                """, arguments: [json, key.turnID, key.userMessageID])
+            guard db.changesCount == 1 else { throw NativePreferenceStoreError(reason: .missing) }
         }
     }
 
@@ -971,7 +986,19 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
             let opening = "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed."
             return saved.isEmpty ? opening + " They have no saved preferences now." : opening + " Their saved preferences are now: \(Self.listed(saved))."
         case .permission:
-            return "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules."
+            return Self.permissionNote(nil)
+        }
+    }
+
+    static let grantCardNote = "The app shows a card under your reply that saves this permission only if the person clicks Allow on it. Say so briefly, and don't say anything was saved or changed."
+    static let grantUnlimitedNote = "The person asked to let the assistant make a change without asking, but it couldn't be limited to what they described, so nothing was saved. Tell them plainly, and that they can choose \"Always allow when\u{2026}\" on a permission card the next time it asks, or allow the tool in Plugins."
+    static let grantNoneNote = "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules, or in Plugins."
+
+    static func permissionNote(_ grant: NativeServiceGrantOutcome?) -> String {
+        switch grant {
+        case .some(.card): return grantCardNote
+        case .some(.unlimited): return grantUnlimitedNote
+        case .some(.none), nil: return grantNoneNote
         }
     }
 }
@@ -1113,7 +1140,7 @@ enum NativePreferenceCapture {
             try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .none
         case .permission:
-            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
+            guard (try? store.recordNoCapture(key, held: NativePreferenceHeld(kind: .permission), stillCurrent: stillCurrent)) != nil else { return .none }
             return .permission
         case .tooLong:
             return .tooLong
@@ -1188,6 +1215,7 @@ enum NativePreferenceCapture {
         if record.outcome == .none, let held = record.held {
             switch held.kind {
             case .ask: return refreshed(candidates: held.candidates, active: store.activeStatements())
+            case .permission: return .permission
             }
         }
         guard let id = record.preferenceID, let stored = try? store.preference(id: id) else { return .none }
@@ -1223,7 +1251,9 @@ enum NativePreferenceCapture {
             return refreshed(candidates: candidates, active: store.activeStatements()).note
         case .unchanged:
             return NativePreferenceCaptureOutcome.unchanged(saved: store.activeStatements()).note
-        case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .permission:
+        case .permission:
+            return NativePreferenceCaptureOutcome.permissionNote(record?.held?.kind == .permission ? record?.held?.grant : nil)
+        case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed:
             return outcome.note
         }
     }

@@ -222,5 +222,30 @@ enum NativeMCPJSONSchemaSelftest {
         }
         let expensive = try NativeMCPJSONSchema(.object(["items": .object(["allOf": .array(Array(repeating: .bool(true), count: 256))])]))
         try fails(.resourceLimit) { try expensive.validate(.array(Array(repeating: .null, count: 1_000))) }
+        try singleArguments(check, json)
+    }
+
+    private static func singleArguments(_ check: (Bool) throws -> Void, _ json: (String) throws -> NativeJSONValue) throws {
+        let tool = try NativeMCPJSONSchema(json(##"""
+            {"type":"object","additionalProperties":false,"required":["domain","name"],
+             "$defs":{"level":{"type":"integer","minimum":1,"maximum":5}},
+             "properties":{"domain":{"type":"string","enum":["light","fan"]},"name":{"type":"string","minLength":1},
+                           "minutes":{"type":"number"},"level":{"$ref":"#/$defs/level"},"tags":{"type":"array","items":{"type":"string"}},
+                           "anything":{}}}
+            """##))
+        try check(tool.declaredNames == ["anything", "domain", "level", "minutes", "name", "tags"])
+        try check(tool.declares("domain") && !tool.declares("Domain") && !tool.declares("colour"))
+        try check(tool.admits(.string("light"), as: "domain") && !tool.admits(.string("lock"), as: "domain"))
+        try check(!tool.admits(.number(1), as: "domain") && !tool.admits(.string(""), as: "name"))
+        try check(tool.admits(.number(10), as: "minutes") && !tool.admits(.string("ten"), as: "minutes"))
+        try check(tool.admits(.number(3), as: "level") && !tool.admits(.number(9), as: "level") && !tool.admits(.number(2.5), as: "level"))
+        try check(tool.admits(.array([.string("a")]), as: "tags") && !tool.admits(.array([.number(1)]), as: "tags"))
+        try check(tool.admits(.null, as: "anything") && !tool.admits(.string("light"), as: "colour"))
+        try check(tool.admits(.string("fan"), as: "domain") && (try? tool.validate(.object(["domain": .string("fan")]))) == nil)
+        let open = try NativeMCPJSONSchema(json(#"{"type":"object"}"#))
+        try check(open.declaredNames.isEmpty && !open.admits(.string("x"), as: "x"))
+        var deep: NativeJSONValue = .null
+        for _ in 0..<50 { deep = .array([deep]) }
+        try check(!tool.admits(deep, as: "anything"))
     }
 }

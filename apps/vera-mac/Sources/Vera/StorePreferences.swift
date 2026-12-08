@@ -46,7 +46,7 @@ extension ChatStore {
     }
 
     func capturePreference(for turn: NativeConversationTurn, text: String, transport: any NativeChatTransport,
-                           model: String) async -> NativePreferenceCaptureOutcome {
+                           model: String, authorizer: NativeRequestAuthorizer? = nil) async -> NativePreferenceCaptureOutcome {
         guard capturesPreferences, let local = repository as? LocalChatRepository, (turnRepository as? LocalChatRepository) === local,
               let store = nativePreferenceStore,
               let request = Self.preferenceCaptureRequest(for: turn, text: text,
@@ -65,8 +65,13 @@ extension ChatStore {
             guard let self else { return false }
             return await self.turnCurrency(turn) == .current
         }
+        let fresh = (try? store.capture(turnID: request.key.turnID, userMessageID: request.key.userMessageID)) == nil
         let outcome = await NativePreferenceCapture.run(request, store: store, classify: classify,
                                                         isCurrent: isCurrent, stillCurrent: stillCurrent)
+        if outcome == .permission, fresh, let authorizer {
+            let grant = await proposeServiceGrant(request.text, turnID: request.key.turnID, authorizer: authorizer)
+            if !Task.isCancelled, await isCurrent() { try? store.settleGrant(request.key, grant, stillCurrent: stillCurrent) }
+        }
         switch outcome {
         case .saved, .changed, .removed:
             preferencesRevision += 1

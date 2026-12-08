@@ -14,6 +14,32 @@ enum CardShot {
     static let folder = "/Volumes/Notes/Greenhouse"
     static let engineURL = URL(string: "https://engine.test/api")!
 
+    static func grantCard(_ variant: String, store: ChatStore) -> some View {
+        let tool = IntegrationsShotFixture.changeDefinition(store)
+        let said = "You can switch off the lights in Home Assistant without asking me first"
+        let lights = NativeServiceGrantCandidate(tag: "shot", toolID: tool.id, tool: tool.service!, pinned: ["domain": .string("light")], free: ["name", "area"])
+        var garage = tool.service!
+        garage.host = "garage.test"
+        let other = NativeServiceGrantCandidate(tag: "shot-garage", toolID: "shot-garage", tool: garage, pinned: ["domain": .string("light")], free: ["name"])
+        var grant = NativeServiceGrant(id: "shot", said: said, candidates: variant.hasSuffix("choosing") ? [lights, other] : [lights])
+        switch variant {
+        case "card-grant-saved":
+            grant.state = .saved
+            grant.saved = NativeServiceGrants.record(lights, said: said, conversationID: nil, messageID: nil)
+                .map { RuleRows.serviceToolSentence($0, places: RulePlaces()) }
+        case "card-grant-declined": grant.state = .declined
+        case "card-grant-stale": grant.state = .stale
+        case "card-grant-unsaved": grant.failed = true
+        default: break
+        }
+        var message = Message(role: .assistant, text: "I can do that once you allow it on the card below.")
+        message.displayBlocks = [.serviceGrant(grant)]
+        return VStack(alignment: .leading, spacing: 22) {
+            MessageRow(message: Message(role: .user, text: said))
+            MessageRow(message: message, onServiceGrant: { _, _ in })
+        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
     static func render(view: String, to path: String, appearance: String) {
         let named = view.hasSuffix("-ada")
         let variant = named ? String(view.dropLast("-ada".count))
@@ -147,6 +173,9 @@ enum CardShot {
                     CardMenuPreview(heading: "Opens from the caret on Allow", items: answers.allowMenu)
                 }
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        case "card-grant-waiting", "card-grant-choosing", "card-grant-saved", "card-grant-declined", "card-grant-stale", "card-grant-unsaved":
+            size = CGSize(width: 760, height: variant.hasSuffix("choosing") ? 380 : 340)
+            content = AnyView(grantCard(variant, store: store))
         case "card-scheduled-answer":
             store.section = .scheduled
             seedSchedule(store)
