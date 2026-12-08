@@ -102,6 +102,14 @@ struct Artifact: Identifiable, Hashable, Codable {
         return before
     }
 
+    static func closed(_ text: String) -> String {
+        guard text.contains("vera-artifact") else { return text }
+        let count = parse(text).artifacts.count
+        let fence = text.range(of: "(?m)^[ \\t]*(`{3,}|~{3,})(?=[ \\t]*vera-artifact)", options: [.regularExpression, .backwards])
+            .map { text[$0].trimmingCharacters(in: .whitespaces) }
+        return [":::", fence].compactMap { $0 }.map { text + "\n" + $0 }.first { parse($0).artifacts.count > count } ?? text
+    }
+
     static func make(attrs: String, body: String) -> Artifact {
         let a = parseAttrs(attrs)
         let lang = a["language"] ?? a["lang"] ?? ""

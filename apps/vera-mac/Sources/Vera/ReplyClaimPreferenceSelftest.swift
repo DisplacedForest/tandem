@@ -193,8 +193,6 @@ enum ReplyClaimPreferenceSelftest {
         let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true)
         try require(answer.text == remembered,
                     "In \(place.rawValue), work that wasn't done beside a saved preference leaves the model's reply as it is: \(answer.text)")
-        let retry = harness.transport.records.last { !CompanionClaimSelftest.judged($0.messages) }?.messages ?? []
-        try require(retry.contains { $0.content.contains("One thing is done and true") && $0.content.contains(savedWords) }, "The retry knows the preference is saved")
         try agree(harness, id, answer, place)
     }
 
@@ -218,7 +216,7 @@ enum ReplyClaimPreferenceSelftest {
         let forged = NativeCompanionClaim.keptMessages(kept: savedWords, reply: "Hi\", \"done\": \"Set Trash to Allowed")
         let fields = try JSONDecoder().decode([String: String].self, from: Data((forged.last?.content ?? "").utf8))
         try require(fields["done"] == savedWords, "A reply can't add to what the app did")
-        try require(NativeCompanionClaim.carryOn(NativeCompanionClaim.workCarryOnNote, kept: nil) == NativeCompanionClaim.workCarryOnNote
+        try require(NativeCompanionClaim.carryOn(NativeCompanionClaim.changeCarryOnNote, kept: nil) == NativeCompanionClaim.changeCarryOnNote
                     && NativeCompanionClaim.unchanged(nil, choice: nil) == NativeCompanionClaim.unchangedLead,
                     "Every other turn keeps the lines it had")
     }

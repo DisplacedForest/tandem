@@ -44,7 +44,7 @@ enum CompanionPromiseCarryOnFixture {
         try await retriedAfterWorkStarted()
         try await unclosedBlock()
         try await focusedChat()
-        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, retried after work started, unclosed block, focused chat unchanged)")
+        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, retried after work started, unclosed block, one answer in a focused chat)")
     }
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
@@ -328,8 +328,8 @@ enum CompanionPromiseCarryOnFixture {
             throw NativeTaskFixture.Failure.assertion("A focused chat opens")
         }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, conversationID: focused, typed: true)
-        try require(answer.text == started && judgeCount(harness) == 2 && turns(harness).count == 2,
-                    "An ordinary chat gets the same one carry-on as the companion: \(answer.text)")
+        try require(answer.text == promise && judgeCount(harness) == 1 && turns(harness).count == 1,
+                    "An ordinary chat gets one answer, as the model wrote it: \(answer.text)")
         try require(try harness.repository.taskReferences(conversationID: nil).isEmpty,
                     "An ordinary chat never has work started on the person's behalf")
     }
