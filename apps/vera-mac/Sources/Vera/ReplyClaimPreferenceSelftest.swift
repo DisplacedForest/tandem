@@ -199,11 +199,14 @@ enum ReplyClaimPreferenceSelftest {
     }
 
     static func unreadable(_ place: Place) async throws {
-        let (harness, id) = try open(place, capture: save, judge: Judge(kept: "not json"))
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true)
-        try require(answer.text.contains(remembered), "In \(place.rawValue), an unreadable check keeps the reply: \(answer.text)")
-        try agree(harness, id, answer, place)
+        for said in [remembered, "I can't save preferences."] {
+            let (harness, id) = try open(place, capture: save, judge: Judge(kept: "not json"), reply: { said })
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let answer = try await CompanionAskedWorkFixture.send(harness, Self.said, conversationID: id, typed: true)
+            try require(answer.text == said + "\n\n" + savedWords + " " + NativeCompanionPromiseCheck.unjudgedLine,
+                        "In \(place.rawValue), a reply that couldn't be checked ends with what was saved: \(answer.text)")
+            try agree(harness, id, answer, place)
+        }
     }
 
     static func words() throws {

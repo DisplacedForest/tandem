@@ -1017,7 +1017,7 @@ struct NativeToolLoop: Sendable {
                                 case .unremovedPreference:
                                     content = NativeCompanionClaim.unchangedLead
                                 case .unknown:
-                                    content = heldLine ?? NativeCompanionPromiseCheck.noted(content)
+                                    content = heldLine ?? NativeCompanionPromiseCheck.noted(content, kept: kept)
                                 case .finished:
                                     break
                                 }

@@ -65,10 +65,11 @@ struct NativeCompanionPromiseCheck: Sendable {
         NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
     }
 
-    static func noted(_ content: String) -> String {
-        let appended = content + "\n\n" + unjudgedLine
+    static func noted(_ content: String, kept: String? = nil) -> String {
+        let line = kept.map { $0 + " " + unjudgedLine } ?? unjudgedLine
+        let appended = content + "\n\n" + line
         let shown = VeraAsk.parse(Artifact.parse(appended).clean).clean
-        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(unjudgedLine) else { return unjudgedLine + "\n\n" + content }
+        guard shown.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(line) else { return line + "\n\n" + content }
         return appended
     }
 
