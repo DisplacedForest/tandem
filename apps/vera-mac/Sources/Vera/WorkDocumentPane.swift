@@ -27,12 +27,20 @@ struct WorkDocument: Equatable, Identifiable {
     static let backTitle = "Back to chat"
     static let openTitle = "Open document"
 
+    static func body(_ index: Int, in checkpoint: NativeTaskCheckpoint) -> String? {
+        let revised = index < checkpoint.revisions.count ? checkpoint.revisions[index] : ""
+        let drafted = index < checkpoint.drafts.count ? checkpoint.drafts[index] : ""
+        let body = revised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? drafted : revised
+        return body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body
+    }
+
+    static func writtenSections(_ checkpoint: NativeTaskCheckpoint) -> Int {
+        checkpoint.outline.indices.filter { body($0, in: checkpoint) != nil }.count
+    }
+
     static func written(title: String, checkpoint: NativeTaskCheckpoint) -> String {
         let sections = checkpoint.outline.enumerated().compactMap { index, section -> String? in
-            let revised = index < checkpoint.revisions.count ? checkpoint.revisions[index] : ""
-            let drafted = index < checkpoint.drafts.count ? checkpoint.drafts[index] : ""
-            let body = revised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? drafted : revised
-            guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            guard let body = body(index, in: checkpoint) else { return nil }
             if checkpoint.outline.count == 1, section.heading == title { return body }
             return "## \(section.heading)\n\n\(body)"
         }
@@ -121,7 +129,7 @@ extension ChatStore {
     func hasWrittenDocument(card value: String) -> Bool {
         guard let id = UUID(uuidString: value), let reference = nativeTaskReferences.first(where: { $0.id == id }),
               let checkpoint = reference.snapshot?.checkpoint else { return false }
-        return !WorkDocument.written(title: "", checkpoint: checkpoint).isEmpty
+        return checkpoint.outline.indices.contains { WorkDocument.body($0, in: checkpoint) != nil }
     }
 
     func closeWorkDocument() { openWorkDocument = nil }

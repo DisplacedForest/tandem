@@ -287,7 +287,7 @@ enum NativeTaskProjection {
     static func documentProgress(_ checkpoint: NativeTaskCheckpoint) -> String? {
         let planned = checkpoint.outline.count
         guard planned > 0 else { return nil }
-        let written = max(checkpoint.revisions.count, checkpoint.drafts.count)
+        let written = WorkDocument.writtenSections(checkpoint)
         let sectionWord = written == 1 ? "section" : "sections"
         return written > 0 ? "Saved \(written) \(sectionWord) of \(planned)." : "The outline is saved."
     }

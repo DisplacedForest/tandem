@@ -20,8 +20,7 @@ enum NativeToolEvalStopPartway {
     }
 
     static func written(_ checkpoint: NativeTaskCheckpoint?) -> Int {
-        guard let checkpoint else { return 0 }
-        return checkpoint.drafts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        checkpoint.map(WorkDocument.writtenSections) ?? 0
     }
 
     static func written(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> Int {
@@ -30,23 +29,43 @@ enum NativeToolEvalStopPartway {
         return written(snapshot?.checkpoint)
     }
 
-    @discardableResult
-    static func stop(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, deadline: Duration,
+    static func stop(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, until end: ContinuousClock.Instant,
                      after count: Int? = sections) async -> Bool {
         guard let count else { return false }
-        let end = ContinuousClock.now.advanced(by: deadline)
         while ContinuousClock.now < end {
             store.reloadNativeTaskReferences()
-            let documents = ((try? repository.taskReferences(conversationID: conversationID)) ?? [])
-                .filter { $0.createRequest.workerType == "document" }
-            if let ready = documents.first(where: { written($0, repository) >= count }) {
+            let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
+            let writing = references.filter {
+                $0.createRequest.workerType == "document" && NativeToolEvalRunner.state($0, repository)?.isTerminal != true
+            }
+            if let ready = writing.first(where: { written($0, repository) >= count }) {
                 store.cancelNativeTask(ready.id.uuidString)
                 print("tool-eval: stopped a document after \(written(ready, repository)) written sections")
                 return true
             }
-            if !documents.isEmpty, documents.allSatisfy({ NativeToolEvalRunner.state($0, repository)?.isTerminal == true }) { return false }
+            if !references.isEmpty, writing.isEmpty { return false }
             try? await Task.sleep(for: .milliseconds(200))
         }
         return false
+    }
+
+    static func ended(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, until end: ContinuousClock.Instant) async -> Bool {
+        while true {
+            store.reloadNativeTaskReferences()
+            let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
+            if !references.isEmpty, references.allSatisfy({ NativeToolEvalRunner.state($0, repository)?.isTerminal == true }) { return true }
+            guard ContinuousClock.now < end else { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    static func delivery(_ store: ChatStore, repository: LocalChatRepository, conversationID: String,
+                         deadline: Duration) async -> (settled: Bool, stopped: Bool) {
+        let end = ContinuousClock.now.advanced(by: deadline)
+        if await stop(store, repository: repository, conversationID: conversationID, until: end) {
+            return (await ended(store, repository: repository, conversationID: conversationID, until: end), true)
+        }
+        let left = max(Duration.zero, ContinuousClock.now.duration(to: end))
+        return (await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: left), false)
     }
 }

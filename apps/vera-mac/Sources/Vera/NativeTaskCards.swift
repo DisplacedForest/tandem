@@ -104,9 +104,7 @@ struct NativeTaskCardView: View {
                               onItem: { answer($0) }, onConfirmed: { _, confirmed in answer(NativeCardChoices.confirmedWire(confirmed)) },
                               onPicked: { _, free in answer(NativeCardChoices.whenWire(free)) })
                     .id(card.details ?? card.id)
-            } else if let question = CardQuestion.make(choices: card.offeredChoices,
-                                                       stop: card.canCancel && onCancel != nil ? (stopTitle ?? card.stopTitle) : nil,
-                                                       answerable: canAnswer) {
+            } else if let question {
                 if let decline = question.decline {
                     CardAnswerRow(answers: question.answers, defaultApproval: false, even: question.even,
                                   onAllow: { answer(question.allow) }, onDecline: { answer(decline) }, onItem: { answer($0) })
@@ -125,7 +123,7 @@ struct NativeTaskCardView: View {
                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                 }
             }
-            if let onOpen, !card.canCancel, !isApproval, [.stopped, .failed, .needsInput].contains(card.status) {
+            if let onOpen, !isApproval, question != nil || !card.canCancel, card.status != .completed {
                 Button(WorkDocument.openTitle, action: onOpen)
                     .buttonStyle(ConversationButtonStyle(kind: .secondary))
             }
@@ -162,6 +160,11 @@ struct NativeTaskCardView: View {
         if underHeading != card.milestone { return .literal(underHeading) }
         let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
         return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
+    }
+
+    private var question: CardQuestion? {
+        CardQuestion.make(choices: card.offeredChoices, stop: card.canCancel && onCancel != nil ? (stopTitle ?? card.stopTitle) : nil,
+                          answerable: canAnswer)
     }
 
     static let stoppedLead = "Stopped. "

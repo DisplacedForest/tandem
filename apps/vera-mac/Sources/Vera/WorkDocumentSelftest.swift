@@ -13,12 +13,14 @@ enum WorkDocumentSelftest {
         try JSONDecoder().decode(NativeTaskCheckpoint.self, from: NativeTaskClient.canonical(object))
     }
 
-    static func snapshot(_ reference: NativeTaskReference, state: String, checkpoint: [String: Any]) throws -> NativeTaskSnapshot {
+    static func snapshot(_ reference: NativeTaskReference, state: String, checkpoint: [String: Any],
+                         decision: [String: Any]? = nil) throws -> NativeTaskSnapshot {
         let envelope = try JSONSerialization.jsonObject(with: reference.body) as? [String: Any] ?? [:]
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             "id": reference.remoteTaskID ?? "", "worker_type": reference.createRequest.workerType, "payload": envelope["payload"] ?? [:],
             "state": state, "checkpoint": checkpoint, "cancel_requested": state == "canceled", "generation": 1, "updated_at": 2.0,
         ]
+        if let decision { object["decision"] = decision }
         return try JSONDecoder().decode(NativeTaskSnapshot.self, from: NativeTaskClient.canonical(object))
     }
 
@@ -29,6 +31,7 @@ enum WorkDocumentSelftest {
         try await reopened()
         try late()
         try stopping()
+        try await stopsOnlyWriting()
         try widths()
         try covered()
         try await controls()
@@ -288,6 +291,45 @@ enum WorkDocumentSelftest {
                   "progress that arrives after a document stopped doesn't start it again or take text away")
     }
 
+    static func stopsOnlyWriting() async throws {
+        let soon = { ContinuousClock.now.advanced(by: .seconds(60)) }
+        func quick(_ work: () async -> Bool) async -> (result: Bool, fast: Bool) {
+            let began = ContinuousClock.now
+            let result = await work()
+            return (result, began.duration(to: .now) < .seconds(20))
+        }
+        let lookups = try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch)
+        let lookup = try NativeTaskDeliverySelftest.work(lookups)
+        let lookupStore = await NativeTaskDeliverySelftest.store(lookups)
+        let none = await quick { await NativeToolEvalStopPartway.stop(lookupStore, repository: lookups, conversationID: lookup.conversationID,
+                                                                        until: soon(), after: 1) }
+        try check(!none.result && none.fast, "a run with nothing being written isn't held waiting for a section")
+        let finished = try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch)
+        let done = try NativeTaskDeliverySelftest.work(finished, workerType: "document", title: "Planting plan")
+        _ = try NativeTaskDeliverySelftest.save(finished, done, try NativeTaskDeliverySelftest.snapshot(
+            done.reference, remote: done.remote, state: "canceled",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."]], canceled: true))
+        let finishedStore = await NativeTaskDeliverySelftest.store(finished)
+        let ended = await quick { await NativeToolEvalStopPartway.stop(finishedStore, repository: finished, conversationID: done.conversationID,
+                                                                         until: soon(), after: 1) }
+        try check(!ended.result && ended.fast, "a document that already ended isn't stopped again")
+        let settled = await quick { await NativeToolEvalStopPartway.ended(finishedStore, repository: finished, conversationID: done.conversationID,
+                                                                            until: soon()) }
+        try check(settled.result && settled.fast, "a stopped document counts as ended at once")
+        let writing = try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch)
+        let live = try NativeTaskDeliverySelftest.work(writing, workerType: "document", title: "Planting plan")
+        _ = try NativeTaskDeliverySelftest.save(writing, live, try NativeTaskDeliverySelftest.snapshot(
+            live.reference, remote: live.remote, state: "running",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."]]))
+        let writingStore = await NativeTaskDeliverySelftest.store(writing)
+        let early = await quick { await NativeToolEvalStopPartway.stop(writingStore, repository: writing, conversationID: live.conversationID,
+                                                                         until: ContinuousClock.now.advanced(by: .milliseconds(600)), after: 3) }
+        try check(!early.result, "a document with fewer written sections than asked for isn't stopped")
+        let pressed = await quick { await NativeToolEvalStopPartway.stop(writingStore, repository: writing, conversationID: live.conversationID,
+                                                                           until: soon(), after: 2) }
+        try check(pressed.result && pressed.fast, "a document with enough written sections is stopped")
+    }
+
     static func stopping() throws {
         defer { NativeToolEvalStopPartway.choose([]) }
         try check(NativeToolEvalStopPartway.choose(["--tool-eval-live"]) == nil && NativeToolEvalStopPartway.sections == nil,
@@ -363,6 +405,22 @@ enum WorkDocumentSelftest {
                   "a stopped document's card says stopped once, in its heading: \(under)")
         try check(NativeTaskCardView.underHeading(stoppedCard.milestone, card: stoppedCard, companionThread: true) == stoppedCard.milestone,
                   "where the card has no heading, the line keeps saying it stopped")
+        var asking = running
+        asking.snapshot = try snapshot(running, state: "needs_decision", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]],
+                                       decision: ["id": "again", "prompt": "The last step didn't finish.", "choices": ["retry"]])
+        let retry = NativeDisplayBlocksView(blocks: [try card(asking)], onCancel: { _ in }, onRetry: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(retry, store: store, config: config) == 3,
+                  "a document waiting to be tried again still offers Open document beside its two answers")
+        var halting = running
+        halting.snapshot = try snapshot(running, state: "running", checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
+        halting.cancelRequested = true
+        let stopping = NativeDisplayBlocksView(blocks: [try card(halting)], onCancel: { _ in }, onOpenDocument: { _ in })
+        try check(MenuAccessSelftest.buttons(stopping, store: store, config: config) == 1,
+                  "a document that is still stopping keeps Open document")
+        var blank = running
+        blank.snapshot = try snapshot(running, state: "canceled", checkpoint: ["phase": "draft", "outline": outline, "drafts": [" "]])
+        let blankCard = try NativeTaskProjection.display(reference: blank, snapshot: blank.snapshot).card
+        try check(!blankCard.milestone.contains("Saved 1"), "an empty section isn't counted as saved: \(blankCard.milestone)")
         var unwritten = running
         unwritten.snapshot = try snapshot(running, state: "canceled", checkpoint: ["phase": "outline"])
         let unwrittenCard = try NativeTaskProjection.display(reference: unwritten, snapshot: unwritten.snapshot).card

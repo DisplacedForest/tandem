@@ -1423,9 +1423,10 @@ enum NativeToolEvalRunner {
         if evalCase.expectation.startsWork == true {
             judgedTo = NativeToolEvalJudge.handoff
             if driver.waitsForDelivery && !((try? repository.taskReferences(conversationID: conversationID)) ?? []).isEmpty {
-                await NativeToolEvalStopPartway.stop(store, repository: repository, conversationID: conversationID, deadline: deliveryDeadline)
-                observation.workSettled = await awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: deliveryDeadline)
-                judgedTo = NativeToolEvalJudge.delivery
+                let outcome = await NativeToolEvalStopPartway.delivery(store, repository: repository, conversationID: conversationID,
+                                                                         deadline: deliveryDeadline)
+                observation.workSettled = outcome.settled
+                if !outcome.stopped { judgedTo = NativeToolEvalJudge.delivery }
             }
         }
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)

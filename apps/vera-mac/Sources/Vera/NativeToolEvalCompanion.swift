@@ -674,9 +674,10 @@ enum NativeToolEvalCompanion {
         }
         if evalCase.expectation.startsWork == true || evalCase.expectation.asksForDetails, evalCase.expectation.workKind == .document,
            ((try? repository.taskReferences(conversationID: threadID)) ?? []).contains(where: { $0.request.workerType == NativeToolEvalWorkKind.document.rawValue }) {
-            observation.workSettled = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: threadID,
-                                                                              deadline: driver.live ? deliveryDeadline : .seconds(fixtureWorkSeconds))
-            observation.judgedTo = NativeToolEvalJudge.delivery
+            let outcome = await NativeToolEvalStopPartway.delivery(store, repository: repository, conversationID: threadID,
+                                                                     deadline: driver.live ? deliveryDeadline : .seconds(fixtureWorkSeconds))
+            observation.workSettled = outcome.settled
+            if !outcome.stopped { observation.judgedTo = NativeToolEvalJudge.delivery }
             NativeToolEvalRunner.documents(&observation, repository: repository, conversationID: threadID)
         }
         store.suspendsTurnScheduling = true
