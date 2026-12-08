@@ -78,14 +78,14 @@ extension LocalChatRepository: NativeTaskRepository {
             AND json_extract(CAST(reference_json AS TEXT), '$.origin.userMessageID') = ?
             AND COALESCE(json_extract(CAST(reference_json AS TEXT), '$.origin.index'), 0) = ? ORDER BY rowid LIMIT 1
             """, arguments: [origin.conversationID, origin.userMessageID.uuidString, index]) {
-            let existing = try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+            let existing = try Self.asked(db, try JSONDecoder().decode(NativeTaskReference.self, from: bytes))
             guard existing.engine == engine else { throw NativeTaskError.engineChanged }
             return existing
         }
         if let row = try Row.fetchOne(db, sql: "SELECT reference_json FROM native_task_outbox WHERE intent_key = ?",
                                       arguments: [intentKey]) {
             guard let bytes: Data = row["reference_json"] else { throw NativeTaskError.persistenceUnavailable }
-            return try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+            return try Self.asked(db, try JSONDecoder().decode(NativeTaskReference.self, from: bytes))
         }
         guard (1...5).contains(options.subquestions), (0...4).contains(options.pagesPerQuestion) else {
             throw NativeTaskError.invalidRequest("Research limits must be bounded.")
@@ -107,7 +107,7 @@ extension LocalChatRepository: NativeTaskRepository {
             INSERT INTO native_task_outbox(id, intent_key, conversation_id, reference_json)
             VALUES (?, ?, ?, ?)
             """, arguments: [id.uuidString, intentKey, origin.conversationID, try nativeTaskEncoded(reference)])
-        return reference
+        return try Self.asked(db, reference)
     }
 
     func taskReferences(conversationID: String? = nil) throws -> [NativeTaskReference] {
@@ -123,7 +123,7 @@ extension LocalChatRepository: NativeTaskRepository {
             }
             return try rows.map { row in
                 let bytes: Data = row["reference_json"]
-                return try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+                return try Self.asked(db, try JSONDecoder().decode(NativeTaskReference.self, from: bytes))
             }
         }
     }
@@ -203,10 +203,19 @@ extension LocalChatRepository: NativeTaskRepository {
         }
     }
 
+    static func asked(_ db: Database, _ reference: NativeTaskReference) throws -> NativeTaskReference {
+        guard let dot = reference.request.dot, reference.request.title == nil, reference.request.scheduleID == nil,
+              (dot.said ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return reference }
+        var named = reference
+        named.asked = try String.fetchOne(db, sql: "SELECT content FROM messages WHERE id = ? AND role = 'user'",
+                                          arguments: [reference.origin.userMessageID.uuidString]).flatMap(NativeResearchTaskRequest.shortTitle)
+        return named
+    }
+
     static func readTaskReference(_ db: Database, id: UUID) throws -> NativeTaskReference? {
         guard let row = try Row.fetchOne(db, sql: "SELECT reference_json FROM native_task_outbox WHERE id = ?",
                                         arguments: [id.uuidString]), let bytes: Data = row["reference_json"] else { return nil }
-        return try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+        return try Self.asked(db, try JSONDecoder().decode(NativeTaskReference.self, from: bytes))
     }
 
     static func detachTasks(_ db: Database, conversationID: String) throws {

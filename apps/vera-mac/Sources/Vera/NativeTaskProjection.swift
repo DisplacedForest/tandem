@@ -29,7 +29,7 @@ enum NativeTaskProjection {
         let neutral = dot || scheduled
         let work = neutral ? "Work" : document ? "Writing" : "Research"
         var card = NativeTaskCardPresentation(
-            id: id, title: reference.request.displayTitle, status: .preparing,
+            id: id, title: NativeTaskDelivery.workTitle(reference, snapshot: snapshot), status: .preparing,
             milestone: "The request is saved here.", connectionNote: connectionNote.map(SavedWording.current),
             canCancel: true, workerType: reference.createRequest.workerType)
         if scheduled { card.scheduled = true }
@@ -204,12 +204,18 @@ enum NativeTaskProjection {
                 card.answer = answer.isEmpty ? nil : answer
                 return (card, nil)
             }
-            let summary = CitationResolver.scan(result.summary ?? "", known: Set(companionSources.map(\.n))).text
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            card.milestone = summary.isEmpty ? (card.partlyDone ? "" : "Finished.") : String(summary.prefix(280))
-            guard !result.report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (card, nil) }
+            guard !result.report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                card.milestone = card.partlyDone ? "" : "Finished."
+                return (card, nil)
+            }
+            if result.why != nil {
+                let left = CitationResolver.scan(result.summary ?? "", known: Set(companionSources.map(\.n))).text
+                card.milestone = String(left.trimmingCharacters(in: .whitespacesAndNewlines).prefix(280))
+            } else {
+                card.milestone = scheduled && !card.partlyDone ? "It's ready to open." : ""
+            }
             return (card, NativeResearchArtifact(
-                id: snapshot.id, title: reference.request.displayTitle,
+                id: snapshot.id, title: NativeTaskDelivery.workTitle(reference, snapshot: snapshot),
                 report: result.report, sources: companionSources, kind: "document", scheduled: scheduled ? true : nil))
         case .completed:
             guard let result = snapshot.result, result.query == reference.request.objective,
@@ -225,7 +231,7 @@ enum NativeTaskProjection {
                 card.milestone = !snapshot.checkpoint.unrevised.isEmpty ? NativeTaskProjection.unrevisedLine(snapshot.checkpoint.unrevised.count)
                     : scheduled ? "It's ready to open." : ""
                 return (card, NativeResearchArtifact(
-                    id: snapshot.id, title: reference.request.displayTitle,
+                    id: snapshot.id, title: NativeTaskDelivery.workTitle(reference, snapshot: snapshot),
                     report: result.report, sources: [], kind: "document", scheduled: scheduled ? true : nil))
             }
             guard result.kind == "research_report", result.report.unicodeScalars.count <= NativeResourcePolicy.savedResultBytes else {

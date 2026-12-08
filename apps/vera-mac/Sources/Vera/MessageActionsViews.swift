@@ -357,6 +357,20 @@ struct MessageActionsBubble: ViewModifier {
     }
 }
 
+struct DocumentMessageActions: ViewModifier {
+    let message: Message
+    let companionThread: Bool
+
+    func body(content: Content) -> some View {
+        if NativeTaskDelivery.showsOnlyDocument(message) {
+            content.modifier(MessageActionsBubble(message: message, companionThread: companionThread, fill: Theme.assistantBubble,
+                                                  trailing: false, selectableText: MessageActions.selectableText(message)))
+        } else {
+            content
+        }
+    }
+}
+
 struct MessageSelectionText: NSViewRepresentable {
     let text: String
     let onEnd: () -> Void

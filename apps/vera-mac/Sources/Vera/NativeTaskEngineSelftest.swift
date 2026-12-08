@@ -1373,8 +1373,8 @@ extension SelfTest {
         try require(firstCalls == 1 && secondCalls == 1, "A relaunch replays settled work phases without another provider call: \(firstCalls) \(secondCalls)")
         let saved = try secondRun.repository.taskReference(id: reference.id)!
         let display = try NativeTaskProjection.display(reference: saved, snapshot: saved.snapshot)
-        try require(display.card.status == .completed && display.card.milestone == "Luma is blue." && display.artifact?.report == "The fictional moon Luma is blue.",
-                    "A finished companion task shows its summary and report")
+        try require(display.card.status == .completed && display.card.milestone.isEmpty && display.artifact?.report == "The fictional moon Luma is blue.",
+                    "A finished companion task shows its report and not its first lines")
         try require(display.card.answer == nil && display.artifact?.isDocument == true,
                     "A stored result without a shape keeps the document")
         func reshaped(_ shape: Any?, report: String? = nil) throws -> NativeTaskSnapshot {
@@ -1400,7 +1400,7 @@ extension SelfTest {
         try require(emptyAnswer.artifact == nil && emptyAnswer.card.answer == nil && emptyAnswer.card.milestone == "Finished.",
                     "An empty answer just says it finished")
         let kept = try NativeTaskProjection.display(reference: saved, snapshot: try reshaped("document"))
-        try require(kept.artifact?.isDocument == true && kept.card.answer == nil && kept.card.milestone == "Luma is blue.",
+        try require(kept.artifact?.isDocument == true && kept.card.answer == nil && kept.card.milestone.isEmpty,
                     "A document shape keeps the document")
         for invalid: Any in ["Answer", "memo", "", 1] {
             do {

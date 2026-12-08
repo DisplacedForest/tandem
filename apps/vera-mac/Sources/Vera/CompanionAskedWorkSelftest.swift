@@ -276,7 +276,8 @@ enum CompanionAskedWorkFixture {
         }
         guard let bytes, let text = String(data: bytes, encoding: .utf8) else { throw NativeTaskFixture.Failure.assertion("The first row is saved") }
         try require(!text.contains("\"index\""), "The first piece of work is saved exactly as before, with no index")
-        let decoded = try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+        var decoded = try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+        decoded.asked = saved[0].asked
         try require(decoded == saved[0] && (try nativeTaskEncoded(decoded)) == bytes, "An old reference decodes and encodes back identically")
         struct OldIntent: Encodable { let userMessageID: UUID; let engine: NativeTaskEngineIdentity }
         let oldKey = nativeTaskDigest(try nativeTaskEncoded(OldIntent(userMessageID: origin.userMessageID, engine: saved[0].engine)))
