@@ -151,13 +151,35 @@ enum CompanionTalkTools {
     }
 
     static func undone(_ snapshot: NativeTaskSnapshot?) -> (left: String?, unsure: String?) {
-        let notes = (snapshot?.checkpoint.effects ?? []).filter(\.undone)
-        func listed(_ doubtful: Bool) -> String? {
-            var titles: [String] = []
-            for note in notes where ["failed", "unconfirmed"].contains(note.outcome) == doubtful && !titles.contains(note.title) { titles.append(note.title) }
-            return titles.isEmpty ? nil : clipped(titles.joined(separator: "; "), noteLimit)
+        var actions: [String] = []
+        var latest: [String: NativeCompanionEffectNote] = [:]
+        for note in snapshot?.checkpoint.effects ?? [] where note.undone {
+            guard let action = note.action, note.label != nil else { continue }
+            if latest.updateValue(note, forKey: action) == nil { actions.append(action) }
         }
-        return (listed(false), listed(true))
+        let notes = actions.compactMap { latest[$0] }
+        func doubtful(_ note: NativeCompanionEffectNote) -> Bool { ["failed", "unconfirmed"].contains(note.outcome) }
+        return (named(notes.filter { !doubtful($0) }), named(notes.filter(doubtful)))
+    }
+
+    static func named(_ notes: [NativeCompanionEffectNote]) -> String? {
+        var labels: [String] = []
+        var counts: [String: Int] = [:]
+        for label in notes.compactMap(\.label) {
+            if counts[label] == nil { labels.append(label) }
+            counts[label, default: 0] += 1
+        }
+        guard !labels.isEmpty else { return nil }
+        var shown: [String] = []
+        var left = notes.count
+        for label in labels {
+            let count = counts[label] ?? 1
+            let words = count == 1 ? label : "\(label) (\(count) times)"
+            guard (shown + [words]).joined(separator: "; ").count <= noteLimit else { break }
+            shown.append(words)
+            left -= count
+        }
+        return (shown + (left == 0 ? [] : [shown.isEmpty ? "\(left) steps" : "and \(left) more"])).joined(separator: "; ")
     }
 
     static func ended(_ snapshot: NativeTaskSnapshot?) -> String {

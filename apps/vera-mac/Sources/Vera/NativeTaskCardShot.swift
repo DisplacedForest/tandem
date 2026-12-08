@@ -164,7 +164,7 @@ struct NativeTaskCardShotSurface: View {
             result.milestone = "Stopped before this step: Pay the renewal invoice."
             result.canCancel = false
             result.why = NativeRuleWhy(kind: .held, action: .payments, handsOff: true, item: .payments)
-        case "task-card-partly-done":
+        case "work-partly-done":
             result.title = "Get the seed swap ready"
             result.workerType = "companion"
             result.status = .completed
@@ -271,7 +271,7 @@ struct NativeTaskCardShotSurface: View {
             .padding(.bottom, 12)
             HStack {
                 Spacer(minLength: 100)
-                Text(variant == "task-card-partly-done"
+                Text(variant == "work-partly-done"
                      ? "Get the seed swap ready: plan the tables, make the sign-up sheet and email the volunteers."
                      : "Compare insulation options for the workshop. I need costs and tradeoffs.")
                     .font(.system(size: 14))
@@ -281,14 +281,14 @@ struct NativeTaskCardShotSurface: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14))
             }
             VStack(alignment: .leading, spacing: 12) {
-                Text(variant == "task-card-partly-done" ? "I'm on it."
+                Text(variant == "work-partly-done" ? "I'm on it."
                      : card.isDocument ? "I'll write that up. We can keep talking here." : "I'll look into that. We can keep talking here.")
                     .font(.system(size: 14))
                 NativeDisplayBlocksView(
                     blocks: blocks, engineConfigured: variant != "task-card-offline",
                     onCancel: { _ in }, onRetry: { _ in }, onDecide: { _, _ in })
             }
-            if variant != "task-card-partly-done" {
+            if variant != "work-partly-done" {
                 HStack {
                     Spacer()
                     Text("While that's running, help me plan the measurements.")

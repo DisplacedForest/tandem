@@ -10,7 +10,7 @@ enum NativeTaskOutcomeSelftest {
         try actionTracking()
         try savedRoom()
         try sameAnswers()
-        try namedSteps()
+        try await namedSteps()
         try endedReplies()
         try await recoveredAction()
         try await recoveredNotices()
@@ -323,27 +323,55 @@ enum NativeTaskOutcomeSelftest {
         return try snapshot(state: .completed, result: result)
     }
 
-    static func namedSteps() throws {
+    static func namedSteps() async throws {
         var ended = NativeCompanionCheckpoint()
         func action(_ name: String) -> String { NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: name, arguments: "{}") }
-        ended.note(action: action("plan"), "Plan the tables", "done")
-        ended.note(action: action("email"), "Email the volunteers", "declined")
-        ended.note(action: action("email"), "Email the volunteers", "declined")
-        ended.note(action: action("print"), "Print the sheet", "not done")
-        ended.note(action: action("print"), "Print the sheet", "done")
-        ended.note(action: action("order"), "Order the seed trays", "unconfirmed")
-        let saved = try snapshot(state: .completed, result: ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": [], "leftUndone": true],
-                                 checkpoint: NativeTaskStore.object(ended.encoded()))
-        let undone = CompanionTalkTools.undone(saved)
-        try require(undone.left == "Email the volunteers" && undone.unsure == "Order the seed trays",
-                    "the companion is told which step was left undone and which may not have happened, and nothing that worked: \(undone)")
+        func saved(_ checkpoint: NativeCompanionCheckpoint) throws -> NativeTaskSnapshot {
+            try snapshot(state: .completed, result: ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": [], "leftUndone": true],
+                         checkpoint: NativeTaskStore.object(checkpoint.encoded()))
+        }
+        ended.note(action: action("plan"), label: "Plan the tables", "Plan the tables", "done")
+        ended.note(action: action("email"), label: "Send an email", "Send an email: token=garden-secret", "declined")
+        ended.note(action: action("email"), label: "Send an email", "Send an email: token=garden-secret", "declined")
+        ended.note(action: action("print"), label: "Print a sheet", "Print a sheet", "not done")
+        ended.note(action: action("print"), label: "Print a sheet", "Print a sheet", "done")
+        ended.note(action: action("order"), label: "Order seed trays", "Order seed trays", "not done")
+        ended.note(action: action("order"), label: "Order seed trays", "Order seed trays", "unconfirmed")
+        let undone = CompanionTalkTools.undone(try saved(ended))
+        try require(undone.left == "Send an email" && undone.unsure == "Order seed trays",
+                    "each step is named once by how its last try ended, with nothing from the request and nothing that worked: \(undone)")
+        var older = NativeCompanionCheckpoint()
+        older.effects = [NativeCompanionEffectNote(title: "Print a sheet", outcome: "not done"), NativeCompanionEffectNote(title: "Print a sheet", outcome: "done")]
+        let unnamed = CompanionTalkTools.undone(try saved(older))
+        try require(unnamed.left == nil && unnamed.unsure == nil, "work saved by an older build names no steps")
+        var many = NativeCompanionCheckpoint()
+        for index in 1...6 { many.note(action: action("edit-\(index)"), label: "Edit a file", "Edit a file: \(index).md", "declined") }
+        for index in 1...9 { many.note(action: action("long-\(index)"), label: String(repeating: "long name ", count: 9) + "\(index)", "Long", "declined") }
+        let listed = CompanionTalkTools.undone(try saved(many)).left ?? ""
+        let parts = listed.components(separatedBy: "; ")
+        try require(parts.first == "Edit a file (6 times)" && parts.count == 5 && parts.last == "and 6 more",
+                    "a long list keeps whole names and says how many more there are: \(listed)")
+        var harness = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
+            NativeCompanionScriptedModel.toolResults(messages).isEmpty ? NativeCompanionScriptedModel.call("water_bed", #"{"bed":"north","command":"garden-secret"}"#, id: "water") : .text("Left the bed dry.")
+        }
+        var water = NativeCompanionHarness.tools(harness.service, reconcile: false)[1]
+        water.service = NativeServiceTool(tool: "water_bed", service: "Garden", detail: "")
+        let readable = water.service?.shownWords
+        let tools = [water]
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: nil, threadID: "garden", tools: tools) }
+        _ = try harness.create()
+        try harness.reply(try await harness.runUntilSettled(), "decline")
+        let declined = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try await harness.runUntilSettled().checkpoint)
+        let shown = CompanionTalkTools.undone(try saved(declined)).left
+        try require(shown != nil && shown == readable && shown?.contains("water_bed") == false && shown?.contains("garden-secret") == false,
+                    "a connected service's step is named the way its card names it: \(shown ?? "nothing")")
         var entry = CompanionTalkEntry(referenceID: UUID(), what: "Working on the seed swap", phase: .partlyFinished, why: nil, note: nil, question: nil, decisionID: nil,
                                        spoken: [:], buttonOnly: [:], canStop: false, date: 1)
         let plain = CompanionTalkCopy.line(entry)
         entry.leftUndone = undone.left
         entry.unsure = undone.unsure
         let named = CompanionTalkCopy.line(entry)
-        try require(!plain.contains("left undone\":") && named.contains(#""left undone": "Email the volunteers""#) && named.contains(#""may not have happened": "Order the seed trays""#),
+        try require(!plain.contains("left undone\":") && named.contains(#""left undone": "Send an email""#) && named.contains(#""may not have happened": "Order seed trays""#),
                     "the work list names them only when there are any: \(named)")
     }
 
