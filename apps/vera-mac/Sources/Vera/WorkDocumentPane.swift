@@ -27,12 +27,20 @@ struct WorkDocument: Equatable, Identifiable {
     static let backTitle = "Back to chat"
     static let openTitle = "Open document"
 
+    static func body(_ index: Int, in checkpoint: NativeTaskCheckpoint) -> String? {
+        let revised = index < checkpoint.revisions.count ? checkpoint.revisions[index] : ""
+        let drafted = index < checkpoint.drafts.count ? checkpoint.drafts[index] : ""
+        let body = revised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? drafted : revised
+        return body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body
+    }
+
+    static func writtenSections(_ checkpoint: NativeTaskCheckpoint) -> Int {
+        checkpoint.outline.indices.filter { body($0, in: checkpoint) != nil }.count
+    }
+
     static func written(title: String, checkpoint: NativeTaskCheckpoint) -> String {
         let sections = checkpoint.outline.enumerated().compactMap { index, section -> String? in
-            let revised = index < checkpoint.revisions.count ? checkpoint.revisions[index] : ""
-            let drafted = index < checkpoint.drafts.count ? checkpoint.drafts[index] : ""
-            let body = revised.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? drafted : revised
-            guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            guard let body = body(index, in: checkpoint) else { return nil }
             if checkpoint.outline.count == 1, section.heading == title { return body }
             return "## \(section.heading)\n\n\(body)"
         }
@@ -68,8 +76,9 @@ struct WorkDocument: Equatable, Identifiable {
         }
         guard let reference, let shown else { return nil }
         let text = reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
+        let ended = [.stopped, .failed].contains(shown.card.status)
         return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: shown.card.title, text: text, sources: [],
-                            finished: false, status: text.isEmpty ? shown.card.milestone : "")
+                            finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
     }
 }
 
@@ -117,6 +126,12 @@ extension ChatStore {
         openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID, pane: open(window))
     }
 
+    func hasWrittenDocument(card value: String) -> Bool {
+        guard let id = UUID(uuidString: value), let reference = nativeTaskReferences.first(where: { $0.id == id }),
+              let checkpoint = reference.snapshot?.checkpoint else { return false }
+        return checkpoint.outline.indices.contains { WorkDocument.body($0, in: checkpoint) != nil }
+    }
+
     func closeWorkDocument() { openWorkDocument = nil }
 
     func releaseWorkDocument(from window: UUID) {
@@ -151,13 +166,13 @@ struct WorkDocumentPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            ShotSafeScroll(renderSafe: renderSafe) {
+            scrolled {
                 VStack(alignment: .leading, spacing: 18) {
-                    if document.text.isEmpty {
-                        if !document.status.isEmpty {
-                            Text(document.status).font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
-                        }
-                    } else {
+                    if !document.status.isEmpty {
+                        Text(document.status).font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !document.text.isEmpty {
                         let resolved = self.resolved
                         CitedText(resolved: resolved, style: .document)
                         if !resolved.sources.isEmpty {
@@ -175,6 +190,15 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
+    }
+
+    @ViewBuilder
+    private func scrolled<Body: View>(@ViewBuilder _ content: () -> Body) -> some View {
+        if renderSafe {
+            Color.clear.overlay(alignment: .topLeading) { content().fixedSize(horizontal: false, vertical: true) }.clipped()
+        } else {
+            ScrollView(.vertical, showsIndicators: false) { content() }
+        }
     }
 
     private var header: some View {

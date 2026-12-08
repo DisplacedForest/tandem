@@ -1067,6 +1067,7 @@ struct MessageRow: View {
                             onRuleOffer: onRuleOffer,
                             ranAt: cardRanAt,
                             onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
+                            canOpenDocument: { store.hasWrittenDocument(card: $0) },
                             onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
                             .modifier(DocumentMessageActions(message: message, companionThread: companionThread))
                     }

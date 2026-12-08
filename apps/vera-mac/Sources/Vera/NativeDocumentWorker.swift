@@ -764,7 +764,7 @@ enum NativeDocumentWorker {
             body = NativeOutputCheck.corrected(list, rules: rules)
         } else {
             body = zip(checkpoint.outline, checkpoint.revisions).map { section, text in
-                "## \(NativeOutputCheck.corrected(section.heading, rules: rules))\n\n\(NativeOutputCheck.corrected(text, rules: rules))"
+                "## \(NativeOutputCheck.corrected(section.heading, rules: rules, heading: true))\n\n\(NativeOutputCheck.corrected(text, rules: rules))"
             }.joined(separator: "\n\n")
         }
         return "# \(title)\n\n\(body)\n"
