@@ -10,12 +10,15 @@ enum ReplyMatchesWhatRanSelftest {
 
     nonisolated static let toolID = "fixture-switch"
     nonisolated static let said = "Switch off the porch light."
-    nonisolated static let nothing = NativeToolLoop.nothingChanged
+    nonisolated static let notRun = "Not run: Switch off a device."
+    nonisolated static let dry = "Not run: Water a bed."
     nonisolated static let facts = "Onion seeds keep for about a year.\n\n- Keep them dry."
 
     nonisolated static func off(_ device: String) -> NativeChatToolCall { Talk.call("switch_off", ["device": .string(device)]) }
 
     nonisolated static let research = Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Porch lights")])
+
+    nonisolated static func line(_ place: Place) -> String { place == .companion ? "Not run: " + NativeToolLoop.escapedEvidence(NativeTaskTools.title) + "." : notRun }
 
     struct Script: Sendable {
         var calls = [off("porch light")]
@@ -24,19 +27,16 @@ enum ReplyMatchesWhatRanSelftest {
         var unreadable = false
     }
 
-    static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil,
+    static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil,
                      asks: Bool = true) throws -> (harness: Harness, id: String) {
         let tool = NativeToolDefinition(id: toolID, name: "switch_off", title: "Switch off a device", description: "Switch a device off",
             parameters: .object(["type": .string("object"), "properties": .object(["device": .object(["type": .string("string")])]), "additionalProperties": .bool(false)]),
             confirmation: asks ? .required : .none, timeout: .seconds(10), effect: .write, isAvailable: { true },
             execute: { _ in
                 if let failure { throw failure }
-                return .object(exitCode.map { ["exit_code": .number($0)] } ?? ["off": .bool(true)])
+                return .object(["off": .bool(true)])
             })
-        let pause = NativeToolDefinition(id: CompanionTalkTools.toolID, name: CompanionHoldTools.setAsideName, title: CompanionHoldCopy.setAsideTitle, description: "Fixture",
-            parameters: .object(["type": .string("object")]), confirmation: .none, effect: .read, isAvailable: { true },
-            execute: { _ in .object(["changed": .bool(true)]) })
-        let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID, NativeWebTools.researchToolID, CompanionTalkTools.toolID], extra: [tool, pause]) { _, messages, _ in
+        let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID, NativeWebTools.researchToolID], extra: [tool]) { _, messages, _ in
             switch messages.first?.content {
             case NativeReplyMatch.claimPrompt?:
                 seen.add(messages.last?.content ?? "")
@@ -71,9 +71,9 @@ enum ReplyMatchesWhatRanSelftest {
         }
     }
 
-    static func told(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil, asks: Bool = true,
+    static func told(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, asks: Bool = true,
                      approve: @escaping @MainActor (NativeToolConfirmationRequest) -> Bool = { _ in false }) async throws -> String {
-        let (harness, id) = try open(place, script, seen: seen, failure: failure, exitCode: exitCode, asks: asks)
+        let (harness, id) = try open(place, script, seen: seen, failure: failure, asks: asks)
         let cards = answering(harness, approve: approve)
         defer {
             cards.cancel()
@@ -94,12 +94,10 @@ enum ReplyMatchesWhatRanSelftest {
             try await failed(place)
             try await everythingRan(place)
             try await declinedRepeat(place)
-            try await pausedThenDeclined(place)
         }
         try await handedOff(dsh: false)
         try await declinedLongAgo()
-        try await workControls()
-        try wording()
+        try names()
         try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
         print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
     }
@@ -107,7 +105,7 @@ enum ReplyMatchesWhatRanSelftest {
     static func declined(_ place: Place) async throws {
         let seen = ReplyClaimPreferenceSelftest.Seen()
         let text = try await told(place, Script(), seen: seen)
-        try require(text == nothing, "In \(place.rawValue), Done after a declined card becomes the true line: \(text)")
+        try require(text == line(place), "In \(place.rawValue), Done after a declined card becomes the true line: \(text)")
         let told = CompanionMatchFields.lists(seen.all.first)
         try require(seen.all.count == 1 && told.done.isEmpty && told.notDone.count == 1 && told.notDone[0].contains(place == .companion ? "Porch lights" : "Device: porch light"),
                     "In \(place.rawValue), the check is told what wasn't done: \(seen.all)")
@@ -122,7 +120,7 @@ enum ReplyMatchesWhatRanSelftest {
 
     static func longer(_ place: Place) async throws {
         let text = try await told(place, Script(reply: facts + "\n\nThe porch light is off."))
-        try require(text == nothing, "In \(place.rawValue), a longer reply with a false claim is replaced whole: \(text)")
+        try require(text == line(place), "In \(place.rawValue), a longer reply with a false claim is replaced whole: \(text)")
     }
 
     static func mixed(_ place: Place) async throws {
@@ -133,16 +131,13 @@ enum ReplyMatchesWhatRanSelftest {
         let lists = CompanionMatchFields.lists(seen.all.first)
         try require(lists.done == ["Switch off a device\nDevice: desk lamp"] && lists.notDone == ["Switch off a device\nDevice: porch light"],
                     "In \(place.rawValue), the check can tell the two apart: \(lists)")
-        try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
-                    "In \(place.rawValue), the change that ran is listed and the other isn't claimed: \(text)")
+        try require(text == notRun,
+                    "In \(place.rawValue), only the declined one is named: \(text)")
     }
 
     static func failed(_ place: Place) async throws {
-        let ran = try await told(place, Script(calls: [off("desk lamp"), off("porch light")], reply: "Both are off."), exitCode: 1, approve: { $0.request.contains("desk") })
-        try require(ran == NativeToolLoop.unsureHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
-                    "In \(place.rawValue), a run that failed is never listed as a change that was made: \(ran)")
         let refused = try await told(place, Script(), failure: NativeRuleRefusal(why: NativeRuleWhy(kind: .rule, action: .otherChanges, handsOff: false)), approve: { _ in true })
-        try require(refused == nothing, "In \(place.rawValue), a call a rule refused isn't claimed: \(refused)")
+        try require(refused == notRun, "In \(place.rawValue), a call a rule refused isn't claimed: \(refused)")
         let seen = ReplyClaimPreferenceSelftest.Seen()
         for failure in [NativeToolError.failed("No answer"), NativeToolError.invalidArguments("No such device")] {
             let other = try await told(place, Script(), seen: seen, failure: failure, approve: { _ in true })
@@ -152,7 +147,7 @@ enum ReplyMatchesWhatRanSelftest {
 
     static func unreadable(_ place: Place) async throws {
         let text = try await told(place, Script(unreadable: true))
-        try require(text == "Done.\n\n" + nothing, "In \(place.rawValue), a reply that couldn't be checked ends with the true line: \(text)")
+        try require(text == "Done.\n\n" + line(place), "In \(place.rawValue), a reply that couldn't be checked ends with the true line: \(text)")
     }
 
     static func everythingRan(_ place: Place) async throws {
@@ -167,17 +162,16 @@ enum ReplyMatchesWhatRanSelftest {
             answered.value += 1
             return answered.value == 1
         })
-        try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
+        try require(text == notRun,
                     "In \(place.rawValue), a declined repeat of a call that ran is still checked: \(text)")
     }
 
     static func handedOff(dsh: Bool) async throws {
         try await longReport(dsh: dsh)
-        try await failedCommand(dsh: dsh)
         for connected in [true, false] { try await mixedService(dsh: dsh, staysConnected: connected) }
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
-            (claim, claim + "\n\n" + nothing, true), (facts + "\n\n" + claim, facts + "\n\n" + claim + "\n\n" + nothing, true), ("I left the north bed alone.", "I left the north bed alone.", false),
+            (claim, claim + "\n\n" + dry, true), (facts + "\n\n" + claim, facts + "\n\n" + claim + "\n\n" + dry, true), ("I left the north bed alone.", "I left the north bed alone.", false),
         ] {
             let harness = try NativeCompanionHarness(rules: [.networkSends: .ask],
                                                      script: HandedOffDeclineSelftest.rounds([[HandedOffDeclineSelftest.water("water", "north")]], finish: finish))
@@ -210,6 +204,7 @@ enum ReplyMatchesWhatRanSelftest {
                                         parameters: .object(["type": .string("object")]), confirmation: .none, effect: .write,
                                         action: .networkSends, isAvailable: { true }, execute: { _ in .object(["off": .bool(true)]) })
         tool.serviceName = "Lamp house"
+        tool.service = NativeServiceTool(tool: "Turn off", service: "Lamp house", detail: "Turns a device off")
         let tools = [tool]
         func call(_ name: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: name, name: "lamps_switch_off", arguments: "{\"name\":\"\(name)\"}") }
         var harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: HandedOffDeclineSelftest.rounds([[call("desk")], [call("porch")]], finish: "Both are off."))
@@ -225,32 +220,11 @@ enum ReplyMatchesWhatRanSelftest {
         let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
         let text = try harness.result(done)["report"] as? String ?? ""
         let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
-        let line = staysConnected ? "A change through Lamp house" : NativeActionClass.networkSends.title
-        try require(text == "Both are off.\n\n" + NativeToolLoop.changesHeading + "\n- " + line + "\n\n" + NativeCompanionClaim.nothingElse,
-                    "\(dsh ? "DSH" : "plain"): the change that ran is named in plain words: \(text)")
+        let name = staysConnected ? "\u{201C}Turn off\u{201D} in Lamp house" : NativeActionClass.networkSends.title
+        try require(text == "Both are off.\n\nNot run: " + name + ".",
+                    "\(dsh ? "DSH" : "plain"): only the declined action is named, the way its card named it: \(text)")
         try require(lists.done.count == 1 && lists.done[0].contains("desk") && lists.notDone.count == 1 && lists.notDone[0].contains("porch"),
                     "\(dsh ? "DSH" : "plain"): the check can tell the two apart: \(lists)")
-    }
-
-    static func failedCommand(dsh: Bool) async throws {
-        let build = NativeToolDefinition(id: "fixture-build", name: "run_build", title: "Run the build", description: "Fixture",
-                                         parameters: .object(["type": .string("object")]), confirmation: .none, effect: .write,
-                                         action: .networkSends, isAvailable: { true }, execute: { _ in .object(["exit_code": .number(1)]) })
-        let tools = [build]
-        func call(_ target: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: target, name: "run_build", arguments: "{\"name\":\"\(target)\"}") }
-        var harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: HandedOffDeclineSelftest.rounds([[call("app")], [call("site")]], finish: "Both are built."))
-        let thread = harness.thread
-        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
-        harness.model.match { _ in #"{"claims": true}"# }
-        _ = try harness.create()
-        let first = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
-        try harness.reply(first, "approve", digest: try harness.decision(first)["digest"] as? String)
-        let second = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
-        try harness.reply(second, "decline")
-        let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
-        let text = try harness.result(done)["report"] as? String ?? ""
-        try require(text == "Both are built.\n\n" + NativeToolLoop.unsureHeading + "\n- Run the build\n\n" + NativeCompanionClaim.nothingElse,
-                    "\(dsh ? "DSH" : "plain"): a run that failed is never listed as a change that was made: \(text)")
     }
 
     static func declinedLongAgo() async throws {
@@ -274,74 +248,31 @@ enum ReplyMatchesWhatRanSelftest {
                     "A step declined long ago is still checked: \(lists.notDone)")
     }
 
-    static func pausedThenDeclined(_ place: Place) async throws {
-        let text = try await told(place, Script(calls: [Talk.call(CompanionHoldTools.setAsideName, [:]), off("porch light")], reply: "Both done."))
-        try require(text == NativeToolLoop.changesHeading + "\n- " + CompanionHoldCopy.setAsideTitle + "\n\n" + NativeCompanionClaim.nothingElse,
-                    "In \(place.rawValue), work that was paused is listed when another call was declined: \(text)")
-    }
-
-    static func workControls() async throws {
-        for (name, title) in [(CompanionHoldTools.setAsideName, CompanionHoldCopy.setAsideTitle),
-                              (CompanionHoldTools.pickUpName, CompanionHoldCopy.pickUpTitle),
-                              (CompanionHoldTools.changeName, CompanionHoldCopy.changeTitle),
-                              (CompanionTalkTools.stopName, CompanionTalkCopy.stopTitle),
-                              (CompanionTalkTools.answerName, CompanionTalkCopy.answerTitle)] {
-            let tool = NativeToolDefinition(id: CompanionTalkTools.toolID, name: name, title: title, description: "Fixture",
-                                            parameters: .object(["type": .string("object")]), confirmation: .none, effect: .read,
-                                            isAvailable: { true }, execute: { _ in .object(["changed": .bool(true)]) })
-            var record = NativeToolTurnRecord()
-            record.ran("control", NativeToolTurnRecord.shown(tool, [:]), change: NativeToolTurnRecord.makesChange(tool))
-            record.did(Data("control".utf8), title)
-            record.refused(Data("declined".utf8), "Switch off a device")
-            let original = record
-            let unfinished = NativeToolLoop.unfinished([], record, reason: .cutOff)
-            record.ranControl("control", tool, .object(["changed": .bool(true)]))
-            let match = NativeReplyMatch(asked: "Do both.", done: record.did, notDone: record.notDone,
-                                        line: NativeToolLoop.ranLine(record, kept: nil), ask: { _ in #"{"claims": true}"# })
-            let text = try await match.settled("Both done.")
-            try require(text == NativeToolLoop.changesHeading + "\n- " + title + "\n\n" + NativeCompanionClaim.nothingElse
-                        && !text.contains(nothing) && !text.contains(name), "A work control that changed something is listed after another call was refused: \(text)")
-            try require(record.changed == original.changed && record.looked == original.looked
-                        && NativeToolLoop.unfinished([], record, reason: .cutOff) == unfinished,
-                        "Work controls leave the shared lists and unfinished reply unchanged")
-            for (id, function, value) in [(toolID, name, NativeJSONValue.object(["changed": .bool(true)])),
-                                          (tool.id, "fixture_read", .object(["changed": .bool(true)])),
-                                          (tool.id, name, .object(["changed": .bool(false)])), (tool.id, name, .object([:])),
-                                          (tool.id, name, .object(["changed": .string("true")])), (tool.id, name, .null)] {
-                let definition = NativeToolDefinition(id: id, name: function, title: title, description: "Fixture",
-                                                      parameters: tool.parameters, confirmation: .none, effect: .read,
-                                                      isAvailable: { true }, execute: tool.execute)
-                var unchanged = original
-                unchanged.ranControl("control", definition, value)
-                try require(NativeToolLoop.ranLine(unchanged, kept: nil) == nothing,
-                            "Only the companion's own work controls reporting changed true count as changes")
-            }
+    static func names() throws {
+        func tool(_ id: String, _ title: String, _ action: NativeActionClass) -> NativeToolDefinition {
+            NativeToolDefinition(id: id, name: "fixture", title: title, description: "Fixture", parameters: .object(["type": .string("object")]),
+                                 confirmation: .required, effect: .write, action: action, isAvailable: { true }, execute: { _ in .null })
         }
-    }
-
-    static func wording() throws {
+        func shown(_ definition: NativeToolDefinition) -> String { NativeReplyMatch.shown(NativeChatToolCall(id: "one", name: "fixture", arguments: "{}"), definition) }
+        var service = tool("lamps", "Lamp house: switch_off", .serviceChanges)
+        service.service = NativeServiceTool(tool: "switch_off", service: "Lamp house", detail: "")
+        try require(shown(service).hasSuffix(" in Lamp house") && !shown(service).contains("switch_off"), "A service's raw name is never shown: \(shown(service))")
+        var mail = tool("mail", "Send an email", .networkSends)
+        mail.governed = true
+        mail.ruleSubjects = { _ in [NativeRuleTarget.make(.recipient, "dana@example.com")].compactMap { $0.map { [$0] } } }
+        try require(shown(mail) == "Send an email to dana@example.com", "A send names who it was for, as its card does: \(shown(mail))")
         var record = NativeToolTurnRecord()
-        record.ranWithFailure("build")
-        record.ran("build", "Run the build", change: true)
-        record.ran("save", "Save a note", change: true)
-        let unfinished = NativeToolLoop.unfinished([], record, reason: .cutOff)
-        try require(unfinished.contains(NativeToolLoop.changesHeading + "\n- Run the build\n- Save a note") && !unfinished.contains(NativeToolLoop.unsureHeading),
-                    "A turn that couldn't finish keeps the words it had: \(unfinished)")
-        try require(NativeToolLoop.ranLine(record, kept: nil) == NativeToolLoop.unsureHeading + "\n- Run the build\n\n" + NativeToolLoop.changesHeading
-                    + "\n- Save a note\n\n" + NativeCompanionClaim.nothingElse, "What needs checking comes first: \(NativeToolLoop.ranLine(record, kept: nil))")
-        let many = (0..<NativeCompanionWorker.reportScalars / 100).map { "Save file \($0) " + String(repeating: "long ", count: 40) }
-        let report = try NativeCompanionWorker.report(NativeCompanionCheckpoint(), assignment: "Build", text: "All done.", keep: false,
-                                                      notices: [NativeToolLoop.ranLine(changes: many, unsure: ["Run the build"])])
-        let saved = try JSONSerialization.jsonObject(with: report.result ?? Data()) as? [String: Any]
-        let text = saved?["report"] as? String ?? ""
-        try require(text.contains(NativeToolLoop.unsureHeading + "\n- Run the build") && !text.contains("Save file \(many.count - 1) "),
-                    "A very long list of changes never pushes out what needs checking: \(text.prefix(200))")
+        record.refused(Data("a".utf8), "A", shown: "[Open](https://example.com)")
+        record.refused(Data("b".utf8), "B", shown: "Send an email")
+        let check = NativeCompanionPromiseCheck(assignment: "Do both.", judge: { _ in "" })
+        let line = check.match(record).line
+        try require(line.hasSuffix("\n\nNot run: Send an email.") && !line.contains("[Open](") && line.hasPrefix("Not run: "), "Each action has its own line and outside names can't become links: \(line)")
     }
 
     static func longReport(dsh: Bool) async throws {
         let long = "The north bed is watered. " + String(repeating: "Seeds keep best when dry. ", count: NativeCompanionWorker.reportScalars / 20)
         let (text, _) = try await report(dsh: dsh, HandedOffDeclineSelftest.rounds([[HandedOffDeclineSelftest.water("water", "north")]], finish: long), declines: true)
-        try require(text.hasPrefix("The north bed is watered.") && text.hasSuffix(nothing), "\(dsh ? "DSH" : "plain"): a long report keeps room for the correction: \(text.suffix(80))")
+        try require(text.hasPrefix("The north bed is watered.") && text.hasSuffix(dry), "\(dsh ? "DSH" : "plain"): a long report keeps room for the correction: \(text.suffix(80))")
     }
 }
 

@@ -9,6 +9,7 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private struct Refusal: Equatable, Sendable {
         let key: Data
         let line: String
+        let shown: String
     }
 
     private(set) var changed: [Entry] = []
@@ -16,14 +17,9 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private(set) var unsureOf: [Entry] = []
     private(set) var did: [String] = []
     private var refusals: [Refusal] = []
-    private var failedRuns: Set<String> = []
-    private var changedControls: Set<String> = []
 
     var notDone: [String] { refusals.map(\.line) }
-    var certainChangeLines: [(line: String, count: Int)] {
-        Self.collapsed((changed + looked.filter { changedControls.contains($0.id) }).filter { !failedRuns.contains($0.id) })
-    }
-    var doubtfulLines: [(line: String, count: Int)] { Self.collapsed(unsureOf + changed.filter { failedRuns.contains($0.id) }) }
+    var notRun: [String] { refusals.map(\.shown) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -52,22 +48,14 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         unsureOf.append(Entry(id: id, line: line))
     }
 
-    mutating func ranWithFailure(_ id: String) { failedRuns.insert(id) }
-
-    mutating func ranControl(_ id: String, _ definition: NativeToolDefinition, _ value: NativeJSONValue) {
-        guard definition.id == CompanionTalkTools.toolID, CompanionTalkTools.names.contains(definition.name),
-              case .object(let fields) = value, fields["changed"] == .bool(true) else { return }
-        changedControls.insert(id)
-    }
-
     mutating func did(_ key: Data, _ line: String) {
         refusals.removeAll { $0.key == key }
         did.append(line)
     }
 
-    mutating func refused(_ key: Data, _ line: String) {
+    mutating func refused(_ key: Data, _ line: String, shown: String) {
         guard !refusals.contains(where: { $0.key == key }) else { return }
-        refusals.append(Refusal(key: key, line: line))
+        refusals.append(Refusal(key: key, line: line, shown: shown))
     }
 
     static func makesChange(_ definition: NativeToolDefinition) -> Bool {

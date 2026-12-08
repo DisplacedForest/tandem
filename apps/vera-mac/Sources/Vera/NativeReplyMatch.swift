@@ -38,6 +38,20 @@ struct NativeReplyMatch: Sendable {
                 NativeChatMessage(role: "user", content: NativeEffectProposal.canonicalArguments(.object(fields)))]
     }
 
+    static func line(_ notRun: [String]) -> String { notRun.map { "Not run: \($0)." }.joined(separator: "\n\n") }
+
+    static func shown(_ definition: NativeToolDefinition, _ subject: NativeCardSubject?) -> String {
+        guard let subject else { return definition.title }
+        return subject.service?.shownWords ?? NativeCardChoices.wants(subject, phrase: definition.title)
+    }
+
+    static func shown(_ call: NativeChatToolCall, _ definition: NativeToolDefinition?) -> String {
+        guard let definition else { return NativeToolRepair.unknownStep }
+        let activity = NativeToolActivity(id: call.id, toolID: definition.id, name: call.name, title: definition.title, round: 0, request: call.arguments,
+                                          result: nil, state: .failed, confirmationRequired: true)
+        return shown(definition, ChatStore.cardSubject(for: activity, definitions: [definition]))
+    }
+
     static func named(_ title: String, argumentsJSON: String) -> String {
         let details = NativeCompanionWorker.details(title, argumentsJSON: argumentsJSON)
         return details.isEmpty ? title : title + "\n" + details
@@ -56,65 +70,44 @@ struct NativeReplyMatch: Sendable {
 }
 
 extension NativeCompanionPromiseCheck {
-    func match(_ record: NativeToolTurnRecord, line: String) -> NativeReplyMatch {
-        NativeReplyMatch(asked: assignment, done: record.did, notDone: record.notDone, line: line, ask: { try await asked($0) })
+    func match(_ record: NativeToolTurnRecord) -> NativeReplyMatch {
+        NativeReplyMatch(asked: assignment, done: record.did, notDone: record.notDone, line: NativeReplyMatch.line(record.notRun.map(NativeToolLoop.escapedEvidence)), ask: { try await asked($0) })
     }
 }
 
 extension NativeCompanionRun {
     func correction(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> String? {
-        let records = try environment.ledger.records(taskID: task.id)
         func identity(_ proposal: NativeEffectProposal) -> String {
             NativeCompanionCheckpoint.actionIdentity(toolID: proposal.toolID, function: proposal.function, arguments: proposal.argumentsJSON)
         }
-        func title(_ proposal: NativeEffectProposal) -> String {
-            guard let definition = definition(named: proposal.function) else { return proposal.action.title }
-            return NativeCompanionWorker.describe(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
+        func named(_ proposal: NativeEffectProposal) -> String {
+            NativeReplyMatch.named(definition(named: proposal.function)?.title ?? proposal.action.title, argumentsJSON: proposal.argumentsJSON)
         }
         func shown(_ proposal: NativeEffectProposal) -> String {
-            guard let definition = definition(named: proposal.function) else { return proposal.action.title }
-            return NativeToolTurnRecord.shown(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
-        }
-        func absent(_ record: NativeEffectRecord) -> Bool {
-            guard case .object(let fields)? = record.receipt else { return false }
-            return fields["observed"] == .string("absent")
+            guard let definition = definition(named: proposal.function), let arguments = try? definition.validatedArguments(proposal.argumentsJSON) else { return proposal.action.title }
+            return NativeReplyMatch.shown(definition, cardSubject(definition, arguments, action: proposal.action))
         }
         func approvedTooLate(_ record: NativeEffectRecord) -> Bool {
             guard case .object(let fields)? = record.decisionReply, case .string(let given)? = fields["action"] else { return false }
             return NativeCardChoices.kind(wire: NativeCardChoices.split(given).choice)?.approves == true
         }
         var ran: [NativeEffectProposal] = []
-        var unsure: [NativeEffectProposal] = []
-        var missed: [NativeEffectProposal] = []
-        for record in records {
-            let proposal = record.proposal
-            switch record.state {
-            case .completed where record.receipt.map(NativeCompanionWorker.ranWithFailure) == true:
-                unsure.append(proposal)
-            case .completed:
-                ran.append(proposal)
-                missed.removeAll { identity($0) == identity(proposal) }
-            case .declined where approvedTooLate(record):
-                break
-            case .declined:
-                missed.append(proposal)
-            case .uncertain where absent(record):
-                break
-            case .uncertain, .admitted:
-                unsure.append(proposal)
-            case .proposed, .expired:
-                break
+        var declined: [NativeEffectProposal] = []
+        for record in try environment.ledger.records(taskID: task.id) {
+            if record.state == .completed {
+                ran.append(record.proposal)
+                declined.removeAll { identity($0) == identity(record.proposal) }
+            } else if record.state == .declined, !approvedTooLate(record) {
+                declined.append(record.proposal)
             }
         }
-        let notDone = missed.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
-        guard !notDone.isEmpty else { return nil }
-        let done = ran.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
-        let line = NativeToolLoop.ranLine(changes: ran.map(shown), unsure: unsure.map(shown))
+        guard !declined.isEmpty else { return nil }
+        let line = NativeReplyMatch.line(declined.map(shown))
         let phase = "work-\(checkpoint.rounds)"
         let attempt = checkpoint.attempt
         let model = model
         let stopped = stopProbe
-        let match = NativeReplyMatch(asked: dot.assignment, done: done, notDone: notDone, line: line, ask: { messages in
+        let match = NativeReplyMatch(asked: dot.assignment, done: ran.map(named), notDone: declined.map(named), line: line, ask: { messages in
             do {
                 let completion = try await NativeCompanionWorker.withDeadline(NativeCompanionPromise.judgeSeconds, stopped: stopped) {
                     try await model(phase, attempt + "-ran", 0, messages.map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }, nil, "none")

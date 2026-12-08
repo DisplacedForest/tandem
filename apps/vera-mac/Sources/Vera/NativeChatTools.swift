@@ -879,7 +879,7 @@ struct NativeToolLoop: Sendable {
                     }
                     func matched(_ text: String) async throws -> String {
                         guard let promise else { return text }
-                        return try await promise.match(turnRecord, line: Self.ranLine(turnRecord, kept: kept)).settled(text)
+                        return try await promise.match(turnRecord).settled(text)
                     }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
@@ -1360,8 +1360,6 @@ struct NativeToolLoop: Sendable {
                                 repairs.settled(repairKey)
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
-                                if NativeCompanionWorker.ranWithFailure(value) { turnRecord.ranWithFailure(call.id) }
-                                turnRecord.ranControl(call.id, definition, value)
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
@@ -1407,7 +1405,7 @@ struct NativeToolLoop: Sendable {
                                 activities[index].ranBecause = state == .succeeded && reasonSink.value == .instruction ? .instruction : nil
                             }
                             if let askedKey, let described {
-                                if state == .succeeded { turnRecord.did(askedKey, described) } else if refused { turnRecord.refused(askedKey, described) }
+                                if state == .succeeded { turnRecord.did(askedKey, described) } else if refused { turnRecord.refused(askedKey, described, shown: NativeReplyMatch.shown(call, definitions[call.name])) }
                             }
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
@@ -1681,27 +1679,11 @@ struct NativeToolLoop: Sendable {
         return parts.joined(separator: "\n\n")
     }
 
-    static func ranLine(_ record: NativeToolTurnRecord, kept: String?) -> String {
-        ranLine(changes: listed(record.certainChangeLines), unsure: listed(record.doubtfulLines), kept: kept)
-    }
-
-    static func ranLine(changes: [String], unsure: [String]) -> String {
-        ranLine(changes: listed(changes.map { ($0, 1) }), unsure: listed(unsure.map { ($0, 1) }), kept: nil)
-    }
-
-    private static func ranLine(changes: [String], unsure: [String], kept: String?) -> String {
-        var parts = kept.map { [$0] } ?? []
-        if !unsure.isEmpty { parts.append(unsureHeading + "\n" + unsure.joined(separator: "\n")) }
-        if !changes.isEmpty { parts.append(changesHeading + "\n" + changes.joined(separator: "\n")) }
-        parts.append(parts.isEmpty ? nothingChanged : NativeCompanionClaim.nothingElse)
-        return parts.joined(separator: "\n\n")
-    }
-
     private static func listed(_ lines: [(line: String, count: Int)]) -> [String] {
         lines.map { NativeToolTurnRecord.counted(("- " + escapedEvidence($0.line.split(whereSeparator: \.isNewline).joined(separator: " ")), $0.count)) }
     }
 
-    private static func escapedEvidence(_ text: String) -> String {
+    static func escapedEvidence(_ text: String) -> String {
         text.reduce(into: "") { result, character in
             if "\\`*_{}[]()#+-.!<>|".contains(character) { result.append("\\") }
             result.append(character)
