@@ -351,6 +351,9 @@ enum NativeTaskDeliverySelftest {
         let shownForDocument = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: reference) }
         try require(!shownForLookup && shownForDocument, "Only documents draw a running card in the companion's conversation")
         store.reloadNativeTaskReferences()
+        let working = store.companionBackgroundWork
+        try require(working.current?.kind == .writing && working.conversationLine == nil,
+                    "The document's card names it, so the line above the composer doesn't name it again: \(String(describing: working.conversationLine?.words))")
         let item = store.companionOverviewModel().activity.first { $0.source == .task(reference.id) }
         try require(item?.canStop == true, "The companion's own list still offers Stop for the running work")
         if let item { store.stopCompanionWork(item) }

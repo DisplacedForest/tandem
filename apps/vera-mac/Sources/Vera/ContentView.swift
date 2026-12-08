@@ -1693,7 +1693,7 @@ struct ComposerField: View {
     var body: some View {
         VStack(spacing: 0) {
             if store.isVeraThread(store.selectedID) {
-                CompanionWorkingLine(work: store.companionBackgroundWork.current)
+                CompanionWorkingLine(work: store.companionBackgroundWork.conversationLine)
                     .padding(.horizontal, 22).padding(.bottom, 8)
             }
             composer
