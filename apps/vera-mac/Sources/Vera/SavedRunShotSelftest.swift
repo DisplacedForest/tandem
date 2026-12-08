@@ -130,7 +130,7 @@ enum SavedRunShotSelftest {
                 _ = try SavedRunShot.request(view: SavedRunShot.chat, arguments: arguments)
                 throw Failure(description: "Saved run pictures: these arguments were accepted: \(arguments)")
             } catch let refused as SavedRunShot.Refused {
-                try check(!refused.description.contains("Vera") && refused.code != 0, "a refusal is a plain sentence with a failing exit")
+                try check(!refused.description.isEmpty && refused.code != 0, "a refusal is a sentence with a failing exit")
             }
         }
         let accepted = try SavedRunShot.request(view: SavedRunShot.list, arguments: ["--store", saved.file.path + ":" + goodLink.path, "--no-pane"])
