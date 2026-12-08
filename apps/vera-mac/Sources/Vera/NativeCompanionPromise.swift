@@ -75,6 +75,8 @@ struct NativeCompanionPromiseCheck: Sendable {
         return appended
     }
 
+    static func holdsDocument(_ reply: String) -> Bool { !Artifact.parse(reply).artifacts.isEmpty }
+
     func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
         if let kept {
             return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown

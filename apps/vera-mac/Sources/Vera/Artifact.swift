@@ -21,7 +21,8 @@ struct Artifact: Identifiable, Hashable, Codable {
     /// Extract all `:::vera-artifact ... :::` blocks from assistant text.
     /// Returns the text with blocks removed + the parsed artifacts (most recent last).
     /// A mid-stream incomplete block (open directive, no close yet) is hidden, no artifact yet.
-    static func parse(_ text: String) -> (clean: String, artifacts: [Artifact]) {
+    static func parse(_ given: String) -> (clean: String, artifacts: [Artifact]) {
+        let text = opened(given)
         let ns = text as NSString
         var artifacts: [Artifact] = []
         guard let re = try? NSRegularExpression(
@@ -43,6 +44,37 @@ struct Artifact: Identifiable, Hashable, Codable {
             }
         }
         return (clean.trimmingCharacters(in: .whitespacesAndNewlines), artifacts)
+    }
+
+    static func opened(_ text: String) -> String {
+        guard text.contains("vera-artifact") else { return text }
+        var lines = text.components(separatedBy: "\n")
+        var opening: (line: Int, mark: Character, count: Int)?
+        var inner: (mark: Character, count: Int)?
+        for index in lines.indices {
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            let mark = line.first
+            let count = mark == "`" || mark == "~" ? line.prefix { $0 == mark }.count : 0
+            let rest = line.dropFirst(count).trimmingCharacters(in: .whitespaces)
+            guard count >= 3, let mark else { continue }
+            if let fence = inner {
+                if mark == fence.mark, count >= fence.count, rest.isEmpty { inner = nil }
+            } else if let document = opening {
+                if !rest.isEmpty {
+                    inner = (mark, count)
+                } else if mark == document.mark, count >= document.count {
+                    let head = lines[document.line].trimmingCharacters(in: .whitespaces).dropFirst(document.count)
+                    lines[document.line] = ":::" + head.trimmingCharacters(in: .whitespaces)
+                    lines[index] = ":::"
+                    opening = nil
+                }
+            } else if rest == "vera-artifact" || rest.hasPrefix("vera-artifact ") {
+                opening = (index, mark, count)
+            } else {
+                inner = (mark, count)
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     static func make(attrs: String, body: String) -> Artifact {

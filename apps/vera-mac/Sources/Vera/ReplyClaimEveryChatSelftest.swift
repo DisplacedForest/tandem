@@ -55,8 +55,63 @@ enum ReplyClaimEveryChatSelftest {
             try await realChange(place)
             try await plainAnswer(place)
             try await claimedRule(place)
+            try await writtenDocument(place)
         }
+        try await writtenDocument(nil)
+        try await openings()
         print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
+    }
+
+    nonisolated static let letterBody = "# Welcome\n\nWe meet at nine."
+
+    nonisolated static func letter(_ open: String, _ close: String) -> String {
+        "Here's your letter, ready to open.\n\n" + open + "vera-artifact id=\"letter\" title=\"Welcome letter\" type=\"markdown\"\n" + letterBody + "\n" + close + "\n\nI've emailed it to everyone."
+    }
+
+    static func writtenDocument(_ place: Place?) async throws {
+        let name = place?.rawValue ?? "the companion's conversation"
+        for (open, close) in [(":::", ":::"), ("```", "```"), ("~~~~ ", "~~~~")] {
+            let judged = CompanionTalkBox(0)
+            let asked = CompanionTalkBox(0)
+            let harness = try harness(judged: judged, verdict: { _ in "{\"kind\": \"work\"}" }) { _, _ in
+                asked.value += 1
+                return Talk.say(letter(open, close))
+            }
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let id = try place.map { try chat(harness, $0) } ?? harness.threadID
+            let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: id, typed: true)
+            let saved = try harness.repository.messages(conversationID: id).last?.text ?? "-"
+            try require(answer.text.hasPrefix("Here's your letter, ready to open.") && !answer.text.contains("vera-artifact") && saved == answer.text
+                        && harness.store.activeArtifact?.content == letterBody && harness.store.activeArtifact?.type == .markdown,
+                        "In \(name), a document written in the reply with \(open) is kept and opened: \(answer.text)")
+            try require(asked.value == 1 && judged.value == 0 && (try CompanionClaimSelftest.references(harness)).isEmpty,
+                        "In \(name), it isn't checked, asked for again or started as work: \(asked.value) \(judged.value)")
+        }
+        let claimed = CompanionTalkBox(0)
+        let harness = try harness(judged: claimed, verdict: { _ in "{\"kind\": \"work\"}" }) { _, messages in
+            workRetried(messages) ? Talk.say(letter(":::", ":::")) : Talk.say("The letter is ready on the canvas.")
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        guard let place else { return }
+        let id = try chat(harness, place)
+        let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: id, typed: true)
+        try require(answer.text.hasPrefix("Here's your letter") && harness.store.activeArtifact?.content == letterBody && claimed.value == 1,
+                    "In \(name), saying it's ready without a document is still asked for again, and the document that comes then is kept: \(answer.text)")
+    }
+
+    static func openings() async throws {
+        let nested = "```vera-artifact title=\"Read me\" type=\"markdown\"\n# Site\n\n```bash\nnpm install\n```\n\nDone.\n```\nAfter."
+        let parsed = Artifact.parse(nested)
+        try require(parsed.artifacts.first?.content == "# Site\n\n```bash\nnpm install\n```\n\nDone." && parsed.clean == "After.", "Code inside such a document stays inside it: \(parsed)")
+        for same in ["```swift\nlet a = 1\n```", "```\n```vera-artifact title=\"A\"\n```", "```vera-artifact title=\"A\" type=\"markdown\"\n# Not closed", ":::vera-artifact title=\"A\"\n```\nx\n```\n:::",
+                     "Use `vera-artifact` here."] {
+            try require(Artifact.opened(same) == same, "Anything else stays as written: \(same) became \(Artifact.opened(same))")
+        }
+        let line = NativeReplyMatch.line(["Send the letter"])
+        let match = NativeReplyMatch(asked: "Write and send it", done: [], notDone: ["Send the letter"], line: line, ask: { _ in "{\"claims\": true}" })
+        let kept = try await match.settled(letter(":::", ":::"))
+        let replaced = try await match.settled("I've sent the letter.")
+        try require(!Artifact.parse(kept).artifacts.isEmpty && kept.hasSuffix(line) && replaced == line, "After a declined action, a document stays and the line goes below it: \(kept)")
     }
 
     static func retryRunsTheTool(_ place: Place) async throws {

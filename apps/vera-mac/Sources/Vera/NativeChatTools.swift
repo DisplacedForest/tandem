@@ -960,7 +960,13 @@ struct NativeToolLoop: Sendable {
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
-                            if let settled = unsettledChange() {
+                            if NativeCompanionPromiseCheck.holdsDocument(content) {
+                                changeRetried = false
+                                if !empty, !activities.isEmpty {
+                                    content = try await matched(content)
+                                    try Task.checkCancellation()
+                                }
+                            } else if let settled = unsettledChange() {
                                 content = settled
                             } else if let held = heldLine, empty || unfinished {
                                 content = held

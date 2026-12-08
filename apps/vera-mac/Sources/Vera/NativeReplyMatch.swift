@@ -26,7 +26,7 @@ struct NativeReplyMatch: Sendable {
     func settled(_ reply: String) async throws -> String {
         switch try await verdict(reply) {
         case .matches: return reply
-        case .claims: return line
+        case .claims: return NativeCompanionPromiseCheck.holdsDocument(reply) ? Self.added(line, to: reply) : line
         case .unknown: return Self.added(line, to: reply)
         }
     }
