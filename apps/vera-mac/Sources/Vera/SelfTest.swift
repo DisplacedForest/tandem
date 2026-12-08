@@ -4344,6 +4344,16 @@ enum SelfTest {
                   arts[0].content.contains("<h1>Hi</h1>"), !artClean.contains("vera-artifact") else {
                 print("SELFTEST ERROR: vera-artifact parse"); exit(1)
             }
+            for (attributes, expected) in [("type=\"code\" language=\"markdown\"", ArtifactType.markdown), ("type=\"code\" language=\"MD\"", .markdown), ("language=\"markdown\"", .markdown),
+                                           ("type=\"markdown\" language=\"en\"", .markdown), ("type=\"code\" language=\"swift\"", .code), ("type=\"code\"", .code),
+                                           ("type=\"code\" language=\"text\"", .code), ("type=\"html\" language=\"markdown\"", .html)] {
+                let made = Artifact.make(attrs: " title=\"Plan\" " + attributes, body: "# Plan").type
+                let line = Artifact.make(attrs: " title=\"Plan\" " + attributes, body: "# Plan").shownLanguage
+                guard line == ["type=\"code\" language=\"swift\"": "swift", "type=\"code\" language=\"text\"": "text"][attributes] else {
+                    print("SELFTEST ERROR: vera-artifact line under the title \(attributes) shows \(line ?? "nothing")"); exit(1)
+                }
+                guard made == expected else { print("SELFTEST ERROR: vera-artifact type \(attributes) gave \(made)"); exit(1) }
+            }
             print("  vera-artifact parse OK (\(arts[0].type.rawValue) '\(arts[0].title)', clean=\(artClean.debugDescription))")
 
             // Pulse deep-research markers + block parsing (pure, local).

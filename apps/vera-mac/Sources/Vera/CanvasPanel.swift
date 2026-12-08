@@ -36,8 +36,8 @@ struct CanvasPanel: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(artifact?.title ?? "Canvas").font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                if let a = artifact {
-                    Text(a.type == .code && !a.language.isEmpty ? a.language : a.type.rawValue)
+                if let language = artifact?.shownLanguage {
+                    Text(language)
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textSecondary)
                 }
             }
