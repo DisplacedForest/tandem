@@ -166,7 +166,7 @@ struct NativeTaskCardView: View {
 
     static let stoppedLead = "Stopped. "
 
-    static func underHeading(_ milestone: String, card: NativeTaskCard, companionThread: Bool) -> String {
+    static func underHeading(_ milestone: String, card: NativeTaskCardPresentation, companionThread: Bool) -> String {
         guard !companionThread, card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
         let rest = String(milestone.dropFirst(stoppedLead.count))
         return rest.isEmpty ? milestone : rest
