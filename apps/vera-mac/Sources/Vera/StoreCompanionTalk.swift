@@ -265,7 +265,7 @@ extension ChatStore {
         let settled = snapshot?.state == .canceled
         let endedFirst = snapshot.map { $0.state.isTerminal && $0.state != .canceled } ?? false
         if endedFirst {
-            return CompanionTalkTools.refusal(snapshot?.state == .completed ? CompanionTalkCopy.alreadyFinished : CompanionTalkCopy.alreadyEnded)
+            return CompanionTalkTools.refusal(CompanionTalkTools.ended(snapshot))
         }
         var (doneTitles, unsure) = CompanionTalkTools.effects(CompanionTalkTools.oldestFirst(projected, reference.snapshot))
         let saved = [projected, reference.snapshot].compactMap { $0?.checkpoint.effects }.max { $0.count < $1.count } ?? []

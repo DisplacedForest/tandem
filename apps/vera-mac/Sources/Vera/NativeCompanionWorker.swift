@@ -119,6 +119,15 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         return try encoder.encode(self)
     }
 
+    func workBytes() throws -> Int {
+        var plain = self
+        plain.undoneActions = nil
+        plain.effectsTracked = nil
+        plain.earlierUndone = nil
+        for index in plain.effects.indices { plain.effects[index].action = nil }
+        return try plain.encoded().count
+    }
+
     var outstandingCalls: [NativeTaskGenerationToolCall] {
         guard let index = transcript.lastIndex(where: { $0.role == "assistant" }), let calls = transcript[index].toolCalls else { return [] }
         let answered = Set(transcript[index...].compactMap(\.toolCallID))
@@ -137,7 +146,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     }
 
     mutating func answer(_ call: NativeTaskGenerationToolCall, _ content: String) {
-        let current = (try? encoded().count) ?? Self.checkpointCeiling
+        let current = (try? workBytes()) ?? Self.checkpointCeiling
         let room = Self.checkpointCeiling - current - reserve(excluding: call.id) - Self.envelopeBytes(call.id) + Self.encodedLength("")
         transcript.append(NativeTaskGenerationMessage(role: "tool", content: Self.fitted(content, encodedBytes: room), toolCallID: call.id))
     }
@@ -237,7 +246,13 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
             effectsTracked = true
         }
         if var undone = unresolvedActions {
-            if finished || alreadyDone { undone.remove(action) } else { undone.insert(action) }
+            if finished || alreadyDone {
+                undone.remove(action)
+            } else if undone.count < NativeResourcePolicy.companionEffects {
+                undone.insert(action)
+            } else if !undone.contains(action) {
+                earlierUndone = true
+            }
             undoneActions = undone.isEmpty ? nil : undone.sorted()
             effectsTracked = true
         }
@@ -1165,7 +1180,7 @@ struct NativeCompanionRun {
         func recordable(_ message: NativeTaskGenerationMessage) throws -> Bool {
             var trial = checkpoint
             trial.transcript.append(message)
-            return try trial.encoded().count + trial.reserve() <= ceiling
+            return try trial.workBytes() + trial.reserve() <= ceiling
         }
         var assistant = NativeTaskGenerationMessage(role: "assistant", content: completion.content, toolCalls: completion.toolCalls)
         if try !recordable(assistant) {

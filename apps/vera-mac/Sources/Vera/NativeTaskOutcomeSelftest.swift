@@ -8,6 +8,8 @@ enum NativeTaskOutcomeSelftest {
     static func run() async throws {
         try outcomes()
         try actionTracking()
+        try sameAnswers()
+        try endedReplies()
         try await recoveredAction()
         try await recoveredNotices()
         try await recoveredRead()
@@ -130,8 +132,16 @@ enum NativeTaskOutcomeSelftest {
             many.note(action: identity("garden", "water_bed", "{\"item\":\(index)}"), "Water a bed", "declined")
         }
         let all = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: many.encoded())
-        try require(all.undoneActions?.count == NativeResourcePolicy.companionEffects + 1,
-                    "the set keeps more undone actions than the effects history can hold")
+        try require(all.undoneActions?.count == NativeResourcePolicy.companionEffects && all.earlierUndone == true,
+                    "the list of undone actions holds as many as the history, and remembers that there were more")
+        let added = try all.encoded().count - all.workBytes()
+        try require(added < NativeResourcePolicy.companionCheckpointReserveBytes, "tracking fits in the room kept free for bookkeeping: \(added)")
+        var recoveredMany = all
+        for index in 0...NativeResourcePolicy.companionEffects {
+            recoveredMany.note(action: identity("garden", "water_bed", "{\"item\":\(index)}"), "Water a bed", "done")
+        }
+        try require(recoveredMany.undoneActions == nil && (try status(recoveredMany)) == "partial",
+                    "work that left more undone than the list can hold stays partly finished")
         var untouched = NativeCompanionCheckpoint()
         untouched.note(action: north, "Water a bed", "done")
         let untouchedFields = try NativeTaskStore.object(untouched.encoded())
@@ -315,6 +325,38 @@ enum NativeTaskOutcomeSelftest {
         try require(finished.state == .completed && result.outcome?.status == .partial && checkpoint.unresolvedActions?.count == 1
                     && checkpoint.effects.contains { $0.outcome == "done" },
                     "a successful trash of the same path cannot resolve a failed folder creation")
+    }
+
+    static func sameAnswers() throws {
+        let call = NativeTaskGenerationToolCall(id: "water", name: "water_bed", arguments: "{}")
+        for spare in stride(from: 0, through: 400, by: 20) {
+            var tracked = NativeCompanionCheckpoint()
+            tracked.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: "water_bed", arguments: "{}"), "Water a bed", "declined")
+            var plain = tracked
+            plain.undoneActions = nil
+            plain.effectsTracked = nil
+            plain.effects[0].action = nil
+            let base = try plain.encoded().count
+            let filler = NativeTaskGenerationMessage(role: "user", content: String(repeating: "a", count: NativeCompanionCheckpoint.checkpointCeiling - base - spare))
+            tracked.transcript = [filler]
+            plain.transcript = [filler]
+            tracked.answer(call, #"{"saved":true}"#)
+            plain.answer(call, #"{"saved":true}"#)
+            try require(tracked.transcript == plain.transcript, "tracking undone actions never changes what a tool's answer keeps: \(spare)")
+            try require(try tracked.encoded().count <= NativeTaskStore.maximumCheckpointBytes, "the saved progress still fits: \(spare)")
+        }
+    }
+
+    static func endedReplies() throws {
+        func ended(_ status: NativeTaskOutcome.Status) throws -> NativeTaskSnapshot {
+            try snapshot(state: .completed, result: ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": [],
+                                                     "outcome": NativeTaskOutcome(status: status, summary: "Planned.", task: "w").object])
+        }
+        try require(CompanionTalkTools.ended(try ended(.finished)) == CompanionTalkCopy.alreadyFinished
+                    && CompanionTalkTools.ended(try ended(.partial)) == CompanionTalkCopy.alreadyEnded
+                    && CompanionTalkTools.unstoppable(.finished) == CompanionTalkCopy.alreadyFinished
+                    && CompanionTalkTools.unstoppable(.partlyFinished) == CompanionTalkCopy.alreadyEnded,
+                    "a stop that arrives after partly finished work ended says it ended, not that it finished")
     }
 
     static func snapshot(state: NativeTaskState, result: [String: Any]?) throws -> NativeTaskSnapshot {

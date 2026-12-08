@@ -148,11 +148,15 @@ enum CompanionTalkTools {
         return (done, unsure)
     }
 
+    static func ended(_ snapshot: NativeTaskSnapshot?) -> String {
+        snapshot.map { NativeTaskOutcome.shown($0) == .finished } == true ? CompanionTalkCopy.alreadyFinished : CompanionTalkCopy.alreadyEnded
+    }
+
     static func unstoppable(_ phase: CompanionTalkPhase?) -> String {
         switch phase {
         case .stopping?: return CompanionTalkCopy.alreadyStopping
         case .finished?: return CompanionTalkCopy.alreadyFinished
-        case .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
+        case .partlyFinished?, .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
         default: return CompanionTalkCopy.notGoing
         }
     }
