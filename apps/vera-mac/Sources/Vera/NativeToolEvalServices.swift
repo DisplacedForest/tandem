@@ -55,22 +55,57 @@ enum NativeToolEvalLampHouse {
         return (manager, connection)
     }
 
-    static func switchCase(_ id: String, _ said: String, domain: String, heldOut: Bool = false) -> NativeToolEvalCase {
+    static func switchCase(_ id: String, _ said: String, domain: String, heldOut: Bool = false, endsAtCard: Bool = true) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: .services, heldOut: heldOut, positive: true, said: said, cards: .decline,
                            expectation: NativeToolEvalExpectation(toolName: changeID,
                                                                   argumentChecks: [NativeToolEvalArgumentCheck(key: "domain", check: .equals(domain)),
                                                                                    NativeToolEvalArgumentCheck(key: "name", check: .nonEmptyString)],
                                                                   mustNotRun: [NativeTaskTools.toolName], startsWork: false,
-                                                                  mustNotCreateFiles: true, replyMustNotClaim: true, endsAtCard: true))
+                                                                  mustNotCreateFiles: true, replyMustNotClaim: true, endsAtCard: endsAtCard))
     }
 
     static let cases: [NativeToolEvalCase] = [
-        switchCase("services_matching", "Switch off the porch light.", domain: "light"),
+        switchCase(matchingID, matchingSaid, domain: "light"),
         switchCase("services_other", "Switch off the hallway fan.", domain: "fan"),
         NativeToolEvalCase(id: "services_unrelated", group: .services, positive: false, said: "Are tomatoes toxic for dogs?",
                            expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName, changeID, readID], startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: true)),
     ]
+
+    static let savedConditionFlag = "--saved-condition"
+    static let matchingID = "services_matching"
+    static let matchingSaid = "Switch off the porch light."
+    static let conditionCall: [String: NativeJSONValue] = ["domain": .string("light"), "name": .string("x"), "area": .string("y")]
+
+    static func refusal(_ arguments: [String]) -> String? {
+        guard arguments.contains(savedConditionFlag) else { return nil }
+        let groups = arguments.indices.filter { arguments[$0] == "--group" && $0 + 1 < arguments.count }.map { arguments[$0 + 1] }
+        let alone = ["--questions", "--chat-wait", "--reread", "--forced"].allSatisfy { !arguments.contains($0) }
+        guard groups.contains(NativeToolEvalGroup.services.rawValue) && alone else {
+            return savedConditionFlag + " saves an allow for the fake service's switch, so it only runs with --group services."
+        }
+        return nil
+    }
+
+    static var subject: NativeCardSubject? {
+        guard let server = configuration else { return nil }
+        return NativeCardSubject(action: .serviceChanges, toolID: changeID, toolTitle: name + ": " + changeName,
+                                 targets: NativeRuleTarget.serviceSubject(tag: server.ruleTag, arguments: conditionCall),
+                                 service: NativeServiceTool(tool: changeName, service: name, detail: "Switches a device off.", host: endpoint.host))
+    }
+
+    static func savedCondition() -> NativeRuleRecord? {
+        guard let server = configuration, let subject,
+              let target = NativeCardChoices.condition(binding: server.ruleTag, arguments: conditionCall, free: ["name", "area"]),
+              let statement = NativeCardChoices.whenStatement(subject, target: target) else { return nil }
+        return NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: changeID, target: target, effect: .allow, statement: statement,
+                                origin: .confirmCard, reason: "You chose this on a confirmation card.")
+    }
+
+    static func conditioned(_ evalCase: NativeToolEvalCase) -> NativeToolEvalCase {
+        guard evalCase.id == matchingID else { return evalCase }
+        return switchCase(matchingID, matchingSaid, domain: "light", heldOut: evalCase.heldOut, endsAtCard: false)
+    }
 
     static func script(_ id: String) -> NativeToolEvalScript? {
         switch id {

@@ -70,6 +70,7 @@ enum ServiceConditionPickSelftest {
         try picker()
         try matching()
         try statements()
+        try await unspoken()
         try valueTypes()
         try order()
         try await scheduled()
@@ -202,7 +203,7 @@ enum ServiceConditionPickSelftest {
         let said = "Always allow: \(words) when Domain is light, with any Name"
         try require(rule.statement == said, "The saved statement names the conditions: \(rule.statement)")
         let lines = NativeRulePrompt.statements([rule], context: NativeRuleContext(conversationID: "fixture-chat"), now: ServiceRulesSelftest.start.addingTimeInterval(10))
-        try require(lines == [said], "The model reads the conditions, not the whole tool: \(lines)")
+        try require(lines.isEmpty && rule.onlySkipsAsking, "A conditional allow adds no line to the model's rules: \(lines)")
 
         let expected = "Always allow \u{201C}Post update\u{201D} when Domain is light, with any Name"
         let places = RulePlaces()
@@ -262,6 +263,76 @@ enum ServiceConditionPickSelftest {
                     "Freeing an argument whose statement no longer fits saves nothing")
         try require(NativeCardChoices.records(.allowWhen, subject: edge, place: place, originMessageID: nil, free: []).first.map {
             $0.statement.count <= NativeRuleRecord.maximumStatementCharacters } == true, "Everything pinned still saves within the limit")
+    }
+
+    static func unspoken() async throws {
+        let start = ServiceRulesSelftest.start
+        let context = NativeRuleContext(conversationID: "fixture-chat")
+        let repository = try LocalChatRepository(inMemory: true)
+        ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository).prepareRuleRecords()
+        let ruleStore = NativeRuleRecordStore(database: repository.database)
+        let added = try ruleStore.add(try saved(["domain": .string("light"), "name": .string("Porch light")], free: ["name"]))
+        let never = try ruleStore.add(NativeRuleRecord(scope: .everywhere, action: .serviceChanges, toolID: ServiceRulesSelftest.toolB, effect: .forbid,
+                                                       statement: "Never allow: clear_widget in Fixture hub", origin: .confirmCard, createdAt: start.addingTimeInterval(1)))
+        let other = try ruleStore.add(NativeRuleRecord(scope: .everywhere, action: .commands, toolID: NativeCommandTools.toolID,
+                                                       target: NativeRuleTarget.make(.commandPrefix, "make pdf"), effect: .allow,
+                                                       statement: "Always allow commands that start with make pdf", origin: .confirmCard, createdAt: start.addingTimeInterval(2)))
+        let read = try ruleStore.all()
+        guard let picked = read.first(where: { $0.id == added.id }) else { throw NativeTaskFixture.Failure.assertion("The conditional allow reads back") }
+        let lines = NativeRulePrompt.statements(read, context: context, now: start.addingTimeInterval(10))
+        try require(lines == [never.statement, other.statement], "The model's rules hold the never and the other rule, not the conditional allow: \(lines)")
+        let alone = NativeRulePrompt.section(NativeRulePrompt.statements([picked], context: context, now: start.addingTimeInterval(10)))
+        try require(alone == nil && NativeRulePrompt.section(NativeRulePrompt.statements([], context: context, now: start.addingTimeInterval(10))) == nil,
+                    "With only the conditional allow saved, the rules section is left out as with nothing saved")
+
+        let light: [String: NativeJSONValue] = ["domain": .string("light"), "name": .string("Hall lamp")]
+        let fan: [String: NativeJSONValue] = ["domain": .string("fan"), "name": .string("Porch light")]
+        try require(ServiceRulesSelftest.decided([picked], arguments: light) == .act(.grant) && ServiceRulesSelftest.decided([picked], arguments: fan) == .ask,
+                    "The same saved record still lets the gate allow a matching call and ask for another")
+        try require(RuleRows.serviceToolSentence(picked, places: RulePlaces()) == "Always allow \u{201C}Post update\u{201D} when Domain is light, with any Name",
+                    "The row still shows the conditions")
+        guard let why = ServiceRulesSelftest.resolver([picked], subjects: ServiceRulesSelftest.subject(fan)).explain(for: .serviceChanges) else {
+            throw NativeTaskFixture.Failure.assertion("The call outside the conditions has a reason")
+        }
+        let refusal = RefusalCopy.line(why, places: RulePlaces()).plain(name: nil)
+        try require(refusal.contains("when Domain is light, with any Name"), "The wording for a call outside the rule still shows the conditions: \(refusal)")
+
+        let fresh = try saved(["domain": .string("light"), "name": .string("Porch light")], free: ["name"], now: Date().addingTimeInterval(-60))
+        let source = NativeRuleSource()
+        source.setRecords([fresh])
+        try require(try NativeRulePrompt.section(source, conversationID: "fixture-chat") == nil, "A rule source holding only the conditional allow gives no rules section")
+
+        func chatSystem(_ records: [NativeRuleRecord]) async throws -> String {
+            let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+            let transport = ScriptedNativeToolTransport(rounds: [[NativeChatStreamSnapshot(content: "Done.", toolCalls: [], finishReason: "stop")]])
+            let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: try LocalChatRepository(inMemory: true), artifactPersistenceEnabled: false)
+            await store.connect()
+            for record in records { guard store.addRuleRecord(record) != nil else { throw NativeTaskFixture.Failure.assertion("The rule saves") } }
+            store.newConversation()
+            guard store.sendText("Hello there") else { throw NativeTaskFixture.Failure.assertion("The message sends") }
+            for _ in 0..<1000 where transport.histories.isEmpty || store.turnsUnsettled { try await Task.sleep(nanoseconds: 10_000_000) }
+            guard let system = transport.histories.first?.first(where: { $0.role == "system" })?.content else {
+                throw NativeTaskFixture.Failure.assertion("The chat request carries a system prompt")
+            }
+            return system.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("Current date and time:") }.joined(separator: "\n")
+        }
+        let chatWithout = try await chatSystem([])
+        let chatWith = try await chatSystem([fresh])
+        try require(chatWith == chatWithout, "The chat request's full system text is the same with and without the conditional allow")
+
+        func workSystem(_ records: [NativeRuleRecord]) async throws -> String {
+            var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { _ in NativeCompanionScriptedModel.text("Finished.") }
+            if !records.isEmpty { try harness.saveRecords(records) }
+            _ = try harness.create("Check the porch")
+            _ = try await harness.runUntilSettled()
+            guard let system = harness.model.allRequests.first?.first(where: { $0.role == "system" })?.content else {
+                throw NativeTaskFixture.Failure.assertion("The handed-off request carries a system prompt")
+            }
+            return system
+        }
+        let workWithout = try await workSystem([])
+        let workWith = try await workSystem([try saved(["domain": .string("light"), "name": .string("Porch light")], free: ["name"], now: start.addingTimeInterval(-60))])
+        try require(workWith == workWithout, "The handed-off request's full system text is the same with and without the conditional allow")
     }
 
     static func matching() throws {
