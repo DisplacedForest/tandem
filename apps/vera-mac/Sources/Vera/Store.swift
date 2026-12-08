@@ -2974,9 +2974,10 @@ final class ChatStore: ObservableObject {
                 let companionInstruction = companionProfileInstruction(for: turn)
                 let talkSection = talk?.section
                 let eventInstruction = turn.companionEvent?.instruction
-                let composeSystem: @Sendable (String?) -> String = { rules in
+                let composeSystem: @Sendable (String?, [String]) -> String = { rules, preferences in
                     var input = contextInput
                     input.rules = rules
+                    input.preferences = preferences
                     return NativeSystemPrompt.compose(
                         assembled: NativeContextAssembler.assemble(input), companionInstruction: companionInstruction,
                         talkSection: talkSection, grantNote: grantNote, revisionNote: revisionNote, preferenceNote: preferenceNote,
@@ -2984,13 +2985,18 @@ final class ChatStore: ObservableObject {
                 }
                 let ruleSource = nativeRuleSource
                 let readRules: @Sendable () throws -> String? = { try NativeRulePrompt.section(ruleSource, conversationID: id) }
+                let preferenceStore = nativePreferenceStore
+                let stepPreferences = NativeStepPreferences(opening: preferences) {
+                    guard let preferenceStore else { return preferences }
+                    return try preferenceStore.active().map(\.statement)
+                }
                 let openingRules: String?
                 do { openingRules = try readRules() } catch { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
-                let systemPrompt = composeSystem(openingRules)
+                let systemPrompt = composeSystem(openingRules, preferences)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
-                    return (composeSystem(rules), rules != nil)
-                }
+                    return (composeSystem(rules, stepPreferences.next()), rules != nil)
+                }.placed(chatRulePlaces(for: id))
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
