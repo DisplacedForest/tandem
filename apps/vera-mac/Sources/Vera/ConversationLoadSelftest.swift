@@ -320,17 +320,25 @@ enum ConversationLoadSelftest {
         try require(store.selectedID == target && (companion ? store.section == .vera : store.section == .chat),
                     "Go switches to \(kind)")
         try require(landed, "Go in \(kind) scrolls to the result, however far back it is: \(texts(in: hosting).filter { $0.contains("question number") }.prefix(3))")
-        var lit = [try picture(hosting)]
-        for _ in 0..<8 {
-            try await Task.sleep(for: .milliseconds(100))
-            lit.append(try picture(hosting))
+        let place = { () -> NSRect? in
+            element(in: hosting, where: { node in texts(in: node, depth: 79).contains { $0.contains("Paint pens last longest") } })?.accessibilityFrame?()
         }
+        var rested: NSRect?
+        var last = place()
+        for _ in 0..<40 where rested == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            let now = place()
+            if let now, now == last { rested = now }
+            last = now
+        }
+        guard let rested else { throw NativeTaskFixture.Failure.assertion("Go in \(kind) comes to rest on the result") }
+        let lit = try picture(hosting)
         try await Task.sleep(for: .milliseconds(3200))
         let faded = try picture(hosting)
-        let held = zip(lit, lit.dropFirst()).contains { first, second in
-            outlined(faded, first, width: 640) > 200 && outlined(faded, second, width: 640) > 200 && outlined(second, first, width: 640) < 20
-        }
-        try require(held, "Go in \(kind) outlines the result it landed on, in place, and the outline fades: \(lit.map { outlined(faded, $0, width: 640) })")
+        let after = place()
+        let stayed = after.map { abs($0.minX - rested.minX) <= 1 && abs($0.minY - rested.minY) <= 1 && abs($0.width - rested.width) <= 1 && abs($0.height - rested.height) <= 1 } ?? false
+        try require(stayed, "Go in \(kind) leaves the result where it landed: \(String(describing: after)) \(rested)")
+        try require(outlined(faded, lit, width: 640) > 200, "Go in \(kind) outlines the result it landed on, and the outline fades: \(outlined(faded, lit, width: 640))")
         window.contentView = nil
     }
 
