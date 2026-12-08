@@ -7,6 +7,7 @@ struct ContentView: View {
     @AppStorage("sidebarCollapsed", store: AppLocations.preferences) private var sidebarCollapsed = false
     @StateObject private var workflowEditor = WorkflowEditorStore()
     @State private var windowWidth: CGFloat = 0
+    @State private var contentWidth: CGFloat = 1200
     @State private var fullScreen = false
     @State private var history = WindowHistory()
     @State private var companionProfile = CompanionProfileState(launchedAt: Date())
@@ -38,7 +39,10 @@ struct ContentView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        let document = shownDocument
+        let paneWidth = documentWidth
+        let documentFills = document != nil && paneWidth == nil
+        return HStack(spacing: 0) {
             VeraSidebar(collapsed: $sidebarCollapsed, search: $search, workflowEditor: workflowEditor, onSelect: select)
             Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, WindowStripMetrics.height)
             HStack(spacing: 0) {
@@ -63,7 +67,19 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(WindowStripPane(conversation: chatSection))
                 .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: !sidebarWide, fullScreen: fullScreen) { sidebarCollapsed.toggle() })
-                if store.showCanvas, chatSection {
+                .disabled(documentFills)
+                .accessibilityHidden(documentFills)
+                .overlay {
+                    if documentFills, let document {
+                        WorkDocumentPane(document: document, fills: true, onClose: store.closeWorkDocument)
+                    }
+                }
+                if let document, let width = paneWidth {
+                    Divider()
+                    WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
+                } else if document != nil {
+                    EmptyView()
+                } else if store.showCanvas, chatSection {
                     Divider()
                     CanvasPanel().frame(width: 480)
                 } else if chatSection, !companionThread, ConversationPresence.showsWorkPanel(
@@ -74,6 +90,7 @@ struct ContentView: View {
                 }
             }
             .background(Theme.ink)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         .environment(\.revealPane, revealPane)
         .onDisappear { store.releaseReveal(from: revealPane) }
@@ -122,6 +139,8 @@ struct ContentView: View {
         CompanionProfileState.available(section: store.section, companionThread: store.isVeraThread(store.selectedID))
     }
     private var wideEnoughForWork: Bool { windowWidth >= OngoingWorkMetrics.minimumWindowWidth }
+    private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument : nil }
+    private var documentWidth: CGFloat? { WorkDocumentMetrics.paneWidth(available: contentWidth) }
 
     private var deletionTitle: String {
         "Delete \u{201C}\(store.pendingConversationDeletion?.title ?? "chat")\u{201D}?"
@@ -293,6 +312,7 @@ struct SidebarChatEntry: View {
 struct ChatPane: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
+    @Environment(\.isEnabled) private var enabled
     private var conversation: Conversation? {
         if store.section == .vera { return store.conversations.first { $0.id == store.veraThreadID } }
         return store.selected
@@ -484,7 +504,7 @@ struct ChatPane: View {
     private func noteReplies(_ conversationID: String, _ replies: [UUID]) {
         let rows = conversation?.messages.map(\.id) ?? []
         followBox.replies = replies
-        follow(conversationID) { $0.replies(replies, rows: rows) }
+        follow(conversationID) { $0.replies(replies, rows: rows, covered: !enabled) }
     }
 
     private func followSend(_ conversationID: String) {
@@ -1006,7 +1026,9 @@ struct MessageRow: View {
                             onDecide: store.answerNativeTask,
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer,
-                            ranAt: cardRanAt)
+                            ranAt: cardRanAt,
+                            onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0) },
+                            onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0) })
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)

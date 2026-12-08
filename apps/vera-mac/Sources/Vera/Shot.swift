@@ -101,7 +101,8 @@ enum Shot {
         let artifactSeed = view.hasPrefix("artifacts") ? ArtifactShotFixture.store(variant: view) : nil
         let projectSeed = view.hasPrefix("projects") ? ProjectShotFixture.store(variant: view) : nil
         let integrationsSeed = view.hasPrefix("integrations") ? IntegrationsShotFixture.store(variant: view.replacingOccurrences(of: "integrations-detail", with: "integrations")) : nil
-        let workSeed = view == "conversation-work" || view == "conversation-narrow" ? OngoingWorkFixture.store() : nil
+        let workSeed = view == "conversation-work" || view == "conversation-narrow" ? OngoingWorkFixture.store()
+            : WorkDocumentShot.views.contains(view) ? WorkDocumentShot.store(finished: view == "document-beside-chat-finished") : nil
         unsetenv("VERA_ASSISTANT_NAME")
         if CompanionNameShot.views.contains(view) {
             CompanionNameShot.render(to: path, appearance: appearance)
@@ -162,6 +163,10 @@ enum Shot {
             size = CGSize(width: 900, height: 760)
         } else if view == "conversation-narrow" {
             size = CGSize(width: 1000, height: 760)
+        } else if view == "document-beside-chat-narrow" {
+            size = CGSize(width: 920, height: 760)
+        } else if WorkDocumentShot.views.contains(view) {
+            size = CGSize(width: 1400, height: 860)
         } else {
             size = CGSize(width: 1180, height: 760)
         }
