@@ -110,7 +110,10 @@ enum NativeTaskDelivery {
         case .completed: return snapshot.result?.stop?.drawable == true
         case .queued, .running, .paused: return ordinaryChat
         case .canceled: return ordinaryChat && shownBefore
-        case .failed, .unknown: return false
+        case .failed:
+            return ordinaryChat && shownBefore && reference.createRequest.workerType == "document"
+                && reference.request.scheduleID == nil && WorkDocument.writtenSections(snapshot.checkpoint) > 0
+        case .unknown: return false
         }
     }
 
@@ -527,6 +530,13 @@ extension LocalChatRepository {
         }
     }
 
+    static func replyShowsCard(_ db: Database, reference: NativeTaskReference) throws -> Bool {
+        let bytes = try Data.fetchOne(db, sql: "SELECT display_blocks_json FROM messages WHERE id = ?",
+                                      arguments: [reference.origin.assistantMessageID.uuidString])
+        let blocks = try bytes.map { try JSONDecoder().decode([NativeDisplayBlock].self, from: $0) } ?? []
+        return blocks.contains { $0.id == "task:" + reference.id.uuidString }
+    }
+
     func recordSettledBeforeDelivery(id: UUID) throws {
         try database.write { db in
             try db.execute(sql: """
@@ -553,6 +563,7 @@ extension LocalChatRepository {
             let message: Message
             let kind: String
             if snapshot.state.isTerminal {
+                if snapshot.state == .failed, try Self.replyShowsCard(db, reference: reference) { return [] }
                 let scheduled = try String.fetchOne(db, sql: "SELECT content_type FROM messages WHERE id = ?",
                     arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
                 guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,

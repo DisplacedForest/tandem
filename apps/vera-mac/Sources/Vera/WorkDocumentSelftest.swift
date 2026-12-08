@@ -32,10 +32,11 @@ enum WorkDocumentSelftest {
         try late()
         try stopping()
         try await stopsOnlyWriting()
+        try await unfinished()
         try widths()
         try covered()
         try await controls()
-        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself, a stopped document keeps what was written and says so, its card opens it only when something was written, the same document opens after the app is opened again)")
+        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself, a stopped document keeps what was written and says so, one that couldn't finish after writing sections keeps its card, its card opens it only when something was written, the same document opens after the app is opened again)")
     }
 
     static let outline: [[String: Any]] = [
@@ -291,6 +292,10 @@ enum WorkDocumentSelftest {
                                                                 canceled: true)
         _ = try repository.acknowledgeTaskReference(id: work.reference.id, snapshot: stoppedAt)
         _ = try? repository.acknowledgeTaskReference(id: work.reference.id, snapshot: try running(["Bed one has lettuce."]))
+        let between = try repository.taskReferences(conversationID: work.conversationID).first { $0.id == work.reference.id }?.snapshot
+        try check(between?.state == .canceled
+                  && between.map { WorkDocument.written(title: "Planting plan", checkpoint: $0.checkpoint).contains("Sow in March.") } == true,
+                  "late progress doesn't change what the pane reads, even before anything else is saved")
         _ = try? repository.projectTask(id: work.reference.id, snapshot: try running(["Bed one has lettuce."]))
         let after = try projections.taskProjection(id: work.reference.id)?.snapshot
         let saved = try repository.taskReferences(conversationID: work.conversationID).first { $0.id == work.reference.id }?.snapshot
@@ -300,6 +305,58 @@ enum WorkDocumentSelftest {
         }
         try check(kept,
                   "progress that arrives after a document stopped doesn't start it again or take text away")
+    }
+
+    static func unfinished() async throws {
+        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApplication.shared.accessibilityAttributeValue(enhanced) ?? false
+        NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
+        defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
+        MenuAccessSelftest.settle()
+        let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
+        func ended(_ workerType: String, drafts: [String]) async throws -> (saved: Message?, store: ChatStore, told: Int) {
+            let repository = try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch)
+            let work = try NativeTaskDeliverySelftest.work(repository, workerType: workerType, title: "Planting plan")
+            let saved: [String: Any] = workerType == "document" ? ["phase": "draft", "outline": outline, "drafts": drafts] : [:]
+            _ = try NativeTaskDeliverySelftest.save(repository, work, try NativeTaskDeliverySelftest.snapshot(
+                work.reference, remote: work.remote, state: "running", checkpoint: saved))
+            try check(NativeTaskDeliverySelftest.hasCard(try NativeTaskDeliverySelftest.replyMessage(repository, work)),
+                      "work running in an ordinary chat shows its card")
+            _ = try NativeTaskDeliverySelftest.save(repository, work, try NativeTaskDeliverySelftest.snapshot(
+                work.reference, remote: work.remote, state: "failed", checkpoint: saved))
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            let told = try NativeTaskDeliverySelftest.delivered(repository, work.conversationID).count
+            let store = await NativeTaskDeliverySelftest.store(repository)
+            store.select(work.conversationID)
+            store.reloadNativeTaskReferences()
+            return (try NativeTaskDeliverySelftest.replyMessage(repository, work), store, told)
+        }
+        let written = try await ended("document", drafts: ["Bed one has lettuce.", "Sow in March."])
+        let card = NativeTaskDeliverySelftest.card(written.saved)
+        try check(card?.status == .failed && card?.canCancel == false, "a document that couldn't finish after writing sections keeps its card")
+        try check(written.told == 0, "with the card kept, no second message says the document couldn't finish: \(written.told)")
+        if let card {
+            let view = NativeDisplayBlocksView(blocks: [.taskCard(card)], onCancel: { _ in }, onOpenDocument: { _ in },
+                                               canOpenDocument: { written.store.hasWrittenDocument(card: $0) })
+            let offered = MenuAccessSelftest.buttons(view, store: written.store, config: config)
+            try check(offered == 1 && written.store.hasWrittenDocument(card: card.id),
+                      "that card offers Open document and nothing else: \(offered)")
+            let line = NativeTaskCardView.underHeading(card.milestone, card: card)
+            try check(line.hasPrefix("Saved 2") && !line.contains("couldn't"), "its line says what was saved, once: \(line)")
+            written.store.openWorkDocument(card: card.id)
+            let shown = written.store.shownWorkDocument
+            try check(shown?.text.contains("Sow in March.") == true && shown?.status.isEmpty == false,
+                      "it opens what was written, with the line above the text")
+        }
+        let empty = try await ended("document", drafts: [])
+        try check(!NativeTaskDeliverySelftest.hasCard(empty.saved) && empty.told == 1,
+                  "a document that couldn't finish before writing anything leaves no card and is told once, as before: \(empty.told)")
+        let blank = try await ended("document", drafts: [" "])
+        try check(!NativeTaskDeliverySelftest.hasCard(blank.saved), "an empty section doesn't keep the card")
+        let lookup = try await ended("research", drafts: [])
+        try check(!NativeTaskDeliverySelftest.hasCard(lookup.saved) && lookup.told == 1,
+                  "a lookup that couldn't finish leaves no card and is told once, as before: \(lookup.told)")
     }
 
     static func stopsOnlyWriting() async throws {
