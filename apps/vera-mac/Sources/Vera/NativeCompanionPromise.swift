@@ -162,6 +162,7 @@ extension NativeCompanionRun {
             return checkpoint.carriedOn == true ? try await undone(&checkpoint, line: NativeCompanionPromise.nothingDone) : try carryOn(&checkpoint)
         }
         if try await written(&checkpoint, text: text) { return try await conclude(&checkpoint, text: text) }
+        checkpoint.note = nil
         if checkpoint.carriedOn != true, !offered.isEmpty { return try carryOn(&checkpoint) }
         return try await undone(&checkpoint, line: NativeCompanionPromise.nothingHappened, reply: text)
     }

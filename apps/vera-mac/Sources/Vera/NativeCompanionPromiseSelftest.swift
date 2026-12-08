@@ -113,6 +113,7 @@ enum NativeCompanionPromiseFixture {
                     && checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason,
                     "\(label): nothing done ends as not finished, with the sentence and then the reply: \(record.state) \(text)")
         try require(try delivered(harness, record) == 1, "\(label): one result says nothing was done")
+        if reply != nil { try require(checkpoint.note == nil, "\(label): the reply isn't kept as the work's latest note: \(checkpoint.note?.text ?? "-")") }
         let shown = try shown(record)
         try require(shown.message == expected, "\(label): the conversation gets the sentence and then the reply: \(shown.message ?? "-")")
         try require(shown.phase == .couldNotFinish && !shown.finished, "\(label): the work list and the delivered result say it wasn't finished: \(shown.phase)")
@@ -301,6 +302,7 @@ enum NativeCompanionPromiseFixture {
         let fresh: Bool = checkpoint.transcript.isEmpty && checkpoint.dshRevision == nil
         try require(first?.state == .queued && checkpoint.carriedOn == true && fresh && first?.result == nil,
                     "\(way.rawValue): the carry-on is saved and nothing is delivered yet")
+        try require(checkpoint.note == nil, "\(way.rawValue): a reply that used no tool can't be posted as progress while the work tries again: \(checkpoint.note?.text ?? "-")")
         if way == .dsh { try require(checkpoint.dsh == true, "The carry-on stays on the same way") }
         let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
         try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
@@ -414,6 +416,7 @@ enum NativeCompanionPromiseFixture {
         let fresh: Bool = checkpoint.transcript.isEmpty && checkpoint.dshRevision == nil
         try require(first?.state == .queued && checkpoint.carriedOn == true && fresh && first?.result == nil,
                     "\(way.rawValue): the carry-on is saved and nothing is delivered yet")
+        try require((checkpoint.note?.text == promise) == (way == .dsh), "\(way.rawValue): a schedule keeps its note as before: \(checkpoint.note?.text ?? "-")")
         if way == .dsh { try require(checkpoint.dsh == true, "The carry-on stays on the same way") }
         let decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: try checkpoint.encoded())
         try require(decoded.carriedOn == true, "\(way.rawValue): the carry-on survives a restart")
