@@ -10,6 +10,7 @@ enum NativeTaskOutcomeSelftest {
         try actionTracking()
         try savedRoom()
         try sameAnswers()
+        try namedSteps()
         try endedReplies()
         try await recoveredAction()
         try await recoveredNotices()
@@ -322,6 +323,30 @@ enum NativeTaskOutcomeSelftest {
         return try snapshot(state: .completed, result: result)
     }
 
+    static func namedSteps() throws {
+        var ended = NativeCompanionCheckpoint()
+        func action(_ name: String) -> String { NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: name, arguments: "{}") }
+        ended.note(action: action("plan"), "Plan the tables", "done")
+        ended.note(action: action("email"), "Email the volunteers", "declined")
+        ended.note(action: action("email"), "Email the volunteers", "declined")
+        ended.note(action: action("print"), "Print the sheet", "not done")
+        ended.note(action: action("print"), "Print the sheet", "done")
+        ended.note(action: action("order"), "Order the seed trays", "unconfirmed")
+        let saved = try snapshot(state: .completed, result: ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": [], "leftUndone": true],
+                                 checkpoint: NativeTaskStore.object(ended.encoded()))
+        let undone = CompanionTalkTools.undone(saved)
+        try require(undone.left == "Email the volunteers" && undone.unsure == "Order the seed trays",
+                    "the companion is told which step was left undone and which may not have happened, and nothing that worked: \(undone)")
+        var entry = CompanionTalkEntry(referenceID: UUID(), what: "Working on the seed swap", phase: .partlyFinished, why: nil, note: nil, question: nil, decisionID: nil,
+                                       spoken: [:], buttonOnly: [:], canStop: false, date: 1)
+        let plain = CompanionTalkCopy.line(entry)
+        entry.leftUndone = undone.left
+        entry.unsure = undone.unsure
+        let named = CompanionTalkCopy.line(entry)
+        try require(!plain.contains("left undone\":") && named.contains(#""left undone": "Email the volunteers""#) && named.contains(#""may not have happened": "Order the seed trays""#),
+                    "the work list names them only when there are any: \(named)")
+    }
+
     static func endedReplies() throws {
         try require(CompanionTalkTools.ended(try ended(undone: false)) == CompanionTalkCopy.alreadyFinished
                     && CompanionTalkTools.ended(try ended(undone: true)) == CompanionTalkCopy.alreadyEnded
@@ -330,10 +355,10 @@ enum NativeTaskOutcomeSelftest {
                     "a stop that arrives after partly finished work ended says it ended, not that it finished")
     }
 
-    static func snapshot(state: NativeTaskState, result: [String: Any]?) throws -> NativeTaskSnapshot {
+    static func snapshot(state: NativeTaskState, result: [String: Any]?, checkpoint: [String: Any] = [:]) throws -> NativeTaskSnapshot {
         let request = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Plan the seed swap", mode: "manual"))
         let payload = try JSONSerialization.jsonObject(with: nativeTaskEncoded(NativeResearchTaskPayload(request: request)))
-        var object: [String: Any] = ["id": "w", "worker_type": "companion", "payload": payload, "state": state.rawValue, "checkpoint": [:],
+        var object: [String: Any] = ["id": "w", "worker_type": "companion", "payload": payload, "state": state.rawValue, "checkpoint": checkpoint,
                                      "cancel_requested": false, "generation": 1, "updated_at": 1.0]
         object["result"] = result
         return try JSONDecoder().decode(NativeTaskSnapshot.self, from: NativeTaskClient.canonical(object))

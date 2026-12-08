@@ -43,6 +43,8 @@ struct CompanionTalkEntry: Sendable, Equatable {
     var canSetAside = false
     var canPickUp = false
     var changePending = false
+    var leftUndone: String? = nil
+    var unsure: String? = nil
 
     var spokenTitles: [String] { spoken.keys.sorted() }
 
@@ -146,6 +148,16 @@ enum CompanionTalkTools {
             if newest, !unsure.contains(title) { unsure.append(title) }
         }
         return (done, unsure)
+    }
+
+    static func undone(_ snapshot: NativeTaskSnapshot?) -> (left: String?, unsure: String?) {
+        let notes = (snapshot?.checkpoint.effects ?? []).filter(\.undone)
+        func listed(_ doubtful: Bool) -> String? {
+            var titles: [String] = []
+            for note in notes where ["failed", "unconfirmed"].contains(note.outcome) == doubtful && !titles.contains(note.title) { titles.append(note.title) }
+            return titles.isEmpty ? nil : clipped(titles.joined(separator: "; "), noteLimit)
+        }
+        return (listed(false), listed(true))
     }
 
     static func ended(_ snapshot: NativeTaskSnapshot?) -> String {
@@ -325,6 +337,8 @@ enum CompanionTalkCopy {
         var fields = ["\"item\": " + CompanionTalkTools.quoted(entry.handle), "\"what\": " + CompanionTalkTools.quoted(entry.what),
                       "\"state\": " + CompanionTalkTools.quoted(entry.phase.words)]
         if let why = entry.why { fields.append("\"why\": " + CompanionTalkTools.quoted(why)) }
+        if let left = entry.leftUndone { fields.append("\"left undone\": " + CompanionTalkTools.quoted(left)) }
+        if let unsure = entry.unsure { fields.append("\"may not have happened\": " + CompanionTalkTools.quoted(unsure)) }
         if let note = entry.note { fields.append("\"latest note\": " + CompanionTalkTools.quoted(note)) }
         if let question = entry.question { fields.append("\"question\": " + CompanionTalkTools.quoted(question)) }
         if entry.question != nil {

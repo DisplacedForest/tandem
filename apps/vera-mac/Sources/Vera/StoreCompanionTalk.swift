@@ -97,12 +97,13 @@ extension ChatStore {
             ?? conversations.first { $0.id == reference.origin.conversationID }?.messages.first { $0.id == reference.origin.userMessageID }?
                 .createdAt.timeIntervalSince1970
             ?? 0
+        let undone = phase == .partlyFinished ? CompanionTalkTools.undone(snapshot) : (left: nil, unsure: nil)
         return CompanionTalkEntry(referenceID: reference.id, what: what, phase: phase,
                                   why: phase == .couldNotFinish ? companionTalkWhy(reference, snapshot: snapshot) : nil,
                                   note: noteText.flatMap { $0.isEmpty ? nil : $0 }, question: question, decisionID: decisionID,
                                   spoken: spoken, buttonOnly: buttonOnly, canStop: (card.canCancel && phase.ongoing) || reference.pendingChange != nil, date: date,
                                   canSetAside: card.canSetAside == true && phase.ongoing, canPickUp: card.canPickUp == true,
-                                  changePending: reference.pendingChange != nil)
+                                  changePending: reference.pendingChange != nil, leftUndone: undone.left, unsure: undone.unsure)
     }
 
     nonisolated static func companionTalkPhase(_ status: NativeTaskCardPresentation.Status, snapshot: NativeTaskSnapshot?) -> CompanionTalkPhase {
