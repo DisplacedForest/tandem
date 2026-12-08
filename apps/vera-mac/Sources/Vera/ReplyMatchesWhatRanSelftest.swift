@@ -22,14 +22,14 @@ enum ReplyMatchesWhatRanSelftest {
         var unreadable = false
     }
 
-    static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil,
+    static func open(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil,
                      asks: Bool = true) throws -> (harness: Harness, id: String) {
         let tool = NativeToolDefinition(id: toolID, name: "switch_off", title: "Switch off a device", description: "Switch a device off",
             parameters: .object(["type": .string("object"), "properties": .object(["device": .object(["type": .string("string")])])]),
             confirmation: asks ? .required : .none, timeout: .seconds(10), effect: .write, isAvailable: { true },
             execute: { _ in
                 if let failure { throw failure }
-                return .object(["off": .bool(true)])
+                return .object(exitCode.map { ["exit_code": .number($0)] } ?? ["off": .bool(true)])
             })
         let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID], extra: [tool]) { _, messages, _ in
             switch messages.first?.content {
@@ -62,9 +62,9 @@ enum ReplyMatchesWhatRanSelftest {
         }
     }
 
-    static func told(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, asks: Bool = true,
+    static func told(_ place: Place, _ script: Script, seen: ReplyClaimPreferenceSelftest.Seen = .init(), failure: (any Error)? = nil, exitCode: Double? = nil, asks: Bool = true,
                      approve: @escaping @MainActor (NativeToolConfirmationRequest) -> Bool = { _ in false }) async throws -> String {
-        let (harness, id) = try open(place, script, seen: seen, failure: failure, asks: asks)
+        let (harness, id) = try open(place, script, seen: seen, failure: failure, exitCode: exitCode, asks: asks)
         let cards = answering(harness, approve: approve)
         defer {
             cards.cancel()
@@ -126,6 +126,9 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func failed(_ place: Place) async throws {
+        let ran = try await told(place, Script(calls: [off("desk lamp"), off("porch light")], reply: "Both are off."), exitCode: 1, approve: { $0.request.contains("desk") })
+        try require(ran == NativeToolLoop.unsureHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
+                    "In \(place.rawValue), a run that failed is never listed as a change that was made: \(ran)")
         let refused = try await told(place, Script(), failure: NativeToolError.invalidArguments("No such device"), approve: { _ in true })
         try require(refused == nothing, "In \(place.rawValue), a call that was refused isn't claimed: \(refused)")
         let seen = ReplyClaimPreferenceSelftest.Seen()
@@ -183,7 +186,8 @@ enum ReplyMatchesWhatRanSelftest {
     static func handedOff(dsh: Bool) async throws {
         try await abandoned(dsh: dsh)
         try await longReport(dsh: dsh)
-        try await lastCallWhileFinishing(dsh: dsh)
+        for earlier in [false, true] { try await lastCallWhileFinishing(dsh: dsh, ranEarlier: earlier) }
+        try await failedCommand(dsh: dsh)
         for connected in [true, false] { try await mixedService(dsh: dsh, staysConnected: connected) }
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
@@ -250,17 +254,39 @@ enum ReplyMatchesWhatRanSelftest {
                     "\(dsh ? "DSH" : "plain"): the check can tell the two apart: \(lists)")
     }
 
-    static func lastCallWhileFinishing(dsh: Bool) async throws {
+    static func lastCallWhileFinishing(dsh: Bool, ranEarlier: Bool) async throws {
         func bad(_ id: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: id, name: "pull_weeds", arguments: "[]") }
         let harness = try NativeCompanionHarness(rules: [.networkSends: .act], script: HandedOffDeclineSelftest.rounds(
-            [[bad("one")], [bad("two")], [bad("three"), HandedOffDeclineSelftest.water("water", "north")]], finish: "I couldn't clear the weeds, but the bed is watered."))
+            (ranEarlier ? [[HandedOffDeclineSelftest.water("first", "north")]] : [])
+                + [[bad("one")], [bad("two")], [bad("three"), HandedOffDeclineSelftest.water("water", "north")]], finish: "I couldn't clear the weeds, but the bed is watered."))
         _ = try harness.create()
         _ = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
         let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
         let watered = harness.service.count("water_bed")
-        try require(watered == (dsh ? 0 : 1) && (watered == 0 ? lists.notDone : lists.done).contains { $0.contains("Water a bed") }
-                    && !(watered == 0 ? lists.done : lists.notDone).contains { $0.contains("Water a bed") },
+        try require(!dsh || watered == (ranEarlier ? 1 : 0), "DSH: the last call is skipped: \(watered)")
+        try require(lists.done.contains { $0.contains("Water a bed") } == (watered > 0) && (!dsh || lists.notDone.contains { $0.contains("Water a bed") }),
                     "\(dsh ? "DSH" : "plain"): the last call of a finishing batch is listed by whether it ran: \(lists)")
+    }
+
+    static func failedCommand(dsh: Bool) async throws {
+        let build = NativeToolDefinition(id: "fixture-build", name: "run_build", title: "Run the build", description: "Fixture",
+                                         parameters: .object(["type": .string("object")]), confirmation: .none, effect: .write,
+                                         action: .networkSends, isAvailable: { true }, execute: { _ in .object(["exit_code": .number(1)]) })
+        let tools = [build]
+        func call(_ target: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: target, name: "run_build", arguments: "{\"name\":\"\(target)\"}") }
+        var harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: HandedOffDeclineSelftest.rounds([[call("app")], [call("site")]], finish: "Both are built."))
+        let thread = harness.thread
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: tools) }
+        harness.model.match { _ in #"{"claims": true}"# }
+        _ = try harness.create()
+        let first = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        try harness.reply(first, "approve", digest: try harness.decision(first)["digest"] as? String)
+        let second = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        try harness.reply(second, "decline")
+        let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        let text = try harness.result(done)["report"] as? String ?? ""
+        try require(text == "Both are built.\n\n" + NativeToolLoop.unsureHeading + "\n- Run the build\n\n" + NativeCompanionClaim.nothingElse,
+                    "\(dsh ? "DSH" : "plain"): a run that failed is never listed as a change that was made: \(text)")
     }
 
     static func longReport(dsh: Bool) async throws {

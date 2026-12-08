@@ -1374,7 +1374,8 @@ struct NativeToolLoop: Sendable {
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
                                 changedNothing = NativeToolTurnRecord.makesChange(definition) && !NativeToolTurnRecord.madeChange(definition, value)
                                 notStarted = changedNothing && definition.id == NativeTaskTools.toolID
-                                if let askedKey, unconfirmedWrites.contains(askedKey) {
+                                let ranWithFailure = NativeToolTurnRecord.makesChange(definition) && NativeCompanionWorker.ranWithFailure(value)
+                                if askedKey.map(unconfirmedWrites.contains) == true || ranWithFailure {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
@@ -1423,7 +1424,7 @@ struct NativeToolLoop: Sendable {
                             let unknownID = NativeToolRepairs.unknownKey + NativeCompanionCheckpoint.actionIdentity(toolID: "", function: "", arguments: call.arguments)
                             let missID = known == nil ? unknownID : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
                             let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
-                            if state == .succeeded, !notStarted {
+                            if state == .succeeded, !notStarted, !uncertain {
                                 turnRecord.recovered(unknownID)
                                 turnRecord.recovered(call.name)
                                 if changedNothing { turnRecord.recovered(missID) } else { turnRecord.did(missID, line) }

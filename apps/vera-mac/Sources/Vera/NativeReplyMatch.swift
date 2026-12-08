@@ -95,6 +95,8 @@ extension NativeCompanionRun {
         for record in records {
             let proposal = record.proposal
             switch record.state {
+            case .completed where record.receipt.map(NativeCompanionWorker.ranWithFailure) == true:
+                unsure.append(proposal)
             case .completed:
                 ran.append(proposal)
                 missed.removeAll { identity($0) == identity(proposal) }
@@ -108,8 +110,11 @@ extension NativeCompanionRun {
                 break
             }
         }
-        let settled = Set((ran + unsure + missed).map(identity))
-        let notes = checkpoint.effects.filter { note in note.undone && note.action.map(settled.contains) != true }
+        let listed = Set((unsure + missed).map(identity))
+        let uncertain: Set<String> = ["failed", "unconfirmed"]
+        let notes = checkpoint.effects.filter { note in
+            note.undone && !uncertain.contains(note.outcome) && note.action.map(listed.contains) != true
+        }
         let proposals = Dictionary(records.map { (identity($0.proposal), $0.proposal) }, uniquingKeysWith: { first, _ in first })
         let abandoned = (checkpoint.repairs?.counts.keys.sorted() ?? []).compactMap { key -> String? in
             guard let definition = definition(named: key) else { return NativeToolRepair.unknownStep }
