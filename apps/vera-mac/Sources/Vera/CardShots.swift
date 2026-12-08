@@ -455,7 +455,7 @@ enum CardShot {
 
     static func stopResult(_ variant: String, title: String) throws -> [String: Any] {
         var checkpoint = NativeCompanionCheckpoint()
-        if variant == "card-stop-left-earlier" { checkpoint.note("Edit a file: plan.md", "done") }
+        if variant == "card-stop-left-earlier" { checkpoint.note(action: "plan", "Edit a file: plan.md", "done") }
         let effects = NativeCompanionWorker.effectsLine(checkpoint)
         let earlier = NativeCompanionWorker.earlierLine(checkpoint)
         let step: NativeTaskStepResult

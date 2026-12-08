@@ -140,7 +140,7 @@ enum CompanionAskedWorkFixture {
         return Harness(store: store, repository: repository, transport: transport, threadID: threadID, posts: posts)
     }
 
-    static func send(_ harness: Harness, _ text: String, conversationID: String? = nil, typed: Bool = false) async throws -> Message {
+    static func send(_ harness: Harness, _ text: String, conversationID: String? = nil, typed: Bool = false, unfinished: Bool = false) async throws -> Message {
         let id = conversationID ?? harness.threadID
         try NativeTaskFixture.require(harness.store.sendText(text, conversationID: id, fromComposer: typed), "The message is accepted: \(text)")
         guard let user = try harness.repository.messages(conversationID: id).last(where: { $0.role == .user && $0.text == text }) else {
@@ -150,7 +150,7 @@ enum CompanionAskedWorkFixture {
         try await NativeSessionFixture.eventually("The reply to \(text) completes") {
             let saved = (try? harness.repository.messages(conversationID: id)) ?? []
             guard let index = saved.firstIndex(where: { $0.id == user.id }), saved.indices.contains(index + 1),
-                  saved[index + 1].state == .complete,
+                  saved[index + 1].state == .complete || (unfinished && !saved[index + 1].text.isEmpty),
                   !harness.store.conversationTurns.contains(where: { $0.userMessageID == user.id && ($0.state == .pending || $0.state == .running) })
             else { return false }
             answer = saved[index + 1]

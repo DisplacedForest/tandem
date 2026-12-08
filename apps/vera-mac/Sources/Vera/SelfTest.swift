@@ -380,7 +380,7 @@ enum SelfTest {
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
-            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
@@ -579,6 +579,7 @@ enum SelfTest {
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
+        do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
@@ -590,6 +591,7 @@ enum SelfTest {
         do { try await runOpenedStep() } catch { print("SELFTEST ERROR: opened step \(error)"); exit(1) }
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct OngoingWorkItem: Identifiable, Equatable {
-    enum Glyph: Equatable { case done, running, waiting, problem, held }
+    enum Glyph: Equatable, Sendable { case done, partly, needsYou, running, waiting, problem, held }
 
     let id: String
     let conversationID: String
@@ -82,7 +82,7 @@ enum OngoingWork {
         let offered = display.map { NativeDisplayBlocksView.displayed($0.card, connected: connected?.contains(reference.id.uuidString) ?? true).card }
         let line = display.map { $0.card.asksRetry ? waitingRetry : $0.card.listState(shown.state) } ?? shown.state
         return OngoingWorkItem(reference: reference, title: reference.request.displayTitle,
-                               state: line, glyph: shown.glyph, artifact: artifact,
+                               state: line, glyph: display?.card.listGlyph ?? shown.glyph, artifact: artifact,
                                stopTitle: offered.flatMap { $0.canCancel && [.preparing, .queued, .working].contains($0.status) ? $0.stopTitle : nil })
     }
 
@@ -194,6 +194,8 @@ struct OngoingWorkGlyph: View {
     static func icon(for glyph: OngoingWorkItem.Glyph) -> InterfaceIcon? {
         switch glyph {
         case .done: .tick
+        case .partly: .stopped
+        case .needsYou: .needsYou
         case .running: nil
         case .waiting: .question
         case .held: .pauseMark
@@ -207,6 +209,9 @@ struct OngoingWorkGlyph: View {
             case .done:
                 Circle().fill(Theme.sage.opacity(0.18))
                 InterfaceIconView(icon: Self.icon(for: glyph) ?? .tick, size: InterfaceIconSize.regular).foregroundStyle(Theme.sage)
+            case .partly, .needsYou:
+                Circle().fill(Theme.warmTextSecondary.opacity(0.16))
+                InterfaceIconView(icon: Self.icon(for: glyph) ?? .stopped, size: InterfaceIconSize.regular).foregroundStyle(Theme.warmTextPrimary)
             case .running:
                 Circle().stroke(Theme.cardStroke, lineWidth: 2).padding(4)
                 Circle().trim(from: 0, to: 0.3).stroke(Theme.sage, style: StrokeStyle(lineWidth: 2, lineCap: .round))
