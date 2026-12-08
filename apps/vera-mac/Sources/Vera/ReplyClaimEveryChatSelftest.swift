@@ -42,6 +42,27 @@ struct CutOffSummaryTransport: NativeChatTransport {
     }
 }
 
+struct ToolOnlyRetryTransport: NativeChatTransport {
+    let drops: Bool
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let judge = NativeCompanionClaim.isJudge(messages.first?.content)
+        let again = !judge && ReplyClaimEveryChatSelftest.workRetried(messages)
+        let answered = messages.contains { $0.role == "tool" }
+        return AsyncThrowingStream { continuation in
+            if again, !answered {
+                let call = NativeChatToolCall(id: "write", name: "write_nowhere", arguments: "{}")
+                continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: drops ? nil : "tool_calls"))
+                continuation.finish(throwing: drops ? NativeChatClient.ClientError.server("The connection dropped.") : nil)
+                return
+            }
+            let text = judge ? "{\"kind\": \"work\"}" : answered ? ReplyClaimEveryChatSelftest.couldNot : ReplyClaimEveryChatSelftest.falseSave
+            continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: "stop"))
+            continuation.finish()
+        }
+    }
+}
+
 final class SilentRetryTransport: NativeChatTransport, @unchecked Sendable {
     enum End: CaseIterable { case empty, drops, waits }
     let end: End
@@ -170,6 +191,7 @@ enum ReplyClaimEveryChatSelftest {
         try await writtenDocument(nil)
         for stopped in [true, false] { try await heldThenHalfWritten(stopped: stopped) }
         try await slowDocument()
+        for drops in [false, true] { try await retryOnlyCallsATool(drops: drops) }
         for end in DocumentThenNothingTransport.End.allCases { try await documentThenNothing(end) }
         try await openings()
         try await cutOffSummary()
@@ -285,6 +307,22 @@ enum ReplyClaimEveryChatSelftest {
         try require(store.activeArtifact?.content == "# Site\n\n```bash\nnpm install\n```\n\nDone." && shown?.text.contains("vera-artifact") == false
                     && shown?.text.contains("```") == false && saved?.text == shown?.text,
                     "A document from an earlier step stays when the next brings no text (\(end)): \(shown?.text ?? "-"), saved \(saved?.text ?? "-")")
+    }
+
+    static func retryOnlyCallsATool(drops: Bool) async throws {
+        let transport = ToolOnlyRetryTransport(drops: drops)
+        let check = NativeCompanionPromiseCheck(assignment: save, judge: NativeRequestAuthorizer.chat(transport: transport, model: "fixture"), startsWork: false)
+        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), promise: check)
+        var seen: [NativeToolTurnSnapshot] = []
+        do {
+            for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: save)], model: "local-model", enabledToolIDs: []) { seen.append(snapshot) }
+            try require(!drops && seen.last?.content == couldNot, "The turn goes on after the tool: \(seen.last?.content ?? "-")")
+        } catch let error as NativeChatClient.ClientError {
+            try require(drops, "Only a lost connection ends it: \(error)")
+        }
+        let beside = seen.filter { !$0.activities.isEmpty }
+        try require(!beside.isEmpty && beside.allSatisfy { !$0.content.contains(falseSave) } && seen.contains { $0.content == falseSave },
+                    "The first reply never stands beside the second try's tool: \(beside.map(\.content))")
     }
 
     static func slowDocument() async throws {

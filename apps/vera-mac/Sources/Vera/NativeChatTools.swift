@@ -883,7 +883,7 @@ struct NativeToolLoop: Sendable {
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
                         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        return NativeToolTurnSnapshot(content: unsettledChange() != nil ? "" : blank ? firstReply ?? text : text, activities: shown)
+                        return NativeToolTurnSnapshot(content: unsettledChange() != nil ? "" : blank && shown.isEmpty ? firstReply ?? text : text, activities: shown)
                     }
                     func release(_ text: String) async {
                         guard changeRetried, let promise, NativeCompanionPromiseCheck.holdsDocument(text) else { return }
@@ -904,9 +904,17 @@ struct NativeToolLoop: Sendable {
                         var last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                         var refreshes = 0
                         while true {
-                            let refreshed = try await current(history, base: &systemBase)
-                            history = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
-                            history = try fitRoom(history, rules: refreshed.rules, toolBytes: Self.schemaBytes(schemas), contextTokens: context)
+                            do {
+                                let refreshed = try await current(history, base: &systemBase)
+                                history = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
+                                history = try fitRoom(history, rules: refreshed.rules, toolBytes: Self.schemaBytes(schemas), contextTokens: context)
+                            } catch {
+                                guard let firstReply, !(error is CancellationError) else { throw error }
+                                try Task.checkCancellation()
+                                continuation.yield(NativeToolTurnSnapshot(content: firstReply, activities: activities))
+                                continuation.finish()
+                                return
+                            }
                             let used = systemBase
                             last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                             do {
