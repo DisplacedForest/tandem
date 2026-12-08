@@ -112,6 +112,10 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
 
     static func text(_ text: String) -> NativeTaskGenerationCompletion { .text(text) }
 
+    static func looked(_ text: String) -> @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion {
+        { toolResults($0).isEmpty ? call("garden_status", "{}") : .text(text) }
+    }
+
     static func toolResults(_ messages: [NativeTaskGenerationMessage]) -> [String] {
         messages.filter { $0.role == "tool" }.map(\.content)
     }
@@ -364,10 +368,13 @@ extension SelfTest {
 
     private static func companionShape() throws {
         let require = NativeTaskFixture.require
-        try require(NativeCompanionShape.parseKeep("{\"keep\": true}") && NativeCompanionShape.parseKeep("  {\"keep\":true}\n"),
-                    "A strict keep reply reads as true")
+        try require(NativeCompanionShape.parseKeep("{\"keep\": true}") && NativeCompanionShape.parseKeep("  {\"keep\":true}\n")
+                        && NativeCompanionShape.parseKeep("```json\n{\"keep\": true}\n```") && NativeCompanionShape.parseKeep("```\n{\"keep\": true}\n```"),
+                    "A keep reply reads as true, also inside a code block")
         for reply in ["{\"keep\": false}", "yes", "", "{\"keep\": \"true\"}", "{\"keep\": 1}", "{\"keep\": true, \"why\": true}",
-                      "[true]", "```json\n{\"keep\": true}\n```", "{\"Keep\": true}"] {
+                      "```json\n{\"keep\": true}\n``` Actually, this is only a lookup.", "```json\n{\"keep\": true}\n```\nExtra text",
+                      "```json\n{\"keep\": true}", "```json\n{\"keep\": true}\n```\n```json\n{\"keep\": true}\n```",
+                      "[true]", "```json\n{\"keep\": false}\n```", "```json\nyes\n```", "# A guide\n\n```json\n{\"keep\": true}\n```", "{\"Keep\": true}"] {
             try require(!NativeCompanionShape.parseKeep(reply), "\(reply) does not read as a request to keep")
         }
         let decide = NativeCompanionShape.decide
@@ -393,7 +400,7 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         func run(_ assignment: String, text: String, classifier: (@Sendable () throws -> NativeTaskGenerationCompletion)?,
                  keep: Bool? = nil) async throws -> (shape: String?, calls: [String], checkpoint: NativeCompanionCheckpoint) {
-            let harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text(text) }
+            let harness = try NativeCompanionHarness(rules: [:], script: NativeCompanionScriptedModel.looked(text))
             if let classifier { harness.model.classifier(classifier) }
             let id = try harness.create(assignment)
             if let keep {

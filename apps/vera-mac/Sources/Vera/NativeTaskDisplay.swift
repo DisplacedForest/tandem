@@ -179,13 +179,14 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum Completion: Equatable, Sendable {
-        case stopped, needsYou, partly, done
+        case stopped, needsYou, partly, replied, done
 
         var title: String {
             switch self {
             case .stopped: return NativeTaskCardPresentation.workStopped
             case .needsYou: return RefusalCopy.needsYou
             case .partly: return NativeTaskCardPresentation.partlyDoneTitle
+            case .replied: return NativeTaskCardPresentation.repliedTitle
             case .done: return "Work done"
             }
         }
@@ -193,6 +194,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         var icon: InterfaceIcon {
             switch self {
             case .stopped, .partly: return .stopped
+            case .replied: return .chat
             case .needsYou: return .needsYou
             case .done: return .done
             }
@@ -201,6 +203,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         var glyph: OngoingWorkItem.Glyph {
             switch self {
             case .stopped, .partly: return .partly
+            case .replied: return .replied
             case .needsYou: return .needsYou
             case .done: return .done
             }
@@ -209,6 +212,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
         var symbol: String {
             switch self {
             case .stopped, .partly: return "stop.circle"
+            case .replied: return "bubble.left"
             case .needsYou: return "questionmark.circle"
             case .done: return "checkmark.circle"
             }
@@ -239,9 +243,11 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var scheduled: Bool? = nil
     var notStarted: Bool? = nil
     var leftUndone: Bool? = nil
+    var usedNoTool: Bool? = nil
 
     static let workStopped = "Work stopped"
     static let partlyDoneTitle = "Partly done"
+    static let repliedTitle = "Replied"
     static let waitingTitle = "Waiting to reconnect"
     static let waitingLine = "Saved here. It carries on when Tandem reconnects."
     static let notStartedTitle = "Hasn't started yet"
@@ -261,7 +267,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
 
     var completion: Completion? {
         guard isCompanion && status == .completed else { return nil }
-        return stoppedHere ? .stopped : needsYou ? .needsYou : leftUndone == true ? .partly : .done
+        return stoppedHere ? .stopped : needsYou ? .needsYou : leftUndone == true ? .partly : usedNoTool == true ? .replied : .done
     }
 
     var partlyDone: Bool { completion == .partly }

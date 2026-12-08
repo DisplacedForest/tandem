@@ -388,7 +388,7 @@ enum NativeDSHSelftest {
 
         try require(!NativeDSHWorker.containsUnexecutedCall("Example:\n```xml\n<tool_call>example</tool_call>\n```"), "Quoted syntax is ordinary explanatory text")
 
-        let retry = try NativeCompanionHarness(rules: [:]) { _ in .text("Recovered after retry.") }
+        let retry = try NativeCompanionHarness(rules: [:], script: NativeCompanionScriptedModel.looked("Recovered after retry."))
         _ = try retry.create()
         let first = try retry.store.claim(workerTypes: ["companion"])!
         let firstResult = try await NativeDSHWorker.step(first, environment: retry.environment) { _, _, _, _, _, _ in
@@ -402,7 +402,7 @@ enum NativeDSHSelftest {
         try require(retried.state == .completed, "The real DSH loop can recover after model failure")
 
         let fullText = String(repeating: "A complete paragraph with verified details.\n\n", count: 24000)
-        let large = try NativeCompanionHarness(rules: [:]) { _ in .text(fullText) }
+        let large = try NativeCompanionHarness(rules: [:], script: NativeCompanionScriptedModel.looked(fullText))
         _ = try large.create()
         let largeResult = try await settle(large)
         let report = try largeResult.result.map(NativeTaskStore.object)?["report"] as? String
