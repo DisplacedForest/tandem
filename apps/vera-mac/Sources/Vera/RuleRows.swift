@@ -212,19 +212,44 @@ enum RuleRows {
         return text.count > shownValueLimit ? String(text.prefix(shownValueLimit - 3)) + "..." : text
     }
 
+    static let conditionLead = " when "
+    static let valueJoiner = " is "
+    static let conditionJoiner = ", "
+    static let freeLead = ", with any "
+    static let eitherJoiner = " or "
+
     static func either(_ names: [String]) -> String {
         guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " or " + last
+        return names.dropLast().joined(separator: conditionJoiner) + eitherJoiner + last
+    }
+
+    static func visible(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            guard scalar != " " else { return true }
+            guard !scalar.properties.isDefaultIgnorableCodePoint, !scalar.properties.isWhitespace else { return false }
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber,
+                 .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation,
+                 .mathSymbol, .currencySymbol, .modifierSymbol:
+                return true
+            case .otherSymbol:
+                return !["\u{FFFC}", "\u{2800}", "\u{1D159}"].contains(scalar)
+            default:
+                return false
+            }
+        }
     }
 
     static func conditions(_ target: NativeRuleTarget) -> String {
         guard target.kind == .conditions, let rule = NativeServiceConditions.rule(target.value) else { return "" }
         let pinned = rule.pinned.keys.sorted().compactMap { name in
-            rule.pinned[name].map { "\(argumentName(name)) is \(shownValue($0))" }
+            rule.pinned[name].map { argumentName(name) + valueJoiner + shownValue($0) }
         }
         let free = rule.free.sorted().map(argumentName)
-        let any = free.isEmpty ? "" : ", with any " + either(free)
-        return " when " + pinned.joined(separator: ", ") + any
+        let any = free.isEmpty ? "" : freeLead + either(free)
+        return conditionLead + pinned.joined(separator: conditionJoiner) + any
     }
 
     static func toolName(_ record: NativeRuleRecord) -> String {

@@ -15,7 +15,7 @@ struct ServiceConditionPicker: Equatable, Hashable, Sendable {
     private(set) var lines: [Line]
 
     init?(service: NativeServiceTool, arguments: [String: NativeJSONValue]) {
-        guard service.fits, !arguments.isEmpty else { return nil }
+        guard service.fits, !arguments.isEmpty, NativeCardChoices.readsOneWay(arguments) else { return nil }
         heading = "Always allow \(service.quotedTool) in \(service.service) when"
         lines = NativeCompanionWorker.shownOrder(Array(arguments.keys)).compactMap { key -> Line? in
             arguments[key].map { Line(key: key, name: RuleRows.argumentName(key), value: RuleRows.shownValue($0)) }
