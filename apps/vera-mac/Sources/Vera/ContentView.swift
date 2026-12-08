@@ -312,6 +312,7 @@ struct SidebarChatEntry: View {
 struct ChatPane: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
+    @Environment(\.isEnabled) private var enabled
     private var conversation: Conversation? {
         if store.section == .vera { return store.conversations.first { $0.id == store.veraThreadID } }
         return store.selected
@@ -499,7 +500,7 @@ struct ChatPane: View {
     private func noteReplies(_ conversationID: String, _ replies: [UUID]) {
         let rows = conversation?.messages.map(\.id) ?? []
         followBox.replies = replies
-        follow(conversationID) { $0.replies(replies, rows: rows) }
+        follow(conversationID) { $0.replies(replies, rows: rows, covered: !enabled) }
     }
 
     private func followSend(_ conversationID: String) {

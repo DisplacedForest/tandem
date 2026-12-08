@@ -18,6 +18,7 @@ enum WorkDocumentSelftest {
         try documents()
         try store()
         try widths()
+        try covered()
         try await controls()
         print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it)")
     }
@@ -121,6 +122,21 @@ enum WorkDocumentSelftest {
         store.closeWorkDocument()
         store.openWorkDocument(card: "not-an-id")
         try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
+    }
+
+    static func covered() throws {
+        let rows = [UUID(), UUID()]
+        let reply = UUID()
+        var follow = TranscriptFollow()
+        follow.scope("covered", sends: 0)
+        follow.replies([rows[1]], rows: rows)
+        follow.replies([rows[1], reply], rows: rows + [UUID(), reply], covered: true)
+        try check(follow.unseenReplies([rows[1], reply]) == [reply], "a reply that arrives while the document covers the chat stays unread")
+        var open = TranscriptFollow()
+        open.scope("open", sends: 0)
+        open.replies([rows[1]], rows: rows)
+        open.replies([rows[1], reply], rows: rows + [UUID(), reply])
+        try check(open.unseenReplies([rows[1], reply]).isEmpty, "the same reply in a chat you're watching is read as it arrives")
     }
 
     static func widths() throws {
