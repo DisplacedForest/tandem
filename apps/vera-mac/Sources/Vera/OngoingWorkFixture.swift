@@ -35,15 +35,15 @@ enum OngoingWorkFixture {
     }
 
     static func unfinishedReferences() -> [NativeTaskReference] {
-        let work: [(String, NativeTaskOutcome.Status, String?)] = [
-            ("Plan the spring beds", .finished, nil),
-            ("Get the seed swap ready", .partial, nil),
-            ("Order the fruit trees", .partial, NativeTaskStop.left)
+        let work: [(String, Bool, String?)] = [
+            ("Plan the spring beds", false, nil),
+            ("Get the seed swap ready", true, nil),
+            ("Order the fruit trees", true, NativeTaskStop.left)
         ]
-        return work.compactMap { title, status, stop in
+        return work.compactMap { title, undone, stop in
             var result: [String: Any] = ["kind": "companion_report", "query": title, "report": title, "sources": [],
-                                         "shape": NativeCompanionShape.answer,
-                                         "outcome": NativeTaskOutcome(status: status, summary: title, task: title).object]
+                                         "shape": NativeCompanionShape.answer]
+            if undone { result["leftUndone"] = true }
             if let stop { result["stop"] = ["reason": stop, "step": "Place the order"] }
             return try? reference(conversationID: "garden-work", title: title, workerType: "companion", state: "completed", result: result)
         }

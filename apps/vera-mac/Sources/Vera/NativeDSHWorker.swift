@@ -84,7 +84,6 @@ enum NativeDSHWorker {
         changed.event = "failed"
         changed.checkpoint = try checkpoint.encoded()
         changed.data = try NativeTaskStore.canonical(["message": notFinishedLine(checkpoint.effects), "reason": "worker_error"])
-        changed.result = try NativeTaskOutcome.restated(result.result, as: .partial)
         return changed
     }
 

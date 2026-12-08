@@ -179,17 +179,7 @@ enum NativeDSHSelftest {
         var unwatchedCheckpoint = try NativeDSHWorker.restored(unwatchedEnd.checkpoint)
         watchedCheckpoint.dshRevision = nil
         unwatchedCheckpoint.dshRevision = nil
-        func comparable(_ result: Data?) throws -> NSDictionary? {
-            guard let result, var object = try JSONSerialization.jsonObject(with: result) as? [String: Any] else { return nil }
-            if var outcome = object["outcome"] as? [String: Any] {
-                outcome["run"] = nil
-                outcome["receipts"] = (outcome["receipts"] as? [Any])?.count
-                object["outcome"] = outcome
-            }
-            return object as NSDictionary
-        }
-        try require(unwatched.environment.modelObserved == nil && watchedEnd.state == unwatchedEnd.state
-            && (try comparable(watchedEnd.result)) == (try comparable(unwatchedEnd.result))
+        try require(unwatched.environment.modelObserved == nil && watchedEnd.state == unwatchedEnd.state && watchedEnd.result == unwatchedEnd.result
             && watchedCheckpoint == unwatchedCheckpoint && watched.service.appliedCount == unwatched.service.appliedCount
             && watched.model.callCount == unwatched.model.callCount && seenTurns.next() > watched.model.callCount,
             "Work runs the same with and without a model turn observer, and the observer sees every turn")

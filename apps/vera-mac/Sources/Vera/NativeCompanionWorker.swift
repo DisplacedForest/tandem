@@ -55,6 +55,11 @@ struct NativeCompanionEffectNote: Codable, Equatable, Hashable, Sendable {
     var outcome: String
     var reason: String? = nil
     var action: String? = nil
+    var settled: Bool? = nil
+
+    static let finished: Set<String> = ["done", "done, confirmed by you"]
+
+    var undone: Bool { settled != true && !Self.finished.contains(outcome) }
 }
 
 struct NativeCompanionPending: Codable, Equatable, Hashable, Sendable {
@@ -90,14 +95,10 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dshRevision: String?
     var dsh: Bool?
     var dshOpening: String?
-    var undoneActions: [String]?
-    var effectsTracked: Bool?
     var earlierUndone: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
-        case undoneActions = "undone_actions"
-        case effectsTracked = "effects_tracked"
         case earlierUndone = "earlier_undone"
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
@@ -114,19 +115,31 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var stoppedOnRepairs: Bool { repairs?.closed.isEmpty == false }
 
     func encoded() throws -> Data {
+        let whole = try written()
+        guard whole.count > NativeTaskStore.maximumCheckpointBytes else { return whole }
+        var plain = withoutTracking()
+        plain.earlierUndone = earlierUndone
+        let marked = try plain.written()
+        return marked.count > NativeTaskStore.maximumCheckpointBytes ? try withoutTracking().written() : marked
+    }
+
+    private func written() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(self)
     }
 
-    func workBytes() throws -> Int {
+    private func withoutTracking() -> NativeCompanionCheckpoint {
         var plain = self
-        plain.undoneActions = nil
-        plain.effectsTracked = nil
         plain.earlierUndone = nil
-        for index in plain.effects.indices { plain.effects[index].action = nil }
-        return try plain.encoded().count
+        for index in plain.effects.indices {
+            plain.effects[index].action = nil
+            plain.effects[index].settled = nil
+        }
+        return plain
     }
+
+    func workBytes() throws -> Int { try withoutTracking().written().count }
 
     var outstandingCalls: [NativeTaskGenerationToolCall] {
         guard let index = transcript.lastIndex(where: { $0.role == "assistant" }), let calls = transcript[index].toolCalls else { return [] }
@@ -235,30 +248,25 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         return SHA256.hash(data: Data(body.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    var unresolvedActions: Set<String>? {
-        effectsTracked == true || undoneActions != nil ? Set(undoneActions ?? []) : nil
+    var leftUndone: Bool { earlierUndone == true || finishing == true || effects.contains(where: \.undone) }
+
+    mutating func settle(_ action: String) {
+        for index in effects.indices where effects[index].action == action {
+            effects[index].action = nil
+            effects[index].settled = true
+        }
     }
 
     mutating func note(action: String, _ title: String, _ outcome: String, reason: String? = nil, alreadyDone: Bool = false) {
-        let finished = NativeTaskOutcome.finishedEffects.contains(outcome)
-        if unresolvedActions == nil && (!finished || effects.contains { !NativeTaskOutcome.finishedEffects.contains($0.outcome) }) {
-            earlierUndone = effects.contains { !NativeTaskOutcome.finishedEffects.contains($0.outcome) } ? true : nil
-            effectsTracked = true
-        }
-        if var undone = unresolvedActions {
-            if finished || alreadyDone {
-                undone.remove(action)
-            } else if undone.count < NativeResourcePolicy.companionEffects {
-                undone.insert(action)
-            } else if !undone.contains(action) {
-                earlierUndone = true
-            }
-            undoneActions = undone.isEmpty ? nil : undone.sorted()
-            effectsTracked = true
-        }
-        effects.append(NativeCompanionEffectNote(title: NativeCompanionWorker.cut(title, scalars: NativeCompanionWorker.noteScalars), outcome: outcome,
-                                                 reason: reason.map { NativeCompanionWorker.cut($0, scalars: NativeCompanionWorker.noteScalars) }, action: action))
-        if effects.count > NativeResourcePolicy.companionEffects { effects.removeFirst(effects.count - NativeResourcePolicy.companionEffects) }
+        var added = NativeCompanionEffectNote(title: NativeCompanionWorker.cut(title, scalars: NativeCompanionWorker.noteScalars), outcome: outcome,
+                                              reason: reason.map { NativeCompanionWorker.cut($0, scalars: NativeCompanionWorker.noteScalars) })
+        if alreadyDone { added.settled = true }
+        if added.undone { added.action = action } else { settle(action) }
+        effects.append(added)
+        let over = effects.count - NativeResourcePolicy.companionEffects
+        guard over > 0 else { return }
+        if effects.prefix(over).contains(where: \.undone) { earlierUndone = true }
+        effects.removeFirst(over)
     }
 }
 
@@ -753,14 +761,9 @@ enum NativeCompanionWorker {
         return body
     }
 
-    struct OutcomeReference: Sendable {
-        let task: String
-        let receipts: [String]
-    }
-
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
-                       notices: [String] = [], reference: OutcomeReference? = nil) throws -> NativeTaskStepResult {
+                       notices: [String] = []) throws -> NativeTaskStepResult {
         let title = cut(assignment.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", scalars: NativeResourcePolicy.headingCharacters)
         var done = checkpoint
         done.pending = nil
@@ -779,13 +782,6 @@ enum NativeCompanionWorker {
             var result: [String: Any] = ["kind": "companion_report", "query": assignment, "title": title, "report": body,
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
-            if let reference {
-                let status = NativeTaskOutcome.status(effects: checkpoint.effects.map(\.outcome), undoneActions: checkpoint.unresolvedActions,
-                                                      stopped: stop != nil || checkpoint.earlierUndone == true || checkpoint.finishing == true,
-                                                      notices: !notices.isEmpty)
-                result["outcome"] = NativeTaskOutcome(status: status, summary: summary, task: reference.task, artifact: keep == true ? reference.task : nil,
-                                                      sources: checkpoint.cited(body).count, receipts: lean ? [] : reference.receipts).object
-            }
             if let keep { result["shape"] = NativeCompanionShape.decide(keep: keep, text: body); result["keep"] = keep }
             if let why, !lean { result["why"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(why)) }
             if let stop {
@@ -804,8 +800,12 @@ enum NativeCompanionWorker {
                     continue
                 }
             }
-            return NativeTaskStepResult(state: .completed, checkpoint: try done.encoded(),
-                result: try NativeTaskStore.canonical(result, limit: resultLimit), event: "completed")
+            var saved = try NativeTaskStore.canonical(result, limit: resultLimit)
+            if checkpoint.leftUndone {
+                result["leftUndone"] = true
+                saved = (try? NativeTaskStore.canonical(result, limit: NativeTaskStore.maximumResultBytes)) ?? saved
+            }
+            return NativeTaskStepResult(state: .completed, checkpoint: try done.encoded(), result: saved, event: "completed")
         }
     }
 }
@@ -882,10 +882,6 @@ struct NativeCompanionResultRoom: Equatable, Sendable {
 
 struct NativeCompanionRun {
     let task: NativeTaskRecord
-    func outcomeReference() -> NativeCompanionWorker.OutcomeReference {
-        let receipts = ((try? environment.ledger.records(taskID: task.id)) ?? []).filter { $0.state == .completed }.map(\.digest)
-        return NativeCompanionWorker.OutcomeReference(task: task.id, receipts: receipts)
-    }
     let dot: NativeCompanionTaskPayload
     let context: NativeCompanionWorkerContext
     let environment: NativeCompanionWorkerEnvironment
@@ -1230,14 +1226,10 @@ struct NativeCompanionRun {
         if checkpoint.keep == nil {
             checkpoint.keep = try await classify(checkpoint)
         }
-        let unresolved = checkpoint.effects.filter { note in
-            guard let action = note.action, let undone = checkpoint.unresolvedActions else { return true }
-            return undone.contains(action)
-        }
+        let unresolved = checkpoint.effects.filter { $0.settled != true || $0.reason == NativeCompanionWorker.alreadyHappenedReason }
         let notices = [NativeReadOnlyRun.undone(unresolved.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
                        NativeCompanionWorker.notRunLine(unresolved)].compactMap { $0 }
-        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices,
-                                                reference: outcomeReference())
+        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices)
     }
 
     func classify(_ checkpoint: NativeCompanionCheckpoint) async throws -> Bool {
@@ -1408,8 +1400,7 @@ struct NativeCompanionRun {
                                                                                   companion: nil) + effects)
         let stop = stopped(NativeTaskStop.left, call: call, record: nil, title: title, checkpoint)
         return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text,
-                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop,
-                                                reference: outcomeReference())
+                                                summary: NativeCompanionWorker.handOffLead(title: title) + effects, why: reason, stop: stop)
     }
 
     func answerOutstanding(_ checkpoint: inout NativeCompanionCheckpoint) async throws -> NativeTaskStepResult? {
@@ -1509,11 +1500,7 @@ struct NativeCompanionRun {
                 var requested: String?
                 if case .string(let address)? = arguments["url"] { requested = address.trimmingCharacters(in: .whitespacesAndNewlines) }
                 let value = checkpoint.numbered(raw, definition: definition, requested: requested)
-                if !NativeToolLoop.resultFailed(raw, toolName: definition.name), var undone = checkpoint.unresolvedActions {
-                    undone.remove(actionIdentity(call))
-                    checkpoint.undoneActions = undone.isEmpty ? nil : undone.sorted()
-                    checkpoint.effectsTracked = true
-                }
+                if !NativeToolLoop.resultFailed(raw, toolName: definition.name) { checkpoint.settle(actionIdentity(call)) }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return
             } catch {

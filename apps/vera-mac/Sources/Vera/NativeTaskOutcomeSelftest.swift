@@ -8,72 +8,49 @@ enum NativeTaskOutcomeSelftest {
     static func run() async throws {
         try outcomes()
         try actionTracking()
+        try savedRoom()
         try sameAnswers()
         try endedReplies()
         try await recoveredAction()
         try await recoveredNotices()
         try await recoveredRead()
         try await folderFunctions()
-        try await outcomeReferences()
         try await MainActor.run { try delivery() }
     }
 
-    static func outcomeStatus(_ result: NativeTaskStepResult) throws -> String? {
-        guard let data = result.result, let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let outcome = object["outcome"] as? [String: Any] else { return nil }
-        return outcome["status"] as? String
+    static func left(_ result: NativeTaskStepResult) throws -> Bool {
+        try JSONDecoder().decode(NativeResearchTaskResult.self, from: result.result ?? Data()).leftUndone == true
+    }
+
+    static func left(_ checkpoint: NativeCompanionCheckpoint) throws -> Bool {
+        try left(try NativeCompanionWorker.report(checkpoint, assignment: "Water the beds", text: "Finished the work."))
     }
 
     static func outcomes() throws {
-        let reference = NativeCompanionWorker.OutcomeReference(task: "work-1", receipts: ["digest-1"])
         var checkpoint = NativeCompanionCheckpoint()
         checkpoint.dsh = true
         checkpoint.effects = [NativeCompanionEffectNote(title: "Book the hall", outcome: "done")]
-        let finished = try NativeCompanionWorker.report(checkpoint, assignment: "Plan the seed swap", text: "All planned.", reference: reference)
-        try require(try outcomeStatus(finished) == "finished", "work that did everything is finished")
+        let finished = try NativeCompanionWorker.report(checkpoint, assignment: "Plan the seed swap", text: "All planned.")
+        try require(try NativeTaskStore.object(finished.result ?? Data())["leftUndone"] == nil, "work that did everything saves nothing new")
         var partly = checkpoint
         partly.effects.append(NativeCompanionEffectNote(title: "Print the sheet", outcome: "not done"))
-        try require(try outcomeStatus(try NativeCompanionWorker.report(partly, assignment: "Plan the seed swap", text: "Most of it.", reference: reference)) == "partial",
-                    "work with an action left undone is partly finished, not finished")
-        let stop = NativeTaskStop(reason: NativeTaskStop.left, step: "Email the club")
-        try require(try outcomeStatus(try NativeCompanionWorker.report(checkpoint, assignment: "Plan the seed swap", text: "Left to you.", stop: stop,
-                                                                       reference: reference)) == "partial",
-                    "work that handed a step back is partly finished")
-        var long = NativeCompanionCheckpoint()
-        long.dsh = true
-        let firstAction = NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: "fixture", arguments: #"{"item":1}"#)
-        long.note(action: firstAction, "Update item 1", "declined")
-        for index in 0...NativeResourcePolicy.companionEffects {
-            long.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: "fixture", arguments: "{\"item\":\(index + 2)}"), "Update item \(index + 2)", "done")
-        }
-        try require(long.effects.allSatisfy { $0.outcome == "done" } && long.undoneActions == [firstAction],
-                    "an early declined step has rotated out of the short history, but the run remembers something was left undone")
-        try require(try outcomeStatus(try NativeCompanionWorker.report(long, assignment: "Update every item", text: "Updated them.", reference: reference)) == "partial",
-                    "work that left something undone early in a long run is still partly finished, not finished")
-        let reopenedLong = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: long.encoded())
-        try require(reopenedLong.undoneActions == [firstAction], "history rotation preserves every undone action through saving and reopening")
+        try require(try left(partly), "work with a step left undone is partly finished")
         var early = checkpoint
         early.dsh = nil
         early.finishing = true
-        try require(try outcomeStatus(try NativeCompanionWorker.report(early, assignment: "Plan the seed swap", text: "I ran out of room.", reference: reference)) == "partial",
-                    "older work that stopped early because it ran out of room is partly finished")
-        try require(try outcomeStatus(try NativeDSHWorker.unfinished(finished)) == "partial", "work that ran out of room is partly finished")
-        try require(try outcomeStatus(try NativeCompanionPromise.undone(finished)) == "failed", "work that only promised is failed")
-        let shapes: [(NativeTaskState, NativeTaskOutcome.Status)] = [(.needsDecision, .waiting), (.blocked, .waiting), (.canceled, .canceled),
-                                                                    (.failed, .failed), (.running, .waiting)]
+        try require(try left(early), "older work that stopped early because it ran out of room is partly finished")
+        let shapes: [(NativeTaskState, NativeTaskOutcome)] = [(.needsDecision, .waiting), (.blocked, .waiting), (.canceled, .canceled),
+                                                             (.failed, .failed), (.running, .waiting)]
         for (state, expected) in shapes {
             try require(NativeTaskOutcome.shown(try snapshot(state: state, result: nil)) == expected, "\(state) work reads as \(expected)")
         }
-        let claimed = ["kind": "companion_report", "query": "q", "report": "Done.", "sources": [],
-                       "outcome": NativeTaskOutcome(status: .finished, summary: "Done.", task: "w").object] as [String: Any]
-        let partial = ["kind": "companion_report", "query": "Plan the seed swap", "report": "Most of it.", "sources": [],
-                       "outcome": NativeTaskOutcome(status: .partial, summary: "Most of it.", task: "w").object] as [String: Any]
-        try require(ChatStore.companionTalkPhase(.completed, snapshot: try snapshot(state: .completed, result: partial)) == .partlyFinished
-                    && ChatStore.companionTalkPhase(.completed, snapshot: try snapshot(state: .completed, result: claimed)) == .finished,
+        let claimed = try ended(undone: false)
+        try require(NativeTaskOutcome.shown(claimed) == .finished && NativeTaskOutcome.shown(try ended(undone: true)) == .partial
+                    && NativeTaskOutcome.shown(try ended(undone: false, stop: NativeTaskStop.left)) == .partial,
+                    "only work with nothing undone and no step handed back reads as finished")
+        try require(ChatStore.companionTalkPhase(.completed, snapshot: try ended(undone: true)) == .partlyFinished
+                    && ChatStore.companionTalkPhase(.completed, snapshot: claimed) == .finished,
                     "asking what finished says partly finished for work that left something undone")
-        try require(NativeTaskOutcome.shown(try snapshot(state: .canceled, result: claimed)) == .canceled
-                    && NativeTaskOutcome.shown(try snapshot(state: .needsDecision, result: claimed)) == .waiting,
-                    "a saved finished outcome can't make stopped or waiting work read as finished")
     }
 
     static func actionTracking() throws {
@@ -82,71 +59,68 @@ enum NativeTaskOutcomeSelftest {
         let reordered = identity("garden", "water_bed", #"{ "settings": { "slow": true, "amount": 1 }, "bed": "north" }"#)
         let south = identity("garden", "water_bed", #"{"bed":"south"}"#)
         try require(north == reordered && north != south && north != identity("other", "water_bed", #"{"bed":"north","settings":{"amount":1,"slow":true}}"#),
-                    "action identity uses the service and canonical arguments")
-        try require(identity("garden", "water_bed", "unparsed {") == identity("garden", "water_bed", "unparsed {")
-                    && identity("garden", "water_bed", "unparsed {") != identity("garden", "water_bed", "unparsed ["),
-                    "unparseable arguments keep their raw identity")
-        try require(north != identity("garden", "pull_weeds", #"{"bed":"north","settings":{"amount":1,"slow":true}}"#)
-                    && identity("garden", "water_bed", "unparsed {") != identity("garden", "pull_weeds", "unparsed {"),
-                    "the function separates both parsed and unparseable actions on one service")
-        let reference = NativeCompanionWorker.OutcomeReference(task: "garden-work", receipts: [])
-        func status(_ checkpoint: NativeCompanionCheckpoint) throws -> String? {
-            try outcomeStatus(NativeCompanionWorker.report(checkpoint, assignment: "Water the beds", text: "Finished the work.", reference: reference))
-        }
+                    "a step is told apart by its service and what it was asked to do, not by how that was written")
+        try require(identity("garden", "water_bed", "unparsed {") != identity("garden", "water_bed", "unparsed [")
+                    && identity("garden", "water_bed", "unparsed {") != identity("garden", "pull_weeds", "unparsed {")
+                    && north != identity("garden", "pull_weeds", #"{"bed":"north","settings":{"amount":1,"slow":true}}"#),
+                    "different operations on one service stay separate")
         var checkpoint = NativeCompanionCheckpoint()
         checkpoint.note(action: north, "Water a bed", "declined")
         checkpoint.note(action: south, "Water a bed", "unconfirmed")
         checkpoint.note(action: south, "Water a bed", "done")
-        try require(checkpoint.undoneActions == [north] && (try status(checkpoint)) == "partial",
-                    "success on another action with the same title leaves the declined action undone")
+        try require(checkpoint.effects.filter(\.undone).map(\.action) == [north] && (try left(checkpoint)),
+                    "success on another step with the same title leaves the declined one undone")
         checkpoint.note(action: reordered, "Water the north bed", "done, confirmed by you")
-        let recovered = try checkpoint.encoded()
-        let fields = try NativeTaskStore.object(recovered)
-        let reopened = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: recovered)
-        try require(fields["undone_actions"] == nil && reopened.unresolvedActions == [] && (try status(reopened)) == "finished",
-                    "a recovered action omits the empty set and stays finished after reopening despite the older declined note")
+        let reopened = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: checkpoint.encoded())
+        try require(!(try left(reopened)), "a step that failed and then worked counts as done after saving and reopening")
         for outcome in ["done", "not done"] {
             let old = Data("{\"transcript\":[],\"rounds\":0,\"calls\":0,\"attempt\":\"initial\",\"effects\":[{\"title\":\"Water a bed\",\"outcome\":\"\(outcome)\"}]}".utf8)
             var decoded = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: old)
-            try require(decoded.unresolvedActions == nil && (try status(decoded)) == (outcome == "done" ? "finished" : "partial"),
-                        "older checkpoints without tracked actions use the saved history")
+            try require(try left(decoded) == (outcome == "not done"), "progress saved by an older build goes by its saved steps")
             let encoded = try NativeTaskStore.object(decoded.encoded())
-            let notes = encoded["effects"] as? [[String: Any]]
-            try require(notes?.first?["action"] == nil, "older effect notes omit the absent action identity when re-encoded")
-            try require(encoded["undone_actions"] == nil && encoded["effects_tracked"] == nil && encoded["earlier_undone"] == nil,
-                        "older work re-encodes without new fields")
-            decoded.note(action: south, "Water a bed", "done")
-            if outcome == "not done" {
-                for _ in 0...NativeResourcePolicy.companionEffects { decoded.note(action: south, "Water a bed", "done") }
-                let read = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: decoded.encoded())
-                try require(try status(read) == "partial", "an earlier unidentified failure survives new successes and history rotation")
-            }
+            let note = (encoded["effects"] as? [[String: Any]])?.first
+            try require(encoded["earlier_undone"] == nil && note?["action"] == nil && note?["settled"] == nil, "older progress is saved again without new fields")
+            for _ in 0...NativeResourcePolicy.companionEffects { decoded.note(action: south, "Water a bed", "done") }
+            let read = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: decoded.encoded())
+            try require(read.effects.allSatisfy { $0.outcome == "done" } && (try left(read)) == (outcome == "not done"),
+                        "a step left undone early in a long run is remembered after it leaves the short history")
         }
         var repeated = NativeCompanionCheckpoint()
         repeated.note(action: north, "Water a bed", "done, confirmed by you")
         repeated.note(action: north, "Water a bed", "not done", reason: NativeCompanionWorker.alreadyHappenedReason, alreadyDone: true)
-        let repeatedAgain = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: repeated.encoded())
-        try require(try status(repeatedAgain) == "finished", "asking again for something that already happened leaves nothing undone")
-        var many = NativeCompanionCheckpoint()
-        for index in 0...NativeResourcePolicy.companionEffects {
-            many.note(action: identity("garden", "water_bed", "{\"item\":\(index)}"), "Water a bed", "declined")
-        }
-        let all = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: many.encoded())
-        try require(all.undoneActions?.count == NativeResourcePolicy.companionEffects && all.earlierUndone == true,
-                    "the list of undone actions holds as many as the history, and remembers that there were more")
-        let added = try all.encoded().count - all.workBytes()
-        try require(added < NativeResourcePolicy.companionCheckpointReserveBytes, "tracking fits in the room kept free for bookkeeping: \(added)")
-        var recoveredMany = all
-        for index in 0...NativeResourcePolicy.companionEffects {
-            recoveredMany.note(action: identity("garden", "water_bed", "{\"item\":\(index)}"), "Water a bed", "done")
-        }
-        try require(recoveredMany.undoneActions == nil && (try status(recoveredMany)) == "partial",
-                    "work that left more undone than the list can hold stays partly finished")
+        try require(!(try left(try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: repeated.encoded()))),
+                    "asking again for something that already happened leaves nothing undone")
         var untouched = NativeCompanionCheckpoint()
         untouched.note(action: north, "Water a bed", "done")
-        let untouchedFields = try NativeTaskStore.object(untouched.encoded())
-        try require(untouchedFields["undone_actions"] == nil && untouchedFields["effects_tracked"] == nil,
-                    "work with no undone actions keeps the earlier saved shape")
+        let note = (try NativeTaskStore.object(untouched.encoded())["effects"] as? [[String: Any]])?.first
+        try require(note?.count == 2, "a step that worked the first time is saved as before")
+    }
+
+    static func savedRoom() throws {
+        var full = NativeCompanionCheckpoint()
+        for index in 0...NativeResourcePolicy.companionEffects {
+            full.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: "water_bed", arguments: "{\"item\":\(index)}"), "Water a bed", "declined")
+        }
+        try require(full.effects.count == NativeResourcePolicy.companionEffects && full.effects.allSatisfy(\.undone) && full.earlierUndone == true,
+                    "every refused step still in the history stays undone, so its line is still reported")
+        for spare in [0, 10, 40, 400, 4_000] {
+            var near = full
+            near.transcript = [NativeTaskGenerationMessage(role: "user", content: "")]
+            let filler = NativeTaskStore.maximumCheckpointBytes - spare - (try near.workBytes())
+            near.transcript = [NativeTaskGenerationMessage(role: "user", content: String(repeating: "a", count: filler))]
+            let saved = try near.encoded()
+            try require(try near.workBytes() == NativeTaskStore.maximumCheckpointBytes - spare && saved.count <= NativeTaskStore.maximumCheckpointBytes,
+                        "progress that fits without the tracking always saves: \(spare)")
+            try require(try left(try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: saved)), "and still reads as partly finished: \(spare)")
+        }
+        var long = NativeCompanionCheckpoint()
+        long.effects = [NativeCompanionEffectNote(title: "Water a bed", outcome: "done")]
+        let text = String(repeating: "Water the beds. ", count: 2_400)
+        let whole = try NativeTaskStore.object(try NativeCompanionWorker.report(long, assignment: "Water the beds", text: text).result ?? Data())
+        long.finishing = true
+        var marked = try NativeTaskStore.object(try NativeCompanionWorker.report(long, assignment: "Water the beds", text: text).result ?? Data())
+        try require(marked.removeValue(forKey: "leftUndone") as? Bool == true && (marked as NSDictionary) == (whole as NSDictionary),
+                    "marking work as partly finished changes nothing else in its result")
     }
 
     @MainActor
@@ -170,7 +144,7 @@ enum NativeTaskOutcomeSelftest {
             let reference = try OngoingWorkFixture.reference(conversationID: "garden-recovery", title: "Water the north bed", workerType: "companion",
                                                              state: "completed", result: result)
             let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
-            try require(finished.state == .completed && saved.outcome?.status == (retry ? .finished : .partial)
+            try require(finished.state == .completed && (saved.leftUndone == true) == !retry
                         && card.statusTitle == (retry ? "Work done" : NativeTaskCardPresentation.partlyDoneTitle),
                         "an uncertain write reported absent finishes fully only when the same action succeeds on retry")
             let effects = try harness.effects(id)
@@ -193,8 +167,8 @@ enum NativeTaskOutcomeSelftest {
         let result = try await separate.runUntilSettled()
         let saved = try JSONDecoder().decode(NativeResearchTaskResult.self, from: result.result ?? Data())
         let checkpoint = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: result.checkpoint)
-        try require(saved.outcome?.status == .partial && Set(checkpoint.effects.map(\.title)).count == 1
-                    && Set(checkpoint.effects.map(\.outcome)) == ["done", "declined"] && checkpoint.undoneActions?.count == 1,
+        try require(saved.leftUndone == true && Set(checkpoint.effects.map(\.title)).count == 1
+                    && Set(checkpoint.effects.map(\.outcome)) == ["done", "declined"] && checkpoint.effects.filter(\.undone).count == 1,
                     "different actions with the same title stay separate through approval and decline")
     }
 
@@ -216,9 +190,9 @@ enum NativeTaskOutcomeSelftest {
         let reference = try OngoingWorkFixture.reference(conversationID: "confirmed-garden", title: "Water the north bed", workerType: "companion",
                                                          state: "completed", result: confirmed.result(done))
         let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
-        try require(done.state == .completed && saved.outcome?.status == .finished && card.statusTitle == "Work done"
-                    && !saved.report.contains("Not run:") && confirmed.service.count("water_bed") == 1,
-                    "a timed-out write confirmed by the person and proposed again finishes through conclude without a stale notice")
+        try require(done.state == .completed && saved.leftUndone == nil && card.statusTitle == "Work done"
+                    && saved.report.contains(NativeCompanionWorker.alreadyHappenedReason) && confirmed.service.count("water_bed") == 1,
+                    "a step the person confirmed and the work proposed again is done, and its line still says it already happened")
         for retry in [false, true] {
             var harness = try NativeCompanionHarness(rules: [.networkSends: .act]) { messages in
                 let count = NativeCompanionScriptedModel.toolResults(messages).count
@@ -243,8 +217,8 @@ enum NativeTaskOutcomeSelftest {
             let finished = try await harness.runUntilSettled()
             let result = try JSONDecoder().decode(NativeResearchTaskResult.self, from: finished.result ?? Data())
             let checkpoint = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: finished.checkpoint)
-            try require(checkpoint.effects.contains { $0.reason != nil && $0.action != nil }, "the refused action keeps its reason and identity")
-            try require(finished.state == .completed && result.outcome?.status == (retry ? .finished : .partial)
+            try require(checkpoint.effects.contains { $0.reason != nil && $0.undone == !retry }, "the refused step is undone until it works")
+            try require(finished.state == .completed && (result.leftUndone == true) == !retry
                         && result.report.contains("Not run:") == !retry,
                         "conclude keeps a refusal notice only while the action remains undone")
         }
@@ -280,17 +254,13 @@ enum NativeTaskOutcomeSelftest {
                                                              state: "completed", result: rig.harness.result(done))
             let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
             let finished = variant == "success" || variant == "untracked"
-            try require(done.state == .completed && saved.outcome?.status == (finished ? .finished : .partial)
+            try require(done.state == .completed && (saved.leftUndone == true) == !finished
                         && card.statusTitle == (finished ? "Work done" : NativeTaskCardPresentation.partlyDoneTitle)
                         && saved.report.contains("Not run:") == !finished && service.count("garden_status") == 1,
                         "a retried lookup clears only its own successful result: \(variant)")
             try require(checkpoint.effects.count == (variant == "untracked" ? 0 : 1)
                         && checkpoint.effects.allSatisfy { $0.outcome == "not done" },
                         "a successful read does not add an effects history entry")
-            if variant == "untracked" {
-                try require(checkpoint.unresolvedActions == nil && checkpoint.effectsTracked == nil,
-                            "a read does not start tracking a run that had none")
-            }
         }
     }
 
@@ -322,7 +292,7 @@ enum NativeTaskOutcomeSelftest {
         let finished = try await harness.runUntilSettled()
         let result = try JSONDecoder().decode(NativeResearchTaskResult.self, from: finished.result ?? Data())
         let checkpoint = try JSONDecoder().decode(NativeCompanionCheckpoint.self, from: finished.checkpoint)
-        try require(finished.state == .completed && result.outcome?.status == .partial && checkpoint.unresolvedActions?.count == 1
+        try require(finished.state == .completed && result.leftUndone == true && checkpoint.effects.filter(\.undone).count == 1
                     && checkpoint.effects.contains { $0.outcome == "done" },
                     "a successful trash of the same path cannot resolve a failed folder creation")
     }
@@ -333,8 +303,6 @@ enum NativeTaskOutcomeSelftest {
             var tracked = NativeCompanionCheckpoint()
             tracked.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "garden", function: "water_bed", arguments: "{}"), "Water a bed", "declined")
             var plain = tracked
-            plain.undoneActions = nil
-            plain.effectsTracked = nil
             plain.effects[0].action = nil
             let base = try plain.encoded().count
             let filler = NativeTaskGenerationMessage(role: "user", content: String(repeating: "a", count: NativeCompanionCheckpoint.checkpointCeiling - base - spare))
@@ -347,13 +315,16 @@ enum NativeTaskOutcomeSelftest {
         }
     }
 
+    static func ended(undone: Bool, stop: String? = nil) throws -> NativeTaskSnapshot {
+        var result: [String: Any] = ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": []]
+        if undone { result["leftUndone"] = true }
+        if let stop { result["stop"] = ["reason": stop, "step": "Email the club"] }
+        return try snapshot(state: .completed, result: result)
+    }
+
     static func endedReplies() throws {
-        func ended(_ status: NativeTaskOutcome.Status) throws -> NativeTaskSnapshot {
-            try snapshot(state: .completed, result: ["kind": "companion_report", "query": "Plan the seed swap", "report": "Planned.", "sources": [],
-                                                     "outcome": NativeTaskOutcome(status: status, summary: "Planned.", task: "w").object])
-        }
-        try require(CompanionTalkTools.ended(try ended(.finished)) == CompanionTalkCopy.alreadyFinished
-                    && CompanionTalkTools.ended(try ended(.partial)) == CompanionTalkCopy.alreadyEnded
+        try require(CompanionTalkTools.ended(try ended(undone: false)) == CompanionTalkCopy.alreadyFinished
+                    && CompanionTalkTools.ended(try ended(undone: true)) == CompanionTalkCopy.alreadyEnded
                     && CompanionTalkTools.unstoppable(.finished) == CompanionTalkCopy.alreadyFinished
                     && CompanionTalkTools.unstoppable(.partlyFinished) == CompanionTalkCopy.alreadyEnded,
                     "a stop that arrives after partly finished work ended says it ended, not that it finished")
@@ -368,22 +339,6 @@ enum NativeTaskOutcomeSelftest {
         return try JSONDecoder().decode(NativeTaskSnapshot.self, from: NativeTaskClient.canonical(object))
     }
 
-    static func outcomeReferences() async throws {
-        var harness = try NativeCompanionHarness(rules: [.networkSends: .act], script: NativeDSHSelftest.garden)
-        let id = try harness.create("Check the garden and water the north bed", said: "Check the garden and water the north bed")
-        _ = try await harness.runUntilSettled()
-        let record = try harness.store.get(id)
-        try require(record.state == .completed, "the run finishes: \(record.state)")
-        guard let data = record.result, let result = try? JSONDecoder().decode(NativeResearchTaskResult.self, from: data), let outcome = result.outcome else {
-            throw NativeTaskFixture.Failure.assertion("How work ended: the finished result has an outcome")
-        }
-        let receipts = try harness.environment.ledger.records(taskID: id).filter { $0.state == .completed }.map(\.digest)
-        try require(!receipts.isEmpty, "the run left a receipt for the change it made")
-        try require(outcome.task == id && outcome.receipts == receipts && outcome.sources == result.sources.count,
-                    "the outcome points at the full result and the actual receipts")
-        try require(!outcome.summary.isEmpty && outcome.summary.count <= NativeTaskOutcome.summaryCharacters, "the outcome summary is short")
-    }
-
     @MainActor
     static func delivery() throws {
         let repository = try LocalChatRepository(inMemory: true)
@@ -391,7 +346,7 @@ enum NativeTaskOutcomeSelftest {
         let partial = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "completed", result: [
             "kind": "companion_report", "query": "Compare quiet reading spaces", "title": "Compare quiet reading spaces",
             "report": "Most of it is done.", "summary": "Most of it.", "sources": [],
-            "outcome": NativeTaskOutcome(status: .partial, summary: "Most of it.", task: work.remote).object])
+            "leftUndone": true])
         let message = NativeTaskDelivery.resultMessage(reference: work.reference, snapshot: partial, scheduled: false)
         try require(message?.delivery?.finished == false, "a partly finished result is not delivered as finished")
         let whole = try NativeTaskDeliverySelftest.companionResult(work, report: "All done.", keep: false)
@@ -409,16 +364,16 @@ enum NativeTaskOutcomeSelftest {
                     "the card, the work list, recent activity and the scheduled row all say partly done: \(card.statusTitle), \(row.state), \(recent.state)")
         let done = try NativeTaskProjection.display(reference: work.reference, snapshot: whole).card
         try require(!done.partlyDone && done.statusTitle == "Work done", "finished work still says work done")
-        let completions: [(NativeTaskOutcome.Status, String?, String, InterfaceIcon, OngoingWorkItem.Glyph, String)] = [
-            (.finished, nil, "Work done", .done, .done, "checkmark.circle"),
-            (.partial, nil, "Partly done", .stopped, .partly, "stop.circle"),
-            (.partial, NativeTaskStop.left, "Needs you", .needsYou, .needsYou, "questionmark.circle"),
-            (.partial, NativeTaskStop.declined, "Work stopped", .stopped, .partly, "stop.circle")
+        let completions: [(Bool, String?, String, InterfaceIcon, OngoingWorkItem.Glyph, String)] = [
+            (false, nil, "Work done", .done, .done, "checkmark.circle"),
+            (true, nil, "Partly done", .stopped, .partly, "stop.circle"),
+            (true, NativeTaskStop.left, "Needs you", .needsYou, .needsYou, "questionmark.circle"),
+            (true, NativeTaskStop.declined, "Work stopped", .stopped, .partly, "stop.circle")
         ]
-        for (status, stop, title, icon, glyph, symbol) in completions {
+        for (undone, stop, title, icon, glyph, symbol) in completions {
             var result: [String: Any] = ["kind": "companion_report", "query": "Water the north bed", "report": "Checked the garden.",
-                                         "sources": [], "shape": NativeCompanionShape.answer,
-                                         "outcome": NativeTaskOutcome(status: status, summary: "Checked the garden.", task: "garden-work").object]
+                                         "sources": [], "shape": NativeCompanionShape.answer]
+            if undone { result["leftUndone"] = true }
             if let stop { result["stop"] = ["reason": stop, "step": "Water the north bed"] }
             let reference = try OngoingWorkFixture.reference(conversationID: "garden-icons", title: "Water the north bed", workerType: "companion",
                                                              state: "completed", result: result)

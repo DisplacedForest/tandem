@@ -163,12 +163,14 @@ extension SelfTest {
 
         var oldLeft = leftResult
         oldLeft["stop"] = nil
+        oldLeft["leftUndone"] = nil
         let oldShown = try shown(oldLeft)
         try require(oldShown.card.stop == nil && oldShown.card.milestone == leftSaved.summary && oldShown.artifact != nil
                         && oldShown.card.statusTitle == RefusalCopy.needsYou && oldShown.card.why == leftWhy,
                     "An old step left to you draws as before, with its summary and document: \(oldShown.card.milestone)")
         var oldDeclined = declinedResult
         oldDeclined["stop"] = nil
+        oldDeclined["leftUndone"] = nil
         oldDeclined["shape"] = NativeCompanionShape.answer
         let oldDeclinedShown = try shown(oldDeclined)
         try require(oldDeclinedShown.card.stop == nil && oldDeclinedShown.card.answer?.hasPrefix("Stopped because you declined") == true
