@@ -176,7 +176,7 @@ enum NativeDocumentWorker {
         var checkpoint = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
         let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(checkpoint.messageLeftOut == true ? nil : identity.typed)
         do {
-            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task)
+            return try guarded(try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, identity: try identity.withCurrentRules()), task: task, reading: payload.words != nil)
         } catch is NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
@@ -200,10 +200,10 @@ enum NativeDocumentWorker {
                 return try fail(&checkpoint, code: failure.code, message: NativeTaskWorkerFailures.modelChangedMessage)
             }
             if failure.code == "response_cut_short" {
-                return try guarded(try cutOff(&checkpoint, legacy: Policy(payload.nativeBinding).legacy), task: task)
+                return try guarded(try cutOff(&checkpoint, legacy: Policy(payload.nativeBinding).legacy), task: task, reading: payload.words != nil)
             }
             if let reason = replyReasons[failure.code] {
-                return try guarded(try rejected(&checkpoint, reason: reason, legacy: Policy(payload.nativeBinding).legacy), task: task)
+                return try guarded(try rejected(&checkpoint, reason: reason, legacy: Policy(payload.nativeBinding).legacy), task: task, reading: payload.words != nil)
             }
             if NativeTaskWorkerFailures.retriesAutomatically(failure.code), checkpoint.automaticRetryStep != checkpoint.stepKey {
                 checkpoint.automaticRetryStep = checkpoint.stepKey
@@ -1069,13 +1069,18 @@ enum NativeDocumentWorker {
         return max(1, room / max(1, divisor))
     }
 
-    static func guarded(_ result: NativeTaskStepResult, task: NativeTaskRecord) throws -> NativeTaskStepResult {
+    static func guarded(_ result: NativeTaskStepResult, task: NativeTaskRecord, reading: Bool = false) throws -> NativeTaskStepResult {
         let progress = result.checkpoint.count
         let whole = task.payload.count + progress + (result.result?.count ?? 0) + Policy.jobFrameBytes
         guard progress > NativeTaskStore.maximumCheckpointBytes - Policy.jobFrameBytes || whole > NativeTaskStore.maximumSnapshotBytes else {
             return result
         }
         var kept = (try? JSONDecoder().decode(NativeDocumentCheckpoint.self, from: task.checkpoint)) ?? NativeDocumentCheckpoint()
+        if reading, kept.outline.isEmpty {
+            kept = NativeDocumentCheckpoint()
+            kept.messageLeftOut = true
+            return try Self.progress(kept)
+        }
         kept.oversize = [whole, NativeTaskStore.maximumSnapshotBytes]
         return try fail(&kept, code: "progress_too_large", message: progressTooLargeMessage)
     }

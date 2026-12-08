@@ -46,7 +46,7 @@ enum NativeAskedRequest {
 extension NativeResearchTaskPayload {
     func reading(_ typed: String?) -> NativeResearchTaskPayload {
         guard refusals != nil, let words = NativeAskedRequest.words(typed, beside: query),
-              NativeResourcePolicy.wireCost(words) <= NativeTaskStore.maximumCheckpointBytes - NativeTaskStore.maximumJSONBytes else { return self }
+              NativeResourcePolicy.wireCost(words) <= NativeTaskStore.maximumCheckpointBytes - NativeTaskStore.maximumJSONBytes - 2 * NativeResourcePolicy.jobFrameBytes else { return self }
         var copy = self
         copy.deliverables.append(words)
         copy.words = words

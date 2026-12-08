@@ -168,12 +168,22 @@ enum NativeAskedRequestSelftest {
         let recorder = NativeTaskJobRecorder()
         let active = try harness(repository, recorder)
         try await active.start()
-        let request = try NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: kind).ruling(out: NativeCarriedRefusals(items: [refused]))
-        for size in [430_000, 760_000] {
+        for (size, notes) in [(400_000, 0), (425_000, 240_000), (458_000, 240_000), (760_000, 0)] {
+            let request = try NativeResearchTaskRequest(objective: objective, deliverables: notes == 0 ? [] : [String(repeating: "b", count: notes)], workerType: kind)
+                .ruling(out: NativeCarriedRefusals(items: [refused]))
             let reference = try await active.service.submit(origin: try origin(repository, String(repeating: "a", count: size) + typed), request: request, profile: active.profile)
-            try require(try await active.wait { try active.state(reference) == .completed }, "\(kind) with a \(size) byte message finishes")
+            try require(try await active.wait { try active.state(reference) == .completed }, "\(kind) with a \(size) byte message and \(notes) bytes of notes finishes")
         }
         await active.stop()
+        if kind == "document" {
+            let crowded = NativeTaskStepResult(state: .queued, checkpoint: Data(repeating: 32, count: NativeTaskStore.maximumCheckpointBytes), event: "progress")
+            let task = try NativeTaskStore(database: repository.database).create(workerType: "document",
+                payload: nativeTaskEncoded(NativeResearchTaskPayload(request: NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: "document"))), idempotencyKey: UUID().uuidString)
+            let again = try NativeDocumentWorker.guarded(crowded, task: task, reading: true)
+            let left = try JSONDecoder().decode(NativeDocumentCheckpoint.self, from: again.checkpoint).messageLeftOut
+            try require(again.state == .queued && left == true, "progress that grew too large with the message starts over without it")
+            try require(try NativeDocumentWorker.guarded(crowded, task: task).state == .failed, "without a message it ends as before")
+        }
     }
 
     static func savedRules(_ kind: String) async throws {
