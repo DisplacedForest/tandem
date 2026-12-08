@@ -128,6 +128,7 @@ enum ReplyClaimEveryChatSelftest {
         try await slowDocument()
         for end in DocumentThenNothingTransport.End.allCases { try await documentThenNothing(end) }
         try await openings()
+        try await strayCalls()
         try await cutOffSummary()
         print("  reply claims in every chat OK (ordinary and project chats: the model answers once and its reply stays as written, a real result and a plain answer are untouched, a claimed rule change shows the rule line, documents are kept, also when never closed)")
     }
@@ -276,6 +277,34 @@ enum ReplyClaimEveryChatSelftest {
                 try require(last?.isPartial == true && (kept ? shown == text : shown.hasPrefix(NativeToolLoop.unfinishedLead)),
                             "A closing answer that breaks off keeps a finished document and nothing else: \(shown)")
             }
+        }
+    }
+
+    static func strayCalls() async throws {
+        let header = "vera-artifact id=\"soup\" title=\"Soup\" type=\"markdown\""
+        let garbled = "<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n</function>\n</tool_call>"
+        for text in ["Here it is.<tool_call>:::" + header + "\n" + letterBody + "\n:::", "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::",
+                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>", "Here it is.<tool_call><tool_call>:::" + header + "\n" + letterBody] {
+            let read = Artifact.parse(Artifact.closed(NativeStrayCall.removed(text)))
+            try require(read.clean == "Here it is." && read.artifacts.map(\.content) == [letterBody] && read.artifacts[0].title == "Soup", "A document behind a stray tag opens: \(read)")
+            for end in text.indices {
+                let shown = Artifact.parse(Artifact.arriving(NativeStrayCall.removed(String(text[..<end]), arriving: true))).clean
+                try require("Here it is.".hasPrefix(shown), "No part of a tag shows while it arrives: \(shown)")
+            }
+        }
+        for (text, left) in [(garbled, ""), ("I'll make it." + garbled, "I'll make it."), ("<tool_call>\n<function=Artifacts>\n<parameter=title>\nSoup", ""), ("Tips.<tool_call> Start early.", "Tips. Start early."),
+                             ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("<tool_call>{braces} stay", "{braces} stay")] {
+            try require(NativeStrayCall.removed(text) == left, "Only the model's own words stay: \(NativeStrayCall.removed(text))")
+        }
+        for same in ["```xml\n" + garbled + "\n```", "The `<tool_call>` tag opens it.", ":::" + header + "\n" + garbled + "\n:::", "a < b and <b>bold</b>", "Less than <"] {
+            try require(NativeStrayCall.removed(same) == same, "Quoted tags and other text stay: \(NativeStrayCall.removed(same))")
+        }
+        for place in Place.allCases {
+            let harness = try harness(judged: CompanionTalkBox(0), verdict: { _ in "{\"kind\": \"work\"}" }) { _, _ in Talk.say(garbled) }
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let id = try chat(harness, place)
+            let answer = try await CompanionAskedWorkFixture.send(harness, "Make it.", conversationID: id, typed: true, unfinished: true)
+            try require(answer.text == NativeToolLoop.unfinishedLead + " " + (NativeUnfinishedReason.cutOff.sentence ?? ""), "In \(place.rawValue), a reply that is only a garbled call is an empty one: \(answer.text)")
         }
     }
 

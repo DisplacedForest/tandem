@@ -715,7 +715,6 @@ struct NativeToolLoop: Sendable {
     static let unfinishedLead = "I couldn't finish my reply."
     static let changesHeading = "Changes already made:"
     static let unsureHeading = "These may or may not have gone through, so please check them:"
-    static let nothingChanged = "Nothing was changed."
     static let lookupsHeading = "Lookups that came back:"
     static let excerptsHeading = "Partial source excerpts, not a verified answer:"
     static let declinedMessage = "The user did not approve this call, so it was not run. Do not retry it unless the user asks again."
@@ -913,7 +912,7 @@ struct NativeToolLoop: Sendable {
                                     try await unchanged(used)
                                 }) {
                                     try Task.checkCancellation()
-                                    last = snapshot
+                                    last = snapshot.withoutStrayCalls
                                     for call in snapshot.toolCalls {
                                         let definition = definitions[call.name]
                                         let activity = NativeToolActivity(
@@ -1597,7 +1596,7 @@ struct NativeToolLoop: Sendable {
                     guard snapshot.toolCalls.isEmpty, snapshot.content.utf8.count <= 65536 else {
                         throw NativeToolError.failed(Self.unusableAnswerMessage)
                     }
-                    final = snapshot
+                    final = snapshot.withoutStrayCalls
                     received.set(Self.arrived("", snapshot))
                 }
                 try Task.checkCancellation()
@@ -1622,7 +1621,8 @@ struct NativeToolLoop: Sendable {
     }
 
     static func arrived(_ content: String, _ snapshot: NativeChatStreamSnapshot) -> String {
-        join(content, snapshot.toolCalls.isEmpty && snapshot.finishReason != "stop" ? Artifact.arriving(snapshot.content) : snapshot.content)
+        guard snapshot.toolCalls.isEmpty, snapshot.finishReason != "stop" else { return join(content, snapshot.withoutStrayCalls.content) }
+        return join(content, Artifact.arriving(NativeStrayCall.removed(snapshot.content, arriving: true)))
     }
 
     static func resultFailed(_ value: NativeJSONValue, toolName: String) -> Bool {
@@ -1669,7 +1669,7 @@ struct NativeToolLoop: Sendable {
         if !record.unsure.isEmpty {
             parts.append(Self.unsureHeading + "\n" + Self.listed(record.unsureLines).joined(separator: "\n"))
         }
-        if record.changes.isEmpty && record.unsure.isEmpty { parts.append(kept.map { $0 + " " + NativeCompanionClaim.nothingElse } ?? Self.nothingChanged) }
+        if record.changes.isEmpty, record.unsure.isEmpty, let kept { parts.append(kept) }
         if !record.lookups.isEmpty {
             parts.append(Self.lookupsHeading + "\n" + Self.listed(record.lookupLines).joined(separator: "\n"))
         }

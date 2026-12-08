@@ -163,7 +163,7 @@ enum ReplyClaimPreferenceSelftest {
         let (harness, id) = try open(place, capture: save, reply: { "" })
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true, unfinished: true)
-        try require(answer.text.contains(savedWords + " " + NativeCompanionClaim.nothingElse), "In \(place.rawValue), an empty reply still says what was saved: \(answer.text)")
+        try require(answer.text.hasSuffix(savedWords), "In \(place.rawValue), an empty reply still says what was saved: \(answer.text)")
         try agree(harness, id, answer, place)
     }
 
