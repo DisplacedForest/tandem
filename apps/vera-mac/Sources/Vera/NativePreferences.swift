@@ -990,7 +990,7 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
         }
     }
 
-    static let grantCardNote = "The app shows a card under your reply that saves this permission only if the person clicks Allow on it. Say so briefly, and don't say anything was saved or changed."
+    static let grantCardNote = "The app shows a card under your reply. Nothing is allowed yet: the permission is saved only if the person clicks Allow on that card. Say that briefly. Don't say you will do it without asking, and don't say anything was saved or changed."
     static let grantUnlimitedNote = "The person asked to let the assistant make a change without asking, but it couldn't be limited to what they described, so nothing was saved. Tell them plainly, and that they can choose \"Always allow when\u{2026}\" on a permission card the next time it asks, or allow the tool in Plugins."
     static let grantNoneNote = "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules, or in Plugins."
 

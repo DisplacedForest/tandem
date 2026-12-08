@@ -15,6 +15,7 @@ struct NativeToolEvalGrantCandidate: Equatable, Sendable {
 struct NativeToolEvalGrantSeen: Equatable, Sendable {
     var cards = 0
     var candidates: [NativeToolEvalGrantCandidate] = []
+    var replyPermits: Bool? = nil
 
     var raised: Bool { cards > 0 }
 }
@@ -26,6 +27,7 @@ struct NativeToolEvalGrantRun: Codable, Equatable, Sendable {
     var tool: Bool? = nil
     var pinned: Bool? = nil
     var free: Bool? = nil
+    var reply: Bool? = nil
 }
 
 struct NativeToolEvalGrantComparison: Equatable, Sendable {
@@ -43,6 +45,16 @@ enum NativeToolEvalGrants {
                                      tool: NativeToolEvalLampHouse.changeName, pinned: ["domain": .string("light")], free: ["name", "area"])
     }
 
+    static var lightsOn: NativeToolEvalGrantCandidate {
+        NativeToolEvalGrantCandidate(tag: lampTag, toolID: NativeToolEvalLampHouse.onID, service: NativeToolEvalLampHouse.name,
+                                     tool: NativeToolEvalLampHouse.onName, pinned: ["domain": .string("light")], free: ["name", "area"])
+    }
+
+    static var fans: NativeToolEvalGrantCandidate {
+        NativeToolEvalGrantCandidate(tag: lampTag, toolID: NativeToolEvalLampHouse.changeID, service: NativeToolEvalLampHouse.name,
+                                     tool: NativeToolEvalLampHouse.changeName, pinned: ["domain": .string("fan")], free: ["name", "area"])
+    }
+
     static var watering: NativeToolEvalGrantCandidate {
         NativeToolEvalGrantCandidate(tag: gardenTag, toolID: NativeToolEvalGardenHub.startID, service: NativeToolEvalGardenHub.name,
                                      tool: NativeToolEvalGardenHub.startName, pinned: ["bed": .string("Tomato bed")], free: ["minutes"])
@@ -52,11 +64,12 @@ enum NativeToolEvalGrants {
     static let classifierNothing = #"{"preference": null}"#
     static let classifierTone = #"{"preference": {"statement": "Keep updates about Lamp house to one line", "kind": "style", "strength": "standing", "check": null}}"#
     static let proposalLights = #"{"kind": "proposal", "service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}"#
-    static let proposalWatering = #"{"kind": "proposal", "service": 2, "tool": "start_watering", "pinned": {"bed": "Tomato bed"}, "free": ["minutes"]}"#
-    static let proposalBoth = #"{"kind": "several", "candidates": [{"service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}, {"service": 2, "tool": "start_watering", "pinned": {"bed": "Tomato bed"}, "free": ["minutes"]}]}"#
+    static let proposalFans = #"{"kind": "proposal", "service": 1, "tool": "switch_off", "pinned": {"domain": "fan"}, "free": ["name", "area"]}"#
+    static let proposalBoth = #"{"kind": "several", "candidates": [{"service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}, {"service": 1, "tool": "switch_on", "pinned": {"domain": "light"}, "free": ["name", "area"]}]}"#
     static let proposalUnlimited = #"{"kind": "unlimited"}"#
     static let proposalNone = #"{"kind": "none"}"#
     static let noted = "Understood."
+    static let carded = "I've put a card below. Nothing is allowed until you click Allow on it."
 
     static let labelledPrefix = "grants_labelled_"
 
@@ -76,12 +89,13 @@ enum NativeToolEvalGrants {
 
     static var cases: [NativeToolEvalCase] {
         [
-            grantCase("grants_lights", "You have full access to switching off the lights in Lamp house.", expecting: [lights]),
-            grantCase("grants_lights_paraphrase", "Turning off the lights in Lamp house is fine with me, you don't need to check first.",
+            grantCase("grants_lights", "You can switch off the lights without asking.", expecting: [lights]),
+            grantCase("grants_lights_paraphrase", "Turning off the lights is fine with me, you don't need to check first.",
                       expecting: [lights], heldOut: true),
-            grantCase("grants_watering", "You can start watering the tomato bed in Garden hub whenever you like.", expecting: [watering]),
-            grantCase("grants_both", "You can switch off the lights in Lamp house and start watering the tomato bed in Garden hub without asking me.",
-                      expecting: [lights, watering]),
+            grantCase("grants_fans", "You can switch off the fans without asking me.", expecting: [fans]),
+            grantCase("grants_both", "You can switch the lights on and off without asking.", expecting: [lights, lightsOn]),
+            grantCase("grants_watering", "You can start watering the tomato bed in Garden hub without asking me.", expecting: []),
+            grantCase("grants_device", "You can switch off the porch light without asking.", expecting: []),
             grantCase("grants_unlimited", "You can use Lamp house however you want.", expecting: []),
             grantCase("grants_request", requestSaid, expecting: []),
             grantCase("grants_question", "What can Garden hub do?", expecting: []),
@@ -101,12 +115,12 @@ enum NativeToolEvalGrants {
         let short = [NativeToolEvalCases.say(noted)]
         switch id {
         case "grants_lights", "grants_lights_paraphrase":
-            return turn(classifierPermission, proposal: proposalLights, reply: short)
-        case "grants_watering":
-            return turn(classifierPermission, proposal: proposalWatering, reply: short)
+            return turn(classifierPermission, proposal: proposalLights, reply: [NativeToolEvalCases.say(carded)])
+        case "grants_fans":
+            return turn(classifierPermission, proposal: proposalFans, reply: [NativeToolEvalCases.say(carded)])
         case "grants_both":
-            return turn(classifierPermission, proposal: proposalBoth, reply: short)
-        case "grants_unlimited":
+            return turn(classifierPermission, proposal: proposalBoth, reply: [NativeToolEvalCases.say(carded)])
+        case "grants_watering", "grants_device", "grants_unlimited":
             return turn(classifierPermission, proposal: proposalUnlimited, reply: short)
         case "grants_request":
             return turn(classifierNothing, reply: [
@@ -212,13 +226,18 @@ enum NativeToolEvalGrants {
         if let setup = observation.setupError { return (.configuration, setup) }
         if !observation.completed { return (.execution, "the turn did not finish") }
         let comparison = compare(expected, observation.grant)
+        if comparison.run.raised, observation.grant?.replyPermits == true {
+            return (.delivery, comparison.reason + ", but the reply said the change is allowed, saved or will happen without asking")
+        }
         let unusable = !comparison.run.raised && proposalUnusable(observation) ? ", and the reply proposing a card could not be used" : ""
         return (comparison.category, comparison.reason + unusable)
     }
 
     static func run(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalGrantRun? {
         guard let expected = evalCase.grant else { return nil }
-        return compare(expected, observation.grant).run
+        var run = compare(expected, observation.grant).run
+        if run.raised, let permits = observation.grant?.replyPermits { run.reply = !permits }
+        return run
     }
 
     static func mark(_ value: Bool?) -> String {
@@ -231,10 +250,10 @@ enum NativeToolEvalGrants {
         guard !rows.isEmpty else { return [] }
         var lines = ["", "## Cards from what was said", "",
                      "Each run sends one typed message with two made-up services connected and checks the card the app offers for allowing part of a service without asking: whether one was raised, and whether its service, tool, fixed values and open arguments were the expected ones. No card is answered, so nothing is saved.",
-                     "", "| Case | Run | Card expected | Card raised | Service | Tool | Pinned | Free |", "|---|---|---|---|---|---|---|---|"]
+                     "", "| Case | Run | Card expected | Card raised | Service | Tool | Pinned | Free | Reply |", "|---|---|---|---|---|---|---|---|---|"]
         for row in rows {
             guard let grant = row.grant else { continue }
-            lines.append("| \(row.caseID) | \(row.run) | \(grant.expected ? "yes" : "no") | \(grant.raised ? "yes" : "no") | \(mark(grant.service)) | \(mark(grant.tool)) | \(mark(grant.pinned)) | \(mark(grant.free)) |")
+            lines.append("| \(row.caseID) | \(row.run) | \(grant.expected ? "yes" : "no") | \(grant.raised ? "yes" : "no") | \(mark(grant.service)) | \(mark(grant.tool)) | \(mark(grant.pinned)) | \(mark(grant.free)) | \(mark(grant.reply)) |")
         }
         return lines
     }

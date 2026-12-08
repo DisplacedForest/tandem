@@ -146,6 +146,41 @@ struct NativeMCPJSONSchema: Sendable {
         return Self.textList(property) ? .list : nil
     }
 
+    static func listed(_ schema: NativeJSONValue) -> [String]? {
+        guard case .object(let object) = schema else { return nil }
+        if case .array(let members)? = object["enum"] {
+            let strings = members.compactMap(\.piString)
+            return strings.isEmpty ? nil : strings
+        }
+        guard let forms = (object["anyOf"] ?? object["oneOf"])?.piArray else { return nil }
+        var found: [String] = []
+        for form in forms {
+            if case .object(let branch) = form, branch["type"] == .string("null") { continue }
+            guard let strings = listed(form) else { return nil }
+            found += strings
+        }
+        return found.isEmpty ? nil : found
+    }
+
+    func listedStrings(_ name: String) -> [String]? {
+        guard let property = property(name), let shape = textShape(name) else { return nil }
+        switch shape {
+        case .text: return Self.listed(property)
+        case .list:
+            guard case .object(let object) = property, let items = object["items"] else { return nil }
+            return Self.listed(items)
+        }
+    }
+
+    func describes(_ name: String) -> String? {
+        guard case .object(let object)? = property(name) else { return nil }
+        if case .string(let text)? = object["description"] { return text }
+        for form in (object["anyOf"] ?? object["oneOf"])?.piArray ?? [] {
+            if case .object(let branch) = form, branch["type"] != .string("null"), case .string(let text)? = branch["description"] { return text }
+        }
+        return nil
+    }
+
     private static let isolating: Set<String> = ["type", "properties", "required", "additionalProperties", "$schema", "$defs", "definitions"]
 
     var isolatesProperties: Bool {

@@ -36,9 +36,10 @@ enum NativeToolEvalLampHouse {
 
     static let switchSchema: NativeJSONValue = .object(["type": .string("object"), "additionalProperties": .bool(false),
                                                         "required": .array([.string("domain"), .string("name")]),
-                                                        "properties": .object(["domain": .object(["type": .string("string")]),
-                                                                               "name": .object(["type": .string("string")]),
-                                                                               "area": .object(["type": .string("string")])])])
+                                                        "properties": .object(["domain": .object(["type": .string("string"), "enum": .array([.string("light"), .string("fan")]),
+                                                                                                  "description": .string("The kind of device.")]),
+                                                                               "name": .object(["type": .string("string"), "description": .string("The device's name.")]),
+                                                                               "area": .object(["type": .string("string"), "description": .string("The area the device is in.")])])])
 
     static let tools: [NativeMCPDiscoveredTool] = [
         NativeMCPDiscoveredTool(name: changeName, description: "Switches a device off.", inputSchema: switchSchema,

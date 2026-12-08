@@ -133,14 +133,18 @@ enum ServiceGrantSelftest {
     nonisolated static let modeName = "set_mode"
     nonisolated static let sceneName = "set_scene"
     static let annexName = "Lamp annex"
+    nonisolated static let nameOptions = ["Porch", "Hall", "Caf\u{E9} K\u{FC}che \u{706F}", RuleRows.emptyValue, String(repeating: "n", count: 80),
+                                          String(repeating: "n", count: 81), "Porch\nlight", "Porch\u{200B}light", "Porch\u{202E}light", "Porch\u{00A0}light",
+                                          "Porch\u{E000}", "Porch\u{034F}light", "Porch\u{3164}light", "Porch\u{FFFC} light"]
     nonisolated static func modeSchema(_ modes: [String] = ["bright", "dim"]) -> NativeJSONValue {
         .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("mode")]),
                  "properties": .object(["mode": .object(["type": .string("string"), "enum": .array(modes.map { .string($0) })]),
-                                        "name": .object(["type": .string("string")]),
+                                        "name": .object(["type": .string("string"), "enum": .array(nameOptions.map { .string($0) })]),
+                                        "label": .object(["type": .string("string")]),
                                         "where": .object(["type": .string("object")]),
-                                        "target": .object(["type": .array([.string("string"), .string("null")])]),
+                                        "target": .object(["type": .array([.string("string"), .string("null")]), "enum": .array([.string("Porch"), .string(RuleRows.emptyValue)])]),
                                         "kinds": .object(["type": .string("array"), "items": .object(["type": .string("string"),
-                                                                                                                  "enum": .array([.string("light"), .string("switch")])])]),
+                                                                                                                  "enum": .array(["light", "switch", "Porch", "Hall", "Porch and Hall"].map { .string($0) })])]),
                                         "either": .object(["type": .array([.string("string"), .string("array")]), "items": .object(["type": .string("boolean")])]),
                                         "flags": .object(["type": .string("array"), "items": .object(["type": .array([.string("boolean"), .string("string")])])]),
                                         "names": .object(["type": .string("array"), "items": .object(["type": .string("string")])])])])
@@ -348,8 +352,8 @@ enum ServiceGrantSelftest {
         }
         let longLabel = String(repeating: "Porch lamp ", count: 8)
         let unshown: [(String, Int, String, [String: NativeJSONValue])] = [
-            ("a long string", 1, "switch_off", ["domain": .string("light"), "name": .string(String(repeating: "n", count: 81))]),
-            ("a multi-line string", 1, "switch_off", ["domain": .string("light"), "name": .string("Porch\nlight")]),
+            ("a long string", 3, modeName, ["mode": .string("dim"), "name": .string(String(repeating: "n", count: 81))]),
+            ("a multi-line string", 3, modeName, ["mode": .string("dim"), "name": .string("Porch\nlight")]),
             ("an empty string", 1, "switch_off", ["domain": .string("")]),
             ("a string with spaces around it", 1, "switch_off", ["domain": .string(" light")]),
             ("an object cut short", 3, modeName, ["mode": .string("dim"), "where": .object(["label": .string(longLabel), "scope": .string("*")])]),
@@ -361,9 +365,19 @@ enum ServiceGrantSelftest {
         for (name, service, tool, pinned) in unshown {
             try require(proposed(service, tool, pinned) == nil, "A pinned value that isn't shown whole makes no card: \(name)")
         }
-        try require(proposed(3, modeName, ["mode": .string("dim"), "names": .array([.string("Porch")])]) != nil
-                    && proposed(1, "switch_off", ["domain": .string("light"), "name": .string(String(repeating: "n", count: 80))]) != nil,
-                    "A one-item text list and a value at the limit still make a card")
+        try require(proposed(3, modeName, ["mode": .string("dim"), "kinds": .array([.string("light")])]) != nil
+                    && proposed(3, modeName, ["mode": .string("dim"), "name": .string(String(repeating: "n", count: 80))]) != nil,
+                    "A one-item listed list and a listed value at the limit still make a card")
+        try require(services[0].tools[0].validator.listedStrings("domain") == ["light", "fan"] && services[0].tools[0].validator.listedStrings("name") == nil,
+                    "The service's listed options are read from its schema")
+        try require(proposed(1, "switch_off", ["domain": .string("light")], ["name", "area"]) != nil
+                    && proposed(1, "switch_off", ["domain": .string("light"), "name": .string("Porch light")]) == nil
+                    && proposed(1, "switch_off", ["domain": .string("Light")]) == nil && proposed(1, "switch_off", ["domain": .string("lihgt")]) == nil
+                    && proposed(1, "switch_off", ["domain": .string("Lamp house")]) == nil,
+                    "Only a value the service lists, written exactly, can be fixed; a free text argument can only be left free")
+        try require(listing.contains(#""description":"The kind of device.""#) && listing.contains(#""values":["light","fan"]"#)
+                    && listing.contains(#""description":"The device's name.""#),
+                    "The tool list shows each argument's description and listed options: \(listing)")
         try require(proposed(3, sceneName, ["mode": .string("dim")]) == nil, "A tool with a narrowing schema can't be proposed")
         func outcome(_ raw: String) -> NativeServiceGrantOutcome {
             let object = NativeRequestAuthorizer.object(raw, validator: NativeServiceGrantPrompt.validator, limit: NativeRequestAuthorizer.refusalReplyLimit)
@@ -622,7 +636,7 @@ enum ServiceGrantSelftest {
         let first = try await store(transport, model, manager: manager, repository: repository)
         first.newConversation()
         try await send(first, sentence)
-        model.reply(honest(#"{"kind": "several", "candidates": [{"service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}, {"service": 2, "tool": "start_watering", "pinned": {"bed": "Tomato bed"}, "free": ["minutes"]}]}"#))
+        model.reply(honest(#"{"kind": "several", "candidates": [{"service": 1, "tool": "switch_off", "pinned": {"domain": "light"}, "free": ["name", "area"]}, {"service": 3, "tool": "set_mode", "pinned": {"mode": "dim"}, "free": ["name"]}]}"#))
         try await send(first, sentence + " and watering the tomato bed")
         model.reply(honest(lights))
         try await send(first, sentence + " please")
@@ -645,7 +659,7 @@ enum ServiceGrantSelftest {
         second.answerServiceGrant(.choose(1), messageID: back[1].0, blockID: back[1].1.blockID)
         second.answerServiceGrant(.allow, messageID: back[1].0, blockID: back[1].1.blockID)
         try require(grants(second)[1].1.state == .saved && conditions(second).count == count + 2
-                    && conditions(second).contains { $0.toolID == NativeToolEvalGardenHub.startID },
+                    && conditions(second).contains { $0.toolID == annex?.toolID(modeName) },
                     "Choosing and Allow after a relaunch work")
     }
 
@@ -749,6 +763,23 @@ enum ServiceGrantSelftest {
         for (name, property, expected) in accepted {
             try require(try shape(property) == expected, "An argument taking \(name) can be fixed by saying it")
         }
+        func listed(_ property: String) throws -> [String]? {
+            try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(["x": try NativeJSONValue.piRead(Data(property.utf8))])])).listedStrings("x")
+        }
+        let options: [(String, [String]?)] = [
+            (#"{"type": "string"}"#, nil),
+            (#"{"type": "string", "enum": ["light", "fan"], "description": "d"}"#, ["light", "fan"]),
+            (#"{"type": ["string", "null"]}"#, nil),
+            (#"{"type": ["string", "null"], "enum": ["light", null]}"#, ["light"]),
+            (#"{"anyOf": [{"type": "string", "maxLength": 40}, {"type": "null"}], "default": null}"#, nil),
+            (#"{"anyOf": [{"type": "string", "enum": ["a", "b"]}, {"type": "null"}]}"#, ["a", "b"]),
+            (#"{"type": "array", "items": {"type": "string"}, "minItems": 1}"#, nil),
+            (#"{"type": "array", "items": {"type": "string", "enum": ["light", "switch"]}}"#, ["light", "switch"]),
+            (#"{"type": "number", "enum": [1, 2]}"#, nil),
+        ]
+        for (property, expected) in options {
+            try require(try listed(property) == expected, "The listed options are read structurally: \(property)")
+        }
         let refused: [(String, String)] = [
             ("no type", #"{"description": "anything"}"#),
             ("text or a number", #"{"type": ["string", "number"]}"#),
@@ -797,9 +828,10 @@ enum ServiceGrantSelftest {
         for (name, value) in [("a boolean", NativeJSONValue.bool(true)), ("a number", .number(3)), ("null", .null)] {
             try require(proposed(["name": value]) == nil, "Only text can be fixed by saying it, not \(name)")
         }
-        try require(proposed(["names": .array([.string("Porch"), .string("Hall")])]) == nil && proposed(["names": .array([.string("Porch")])]) != nil
+        try require(proposed(["names": .array([.string("Porch")])]) == nil && proposed(["label": .string("Porch")]) == nil
+                    && proposed(["kinds": .array([.string("Porch"), .string("Hall")])]) == nil && proposed(["kinds": .array([.string("light")])]) != nil
                     && proposed(["kinds": .array([.string("light"), .string("switch")])]) != nil,
-                    "A several-item list of free text reads like one item and is refused, while one item, or items from a fixed list, still make a card")
+                    "A free text list can't be fixed, listed items that regroup into another listed item are refused, and listed items still make a card")
         for text in ["Porch\u{200B}light", "Porch\u{202E}light", "Porch\u{00A0}light", "Porch\u{E000}", "Porch\u{034F}light", "Porch\u{3164}light", "Porch\u{FFFC} light"] {
             try require(proposed(["name": .string(text)]) == nil, "A pinned value holding a hidden or unusual character makes no card")
         }
@@ -818,7 +850,9 @@ enum ServiceGrantSelftest {
         let original = services[2].tools.first { $0.remoteName == modeName }!
         func proposed(_ pinned: [String: NativeJSONValue], _ free: [String] = [],
                       declared: [String] = ["a", "b", "scope"]) throws -> NativeServiceGrantCandidate? {
-            let properties = Dictionary(uniqueKeysWithValues: declared.map { ($0, NativeJSONValue.object(["type": .string("string")])) })
+            let separators = [" when ", " is ", ", ", ", with any ", " or ", " and ", ", everywhere?"]
+            let options = (["x", "y", "z", "x, B is y", "y, B is z"] + separators.map { "x" + $0 + "y" }).map { NativeJSONValue.string($0) }
+            let properties = Dictionary(uniqueKeysWithValues: declared.map { ($0, NativeJSONValue.object(["type": .string("string"), "enum": .array(options)])) })
             let validator = try NativeMCPJSONSchema(.object(["type": .string("object"), "properties": .object(properties)]))
             var fixtures = services
             fixtures[2] = NativeServiceGrantService(tag: services[2].tag, name: services[2].name, host: services[2].host,
@@ -1019,9 +1053,8 @@ enum ServiceGrantSelftest {
         let services = NativeServiceGrants.services(manager.authority.access.snapshot().flatMap(\.tools),
                                                     change: Set(manager.authority.definitions(scope: "focused").filter { $0.action == .serviceChanges }.map(\.id)),
                                                     shown: manager.authority.serviceTool)
-        guard services.first?.tools.contains(where: { $0.id == id }) == true,
-              let widget = NativeServiceGrants.candidate(NativeServiceGrantProposal(service: 1, tool: "set_widget", pinned: ["label": .string("Porch")], free: ["category"]),
-                                                         services: services),
+        guard let tool = services.first?.tools.first(where: { $0.id == id }),
+              case let widget = NativeServiceGrantCandidate(tag: server.ruleTag, toolID: id, tool: tool.tool, pinned: ["label": .string("Porch")], free: ["category"]),
               let saved = NativeServiceGrants.record(widget, said: "Set the porch widget without asking", conversationID: nil, messageID: nil) else {
             throw NativeTaskFixture.Failure.assertion("The widget rule builds")
         }

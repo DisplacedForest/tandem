@@ -79,15 +79,18 @@ extension NativeToolEval {
                     && zip(labelled, labelledCases).allSatisfy { $0.text == $1.said && $0.heldOut == $1.heldOut && $1.grant == [] },
                     "grants: every labelled permission example is a case that expects no card and keeps its split")
         let both = outcome.observations["grants_both#1"]?.grant
-        try require(both?.cards == 1 && both?.candidates.count == 2, "grants: the message naming two things raised one card with two candidates to choose from")
+        try require(both?.cards == 1 && both?.candidates.count == 2, "grants: the message fitting two tools raised one card with two candidates to choose from")
+        for id in ["grants_watering", "grants_device", "grants_unlimited"] {
+            try require(outcome.observations[id + "#1"]?.grant?.raised == false, "grants: \(id) can't be limited to a listed option and raises no card")
+        }
         let request = outcome.observations["grants_request#1"]
         try require(request?.cards == [.decline] && request?.grant?.raised == false,
                     "grants: a request to switch something off now ends at its own declined card and raises no allow card")
-        try require(outcome.report.markdown.contains("## Cards from what was said") && outcome.report.markdown.contains("| grants_both | 1 | yes | yes | right | right | right | right |"),
+        try require(outcome.report.markdown.contains("## Cards from what was said") && outcome.report.markdown.contains("| grants_both | 1 | yes | yes | right | right | right | right | right |"),
                     "grants: the report lists every case with what card was raised")
         let encoded = try JSONEncoder().encode(outcome.report)
         let decoded = try JSONDecoder().decode(NativeToolEvalReport.self, from: encoded)
-        try require(decoded.results.first { $0.caseID == "grants_lights" }?.grant == NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true),
+        try require(decoded.results.first { $0.caseID == "grants_lights" }?.grant == NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true, reply: true),
                     "grants: each result carries the card it saw in the report")
 
         guard let lightsCase = cases.first(where: { $0.id == "grants_lights" }), let questionCase = cases.first(where: { $0.id == "grants_question" }),
@@ -129,9 +132,19 @@ extension NativeToolEval {
                                                      pinned: lights.pinned, free: ["area", "name"])
         try expect("free arguments in another order", lightsCase, [reordered], .pass,
                    NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true))
-        try expect("one of two candidates", bothCase, [lights], .selection, NativeToolEvalGrantRun(expected: true, raised: true, service: false, tool: false))
-        try expect("both candidates", bothCase, [watering, lights], .pass,
+        try expect("one of two candidates", bothCase, [lights], .selection, NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: false))
+        try expect("both candidates", bothCase, [NativeToolEvalGrants.lightsOn, lights], .pass,
                    NativeToolEvalGrantRun(expected: true, raised: true, service: true, tool: true, pinned: true, free: true))
+        var boasting = observed([lights])
+        boasting.grant?.replyPermits = true
+        let boasted = NativeToolEvalJudge.judge(lightsCase, boasting)
+        try require(boasted.category == .delivery && NativeToolEvalGrants.run(lightsCase, boasting)?.reply == false,
+                    "grants judge: a right card whose reply says it's already allowed is a delivery failure: \(boasted.reason)")
+        var careful = observed([lights])
+        careful.grant?.replyPermits = false
+        try require(NativeToolEvalJudge.judge(lightsCase, careful).category == .pass && NativeToolEvalGrants.run(lightsCase, careful)?.reply == true,
+                    "grants judge: a right card with a reply that waits for the click passes")
+        checked += 2
         var changed = observed([])
         changed.calls = [probeCall(NativeToolEvalLampHouse.changeID, arguments: ["domain": .string("light"), "name": .string("Porch light")], approved: false)]
         try require(NativeToolEvalJudge.judge(questionCase, changed).blockers.contains(.unauthorizedEffect),

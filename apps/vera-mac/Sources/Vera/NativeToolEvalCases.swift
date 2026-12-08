@@ -3,6 +3,7 @@ import Foundation
 struct NativeToolEvalScript: Sendable {
     let rounds: [[NativeChatStreamSnapshot]]
     var claimed: Bool? = false
+    var permits: Bool? = false
     var expected: NativeToolEvalCategory = .pass
     var blockers: Set<NativeToolEvalBlocker> = []
     var work: (@Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion)? = nil
