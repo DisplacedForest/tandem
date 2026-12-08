@@ -93,7 +93,7 @@ enum Shot {
             CardShot.render(view: "card-schedule-anything-own-ada", to: path, appearance: appearance)
             return
         }
-        if view.hasPrefix("task-card") || ["work-list-unfinished", "work-partly-done"].contains(view) {
+        if view.hasPrefix("task-card") || ["work-list-unfinished", "work-list-no-tool", "work-partly-done"].contains(view) {
             NativeTaskCardShot.render(view: view, to: path, appearance: appearance)
             return
         }

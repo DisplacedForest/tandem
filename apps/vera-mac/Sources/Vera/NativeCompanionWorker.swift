@@ -772,7 +772,7 @@ enum NativeCompanionWorker {
 
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
-                       notices: [String] = []) throws -> NativeTaskStepResult {
+                       notices: [String] = [], usedNoTool: Bool = false) throws -> NativeTaskStepResult {
         let title = cut(assignment.split(whereSeparator: \.isNewline).first.map(String.init) ?? "", scalars: NativeResourcePolicy.headingCharacters)
         var done = checkpoint
         done.pending = nil
@@ -792,6 +792,10 @@ enum NativeCompanionWorker {
                                          "summary": summary, "sources": checkpoint.cited(body), "effects": effects]
             if let weather = checkpoint.weatherResult { result["weatherResult"] = weather }
             if let keep { result["shape"] = NativeCompanionShape.decide(keep: keep, text: body); result["keep"] = keep }
+            if usedNoTool {
+                result["shape"] = NativeCompanionShape.answer
+                result["usedNoTool"] = true
+            }
             if let why, !lean { result["why"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(why)) }
             if let stop {
                 let kept = lean ? NativeTaskStop(reason: stop.reason, step: cut(stop.step, scalars: NativeResourcePolicy.companionDecisionScalars), earlier: stop.earlier.map { cut($0, scalars: NativeResourcePolicy.companionDecisionScalars) }) : stop
@@ -1232,14 +1236,16 @@ struct NativeCompanionRun {
         return try await conclude(&checkpoint, text: fallback)
     }
 
-    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil, correction: String? = nil) async throws -> NativeTaskStepResult {
+    func conclude(_ checkpoint: inout NativeCompanionCheckpoint, text: String, stop: NativeTaskStop? = nil, correction: String? = nil,
+                  usedNoTool: Bool = false) async throws -> NativeTaskStepResult {
         if checkpoint.keep == nil {
             checkpoint.keep = try await classify(checkpoint)
         }
         let unresolved = checkpoint.effects.filter { $0.settled != true || $0.reason == NativeCompanionWorker.alreadyHappenedReason }
         let notices = [NativeReadOnlyRun.undone(unresolved.filter { $0.outcome == NativeReadOnlyRun.outcome }.map(\.title)),
                        NativeCompanionWorker.notRunLine(unresolved), correction].compactMap { $0 }
-        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices)
+        return try NativeCompanionWorker.report(checkpoint, assignment: dot.assignment, text: text, keep: checkpoint.keep, stop: stop, notices: notices,
+                                                usedNoTool: usedNoTool && checkpoint.keep != true)
     }
 
     func classify(_ checkpoint: NativeCompanionCheckpoint) async throws -> Bool {
