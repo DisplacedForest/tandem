@@ -76,7 +76,7 @@ struct WorkDocument: Equatable, Identifiable {
         }
         guard let reference, let shown else { return nil }
         let text = reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
-        let ended = [.stopped, .failed, .needsInput].contains(shown.card.status)
+        let ended = [.stopped, .failed].contains(shown.card.status)
         return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: shown.card.title, text: text, sources: [],
                             finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
     }
@@ -129,7 +129,7 @@ extension ChatStore {
     func hasWrittenDocument(card value: String) -> Bool {
         guard let id = UUID(uuidString: value), let reference = nativeTaskReferences.first(where: { $0.id == id }),
               let checkpoint = reference.snapshot?.checkpoint else { return false }
-        return WorkDocument.writtenSections(checkpoint) > 0
+        return checkpoint.outline.indices.contains { WorkDocument.body($0, in: checkpoint) != nil }
     }
 
     func closeWorkDocument() { openWorkDocument = nil }

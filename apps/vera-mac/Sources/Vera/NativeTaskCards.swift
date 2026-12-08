@@ -123,7 +123,7 @@ struct NativeTaskCardView: View {
                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                 }
             }
-            if let onOpen, !isApproval, question == nil, !card.canCancel, card.status != .completed {
+            if let onOpen, opensAlone {
                 Button(WorkDocument.openTitle, action: onOpen)
                     .buttonStyle(ConversationButtonStyle(kind: .secondary))
             }
@@ -160,6 +160,12 @@ struct NativeTaskCardView: View {
         if underHeading != card.milestone { return .literal(underHeading) }
         let spoken = Self.spokenMilestone(card.milestone, companionThread: companionThread)
         return spoken == card.milestone ? card.milestoneLine : .literal(spoken)
+    }
+
+    private var opensAlone: Bool {
+        guard !isApproval, card.status != .completed, card.status != .needsInput, !card.canCancel else { return false }
+        guard let question else { return true }
+        return card.status == .stopping && question.decline == nil
     }
 
     private var question: CardQuestion? {
@@ -225,7 +231,7 @@ struct NativeDisplayBlocksView: View {
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
                         companionThread: companionThread && !Self.documentCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
-                        onOpen: shown.card.isDocument && (shown.card.canCancel || canOpenDocument(card.id)) ? onOpenDocument.map { action in { action(card.id) } } : nil)
+                        onOpen: shown.card.isDocument && (shown.card.canCancel || (shown.card.status != .completed && canOpenDocument(card.id))) ? onOpenDocument.map { action in { action(card.id) } } : nil)
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {

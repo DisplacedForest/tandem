@@ -30,8 +30,8 @@ enum NativeToolEvalStopPartway {
     }
 
     static func stop(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, until end: ContinuousClock.Instant,
-                     after count: Int? = sections) async -> Bool {
-        guard let count else { return false }
+                     after count: Int? = sections) async -> UUID? {
+        guard let count else { return nil }
         while ContinuousClock.now < end {
             store.reloadNativeTaskReferences()
             let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
@@ -40,13 +40,13 @@ enum NativeToolEvalStopPartway {
             }
             if let ready = writing.first(where: { written($0, repository) >= count }) {
                 store.cancelNativeTask(ready.id.uuidString)
-                print("tool-eval: stopped a document after \(written(ready, repository)) written sections")
-                return true
+                print("tool-eval: asked a document to stop after \(written(ready, repository)) written sections")
+                return ready.id
             }
-            if !references.isEmpty, writing.isEmpty { return false }
+            if !references.isEmpty, writing.isEmpty { return nil }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        return false
+        return nil
     }
 
     static func ended(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, until end: ContinuousClock.Instant) async -> Bool {
@@ -62,8 +62,13 @@ enum NativeToolEvalStopPartway {
     static func delivery(_ store: ChatStore, repository: LocalChatRepository, conversationID: String,
                          deadline: Duration) async -> (settled: Bool, stopped: Bool) {
         let end = ContinuousClock.now.advanced(by: deadline)
-        if await stop(store, repository: repository, conversationID: conversationID, until: end) {
-            return (await ended(store, repository: repository, conversationID: conversationID, until: end), true)
+        if let asked = await stop(store, repository: repository, conversationID: conversationID, until: end) {
+            let settled = await ended(store, repository: repository, conversationID: conversationID, until: end)
+            let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
+            if references.first(where: { $0.id == asked }).map({ NativeToolEvalRunner.state($0, repository) == .canceled }) == true {
+                return (settled, true)
+            }
+            print("tool-eval: the document was not stopped, so the run waits for it as usual")
         }
         let left = max(Duration.zero, ContinuousClock.now.duration(to: end))
         return (await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: left), false)
