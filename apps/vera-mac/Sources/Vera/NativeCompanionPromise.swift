@@ -92,7 +92,7 @@ struct NativeCompanionPromiseCheck: Sendable {
         }
     }
 
-    private func asked(_ messages: [NativeChatMessage]) async throws -> String? {
+    func asked(_ messages: [NativeChatMessage]) async throws -> String? {
         let judge = judge
         do {
             return try await NativeInferenceDeadline.run(seconds: NativeCompanionPromise.judgeSeconds) { try await judge(messages) }
@@ -135,7 +135,7 @@ extension NativeCompanionRun {
     func settle(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
         guard untouched(checkpoint), NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.answer,
               try await promised(checkpoint, text: text) else {
-            return try await conclude(&checkpoint, text: text)
+            return try await conclude(&checkpoint, text: try await matched(checkpoint, text: text))
         }
         guard checkpoint.carriedOn != true else {
             checkpoint.keep = false

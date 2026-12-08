@@ -332,7 +332,7 @@ enum SelfTest {
             catch { print("DSH SELFTEST FAILED: \(error)"); exit(1) }
             do { try await HandedOffRefusalSelftest.runDSH() }
             catch { print("DSH SELFTEST FAILED: handed-off refusals \(error)"); exit(1) }
-            do { try await HandedOffDeclineSelftest.runDSH() }
+            do { try await HandedOffDeclineSelftest.runDSH(); try await ReplyMatchesWhatRanSelftest.handedOff(dsh: true) }
             catch { print("DSH SELFTEST FAILED: handed-off declines \(error)"); exit(1) }
             exit(0)
         }
@@ -380,7 +380,7 @@ enum SelfTest {
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
-            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
@@ -580,6 +580,7 @@ enum SelfTest {
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
+        do { try await ReplyMatchesWhatRanSelftest.run() } catch { print("SELFTEST ERROR: replies match what ran \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }

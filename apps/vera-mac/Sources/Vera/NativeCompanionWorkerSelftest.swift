@@ -38,6 +38,10 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
     private var judged: [(phase: String, attempt: String, content: String)] = []
     private var judgeReply: @Sendable () throws -> NativeTaskGenerationCompletion = { .text("{\"finished\": true}") }
     private var checkReply: @Sendable () throws -> NativeTaskGenerationCompletion = { .text("{\"decision\": \"not_authorized\"}") }
+    private var matched: [String] = []
+    private var matchReply: @Sendable (String, String) -> String = { _, _ in "{\"claims\": false}" }
+    var matchCalls: [String] { lock.withLock { matched } }
+    func match(_ reply: @escaping @Sendable (String, String) -> String) { lock.withLock { matchReply = reply } }
     let script: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion
 
     init(_ script: @escaping @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion) {
@@ -72,6 +76,13 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
                 return judgeReply
             }
             return try reply()
+        }
+        if let prompt = messages.first?.content, [NativeReplyMatch.claimPrompt, NativeReplyMatch.quotePrompt].contains(prompt) {
+            let answer = lock.withLock { () -> @Sendable (String, String) -> String in
+                matched.append(messages.last?.content ?? "")
+                return matchReply
+            }
+            return .text(answer(prompt, messages.last?.content ?? ""))
         }
         if messages.first?.content == NativeRequestAuthorizer.systemPrompt {
             let reply = lock.withLock { () -> @Sendable () throws -> NativeTaskGenerationCompletion in

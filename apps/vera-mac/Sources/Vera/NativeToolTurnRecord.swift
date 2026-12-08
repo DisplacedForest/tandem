@@ -9,6 +9,11 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private(set) var changed: [Entry] = []
     private(set) var looked: [Entry] = []
     private(set) var unsureOf: [Entry] = []
+    private(set) var performed: [Entry] = []
+    private(set) var missed: [Entry] = []
+
+    var did: [String] { performed.map(\.line) }
+    var notDone: [String] { missed.map(\.line) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -36,6 +41,18 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         guard !changed.contains(where: { $0.id == id }), !unsureOf.contains(where: { $0.id == id }) else { return }
         unsureOf.append(Entry(id: id, line: line))
     }
+
+    mutating func did(_ id: String, _ line: String) {
+        missed.removeAll { $0.id == id }
+        performed.append(Entry(id: id, line: line))
+    }
+
+    mutating func miss(_ id: String, _ line: String) {
+        guard !missed.contains(where: { $0.id == id }), !performed.contains(where: { $0.id == id }) else { return }
+        missed.append(Entry(id: id, line: line))
+    }
+
+    mutating func recovered(_ id: String) { missed.removeAll { $0.id == id } }
 
     static func makesChange(_ definition: NativeToolDefinition) -> Bool {
         definition.effect == .write || definition.id == NativeTaskTools.toolID

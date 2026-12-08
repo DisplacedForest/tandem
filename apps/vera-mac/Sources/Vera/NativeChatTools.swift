@@ -872,10 +872,15 @@ struct NativeToolLoop: Sendable {
                     var quietRounds = 0
                     func unsettledChange() -> String? {
                         guard changeRetried, !profileChanged, let promise else { return nil }
+                        guard turnRecord.changes.isEmpty, turnRecord.unsure.isEmpty else { return Self.ranLine(turnRecord, kept: kept) }
                         return promise.unchanged(claimedRule, kept: kept)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
                         NativeToolTurnSnapshot(content: unsettledChange() == nil && heldLine == nil ? text : "", activities: shown)
+                    }
+                    func matched(_ text: String) async throws -> String {
+                        guard let promise else { return text }
+                        return try await promise.match(turnRecord, line: Self.ranLine(turnRecord, kept: kept)).settled(text)
                     }
                     for round in 1...Self.maximumRounds {
                         try await checkAuthorization()
@@ -1021,6 +1026,9 @@ struct NativeToolLoop: Sendable {
                                 case .finished:
                                     break
                                 }
+                            } else if !empty, !activities.isEmpty {
+                                content = try await matched(content)
+                                try Task.checkCancellation()
                             }
                             if startForThem, let promise {
                                 startedForThem = true
@@ -1053,6 +1061,9 @@ struct NativeToolLoop: Sendable {
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
+                            for call in last.toolCalls where definitions[call.name].map(NativeToolTurnRecord.makesChange) ?? true {
+                                turnRecord.miss(call.name, NativeToolRepair.described(definitions[call.name], raw: call.arguments))
+                            }
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
                                 continuation.finish()
@@ -1060,7 +1071,10 @@ struct NativeToolLoop: Sendable {
                             }
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
-                            continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
+                            let final = Self.join(content, answer.text)
+                            let shown = answer.isPartial ? final : try await matched(final)
+                            try Task.checkCancellation()
+                            continuation.yield(NativeToolTurnSnapshot(content: shown, activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
                             return
                         }
@@ -1088,6 +1102,10 @@ struct NativeToolLoop: Sendable {
                             let reasonSink = NativeToolReasonSink()
                             var askedKey: Data?
                             var askedPerson = true
+                            var described: String?
+                            var refused = false
+                            var notStarted = false
+                            var changedNothing = false
                             do {
                                 guard callCount < Self.maximumCalls else {
                                     stopped = true
@@ -1117,6 +1135,7 @@ struct NativeToolLoop: Sendable {
                                 do {
                                     arguments = try definition.validatedArguments(call.arguments)
                                     askedKey = Data((definition.name + "\u{0}" + (try Self.serializedResult(.object(arguments)))).utf8)
+                                    described = NativeReplyMatch.named(definition, arguments)
                                 } catch {
                                     if error is CancellationError { throw error }
                                     usesStart = false
@@ -1173,6 +1192,7 @@ struct NativeToolLoop: Sendable {
                                                     if NativeActionDescription.checked(definition, arguments: arguments) != proposedCall.description { refusalCard = true }
                                                 case .ruledOut:
                                                     usesStart = false
+                                                    refused = true
                                                     throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
                                                 case .unclear:
                                                     refusalCard = true
@@ -1346,6 +1366,8 @@ struct NativeToolLoop: Sendable {
                                 repairs.settled(repairKey)
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
+                                changedNothing = NativeToolTurnRecord.makesChange(definition) && !NativeToolTurnRecord.madeChange(definition, value)
+                                notStarted = changedNothing && definition.id == NativeTaskTools.toolID
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
@@ -1359,10 +1381,12 @@ struct NativeToolLoop: Sendable {
                                 throw CancellationError()
                             } catch let refusal as NativeRuleRefusal {
                                 why = refusal.why
+                                refused = true
                                 result = try NativeToolResultBudget.serializedError(RefusalCopy.forModel(refusal.why), maximumBytes: resultBudget)
                                 state = .failed
                             } catch NativeToolError.failed(Self.declinedMessage) {
                                 if let askedKey, askedPerson { declinedCalls.insert(askedKey) }
+                                refused = true
                                 result = try NativeToolResultBudget.serializedError(Self.declinedMessage, maximumBytes: resultBudget)
                                 state = .failed
                             } catch let problem as NativeToolCallProblem {
@@ -1388,6 +1412,18 @@ struct NativeToolLoop: Sendable {
                                 activities[index].why = why
                                 activities[index].ranBecause = state == .succeeded && reasonSink.value == .instruction ? .instruction : nil
                             }
+                            let known = definitions[call.name]
+                            let line = described ?? known?.title ?? NativeToolRepair.unknownStep
+                            let missID = known == nil ? NativeToolRepairs.unknownKey : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
+                            let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
+                            if state == .succeeded, !notStarted {
+                                turnRecord.recovered(NativeToolRepairs.unknownKey)
+                                turnRecord.recovered(call.name)
+                                if changedNothing { turnRecord.recovered(missID) } else { turnRecord.did(missID, line) }
+                            } else if known.map(NativeToolTurnRecord.makesChange) ?? true || refused, !uncertain {
+                                turnRecord.miss(missID, line)
+                            }
+                            if changeRetried, let promise, let settled = unsettledChange() { await promise.settle(settled) }
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
@@ -1401,7 +1437,10 @@ struct NativeToolLoop: Sendable {
                             }
                             let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord, neverRan: neverRan.line)
                             try Task.checkCancellation()
-                            continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
+                            let final = Self.join(content, answer.text)
+                            let shown = answer.isPartial ? final : try await matched(final)
+                            try Task.checkCancellation()
+                            continuation.yield(NativeToolTurnSnapshot(content: shown, activities: activities, isPartial: answer.isPartial))
                             continuation.finish()
                             return
                         }
@@ -1654,6 +1693,22 @@ struct NativeToolLoop: Sendable {
             parts.append(Self.lookupsHeading + "\n" + Self.listed(record.lookupLines).joined(separator: "\n"))
         }
         if !excerpts.isEmpty { parts.append(Self.excerptsHeading + "\n\n" + excerpts.joined(separator: "\n\n")) }
+        return parts.joined(separator: "\n\n")
+    }
+
+    static func ranLine(_ record: NativeToolTurnRecord, kept: String?) -> String {
+        ranLine(changes: listed(record.changeLines), unsure: listed(record.unsureLines), kept: kept)
+    }
+
+    static func ranLine(changes: [String], unsure: [String]) -> String {
+        ranLine(changes: listed(changes.map { ($0, 1) }), unsure: listed(unsure.map { ($0, 1) }), kept: nil)
+    }
+
+    private static func ranLine(changes: [String], unsure: [String], kept: String?) -> String {
+        var parts = kept.map { [$0] } ?? []
+        if !changes.isEmpty { parts.append(changesHeading + "\n" + changes.joined(separator: "\n")) }
+        if !unsure.isEmpty { parts.append(unsureHeading + "\n" + unsure.joined(separator: "\n")) }
+        parts.append(parts.isEmpty ? nothingChanged : NativeCompanionClaim.nothingElse)
         return parts.joined(separator: "\n\n")
     }
 

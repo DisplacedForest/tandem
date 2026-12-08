@@ -1225,7 +1225,7 @@ struct NativeCompanionRun {
             checkpoint.rounds += 1
             if completion.toolCalls.isEmpty, !completion.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let lead = checkpoint.stoppedOnRepairs ? "" : NativeCompanionWorker.outOfRoomLead + "\n\n"
-                return try await conclude(&checkpoint, text: lead + completion.content)
+                return try await conclude(&checkpoint, text: lead + (try await matched(checkpoint, text: completion.content)))
             }
         }
         let fallback = NativeCompanionWorker.fallbackReport(checkpoint)
