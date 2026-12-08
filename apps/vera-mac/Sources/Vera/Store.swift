@@ -2997,7 +2997,7 @@ final class ChatStore: ObservableObject {
                     contextCeiling: nativeConfig.options.contextCeiling)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
                 let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
-                var written: String?
+                turnExecutions[turn.id]?.corrects = !outputRules.isEmpty
                 var transientRetries = 0
                 var streamedAny = false
                 while true {
@@ -3013,7 +3013,7 @@ final class ChatStore: ObservableObject {
                             partialAnswer = snapshot.isPartial
                             let settled = turnExecutions[turn.id]?.settlesTo
                             let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
-                            written = settled == nil ? content : nil
+                            turnExecutions[turn.id]?.written = settled == nil ? content : nil
                             let shown = settled == nil ? NativeOutputCheck.corrected(content, rules: outputRules, final: false) : content
                             let (afterArt, arts) = Artifact.parse(shown)
                             let (clean, ask) = VeraAsk.parse(afterArt)
@@ -3043,6 +3043,7 @@ final class ChatStore: ObservableObject {
                                 .map { "Using \($0.title)…" } ?? (turnCheckpointStalled(turn) ? Self.saveWaitingStatus : nil), turn: turn)
                             if Date().timeIntervalSince(lastCheckpoint) >= 0.25 || settled != nil {
                                 var saved = conversations[i].messages[replyIndex]
+                                settleWritten(&saved, turn: turn)
                                 if let settled { saved.text = settled }
                                 scheduleTurnCheckpoint(turn, message: saved, ordinal: replyIndex)
                                 recordCanvasArtifacts(arts, conversationID: id,
@@ -3067,14 +3068,11 @@ final class ChatStore: ObservableObject {
                 try await ensureTurnCurrent(turn)
                 setTurnStatus(nil, turn: turn)
                 if let location = turnLocation(turn) {
-                    let latestRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
-                    if let written, !outputRules.isEmpty || !latestRules.isEmpty {
-                        let (afterArt, arts) = Artifact.parse(NativeOutputCheck.corrected(written, rules: latestRules))
-                        let (clean, ask) = VeraAsk.parse(afterArt)
-                        conversations[location.conversation].messages[location.reply].text = clean
-                        conversations[location.conversation].messages[location.reply].ask = ask
-                        markAnsweredAsk(conversation: location.conversation, reply: location.reply)
-                        conversations[location.conversation].messages[location.reply].artifacts = arts
+                    settleWritten(&conversations[location.conversation].messages[location.reply], turn: turn)
+                    markAnsweredAsk(conversation: location.conversation, reply: location.reply)
+                    if let latest = conversations[location.conversation].messages[location.reply].artifacts.last,
+                       latest.id == activeArtifact?.id, latest.content != activeArtifact?.content {
+                        activeArtifact = latest
                     }
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
                     conversations[location.conversation].messages[location.reply].failure = partialAnswer
@@ -3124,6 +3122,7 @@ final class ChatStore: ObservableObject {
                     let i = location.conversation
                     let replyIndex = location.reply
                     let userIndex = location.user
+                    settleWritten(&conversations[i].messages[replyIndex], turn: turn)
                     if let settled = turnExecutions[turn.id]?.settlesTo { conversations[i].messages[replyIndex].text = settled }
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError

@@ -6,6 +6,8 @@ final class NativeOutputStubTransport: NativeChatTransport, @unchecked Sendable 
     private var count = 0
     private let answer: String
     var between: (@Sendable () async -> Void)?
+    var breaks = false
+    var waits = false
 
     init(_ answer: String) { self.answer = answer }
 
@@ -23,12 +25,17 @@ final class NativeOutputStubTransport: NativeChatTransport, @unchecked Sendable 
         lock.withLock { count += 1 }
         let answer = answer
         let between = between
+        let breaks = breaks
+        let waits = waits
         return AsyncThrowingStream { continuation in
             Task {
                 for end in answer.indices.dropFirst() {
                     continuation.yield(NativeChatStreamSnapshot(content: String(answer[..<end]), toolCalls: [], finishReason: nil))
                 }
                 await between?()
+                if breaks || waits { continuation.yield(NativeChatStreamSnapshot(content: answer, toolCalls: [], finishReason: nil)) }
+                if breaks { continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped.")); return }
+                if waits { return }
                 continuation.yield(NativeChatStreamSnapshot(content: answer, toolCalls: [], finishReason: "stop"))
                 continuation.finish()
             }
@@ -81,6 +88,9 @@ enum NativeOutputCheckSelftest {
             ("Nice \(party) work.", "Nice work."),
             ("\(party) Party\n- \(party) Cake \(party)\nEnd \(party).", "Party\n- Cake\nEnd."),
             ("Up \u{1F44D}\u{1F3FD} and family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} here.", "Up and family here."),
+            ("Bonjour ! Comment vas-tu ? Super\u{A0}! oui", "Bonjour. Comment vas-tu ? Super. oui"),
+            ("\u{597D}!\u{8D70}\u{5427}", "\u{597D}\u{3002}\u{8D70}\u{5427}"),
+            ("It costs $5! Or $6! A 5\" pipe \(dash) long!", "It costs $5. Or $6. A 5\" pipe, long."),
             ("Keycap 1\u{FE0F}\u{20E3} gone.", "Keycap gone."),
         ]
         for (input, expected) in cases {
@@ -108,6 +118,12 @@ enum NativeOutputCheckSelftest {
         "[the link! \(dash) here](https://example.test/x)",
         "![a picture!](https://example.test/x.png)",
         "$$n! \(dash) 1$$",
+        "$n! + 1$",
+        "Item | Status\n--- | ---\nA | Ready! \(dash) yes\nB | No!",
+        "[Great!][guide]",
+        "[guide]: /guide \"Great! \(dash) now\"",
+        "\"Wait!\nStop!\"",
+        "\u{201C}Wait \(dash)\nstop!\u{201D}",
         "\\(n! \(short) 1\\)",
         ":::vera-artifact type=\"code\" language=\"swift\" title=\"A \(dash) B\"\nlet a = \u{27}x\u{27} // go \(dash) now! \(party)\n:::",
         ":::vera-artifact type=\"html\" title=\"Page\"\n<p>Go \(dash) now! \(party)</p>\n:::",
@@ -118,7 +134,7 @@ enum NativeOutputCheckSelftest {
             let fixed = NativeOutputCheck.corrected("Before \(dash) here.\n\n\(literal)\n\nAfter!", rules: all)
             try require(fixed == "Before, here.\n\n\(literal)\n\nAfter.", "Protected text stays byte for byte and the text around it is corrected: \(fixed)")
         }
-        for same in ["Use x != y here.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
+        for same in ["Use x != y here.", "The ! operator negates.", "5! = 120", "<!DOCTYPE html>", "color: red !important;", "The em dash (\(dash)) and the mark (!) are signs.",
                      "Copyright \u{00A9} 2026, step 1 of 3, #4 and 2 * 3."] {
             let fixed = NativeOutputCheck.corrected(same, rules: all)
             try require(fixed == same, "A sign that isn't punctuation stays: \(same) became \(fixed)")
@@ -148,14 +164,17 @@ enum NativeOutputCheckSelftest {
         }
         let inch = NativeOutputCheck.corrected("A 5\" pipe is long.\nThe next line shows", rules: all, final: false)
         try require(inch == "A 5\" pipe is long.\nThe next line shows", "An inch mark doesn't hide the rest of the reply: \(inch)")
-        for (open, shown) in [("He said \u{201C}wait \(dash) no", "He said "), ("Run `a \(dash) b", "Run "), ("Wait \(dash)", "Wait "), ("Go!", "Go")] {
+        for (open, shown) in [("He said \u{201C}wait \(dash) no", "He said "), ("Run `a \(dash) b", "Run "), ("Wait \(dash)", "Wait "), ("Go!", "Go"),
+                              ("Run `echo hi! https://example.test", "Run "), ("Oui !", "Oui "), ("Say \"wait!\nhttps://example.test", "Say ")] {
             let partial = NativeOutputCheck.corrected(open, rules: all, final: false)
             try require(partial == shown, "What can't be settled yet waits: \(open) showed \(partial)")
         }
         let long = String(repeating: "A line \(dash) with `code`, \u{201C}a quote!\u{201D} and more!\n", count: 400)
         let clock = ContinuousClock()
         let spent = clock.measure { _ = NativeOutputCheck.corrected(long, rules: all, final: false) }
-        print("  correcting \(long.count) characters took \(spent)")
+        let paragraph = String(repeating: "a \(dash) b ", count: 8_000)
+        let line = clock.measure { _ = NativeOutputCheck.corrected(paragraph, rules: all) }
+        print("  correcting \(long.count) characters took \(spent), one line of \(paragraph.count) took \(line)")
     }
 
     static func only() throws {
@@ -206,6 +225,23 @@ enum NativeOutputCheckSelftest {
         let saved = try repository.messages(conversationID: store.selectedID ?? "").last
         try require(saved?.text == fixed.text, "What's saved is what was shown: \(saved?.text ?? "-")")
 
+        for stopped in [true, false] {
+            let held = NativeOutputStubTransport("Wait \(dash) he said \u{201C}no!")
+            held.breaks = !stopped
+            held.waits = stopped
+            let (store, repository) = try chat(held, check)
+            try require(store.sendText("Say hi", fromComposer: true), "The message sends")
+            try await NativeSessionFixture.eventually("The text arrives") { store.selected?.messages.last?.text == "Wait, he said" || store.selected?.messages.last?.state == .interrupted }
+            if stopped, let id = store.selected?.messages.last?.id {
+                try await NativeSessionFixture.eventually("All of it was written") { store.turnExecutions.values.first?.written?.hasSuffix("no!") == true }
+                store.stopAnswer(id)
+            }
+            try await NativeSessionFixture.eventually("The reply is interrupted") { store.selected?.messages.last?.state == .interrupted }
+            let shown = store.selected?.messages.last?.text ?? "-"
+            let kept = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
+            try require(shown.hasPrefix("Wait, he said \u{201C}no") && kept == shown, "\(stopped ? "Stopping" : "An error") keeps the text that was waiting: \(shown) / \(kept)")
+        }
+
         let late = NativeOutputStubTransport(answer)
         let (changing, changed) = try chat(late, nil)
         let database = changed.database
@@ -223,6 +259,11 @@ enum NativeOutputCheckSelftest {
         var checkpoint = NativeDocumentCheckpoint()
         checkpoint.outline = [NativeDocumentSection(heading: "Beds \(dash) first", instructions: "Write it.")]
         checkpoint.revisions = ["Dig \(dash) then rest! \(party)"]
+        var small = NativeDocumentCheckpoint()
+        small.outline = [NativeDocumentSection(heading: "Status", instructions: "Write it.")]
+        small.revisions = [party]
+        try require(NativeDocumentWorker.assemble(title: "Report", checkpoint: small, rules: identity.outputRules()) == "# Report\n\n## Status\n\n\(party)\n",
+                    "A section that is only an emoji isn't emptied")
         let document = NativeDocumentWorker.assemble(title: "My title \(dash) kept", checkpoint: checkpoint, rules: identity.outputRules())
         try require(document == "# My title \(dash) kept\n\n## Beds, first\n\nDig, then rest.\n", "A document's headings and sections are corrected and its title kept: \(document)")
         for way in NativeCompanionPromiseFixture.Way.allCases {

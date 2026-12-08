@@ -37,14 +37,18 @@ enum NativeOutputCheck {
         "(?m)^[ \\t]*\\|.*$",
         "(?m)^[ \\t]*\\{.*\\}[ \\t,]*$",
         "(?m)^[ \\t]*\\[[ \\t]*[\"\\{\\[].*\\][ \\t,]*$",
-        "\u{201C}[^\u{201D}\\n]*\u{201D}",
+        "\u{201C}(?:[^\u{201D}\\n]|\\n(?![ \\t]*\\n))*\u{201D}",
         "\u{2018}[^\u{2019}\\n]*\u{2019}",
-        "\"[^\"\\n]*\"",
+        "(?<![\\p{L}\\p{N}])\"(?=\\S)(?:[^\"\\n]|\\n(?![ \\t]*\\n))*\"",
         "(?<![\\p{L}\\p{N}])'[^'\\n]+'(?![\\p{L}\\p{N}])",
         "(?i)\\b(?:https?|ftp|file|mailto):[^\\s<>\\]\\)]+",
         "\\b[\\w.+-]+@[\\w-]+\\.[\\w.-]+\\b",
         "\\[\\d+(?:\\s*[,\u{2013}-]\\s*\\d+)*\\]",
         "\\$\\$[\\s\\S]*?\\$\\$",
+        "(?<![\\\\$\\p{L}\\p{N}])\\$(?=[^\\s$])[^$\\n]*(?<=[^\\s$])\\$(?![\\p{L}\\p{N}])",
+        "(?m)^[^\\n]*\\|[^\\n]*\\n[ \\t]*\\|?[ \\t]*:?-+:?[ \\t]*(?:\\|[ \\t]*:?-+:?[ \\t]*)+\\|?[ \\t]*(?:\\n[^\\n]*\\|[^\\n]*)*",
+        "!?\\[[^\\[\\]\\n]+\\]\\[[^\\[\\]\\n]*\\]",
+        "(?m)^ {0,3}\\[[^\\[\\]\\n]+\\]:.*$",
         "\\\\\\([\\s\\S]*?\\\\\\)",
         "\\\\\\[[\\s\\S]*?\\\\\\]",
         "\\d+!(?=[ \\t]*[=+*/\u{00D7}\u{00F7}-])",
@@ -79,17 +83,33 @@ enum NativeOutputCheck {
         return scalars.contains { $0.value == 0xFE0F || $0.value == 0x20E3 || $0.value == 0x200D }
     }
 
+    private struct Written {
+        var text = ""
+        var lastOnLine: Character?
+
+        mutating func add(_ piece: some StringProtocol) {
+            text += piece
+            let line = piece.lastIndex(where: \.isNewline).map { piece[piece.index(after: $0)...] }
+            if line != nil { lastOnLine = nil }
+            if let last = (line ?? piece[...]).last(where: { !$0.isWhitespace }) { lastOnLine = last }
+        }
+
+        mutating func dropSpaces() {
+            while text.last?.isWhitespace == true, text.last?.isNewline == false { text.removeLast() }
+        }
+    }
+
     static func corrected(_ text: String, rules: NativeOutputRules, final: Bool = true) -> String {
         guard !rules.isEmpty else { return text }
         let protected = protectedRanges(text).compactMap { Range($0, in: text) }
-        let end = final ? text.endIndex : settledEnd(text, after: protected.last?.upperBound ?? text.startIndex)
-        var output = ""
+        let end = final ? text.endIndex : settledEnd(text, protected: protected)
+        var output = Written()
         var ranges = protected[...]
         var index = text.startIndex
         while index < end {
             while let range = ranges.first, range.upperBound <= index { ranges.removeFirst() }
             if let range = ranges.first, range.lowerBound <= index {
-                output += text[index..<range.upperBound]
+                output.add(text[index..<range.upperBound])
                 index = range.upperBound
                 continue
             }
@@ -98,92 +118,115 @@ enum NativeOutputCheck {
             if !final, next == text.endIndex, rules.emoji, character.unicodeScalars.first?.properties.isEmoji == true { break }
             if rules.emoji, isEmoji(character) {
                 index = next
-                if output.last?.isWhitespace != false, index < end, text[index] == " " { index = text.index(after: index) }
-                if output.last == " ", index == end || text[index].isNewline || stops.contains(text[index]) { output.removeLast() }
+                if output.text.last?.isWhitespace != false, index < end, text[index] == " " { index = text.index(after: index) }
+                if output.text.last == " ", index == end || text[index].isNewline || stops.contains(text[index]) { output.text.removeLast() }
                 continue
             }
             guard rules.characters.contains(character) else {
-                output.append(character)
+                output.add(text[index..<next])
                 index = next
                 continue
             }
             var past = next
             while past < text.endIndex, text[past] == character || (character == emDash && text[past] == " ") { past = text.index(after: past) }
-            if !final, past == text.endIndex { break }
+            var beyond = past
+            while beyond < text.endIndex, text[beyond].isWhitespace, !text[beyond].isNewline { beyond = text.index(after: beyond) }
+            if !final, beyond == text.endIndex { break }
             let before = index > text.startIndex ? text[text.index(before: index)] : nil
             let following = past < text.endIndex ? text[past] : nil
             if let before, openers.contains(before), following.map({ closers.contains($0) }) ?? true {
-                output += text[index..<past]
+                output.add(text[index..<past])
                 index = past
                 continue
             }
             switch character {
             case emDash: correctDash(in: &output, source: text[index..<past], following: following, rules: rules)
-            case enDash: output += rules.allows("-") ? "-" : String(text[index..<past])
-            default: correctMark(in: &output, source: text[index..<past], before: before, following: following, rules: rules)
+            case enDash: output.add(rules.allows("-") ? "-" : text[index..<past])
+            default: correctMark(in: &output, source: text[index..<past], before: before, following: following,
+                                 beyond: beyond < text.endIndex ? text[beyond] : nil, rules: rules)
             }
             index = past
         }
-        let blank = output.allSatisfy(\.isWhitespace)
-        return final && blank ? text : output
+        let blank = output.text.allSatisfy(\.isWhitespace)
+        return final && blank ? text : output.text
     }
 
-    private static func correctDash(in output: inout String, source: Substring, following: Character?, rules: NativeOutputRules) {
-        let line = output.suffix(while: { !$0.isNewline })
-        let previous = line.last { $0 != " " }
+    private static func correctDash(in output: inout Written, source: Substring, following: Character?, rules: NativeOutputRules) {
         let spaced = source.last == " "
-        guard let previous else {
-            output += rules.allows("-") ? (spaced ? "- " : "-") : String(source)
+        guard let previous = output.lastOnLine else {
+            output.add(rules.allows("-") ? (spaced ? "- " : "-") : source)
             return
         }
         if previous.isNumber, following?.isNumber == true, rules.allows("-") {
-            output += spaced ? "- " : "-"
+            output.add(spaced ? "- " : "-")
             return
         }
         guard rules.allows(",") else {
-            output += source
+            output.add(source)
             return
         }
-        while output.last == " " { output.removeLast() }
-        guard let following, !following.isNewline else { return }
-        if stops.contains(following) { return }
-        output += stops.contains(previous) && previous != ")" ? " " : ", "
+        output.dropSpaces()
+        guard let following, !following.isNewline, !stops.contains(following) else { return }
+        output.add(stops.contains(previous) && previous != ")" ? " " : ", ")
     }
 
-    private static func correctMark(in output: inout String, source: Substring, before: Character?, following: Character?, rules: NativeOutputRules) {
+    private static func correctMark(in output: inout Written, source: Substring, before: Character?, following: Character?, beyond: Character?,
+                                    rules: NativeOutputRules) {
+        let unspaced = following.map(isUnspacedScript) ?? false
         let ends = following.map { $0.isWhitespace || closers.contains($0) || isEmoji($0) } ?? true
-        guard rules.allows("."), ends, let before, !before.isWhitespace else {
-            output += source
+        let spacedOff = before?.isWhitespace == true
+        let narrow = before == "\u{A0}" || before == "\u{202F}"
+        let closesSentence = beyond.map { $0.isNewline || $0.isUppercase || closers.contains($0) } ?? true
+        guard rules.allows("."), ends || unspaced, let previous = output.lastOnLine, before?.isNewline == false,
+              !spacedOff || narrow || closesSentence else {
+            output.add(source)
             return
         }
-        if rules.emoji, isEmoji(before) { while output.last == " " { output.removeLast() } }
-        if let last = output.last, ".?".contains(last) { return }
+        if spacedOff || (rules.emoji && before.map(isEmoji) == true) { output.dropSpaces() }
+        if ".?\u{3002}".contains(previous) { return }
         if let following, ".?".contains(following) { return }
-        output += "."
+        output.add(isUnspacedScript(previous) ? "\u{3002}" : ".")
     }
 
-    private static func settledEnd(_ text: String, after start: String.Index) -> String.Index {
-        let tail = text[start...]
-        let line = tail.lastIndex(where: \.isNewline).map { tail.index(after: $0) } ?? start
-        var cuts: [String.Index] = []
-        let paragraph = tail.range(of: "\n\n", options: .backwards)?.upperBound ?? start
-        if let tick = tail[paragraph...].firstIndex(of: "`") { cuts.append(tick) }
-        if let quote = tail[line...].firstIndex(of: "\"") { cuts.append(quote) }
-        for mark in ["\u{201C}", "\u{2018}"] as [Character] {
-            if let quote = tail[line...].firstIndex(of: mark) { cuts.append(quote) }
+    private static func isUnspacedScript(_ character: Character) -> Bool {
+        character.unicodeScalars.first.map { $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value) } ?? false
+    }
+
+    private static func settledEnd(_ text: String, protected: [Range<String.Index>]) -> String.Index {
+        var index = text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex
+        var ranges = protected.drop { $0.upperBound <= index }
+        var single: String.Index?
+        while index < text.endIndex {
+            if let range = ranges.first, range.lowerBound <= index {
+                index = range.upperBound
+                ranges = ranges.drop { $0.upperBound <= index }
+                continue
+            }
+            let character = text[index]
+            let next = text.index(after: index)
+            if character.isNewline { single = nil }
+            if character == "`" || character == "\u{201C}" { return min(single ?? index, index) }
+            if character == "\"" {
+                let before = index > text.startIndex ? text[text.index(before: index)] : " "
+                let opens = !before.isLetter && !before.isNumber && (next == text.endIndex || !text[next].isWhitespace)
+                if opens { return min(single ?? index, index) }
+            }
+            if character == "\u{2018}", single == nil { single = index }
+            index = next
         }
-        return cuts.min() ?? text.endIndex
+        return single ?? text.endIndex
     }
 }
 
-private extension String {
-    func suffix(while matches: (Character) -> Bool) -> Substring {
-        var start = endIndex
-        while start > startIndex {
-            let previous = index(before: start)
-            guard matches(self[previous]) else { break }
-            start = previous
-        }
-        return self[start...]
+extension ChatStore {
+    func settleWritten(_ message: inout Message, turn: NativeConversationTurn) {
+        guard let execution = turnExecutions[turn.id], execution.settlesTo == nil, let written = execution.written else { return }
+        let rules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
+        guard execution.corrects || !rules.isEmpty else { return }
+        let (afterArtifacts, artifacts) = Artifact.parse(NativeOutputCheck.corrected(written, rules: rules))
+        let (clean, ask) = VeraAsk.parse(afterArtifacts)
+        message.text = clean
+        message.artifacts = artifacts
+        if message.ask == nil { message.ask = ask }
     }
 }

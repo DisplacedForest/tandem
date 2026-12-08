@@ -761,11 +761,13 @@ enum NativeDocumentWorker {
     static func assemble(title: String, checkpoint: NativeDocumentCheckpoint, rules: NativeOutputRules = NativeOutputRules()) -> String {
         let body: String
         if checkpoint.bulletCount != nil, let list = checkpoint.revisions.first {
-            body = list
+            body = NativeOutputCheck.corrected(list, rules: rules)
         } else {
-            body = zip(checkpoint.outline, checkpoint.revisions).map { "## \($0.heading)\n\n\($1)" }.joined(separator: "\n\n")
+            body = zip(checkpoint.outline, checkpoint.revisions).map { section, text in
+                "## \(NativeOutputCheck.corrected(section.heading, rules: rules))\n\n\(NativeOutputCheck.corrected(text, rules: rules))"
+            }.joined(separator: "\n\n")
         }
-        return "# \(title)\n\n\(NativeOutputCheck.corrected(body, rules: rules))\n"
+        return "# \(title)\n\n\(body)\n"
     }
 
     private static func data(_ checkpoint: NativeDocumentCheckpoint) -> [String: Any] {
