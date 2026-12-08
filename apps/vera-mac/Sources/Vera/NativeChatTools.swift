@@ -1361,6 +1361,7 @@ struct NativeToolLoop: Sendable {
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
                                 if NativeCompanionWorker.ranWithFailure(value) { turnRecord.ranWithFailure(call.id) }
+                                turnRecord.ranControl(call.id, definition, value)
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {

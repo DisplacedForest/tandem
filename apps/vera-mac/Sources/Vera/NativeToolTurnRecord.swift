@@ -17,9 +17,12 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private(set) var did: [String] = []
     private var refusals: [Refusal] = []
     private var failedRuns: Set<String> = []
+    private var changedControls: Set<String> = []
 
     var notDone: [String] { refusals.map(\.line) }
-    var certainChangeLines: [(line: String, count: Int)] { Self.collapsed(changed.filter { !failedRuns.contains($0.id) }) }
+    var certainChangeLines: [(line: String, count: Int)] {
+        Self.collapsed((changed + looked.filter { changedControls.contains($0.id) }).filter { !failedRuns.contains($0.id) })
+    }
     var doubtfulLines: [(line: String, count: Int)] { Self.collapsed(unsureOf + changed.filter { failedRuns.contains($0.id) }) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
@@ -50,6 +53,12 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     }
 
     mutating func ranWithFailure(_ id: String) { failedRuns.insert(id) }
+
+    mutating func ranControl(_ id: String, _ definition: NativeToolDefinition, _ value: NativeJSONValue) {
+        guard definition.id == CompanionTalkTools.toolID, CompanionTalkTools.names.contains(definition.name),
+              case .object(let fields) = value, fields["changed"] == .bool(true) else { return }
+        changedControls.insert(id)
+    }
 
     mutating func did(_ key: Data, _ line: String) {
         refusals.removeAll { $0.key == key }

@@ -33,7 +33,10 @@ enum ReplyMatchesWhatRanSelftest {
                 if let failure { throw failure }
                 return .object(exitCode.map { ["exit_code": .number($0)] } ?? ["off": .bool(true)])
             })
-        let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID, NativeWebTools.researchToolID], extra: [tool]) { _, messages, _ in
+        let pause = NativeToolDefinition(id: CompanionTalkTools.toolID, name: CompanionHoldTools.setAsideName, title: CompanionHoldCopy.setAsideTitle, description: "Fixture",
+            parameters: .object(["type": .string("object")]), confirmation: .none, effect: .read, isAvailable: { true },
+            execute: { _ in .object(["changed": .bool(true)]) })
+        let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID, NativeWebTools.researchToolID, CompanionTalkTools.toolID], extra: [tool, pause]) { _, messages, _ in
             switch messages.first?.content {
             case NativeReplyMatch.claimPrompt?:
                 seen.add(messages.last?.content ?? "")
@@ -91,9 +94,11 @@ enum ReplyMatchesWhatRanSelftest {
             try await failed(place)
             try await everythingRan(place)
             try await declinedRepeat(place)
+            try await pausedThenDeclined(place)
         }
         try await handedOff(dsh: false)
         try await declinedLongAgo()
+        try await workControls()
         try wording()
         try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
         print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
@@ -267,6 +272,51 @@ enum ReplyMatchesWhatRanSelftest {
                     "The decline has left the notes: \(harness.service.count("pull_weeds")) \(record.state)")
         try require(lists.notDone.count == 1 && lists.notDone[0].contains("Bed: north") && lists.done.count == later.count,
                     "A step declined long ago is still checked: \(lists.notDone)")
+    }
+
+    static func pausedThenDeclined(_ place: Place) async throws {
+        let text = try await told(place, Script(calls: [Talk.call(CompanionHoldTools.setAsideName, [:]), off("porch light")], reply: "Both done."))
+        try require(text == NativeToolLoop.changesHeading + "\n- " + CompanionHoldCopy.setAsideTitle + "\n\n" + NativeCompanionClaim.nothingElse,
+                    "In \(place.rawValue), work that was paused is listed when another call was declined: \(text)")
+    }
+
+    static func workControls() async throws {
+        for (name, title) in [(CompanionHoldTools.setAsideName, CompanionHoldCopy.setAsideTitle),
+                              (CompanionHoldTools.pickUpName, CompanionHoldCopy.pickUpTitle),
+                              (CompanionHoldTools.changeName, CompanionHoldCopy.changeTitle),
+                              (CompanionTalkTools.stopName, CompanionTalkCopy.stopTitle),
+                              (CompanionTalkTools.answerName, CompanionTalkCopy.answerTitle)] {
+            let tool = NativeToolDefinition(id: CompanionTalkTools.toolID, name: name, title: title, description: "Fixture",
+                                            parameters: .object(["type": .string("object")]), confirmation: .none, effect: .read,
+                                            isAvailable: { true }, execute: { _ in .object(["changed": .bool(true)]) })
+            var record = NativeToolTurnRecord()
+            record.ran("control", NativeToolTurnRecord.shown(tool, [:]), change: NativeToolTurnRecord.makesChange(tool))
+            record.did(Data("control".utf8), title)
+            record.refused(Data("declined".utf8), "Switch off a device")
+            let original = record
+            let unfinished = NativeToolLoop.unfinished([], record, reason: .cutOff)
+            record.ranControl("control", tool, .object(["changed": .bool(true)]))
+            let match = NativeReplyMatch(asked: "Do both.", done: record.did, notDone: record.notDone,
+                                        line: NativeToolLoop.ranLine(record, kept: nil), ask: { _ in #"{"claims": true}"# })
+            let text = try await match.settled("Both done.")
+            try require(text == NativeToolLoop.changesHeading + "\n- " + title + "\n\n" + NativeCompanionClaim.nothingElse
+                        && !text.contains(nothing) && !text.contains(name), "A work control that changed something is listed after another call was refused: \(text)")
+            try require(record.changed == original.changed && record.looked == original.looked
+                        && NativeToolLoop.unfinished([], record, reason: .cutOff) == unfinished,
+                        "Work controls leave the shared lists and unfinished reply unchanged")
+            for (id, function, value) in [(toolID, name, NativeJSONValue.object(["changed": .bool(true)])),
+                                          (tool.id, "fixture_read", .object(["changed": .bool(true)])),
+                                          (tool.id, name, .object(["changed": .bool(false)])), (tool.id, name, .object([:])),
+                                          (tool.id, name, .object(["changed": .string("true")])), (tool.id, name, .null)] {
+                let definition = NativeToolDefinition(id: id, name: function, title: title, description: "Fixture",
+                                                      parameters: tool.parameters, confirmation: .none, effect: .read,
+                                                      isAvailable: { true }, execute: tool.execute)
+                var unchanged = original
+                unchanged.ranControl("control", definition, value)
+                try require(NativeToolLoop.ranLine(unchanged, kept: nil) == nothing,
+                            "Only the companion's own work controls reporting changed true count as changes")
+            }
+        }
     }
 
     static func wording() throws {
