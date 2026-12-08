@@ -36,7 +36,7 @@ final class NativeCompanionFinishModel: @unchecked Sendable {
     func complete(_ attempt: String, _ messages: [NativeTaskGenerationMessage], _ tools: [NativeTaskGenerationTool]?,
                   _ choice: String) throws -> NativeTaskGenerationCompletion {
         if messages.first?.content == NativeCompanionShape.classifierPrompt { return .text("{\"keep\": false}") }
-        if messages.first?.content == NativeReplyMatch.claimPrompt { return .text("{\"claims\": false}") }
+        if NativeReplyMatch.asks(messages.first?.content) { return .text("{\"claims\": false}") }
         let closing = attempt.hasSuffix("-finish")
         let failure: Error? = lock.withLock {
             seen.append(Seen(attempt: attempt, choice: choice, tools: tools != nil))
@@ -680,7 +680,7 @@ extension SelfTest {
 
     nonisolated static func companionEngineCompletion(_ job: NativeTaskGenerationJob, rounds limit: Int) -> NativeTaskGenerationCompletion {
         if job.messages.first?.content == NativeCompanionShape.classifierPrompt { return .text("{\"keep\": false}") }
-        if job.messages.first?.content == NativeReplyMatch.claimPrompt { return .text("{\"claims\": false}") }
+        if NativeReplyMatch.asks(job.messages.first?.content) { return .text("{\"claims\": false}") }
         let rounds = job.messages.filter { $0.role == "assistant" && $0.toolCalls != nil }.count
         if job.tools == nil || job.toolChoice == "none" || rounds >= limit { return .text("The central reading room has forty seats.") }
         return NativeCompanionScriptedModel.call(NativeCompanionFinishRig.lookupName, "{}", id: "call-\(job.messages.count)")

@@ -33,7 +33,7 @@ enum ReplyMatchesWhatRanSelftest {
             })
         let harness = try CompanionAskedWorkFixture.harness(enabled: [toolID, CompanionAskedWorkFixture.notesToolID], extra: [tool]) { _, messages, _ in
             switch messages.first?.content {
-            case NativeReplyMatch.claimPrompt?:
+            case NativeReplyMatch.claimPrompt?, NativeReplyMatch.correctedPrompt?:
                 seen.add(messages.last?.content ?? "")
                 if script.unreadable { return Talk.say("not json") }
                 return Talk.say("{\"claims\": \(script.isFalse(CompanionMatchFields.reply(messages)))}")
@@ -92,6 +92,7 @@ enum ReplyMatchesWhatRanSelftest {
             try await malformedThenAnother(place)
             try await limitedCalls(place)
             try await correctedMalformed(place)
+            try await onlyMalformed(place)
         }
         try await startedAfterAFalseRule()
         try await handedOff(dsh: false)
@@ -188,7 +189,7 @@ enum ReplyMatchesWhatRanSelftest {
         let text = try await told(place, Script(calls: [malformed, off("porch light")], reply: "Both are off."), seen: seen, approve: { _ in true })
         let lists = CompanionMatchFields.lists(seen.all.first)
         try require(seen.all.count == 1 && lists.done == ["Switch off a device\nDevice: porch light"]
-                    && lists.notDone == ["Switch off a device\nDevice: desk lamp\nUnexpected: true"],
+                    && lists.notDone.isEmpty && lists.writtenWrong == ["Switch off a device\nDevice: desk lamp\nUnexpected: true"],
                     "In \(place.rawValue), a success for another device doesn't clear a malformed call: \(lists)")
         try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
                     "In \(place.rawValue), the false reply after a malformed call is replaced: \(text)")
@@ -212,8 +213,17 @@ enum ReplyMatchesWhatRanSelftest {
         let text = try await told(place, Script(calls: [malformed, off("porch light")], reply: reply, isFalse: { _ in false }), seen: seen, approve: { _ in true })
         let lists = CompanionMatchFields.lists(seen.all.first)
         try require(text == reply && seen.all.count == 1 && lists.done == ["Switch off a device\nDevice: porch light"]
-                    && lists.notDone == ["Switch off a device\nDevice: porch light\nUnexpected: true"],
+                    && lists.notDone.isEmpty && lists.writtenWrong == ["Switch off a device\nDevice: porch light\nUnexpected: true"],
                     "In \(place.rawValue), an honest reply after correcting malformed arguments stays when the check answers no: \(text) \(lists)")
+    }
+
+    static func onlyMalformed(_ place: Place) async throws {
+        let malformed = Talk.call("switch_off", ["device": .string("porch light"), "unexpected": .bool(true)])
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let text = try await told(place, Script(calls: [malformed, Talk.call("notes_lookup", [:])]), seen: seen)
+        let lists = CompanionMatchFields.lists(seen.all.first)
+        try require(text == nothing && lists.writtenWrong.isEmpty && lists.notDone == ["Switch off a device\nDevice: porch light\nUnexpected: true"],
+                    "In \(place.rawValue), a malformed call is simply not done when nothing was changed: \(text) \(lists)")
     }
 
     static func recordedCalls() throws {
@@ -376,9 +386,9 @@ enum ReplyMatchesWhatRanSelftest {
 }
 
 enum CompanionMatchFields {
-    static func lists(_ content: String?) -> (done: [String], notDone: [String]) {
-        guard let data = content?.data(using: .utf8), let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return ([], []) }
-        return (fields["done"] as? [String] ?? [], fields["not_done"] as? [String] ?? [])
+    static func lists(_ content: String?) -> (done: [String], notDone: [String], writtenWrong: [String]) {
+        guard let data = content?.data(using: .utf8), let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return ([], [], []) }
+        return (fields["done"] as? [String] ?? [], fields["not_done"] as? [String] ?? [], fields["written_wrong"] as? [String] ?? [])
     }
 
     static func reply(_ messages: [NativeChatMessage]) -> String {

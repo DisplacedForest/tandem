@@ -1105,6 +1105,7 @@ struct NativeToolLoop: Sendable {
                             var askedPerson = true
                             var described: String?
                             var refused = false
+                            var writtenWrong = false
                             var notStarted = false
                             var changedNothing = false
                             do {
@@ -1123,6 +1124,7 @@ struct NativeToolLoop: Sendable {
                                 }
                                 guard let definition = definitions[call.name], definition.isAvailable() else {
                                     usesStart = false
+                                    writtenWrong = true
                                     let unknown = NativeToolRepair.unknown(NativeToolError.unavailable.localizedDescription,
                                                                            offered: offered.filter { $0.isAvailable() }.map(\.name))
                                     let answer = repairs.answer(NativeToolRepair.named(unknown, definitions[call.name], raw: call.arguments), key: repairKey)
@@ -1140,6 +1142,7 @@ struct NativeToolLoop: Sendable {
                                 } catch {
                                     if error is CancellationError { throw error }
                                     usesStart = false
+                                    writtenWrong = true
                                     let problem = NativeToolRepair.problem(definition, raw: call.arguments, error: error)
                                     let answer = repairs.answer(NativeToolRepair.named(problem, definition, raw: call.arguments), key: repairKey)
                                     repairsSpent = repairsSpent || repairs.isClosed(repairKey)
@@ -1403,6 +1406,7 @@ struct NativeToolLoop: Sendable {
                                 state = .failed
                             } catch NativeToolError.invalidArguments(let detail) {
                                 let key = definitions[call.name] == nil ? NativeToolRepairs.unknownKey : call.name
+                                writtenWrong = true
                                 let fault = NativeToolRepair.handlerFault(NativeToolError.invalidArguments(detail).localizedDescription)
                                 let answer = repairs.answer(NativeToolRepair.named(fault, definitions[call.name], raw: call.arguments), key: key)
                                 repairsSpent = repairsSpent || repairs.isClosed(key)
@@ -1426,7 +1430,7 @@ struct NativeToolLoop: Sendable {
                             if state == .succeeded, !notStarted, !uncertain {
                                 if changedNothing { turnRecord.recovered(call) } else { turnRecord.did(call, line) }
                             } else if known.map(NativeToolTurnRecord.makesChange) ?? true || refused, !uncertain {
-                                turnRecord.miss(call, line, unknown: known == nil)
+                                turnRecord.miss(call, line, unknown: known == nil, writtenWrong: writtenWrong)
                             }
                             if changeRetried, let promise, let settled = unsettledChange() { await promise.settle(settled) }
                             if usesStart { otherToolRan = true }

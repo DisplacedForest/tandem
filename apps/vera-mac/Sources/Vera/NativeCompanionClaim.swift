@@ -32,7 +32,7 @@ enum NativeCompanionClaim {
     }
 
     static func isJudge(_ content: String?) -> Bool {
-        [judgePrompt, keptPrompt, aboutPrompt, NativeReplyMatch.claimPrompt].contains(content)
+        [judgePrompt, keptPrompt, aboutPrompt, NativeReplyMatch.claimPrompt, NativeReplyMatch.correctedPrompt].contains(content)
     }
 
     static let keptPrompt = """

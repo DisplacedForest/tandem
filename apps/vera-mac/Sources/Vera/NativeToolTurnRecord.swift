@@ -11,13 +11,15 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         let arguments: String
         let line: String
         let unknown: Bool
+        let writtenWrong: Bool
 
-        init(_ call: NativeChatToolCall, _ line: String, unknown: Bool = false) {
+        init(_ call: NativeChatToolCall, _ line: String, unknown: Bool = false, writtenWrong: Bool = false) {
             name = call.name
             let parsed = try? NativeJSONValue(any: JSONSerialization.jsonObject(with: Data(call.arguments.utf8), options: .fragmentsAllowed))
             arguments = parsed.map(NativeEffectProposal.canonicalArguments) ?? call.arguments
             self.line = line
             self.unknown = unknown
+            self.writtenWrong = writtenWrong
         }
     }
 
@@ -28,7 +30,8 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     private(set) var missed: [CallEntry] = []
 
     var did: [String] { performed.map(\.line) }
-    var notDone: [String] { missed.map(\.line) }
+    var notDone: [String] { missed.filter { !$0.writtenWrong }.map(\.line) }
+    var writtenWrong: [String] { missed.filter(\.writtenWrong).map(\.line) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -62,8 +65,8 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         performed.append(CallEntry(call, line))
     }
 
-    mutating func miss(_ call: NativeChatToolCall, _ line: String, unknown: Bool) {
-        let entry = CallEntry(call, line, unknown: unknown)
+    mutating func miss(_ call: NativeChatToolCall, _ line: String, unknown: Bool, writtenWrong: Bool = false) {
+        let entry = CallEntry(call, line, unknown: unknown, writtenWrong: writtenWrong)
         guard !missed.contains(where: { $0.name == entry.name && $0.arguments == entry.arguments }) else { return }
         missed.append(entry)
     }

@@ -83,7 +83,7 @@ enum NativeTaskPresenceLapseSelftest {
             workers: { exchange in ["companion": NativeCompanionWorker.make(exchange: exchange, environment: environment)] }) { job in
                 let first = job.messages.first?.content ?? ""
                 if first == NativeCompanionShape.classifierPrompt { return .text("{\"keep\": false}") }
-                if first == NativeReplyMatch.claimPrompt { return .text("{\"claims\": false}") }
+                if NativeReplyMatch.asks(first) { return .text("{\"claims\": false}") }
                 if first == NativeRequestAuthorizer.systemPrompt {
                     log.answer()
                     return .text(NativeInstructionSpentFixture.yes)
