@@ -3018,7 +3018,7 @@ final class ChatStore: ObservableObject {
                             let replyIndex = location.reply
                             partialAnswer = snapshot.isPartial
                             let settled = turnExecutions[turn.id]?.settlesTo
-                            let content = settled == nil || snapshot.content == settled ? snapshot.content : ""
+                            let content = settled == nil || snapshot.content == settled ? Artifact.opened(snapshot.content) : ""
                             turnExecutions[turn.id]?.written = settled == nil ? content : nil
                             let shown = settled == nil ? NativeOutputCheck.corrected(content, rules: outputRules, final: false) : content
                             let (afterArt, arts) = Artifact.parse(shown)

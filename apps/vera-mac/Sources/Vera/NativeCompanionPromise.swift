@@ -75,6 +75,8 @@ struct NativeCompanionPromiseCheck: Sendable {
         return appended
     }
 
+    static func holdsDocument(_ reply: String) -> Bool { !Artifact.parse(reply).artifacts.isEmpty }
+
     func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
         if let kept {
             return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown
@@ -159,4 +161,11 @@ extension NativeCompanionRun {
         if checkpoint.carriedOn != true, !offered.isEmpty { return try carryOn(&checkpoint) }
         return try await conclude(&checkpoint, text: text, correction: try await correction(checkpoint, text: text), usedNoTool: true)
     }
+}
+
+final class NativeReceivedText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest = ""
+    var text: String { lock.withLock { latest } }
+    func set(_ text: String) { lock.withLock { latest = text } }
 }
