@@ -1135,7 +1135,7 @@ struct NativeToolLoop: Sendable {
                                 do {
                                     arguments = try definition.validatedArguments(call.arguments)
                                     askedKey = Data((definition.name + "\u{0}" + (try Self.serializedResult(.object(arguments)))).utf8)
-                                    described = NativeReplyMatch.named(definition, arguments)
+                                    described = NativeReplyMatch.named(definition.title, argumentsJSON: call.arguments)
                                 } catch {
                                     if error is CancellationError { throw error }
                                     usesStart = false
@@ -1413,11 +1413,12 @@ struct NativeToolLoop: Sendable {
                                 activities[index].ranBecause = state == .succeeded && reasonSink.value == .instruction ? .instruction : nil
                             }
                             let known = definitions[call.name]
-                            let line = described ?? known?.title ?? NativeToolRepair.unknownStep
-                            let missID = known == nil ? NativeToolRepairs.unknownKey : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
+                            let line = described ?? NativeReplyMatch.named(known?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments)
+                            let unknownID = NativeToolRepairs.unknownKey + call.arguments
+                            let missID = known == nil ? unknownID : askedKey.map { String(decoding: $0, as: UTF8.self) } ?? call.name
                             let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
                             if state == .succeeded, !notStarted {
-                                turnRecord.recovered(NativeToolRepairs.unknownKey)
+                                turnRecord.recovered(unknownID)
                                 turnRecord.recovered(call.name)
                                 if changedNothing { turnRecord.recovered(missID) } else { turnRecord.did(missID, line) }
                             } else if known.map(NativeToolTurnRecord.makesChange) ?? true || refused, !uncertain {

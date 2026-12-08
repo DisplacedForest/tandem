@@ -48,7 +48,7 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     }
 
     mutating func miss(_ id: String, _ line: String) {
-        guard !missed.contains(where: { $0.id == id }), !performed.contains(where: { $0.id == id }) else { return }
+        guard !missed.contains(where: { $0.id == id }) else { return }
         missed.append(Entry(id: id, line: line))
     }
 

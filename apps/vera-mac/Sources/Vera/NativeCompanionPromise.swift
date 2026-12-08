@@ -135,7 +135,7 @@ extension NativeCompanionRun {
     func settle(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
         guard untouched(checkpoint), NativeCompanionShape.decide(keep: false, text: text) == NativeCompanionShape.answer,
               try await promised(checkpoint, text: text) else {
-            return try await conclude(&checkpoint, text: try await matched(checkpoint, text: text))
+            return try await conclude(&checkpoint, text: text, correction: try await correction(checkpoint, text: text))
         }
         guard checkpoint.carriedOn != true else {
             checkpoint.keep = false

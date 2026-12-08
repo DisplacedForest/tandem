@@ -13,14 +13,22 @@ struct NativeReplyMatch: Sendable {
     let done: [String]
     let notDone: [String]
     let line: String
-    var keepsReply = false
     let ask: @Sendable ([NativeChatMessage]) async throws -> String?
 
+    enum Verdict { case matches, claims, unknown }
+
+    func verdict(_ reply: String) async throws -> Verdict {
+        guard !notDone.isEmpty, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .matches }
+        guard let claims = try await ask(messages(reply)).flatMap(Self.parseClaims) else { return .unknown }
+        return claims ? .claims : .matches
+    }
+
     func settled(_ reply: String) async throws -> String {
-        guard !notDone.isEmpty, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return reply }
-        let claims = try await ask(messages(reply)).flatMap(Self.parseClaims)
-        if claims == false { return reply }
-        return claims == nil || keepsReply ? Self.added(line, to: reply) : line
+        switch try await verdict(reply) {
+        case .matches: return reply
+        case .claims: return line
+        case .unknown: return Self.added(line, to: reply)
+        }
     }
 
     private func messages(_ reply: String) -> [NativeChatMessage] {
@@ -33,12 +41,6 @@ struct NativeReplyMatch: Sendable {
     static func named(_ title: String, argumentsJSON: String) -> String {
         let details = NativeCompanionWorker.details(title, argumentsJSON: argumentsJSON)
         return details.isEmpty ? title : title + "\n" + details
-    }
-
-    static func named(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> String {
-        let specific = [NativeFolderTools.toolID, NativeCommandTools.toolID].contains(definition.id) || NativeActionDescription.builtIn(definition, arguments) != nil
-        return specific ? NativeActionDescription.describe(definition, arguments: arguments)
-            : named(definition.title, argumentsJSON: NativeEffectProposal.canonicalArguments(.object(arguments)))
     }
 
     static func added(_ line: String, to reply: String) -> String {
@@ -60,27 +62,58 @@ extension NativeCompanionPromiseCheck {
 }
 
 extension NativeCompanionRun {
-    func matched(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> String {
-        let unsure: Set<String> = ["failed", "unconfirmed"]
-        let notDone = checkpoint.effects.filter { $0.undone && !unsure.contains($0.outcome) }
-        guard !notDone.isEmpty else { return text }
-        let done = checkpoint.effects.filter { NativeCompanionEffectNote.finished.contains($0.outcome) }.map(\.title)
-        let line = checkpoint.effects.count < NativeResourcePolicy.companionEffects
-            ? NativeToolLoop.ranLine(changes: done, unsure: checkpoint.effects.filter { $0.undone && unsure.contains($0.outcome) }.map(\.title))
-            : NativeCompanionWorker.stoppedShortFallback
-        let records = (try? environment.ledger.records(taskID: task.id)) ?? []
-        let proposals = Dictionary(records.map { record in
-            (NativeCompanionCheckpoint.actionIdentity(toolID: record.proposal.toolID, function: record.proposal.function, arguments: record.proposal.argumentsJSON), record.proposal)
-        }, uniquingKeysWith: { first, _ in first })
-        let ran = records.filter { $0.state == .completed }.map { NativeReplyMatch.named($0.proposal.function, argumentsJSON: $0.proposal.argumentsJSON) }
-        let missed = notDone.map { note in
-            note.action.flatMap { proposals[$0] }.map { NativeReplyMatch.named(note.title, argumentsJSON: $0.argumentsJSON) } ?? note.title
+    func correction(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> String? {
+        let records = try environment.ledger.records(taskID: task.id)
+        func identity(_ proposal: NativeEffectProposal) -> String {
+            NativeCompanionCheckpoint.actionIdentity(toolID: proposal.toolID, function: proposal.function, arguments: proposal.argumentsJSON)
         }
+        func title(_ proposal: NativeEffectProposal) -> String {
+            guard let definition = definition(named: proposal.function) else {
+                return checkpoint.effects.first { $0.action == identity(proposal) }?.title ?? NativeToolRepair.unknownStep
+            }
+            return NativeCompanionWorker.describe(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
+        }
+        func absent(_ record: NativeEffectRecord) -> Bool {
+            guard case .object(let fields)? = record.receipt else { return false }
+            return fields["observed"] == .string("absent")
+        }
+        var ran: [NativeEffectProposal] = []
+        var unsure: [NativeEffectProposal] = []
+        var missed: [NativeEffectProposal] = []
+        for record in records {
+            let proposal = record.proposal
+            switch record.state {
+            case .completed:
+                ran.append(proposal)
+                missed.removeAll { identity($0) == identity(proposal) }
+            case .declined, .expired:
+                missed.append(proposal)
+            case .uncertain where absent(record):
+                missed.append(proposal)
+            case .uncertain, .admitted:
+                unsure.append(proposal)
+            case .proposed:
+                break
+            }
+        }
+        let settled = Set((ran + unsure + missed).map(identity))
+        let notes = checkpoint.effects.filter { note in note.undone && note.action.map(settled.contains) != true }
+        let proposals = Dictionary(records.map { (identity($0.proposal), $0.proposal) }, uniquingKeysWith: { first, _ in first })
+        let abandoned = (checkpoint.repairs?.counts.keys.sorted() ?? []).compactMap { key -> String? in
+            guard let definition = definition(named: key) else { return NativeToolRepair.unknownStep }
+            return definition.effect == .read ? nil : definition.title
+        }
+        let notDone = missed.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
+            + notes.map { note in note.action.flatMap { proposals[$0] }.map { NativeReplyMatch.named(note.title, argumentsJSON: $0.argumentsJSON) } ?? note.title }
+            + abandoned
+        guard !notDone.isEmpty else { return nil }
+        let done = ran.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
+        let line = NativeToolLoop.ranLine(changes: ran.map(title), unsure: unsure.map(title))
         let phase = "work-\(checkpoint.rounds)"
         let attempt = checkpoint.attempt
         let model = model
         let stopped = stopProbe
-        let match = NativeReplyMatch(asked: dot.assignment, done: ran, notDone: missed, line: line, keepsReply: true, ask: { messages in
+        let match = NativeReplyMatch(asked: dot.assignment, done: done, notDone: notDone, line: line, ask: { messages in
             do {
                 let completion = try await NativeCompanionWorker.withDeadline(NativeCompanionPromise.judgeSeconds, stopped: stopped) {
                     try await model(phase, attempt + "-ran", 0, messages.map { NativeTaskGenerationMessage(role: $0.role, content: $0.content) }, nil, "none")
@@ -94,6 +127,6 @@ extension NativeCompanionRun {
                 return nil
             }
         })
-        return try await match.settled(text)
+        return try await match.verdict(text) == .matches ? nil : line
     }
 }

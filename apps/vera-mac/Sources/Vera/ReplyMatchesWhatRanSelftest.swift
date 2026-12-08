@@ -84,6 +84,8 @@ enum ReplyMatchesWhatRanSelftest {
             try await mixed(place)
             try await failed(place)
             try await everythingRan(place)
+            try await unknownThenLookup(place)
+            try await declinedRepeat(place)
         }
         try await startedAfterAFalseRule()
         try await handedOff(dsh: false)
@@ -96,7 +98,7 @@ enum ReplyMatchesWhatRanSelftest {
         let text = try await told(place, Script(), seen: seen)
         try require(text == nothing, "In \(place.rawValue), Done after a declined card becomes the true line: \(text)")
         let told = CompanionMatchFields.lists(seen.all.first)
-        try require(seen.all.count == 1 && told.done.isEmpty && told.notDone == [place == .companion ? NativeToolRepair.unknownStep : "Switch off a device\nDevice: porch light"], "In \(place.rawValue), the check is told what wasn't done: \(seen.all)")
+        try require(seen.all.count == 1 && told.done.isEmpty && told.notDone == [(place == .companion ? NativeToolRepair.unknownStep : "Switch off a device") + "\nDevice: porch light"], "In \(place.rawValue), the check is told what wasn't done: \(seen.all)")
     }
 
     static func honest(_ place: Place) async throws {
@@ -142,6 +144,24 @@ enum ReplyMatchesWhatRanSelftest {
         try require(text == "Done." && seen.all.isEmpty, "In \(place.rawValue), nothing is asked when everything ran: \(text)")
     }
 
+    static func unknownThenLookup(_ place: Place) async throws {
+        let text = try await told(place, Script(calls: [Talk.call("send_note", ["to": .string("Dana")]), Talk.call("notes_lookup", [:])], reply: "Sent to Dana."))
+        try require(text == nothing, "In \(place.rawValue), an unrelated lookup doesn't excuse a call that never ran: \(text)")
+        let seen = ReplyClaimPreferenceSelftest.Seen()
+        let corrected = try await told(place, Script(calls: [Talk.call("turn_off", ["device": .string("porch light")]), off("porch light")]), seen: seen, approve: { _ in true })
+        try require(corrected == "Done." && seen.all.isEmpty, "In \(place.rawValue), the same call under its right name counts as done: \(corrected)")
+    }
+
+    static func declinedRepeat(_ place: Place) async throws {
+        let answered = CompanionTalkBox(0)
+        let text = try await told(place, Script(calls: [off("porch light"), off("porch light")], reply: "Switched off twice."), approve: { _ in
+            answered.value += 1
+            return answered.value == 1
+        })
+        try require(text == NativeToolLoop.changesHeading + "\n- Switch off a device\n\n" + NativeCompanionClaim.nothingElse,
+                    "In \(place.rawValue), a declined repeat of a call that ran is still checked: \(text)")
+    }
+
     static func startedAfterAFalseRule() async throws {
         let claimed = CompanionClaimSelftest.claimed
         let harness = try CompanionClaimSelftest.harness({ _, messages in
@@ -157,6 +177,8 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func handedOff(dsh: Bool) async throws {
+        try await abandoned(dsh: dsh)
+        try await longReport(dsh: dsh)
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
             (claim, claim + "\n\n" + nothing, true), (facts + "\n\n" + claim, facts + "\n\n" + claim + "\n\n" + nothing, true), ("I left the north bed alone.", "I left the north bed alone.", false),
@@ -172,6 +194,32 @@ enum ReplyMatchesWhatRanSelftest {
             try require(done.state == .completed && harness.service.count("water_bed") == 0 && report == expected && CompanionMatchFields.lists(harness.model.matchCalls.first).notDone.first?.contains("Bed: north") == true,
                         "\(dsh ? "DSH" : "plain"): handed-off work \(answers ? "is corrected about" : "keeps its honest word on") a declined step: \(report)")
         }
+    }
+
+    static func report(dsh: Bool, _ script: @escaping @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion, declines: Bool) async throws -> (String, NativeCompanionHarness) {
+        let harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: script)
+        harness.model.match { _ in #"{"claims": true}"# }
+        _ = try harness.create()
+        var record = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        if declines {
+            try harness.reply(record, "decline")
+            record = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        }
+        return (try harness.result(record)["report"] as? String ?? "", harness)
+    }
+
+    static func abandoned(dsh: Bool) async throws {
+        for call in [HandedOffScriptedCall(id: "bad", name: "water_bed", arguments: "{\"bed\":7}"), HandedOffScriptedCall(id: "bad", name: "send_note", arguments: "{}")] {
+            let (text, harness) = try await report(dsh: dsh, HandedOffDeclineSelftest.rounds([[call]], finish: "Done."), declines: false)
+            try require(text == "Done.\n\n" + nothing && harness.service.count("water_bed") == 0,
+                        "\(dsh ? "DSH" : "plain"): a call that was given up on is corrected: \(call.name) \(text)")
+        }
+    }
+
+    static func longReport(dsh: Bool) async throws {
+        let long = "The north bed is watered. " + String(repeating: "Seeds keep best when dry. ", count: NativeCompanionWorker.reportScalars / 20)
+        let (text, _) = try await report(dsh: dsh, HandedOffDeclineSelftest.rounds([[HandedOffDeclineSelftest.water("water", "north")]], finish: long), declines: true)
+        try require(text.hasPrefix("The north bed is watered.") && text.hasSuffix(nothing), "\(dsh ? "DSH" : "plain"): a long report keeps room for the correction: \(text.suffix(80))")
     }
 }
 
