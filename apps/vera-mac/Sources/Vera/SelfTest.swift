@@ -379,6 +379,11 @@ enum SelfTest {
             catch { print("HUNG GENERATION SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_ASKED_REQUEST_SELFTEST"] == "1" {
+            do { try await NativeAskedRequestSelftest.run(); print("ASKED REQUEST SELFTEST OK") }
+            catch { print("ASKED REQUEST SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
             do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
@@ -579,6 +584,7 @@ enum SelfTest {
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
+        do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
@@ -5360,7 +5366,7 @@ enum SelfTestGroup {
     }
 
     static let dispatchKeys: Set<String> = [
-        "\"TANDEM_DSH_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
+        "\"TANDEM_DSH_SELFTEST\"", "\"TANDEM_ASKED_REQUEST_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
         "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_COMPANION_CLAIMS_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
