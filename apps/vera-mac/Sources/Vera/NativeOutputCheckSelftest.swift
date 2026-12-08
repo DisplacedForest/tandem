@@ -61,6 +61,7 @@ enum NativeOutputCheckSelftest {
     static func run() async throws {
         try prose()
         try kept()
+        try tables()
         try streaming()
         try only()
         try await chats()
@@ -111,7 +112,6 @@ enum NativeOutputCheckSelftest {
         "\"straight quote! \(party) kept\"",
         "\u{2018}single \(dash) quoted!\u{2019}",
         "'plain single! kept'",
-        "| a \(dash) b | c! |",
         "{\"title\": \"A \(dash) B!\"}",
         "[\"A \(dash) B!\", \"C\"]",
         "> Stop \(dash) right there!",
@@ -120,7 +120,6 @@ enum NativeOutputCheckSelftest {
         "![a picture!](https://example.test/x.png)",
         "$$n! \(dash) 1$$",
         "$n! + 1$",
-        "Item | Status\n--- | ---\nA | Ready! \(dash) yes\nB | No!",
         "[Great!][guide]",
         "[guide]: /guide \"Great! \(dash) now\"",
         "\"Wait!\nStop!\"",
@@ -134,6 +133,47 @@ enum NativeOutputCheckSelftest {
         ":::vera-artifact type=\"code\" language=\"swift\" title=\"A \(dash) B\"\nlet a = \u{27}x\u{27} // go \(dash) now! \(party)\n:::",
         ":::vera-artifact type=\"html\" title=\"Page\"\n<p>Go \(dash) now! \(party)</p>\n:::",
     ]
+
+    static func tables() throws {
+        let outer = "| Crop | Soil \(dash) best | Note |\n| :--- | ---: | --- |\n| Peas | 45\(short)75 F | Yes! \(party) |\n| Beans | \(dash) | March \(short) May |\n"
+            + "| Corn | \(dash) not yet | full sun \(dash) six hours |\n| Leek | late \(dash) | `a \(dash) b` and \"1\(short)2\" |"
+        let fixed = "| Crop | Soil, best | Note |\n| :--- | ---: | --- |\n| Peas | 45-75 F | Yes! \(party) |\n| Beans | - | March - May |\n"
+            + "| Corn | - not yet | full sun, six hours |\n| Leek | late | `a \(dash) b` and \"1\(short)2\" |"
+        let open = "Crop | Soil\n--- | ---\nPeas | 45\(short)75 F\nBeans | \(dash)\n\(dash) | none\nYes! | \(party)"
+        let openFixed = "Crop | Soil\n--- | ---\nPeas | 45-75 F\nBeans | -\n\\- | none\nYes! | \(party)"
+        for (table, expected) in [(outer, fixed), (open, openFixed)] {
+            let result = NativeOutputCheck.corrected("Before!\n\n\(table)\n\nAfter \(dash) all!", rules: all)
+            try require(result == "Before.\n\n\(expected)\n\nAfter, all.", "Dashes in a table are corrected, and its lines, marks and emoji stay: \(result)")
+            try require(NativeOutputCheck.corrected(result, rules: all) == result, "Correcting a table twice changes nothing more")
+            let pipes = result.filter { $0 == "|" }.count
+            try require(pipes == table.filter { $0 == "|" }.count && result.split(separator: "\n").count == table.split(separator: "\n").count + 2, "Every cell and row stays")
+        }
+        for end in outer.indices {
+            let partial = NativeOutputCheck.corrected(String(outer[..<end]), rules: all, final: false)
+            let prose = unprotected(partial)
+            try require(!prose.contains(dash) && !prose.contains(short), "No dash shows around a table while it streams: \(partial)")
+            let cells = partial.replacingOccurrences(of: "`a \(dash) b`", with: "").replacingOccurrences(of: "\"1\(short)2\"", with: "")
+            try require(!cells.contains(dash) && !cells.contains(short), "No dash shows in a cell while it streams: \(partial)")
+        }
+        let inches = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3\(short)5 |\n| Say | \"1\(short)2\" |\n| Nut | 5\" \(dash) wide |\n"
+        let shown = "| Part | Diameter (\") |\n| --- | ---: |\n| Bolt | 3-5 |\n| Say | \"1\(short)2\" |\n| Nut | 5\", wide |\n"
+        for final in [true, false] {
+            let result = NativeOutputCheck.corrected(inches, rules: all, final: final)
+            try require(result == shown, "An inch mark in a cell neither hides nor protects the rest of the table: \(result)")
+        }
+        for (cell, expected) in [("| Escape \\| \(dash) keep | OK |", "| Escape \\|, keep | OK |"), ("|https://example.test/a\(dash)b|3\(dash)5|", "|https://example.test/a\(dash)b|3-5|"),
+                                 ("|https://a.test|https://b.test/a\(short)b|", "|https://a.test|https://b.test/a\(short)b|"),
+                                 ("\(dash) not yet | 3\(short)5", "\\- not yet | 3-5"), ("a \(dash) b | 3\(short)5", "a, b | 3-5")] {
+            let result = NativeOutputCheck.corrected("| A | B |\n|---|---|\n" + cell, rules: all)
+            try require(result == "| A | B |\n|---|---|\n" + expected, "Only the cell's own text decides: \(result)")
+        }
+        let quoted = NativeOutputCheck.corrected("| A | \"x \\| a\(short)b", rules: all, final: false)
+        try require(!quoted.contains("a-b"), "An unfinished quotation in a cell waits, escaped pipe or not: \(quoted)")
+        for untouched in ["    | 3\(short)5 |", "```\n| 3\(short)5 |\n| --- |\n```", "> | 3\(short)5 |", ":::vera-artifact type=\"code\" language=\"md\" title=\"T\"\n| 3\(short)5 |\n:::"] {
+            try require(NativeOutputCheck.corrected(untouched, rules: all) == untouched, "A table inside code or a quoted block stays: \(untouched)")
+        }
+        try require(NativeOutputCheck.corrected(outer, rules: rules(["!"], emoji: true)) == outer, "Without a preference about dashes, a table stays as it is")
+    }
 
     static func kept() throws {
         for literal in literals {
@@ -181,7 +221,7 @@ enum NativeOutputCheckSelftest {
         for hostile in ["x" + String(repeating: "|", count: 16_000), String(repeating: "\"a ", count: 6_000), String(repeating: "'a ", count: 6_000),
                         String(repeating: "\u{2018}a ", count: 6_000), String(repeating: "\u{201C}a ", count: 6_000), String(repeating: "$a ", count: 6_000),
                         String(repeating: "[a ", count: 6_000), String(repeating: "`a ", count: 6_000), String(repeating: "\\(a ", count: 6_000), String(repeating: "\\[a ", count: 6_000), String(repeating: "$$a ", count: 6_001), String(repeating: "a@b.", count: 4_000),
-                        String(repeating: "a|b\n", count: 4_000), String(repeating: "{a ", count: 6_000), String(repeating: "a! ", count: 6_000),
+                        String(repeating: "a|b\n", count: 4_000), "| a |\n| - |\n" + String(repeating: "| \"a \u{201C}b `c | 3\(short)5 |\n", count: 1_000), String(repeating: "{a ", count: 6_000), String(repeating: "a! ", count: 6_000),
                         String(repeating: "a", count: 16_000) + "@", String(repeating: ":::vera-artifact\n", count: 1_000)] {
             let took = clock.measure { _ = NativeOutputCheck.corrected(hostile, rules: all, final: false) }
             try require(took < .seconds(1), "Odd text is corrected without a stall: \(hostile.prefix(6)) took \(took)")
