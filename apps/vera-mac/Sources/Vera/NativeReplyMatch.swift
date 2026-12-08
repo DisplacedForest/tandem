@@ -73,6 +73,10 @@ extension NativeCompanionRun {
             }
             return NativeCompanionWorker.describe(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
         }
+        func shown(_ proposal: NativeEffectProposal) -> String {
+            guard let definition = definition(named: proposal.function) else { return proposal.action.title }
+            return NativeToolTurnRecord.shown(definition, (try? definition.validatedArguments(proposal.argumentsJSON)) ?? [:])
+        }
         func absent(_ record: NativeEffectRecord) -> Bool {
             guard case .object(let fields)? = record.receipt else { return false }
             return fields["observed"] == .string("absent")
@@ -108,7 +112,7 @@ extension NativeCompanionRun {
             + abandoned
         guard !notDone.isEmpty else { return nil }
         let done = ran.map { NativeReplyMatch.named(title($0), argumentsJSON: $0.argumentsJSON) }
-        let line = NativeToolLoop.ranLine(changes: ran.map(title), unsure: unsure.map(title))
+        let line = NativeToolLoop.ranLine(changes: ran.map(shown), unsure: unsure.map(shown))
         let phase = "work-\(checkpoint.rounds)"
         let attempt = checkpoint.attempt
         let model = model

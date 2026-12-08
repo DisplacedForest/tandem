@@ -179,6 +179,7 @@ enum ReplyMatchesWhatRanSelftest {
     static func handedOff(dsh: Bool) async throws {
         try await abandoned(dsh: dsh)
         try await longReport(dsh: dsh)
+        for connected in [true, false] { try await mixedService(dsh: dsh, staysConnected: connected) }
         let claim = "The north bed is watered."
         for (finish, expected, answers) in [
             (claim, claim + "\n\n" + nothing, true), (facts + "\n\n" + claim, facts + "\n\n" + claim + "\n\n" + nothing, true), ("I left the north bed alone.", "I left the north bed alone.", false),
@@ -214,6 +215,34 @@ enum ReplyMatchesWhatRanSelftest {
             try require(text == "Done.\n\n" + nothing && harness.service.count("water_bed") == 0,
                         "\(dsh ? "DSH" : "plain"): a call that was given up on is corrected: \(call.name) \(text)")
         }
+    }
+
+    static func mixedService(dsh: Bool, staysConnected: Bool) async throws {
+        let gone = CompanionTalkBox(false)
+        var tool = NativeToolDefinition(id: "fixture-lamps", name: "lamps_switch_off", title: "Lamp house: switch_off", description: "Fixture",
+                                        parameters: .object(["type": .string("object")]), confirmation: .none, effect: .write,
+                                        action: .networkSends, isAvailable: { true }, execute: { _ in .object(["off": .bool(true)]) })
+        tool.serviceName = "Lamp house"
+        let tools = [tool]
+        func call(_ name: String) -> HandedOffScriptedCall { HandedOffScriptedCall(id: name, name: "lamps_switch_off", arguments: "{\"name\":\"\(name)\"}") }
+        var harness = try NativeCompanionHarness(rules: [.networkSends: .ask], script: HandedOffDeclineSelftest.rounds([[call("desk")], [call("porch")]], finish: "Both are off."))
+        let thread = harness.thread
+        harness.environment.context = { _ in NativeCompanionWorkerContext(assistantName: "Ada", threadID: thread.current, tools: gone.value ? [] : tools) }
+        harness.model.match { _ in #"{"claims": true}"# }
+        _ = try harness.create()
+        let first = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        try harness.reply(first, "approve", digest: try harness.decision(first)["digest"] as? String)
+        let second = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        try harness.reply(second, "decline")
+        gone.value = !staysConnected
+        let done = try await HandedOffDeclineSelftest.settle(harness, dsh: dsh)
+        let text = try harness.result(done)["report"] as? String ?? ""
+        let lists = CompanionMatchFields.lists(harness.model.matchCalls.last)
+        let line = staysConnected ? "A change through Lamp house" : NativeActionClass.networkSends.title
+        try require(text == "Both are off.\n\n" + NativeToolLoop.changesHeading + "\n- " + line + "\n\n" + NativeCompanionClaim.nothingElse,
+                    "\(dsh ? "DSH" : "plain"): the change that ran is named in plain words: \(text)")
+        try require(lists.done.count == 1 && lists.done[0].contains("desk") && lists.notDone.count == 1 && lists.notDone[0].contains("porch"),
+                    "\(dsh ? "DSH" : "plain"): the check can tell the two apart: \(lists)")
     }
 
     static func longReport(dsh: Bool) async throws {
