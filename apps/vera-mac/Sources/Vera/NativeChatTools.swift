@@ -1604,6 +1604,7 @@ struct NativeToolLoop: Sendable {
     private func synthesize(history: [NativeChatMessage], base: String?, model: String, activities: [NativeToolActivity],
                             record: NativeToolTurnRecord, neverRan: String = "") async throws -> (text: String, isPartial: Bool) {
         let context = await contextTokens()
+        let received = NativeReceivedText()
         var refreshes = 0
         while true {
         do {
@@ -1625,6 +1626,7 @@ struct NativeToolLoop: Sendable {
                         throw NativeToolError.failed(Self.unusableAnswerMessage)
                     }
                     final = snapshot
+                    received.set(snapshot.content)
                 }
                 try Task.checkCancellation()
                 guard !final.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -1641,6 +1643,7 @@ struct NativeToolLoop: Sendable {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
+            if NativeCompanionPromiseCheck.holdsDocument(received.text) { return (received.text, true) }
             return (Self.unfinished(activities, record, reason: NativeUnfinishedReason(error), kept: await promise?.kept()), true)
         }
         }

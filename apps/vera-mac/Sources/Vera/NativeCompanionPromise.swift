@@ -162,3 +162,10 @@ extension NativeCompanionRun {
         return try await conclude(&checkpoint, text: text, correction: try await correction(checkpoint, text: text), usedNoTool: true)
     }
 }
+
+final class NativeReceivedText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest = ""
+    var text: String { lock.withLock { latest } }
+    func set(_ text: String) { lock.withLock { latest = text } }
+}

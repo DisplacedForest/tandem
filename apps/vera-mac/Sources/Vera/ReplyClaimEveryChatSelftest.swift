@@ -19,6 +19,25 @@ final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
     }
 }
 
+struct CutOffSummaryTransport: NativeChatTransport {
+    let text: String
+    let drops: Bool
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let closing = messages.contains { $0.content.contains(NativeToolLoop.wrapUpInstruction) }
+        return AsyncThrowingStream { continuation in
+            if closing {
+                continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: drops ? nil : "length"))
+                continuation.finish(throwing: drops ? NativeChatClient.ClientError.server("The connection dropped.") : nil)
+            } else {
+                let call = NativeChatToolCall(id: "same", name: "look", arguments: "{}")
+                continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [call, call], finishReason: "tool_calls"))
+                continuation.finish()
+            }
+        }
+    }
+}
+
 @MainActor
 enum ReplyClaimEveryChatSelftest {
     typealias Harness = CompanionAskedWorkFixture.Harness
@@ -80,6 +99,7 @@ enum ReplyClaimEveryChatSelftest {
         for stopped in [true, false] { try await heldThenBroken(stopped: stopped) }
         try await writtenDocument(nil)
         try await openings()
+        try await cutOffSummary()
         print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
     }
 
@@ -154,6 +174,19 @@ enum ReplyClaimEveryChatSelftest {
         let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
         try require(saved.hasPrefix("Here's your letter") && store.activeArtifact?.content == letterBody,
                     "A finished document survives \(stopped ? "a stop" : "a lost connection") on the second try: \(saved)")
+    }
+
+    static func cutOffSummary() async throws {
+        for (text, kept) in [(letter(":::", ":::"), true), ("Half a sentence", false)] {
+            for drops in [true, false] {
+                let loop = NativeToolLoop(transport: CutOffSummaryTransport(text: text, drops: drops), registry: NativeToolRegistry(definitions: []))
+                var last: NativeToolTurnSnapshot?
+                for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Write a letter")], model: "local-model", enabledToolIDs: []) { last = snapshot }
+                let shown = last?.content ?? "-"
+                try require(last?.isPartial == true && (kept ? shown == text : shown.hasPrefix(NativeToolLoop.unfinishedLead)),
+                            "A closing answer that breaks off keeps a finished document and nothing else: \(shown)")
+            }
+        }
     }
 
     static func openings() async throws {
