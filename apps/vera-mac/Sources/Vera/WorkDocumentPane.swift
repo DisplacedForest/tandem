@@ -127,10 +127,11 @@ extension ChatStore {
 
     func openStartedDocument(known: Set<UUID>) {
         guard section == .chat, let conversationID = selectedID, !isVeraThread(conversationID),
+              let window = windowInUse,
               openWorkDocument?.conversationID != conversationID,
               let started = WorkDocument.started(known: known, references: nativeTaskReferences, conversationID: conversationID) else { return }
         if showCanvas { closeCanvas() }
-        openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID, pane: open(activeWindow))
+        openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID, pane: window)
     }
 }
 
