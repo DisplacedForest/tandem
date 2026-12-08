@@ -108,7 +108,7 @@ extension SelfTest {
         try require(carriedOn["stop"] == nil && (carriedOn["report"] as? String ?? "").hasPrefix("Finished the assignment."),
                     "A decline no longer stops the work: it carries on to the model's own answer")
         var olderCheckpoint = NativeCompanionCheckpoint()
-        olderCheckpoint.note("Water a bed", "declined")
+        olderCheckpoint.note(action: NativeCompanionCheckpoint.actionIdentity(toolID: "fixture", function: "fixture", arguments: "{}"), "Water a bed", "declined")
         let olderStep = try NativeCompanionWorker.report(olderCheckpoint, assignment: "Water the north bed", text: "Stopped because you declined: Water a bed.",
                                                          keep: true, stop: NativeTaskStop(reason: NativeTaskStop.declined, step: "Water a bed\n" + card, earlier: nil))
         let declinedResult = try NativeTaskStore.object(olderStep.result ?? NativeTaskStore.emptyObject)
@@ -163,12 +163,14 @@ extension SelfTest {
 
         var oldLeft = leftResult
         oldLeft["stop"] = nil
+        oldLeft["leftUndone"] = nil
         let oldShown = try shown(oldLeft)
         try require(oldShown.card.stop == nil && oldShown.card.milestone == leftSaved.summary && oldShown.artifact != nil
                         && oldShown.card.statusTitle == RefusalCopy.needsYou && oldShown.card.why == leftWhy,
                     "An old step left to you draws as before, with its summary and document: \(oldShown.card.milestone)")
         var oldDeclined = declinedResult
         oldDeclined["stop"] = nil
+        oldDeclined["leftUndone"] = nil
         oldDeclined["shape"] = NativeCompanionShape.answer
         let oldDeclinedShown = try shown(oldDeclined)
         try require(oldDeclinedShown.card.stop == nil && oldDeclinedShown.card.answer?.hasPrefix("Stopped because you declined") == true

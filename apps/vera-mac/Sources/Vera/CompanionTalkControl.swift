@@ -1,7 +1,7 @@
 import Foundation
 
 enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
-    case starting, going, waitingToContinue, stopping, waiting, finished, stopped, couldNotFinish, setAside, newer
+    case starting, going, waitingToContinue, stopping, waiting, finished, partlyFinished, stopped, couldNotFinish, setAside, newer
 
     var words: String {
         switch self {
@@ -11,6 +11,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
         case .stopping: return "stopping"
         case .waiting: return "waiting for an answer"
         case .finished: return "finished"
+        case .partlyFinished: return "partly finished, with something left undone"
         case .stopped: return "stopped"
         case .couldNotFinish: return "couldn't finish"
         case .setAside: return "put aside"
@@ -21,7 +22,7 @@ enum CompanionTalkPhase: Sendable, Equatable, CaseIterable {
     var ongoing: Bool {
         switch self {
         case .starting, .going, .waitingToContinue, .stopping, .waiting, .setAside, .newer: return true
-        case .finished, .stopped, .couldNotFinish: return false
+        case .finished, .partlyFinished, .stopped, .couldNotFinish: return false
         }
     }
 }
@@ -42,6 +43,8 @@ struct CompanionTalkEntry: Sendable, Equatable {
     var canSetAside = false
     var canPickUp = false
     var changePending = false
+    var leftUndone: String? = nil
+    var unsure: String? = nil
 
     var spokenTitles: [String] { spoken.keys.sorted() }
 
@@ -147,11 +150,36 @@ enum CompanionTalkTools {
         return (done, unsure)
     }
 
+    static func undone(_ snapshot: NativeTaskSnapshot?) -> (left: String?, unsure: String?) {
+        var actions: [String] = []
+        var latest: [String: NativeCompanionEffectNote] = [:]
+        for note in snapshot?.checkpoint.effects ?? [] where note.undone {
+            guard let action = note.action else { continue }
+            if latest.updateValue(note, forKey: action) == nil { actions.append(action) }
+        }
+        let notes = actions.compactMap { latest[$0] }
+        func doubtful(_ note: NativeCompanionEffectNote) -> Bool { ["failed", "unconfirmed"].contains(note.outcome) }
+        return (named(notes.filter { !doubtful($0) }), named(notes.filter(doubtful)))
+    }
+
+    static func named(_ notes: [NativeCompanionEffectNote]) -> String? {
+        let kinds = notes.compactMap { $0.kind.flatMap(NativeActionClass.init(rawValue:)) }
+        let words = NativeActionClass.allCases.compactMap { kind -> String? in
+            let count = kinds.filter { $0 == kind }.count
+            return count == 0 ? nil : count == 1 ? kind.title : "\(kind.title) (\(count) steps)"
+        }
+        return words.isEmpty ? nil : words.joined(separator: "; ")
+    }
+
+    static func ended(_ snapshot: NativeTaskSnapshot?) -> String {
+        snapshot.map { NativeTaskOutcome.shown($0) == .finished } == true ? CompanionTalkCopy.alreadyFinished : CompanionTalkCopy.alreadyEnded
+    }
+
     static func unstoppable(_ phase: CompanionTalkPhase?) -> String {
         switch phase {
         case .stopping?: return CompanionTalkCopy.alreadyStopping
         case .finished?: return CompanionTalkCopy.alreadyFinished
-        case .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
+        case .partlyFinished?, .couldNotFinish?: return CompanionTalkCopy.alreadyEnded
         default: return CompanionTalkCopy.notGoing
         }
     }
@@ -320,6 +348,8 @@ enum CompanionTalkCopy {
         var fields = ["\"item\": " + CompanionTalkTools.quoted(entry.handle), "\"what\": " + CompanionTalkTools.quoted(entry.what),
                       "\"state\": " + CompanionTalkTools.quoted(entry.phase.words)]
         if let why = entry.why { fields.append("\"why\": " + CompanionTalkTools.quoted(why)) }
+        if let left = entry.leftUndone { fields.append("\"left undone\": " + CompanionTalkTools.quoted(left)) }
+        if let unsure = entry.unsure { fields.append("\"may not have happened\": " + CompanionTalkTools.quoted(unsure)) }
         if let note = entry.note { fields.append("\"latest note\": " + CompanionTalkTools.quoted(note)) }
         if let question = entry.question { fields.append("\"question\": " + CompanionTalkTools.quoted(question)) }
         if entry.question != nil {

@@ -212,7 +212,7 @@ private struct ScheduleDetail: View {
                         Text("No runs yet.").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                     ForEach(runs) { run in
-                        ScheduleRunRow(run: run, title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run),
+                        ScheduleRunRow(run: run, symbol: store.scheduleRunSymbol(run), title: store.scheduleRunTitle(run), note: store.scheduleRunNote(run),
                                        onOpen: run.conversationID == nil || renderSafe ? nil : { store.openScheduleRun(run) },
                                        onStop: run.outcome.isOpen && run.taskReferenceID != nil && !renderSafe ? { store.stopScheduleRun(run) } : nil,
                                        choices: store.scheduleRunDecision(run)?.choices ?? (run.outcome == .waiting ? ["retry"] : []),
@@ -253,6 +253,7 @@ private struct ScheduleControlButtons: View {
 
 private struct ScheduleRunRow: View {
     let run: NativeScheduleRun
+    let symbol: String
     let title: String
     let note: CompanionLine
     let onOpen: (() -> Void)?
@@ -271,7 +272,7 @@ private struct ScheduleRunRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: run.outcome.symbol).font(.system(size: 13)).foregroundStyle(Theme.textSecondary).frame(width: 18).padding(.top, 2)
+            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.textSecondary).frame(width: 18).padding(.top, 2)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {

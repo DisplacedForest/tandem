@@ -160,7 +160,8 @@ enum NativeTaskDelivery {
             let line = summary.isEmpty ? "" : String(summary.prefix(280))
             var message = delivered(text: line, kind: NativeDeliveredMessage.result,
                                     delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
-                                                                     title: documentTitle, finished: true, document: true), now: now)
+                                                                     title: documentTitle, finished: NativeTaskOutcome.shown(snapshot) == .finished,
+                                                                     document: true), now: now)
             message.displayBlocks = [.artifact(NativeResearchArtifact(id: snapshot.id, title: documentTitle,
                 report: result.report, sources: sources, kind: "document", scheduled: reference.request.scheduleID != nil ? true : nil))]
             return message
@@ -174,7 +175,7 @@ enum NativeTaskDelivery {
         }
         var message = delivered(text: text, kind: NativeDeliveredMessage.result,
                                 delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
-                                                                 title: title ?? "", finished: true), now: now)
+                                                                 title: title ?? "", finished: NativeTaskOutcome.shown(snapshot) == .finished), now: now)
         if workerType == "companion", let weather = result.weatherResult {
             message.toolActivities = [NativeToolActivity(id: id + "-weather", toolID: NativeWeatherTools.toolID,
                 name: NativeWeatherTools.toolName, title: "Check the weather", round: 1, request: "{}", result: weather,
