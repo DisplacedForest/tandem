@@ -28,6 +28,17 @@ extension ChatStore {
 
     func pluginsAllows(toolID: String) -> Bool { Self.pluginsAllows(toolID: toolID, servers: nativeMCP?.servers ?? []) }
 
+    nonisolated static func offerAllows(toolID: String, tag: String?, servers: [NativeMCPServerState]) -> Bool {
+        servers.contains { server in
+            let configuration = server.configuration
+            guard !configuration.locked else { return false }
+            if configuration.permissions.tools.contains(where: { configuration.toolID($0) == toolID }) { return true }
+            guard configuration.permissions.all else { return false }
+            guard let tag else { return toolIDs(of: server).contains(toolID) }
+            return configuration.ruleTag == tag
+        }
+    }
+
     nonisolated static func movable(_ record: NativeRuleRecord) -> Bool {
         record.status == .active && record.effect == .allow && record.action == .serviceChanges && record.scope == .everywhere
             && record.wholeTool && record.remainingUses == nil && record.expiresAt == nil

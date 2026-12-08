@@ -101,6 +101,23 @@ extension ChatStore {
 }
 
 enum TranscriptVisibility {
+    static func shows(_ message: Message, offerShown: (NativeRuleOffer) -> Bool) -> Bool {
+        guard shows(message) else { return false }
+        guard message.role == .assistant, message.state == .complete, message.contentType != .runOrigin else { return true }
+        let hidden = message.displayBlocks.contains { block in
+            if case .ruleOffer(let offer) = block { return !offerShown(offer) }
+            return false
+        }
+        guard hidden else { return true }
+        let others = message.displayBlocks.contains { block in
+            if case .ruleOffer(let offer) = block { return offerShown(offer) }
+            return true
+        }
+        let empty = message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !(empty && !others && NativeTaskTranscript.visibleActivities(in: message).isEmpty && message.artifacts.isEmpty
+                 && message.attachments.isEmpty && message.sources.isEmpty && message.ask == nil && message.pulse == nil)
+    }
+
     static func shows(_ message: Message) -> Bool {
         if message.contentType == .runOrigin { return message.role == .assistant && !message.displayBlocks.isEmpty }
         guard message.role == .assistant, message.state == .complete else { return true }

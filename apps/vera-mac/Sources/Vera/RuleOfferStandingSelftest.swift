@@ -91,6 +91,13 @@ extension SelfTest {
             return true
         }
         try require(offer(wideMessage)?.state == .allowedEverywhere && shown(wideMessage), "An offer allowed everywhere is shown while the setting allows it")
+        store.tightenConversationRule(.ask, for: .networkSends, conversationID: older)
+        try require(shown(wideMessage), "Another chat's stricter choice leaves the offer shown")
+        let beforeTighten = store.ruleStanding
+        store.tightenConversationRule(.ask, for: .networkSends, conversationID: wide)
+        try require(store.ruleStanding != beforeTighten && !shown(wideMessage), "An offer allowed everywhere is not shown while its own chat asks first")
+        store.clearConversationRule(for: .networkSends, conversationID: wide)
+        try require(shown(wideMessage), "Removing the chat's stricter choice shows the offer allowed everywhere again")
         let beforeAsk = store.ruleStanding
         var asking = store.nativeRules
         asking.set(.ask, for: .networkSends)
@@ -101,6 +108,10 @@ extension SelfTest {
         let toolID = try lamps(true).toolID("switch_off")
         let serviceMessage = try place(NativeRuleOffer(subject: .tool(id: toolID, service: service), state: .allowedEverywhere), in: wide)
         try require(shown(serviceMessage), "A service tool allowed everywhere is shown while Plugins allows it")
+        store.tightenConversationRule(.handOff, for: .serviceChanges, conversationID: wide)
+        try require(!shown(serviceMessage), "A service tool allowed everywhere is not shown while its own chat doesn't allow service changes")
+        store.clearConversationRule(for: .serviceChanges, conversationID: wide)
+        try require(shown(serviceMessage), "Removing the chat's stricter choice shows the service tool line again")
         manager.authority.access.replaceServers([try lamps(false)])
         manager.refresh()
         try require(!shown(serviceMessage), "A service tool allowed everywhere is not shown once Plugins asks for it again")
@@ -110,6 +121,81 @@ extension SelfTest {
         let closedMessage = try place(NativeRuleOffer(subject: .action(.trash), state: .closed), in: wide)
         let failedMessage = try place(NativeRuleOffer(subject: .action(.trash), failed: true), in: wide)
         try require(shown(closedMessage) && shown(failedMessage), "Declined and failed offers are unaffected")
+        let bare = try chat()
+        guard let bareRule = store.addRuleRecord(RuleOffer.record(.action(.commands), conversationID: bare)) else {
+            throw NativeTaskFixture.Failure.assertion("The bare chat's rule saves")
+        }
+        var bareOffer = NativeRuleOffer(subject: .action(.commands), state: .allowedHere)
+        bareOffer.ruleID = bareRule.id
+        guard let bareIndex = store.conversations.firstIndex(where: { $0.id == bare }) else { throw NativeTaskFixture.Failure.assertion("The bare chat is open") }
+        let asked = Message(role: .user, text: "Run it.")
+        var only = Message(role: .assistant, text: "")
+        only.displayBlocks = [.ruleOffer(bareOffer)]
+        try repository.saveMessage(asked, conversationID: bare, ordinal: 0)
+        try repository.saveMessage(only, conversationID: bare, ordinal: 1)
+        store.conversations[bareIndex].messages = [asked, only]
+        func rows() -> Int { store.transcriptMessages(store.conversations.first { $0.id == bare }?.messages ?? []).count }
+        try require(rows() == 2, "A message whose only content is a settled offer in force is drawn")
+        try require(store.revokeRuleRecord(id: bareRule.id) && rows() == 1, "A message whose only content was the hidden offer is not drawn, so the chat has one row fewer")
+        var worded = only
+        worded.text = "Done."
+        var paired = only
+        paired.displayBlocks.append(.ruleOffer(NativeRuleOffer(subject: .action(.trash))))
+        let hidden: (NativeRuleOffer) -> Bool = { _ in false }
+        try require(!TranscriptVisibility.shows(only, offerShown: hidden) && TranscriptVisibility.shows(only, offerShown: { _ in true })
+                    && TranscriptVisibility.shows(worded, offerShown: hidden)
+                    && TranscriptVisibility.shows(paired) { $0.state == .waiting },
+                    "Only a message with nothing else to show is left out when its offer hides")
+
+        try await wholeServiceOffers()
         print("  rule offer standing OK (allowed here, switched off and back on, removed, older offers, allowed everywhere, service tools, waiting offers untouched)")
+    }
+
+    static func wholeServiceOffers() async throws {
+        let require = NativeTaskFixture.require
+        let hubID = "8b1c4f2e-3a6d-4e9b-9f7c-2d5a1e8b6c34"
+        let address = URL(string: "https://garden-switches.test/mcp")!
+        func hub(_ endpoint: URL) throws -> NativeMCPServerConfiguration {
+            try NativeMCPServerConfiguration(id: hubID, name: "Garden switches", endpoint: endpoint, readTools: [],
+                                             permissions: NativeMCPStandingPermission(all: true))
+        }
+        let configured = try hub(address)
+        let toolID = configured.toolID("water_bed")
+        let service = NativeServiceTool(tool: "water_bed", service: "Garden switches", detail: "Waters a bed.", host: address.host)
+        var tagged = NativeRuleOffer(subject: .tool(id: toolID, service: service), state: .allowedEverywhere)
+        tagged.serviceTag = configured.ruleTag
+        let untagged = NativeRuleOffer(subject: .tool(id: toolID, service: service), state: .allowedEverywhere)
+        let repository = try LocalChatRepository(inMemory: true)
+        let id = UUID().uuidString
+        var message = Message(role: .assistant, text: "Done.")
+        message.displayBlocks = [.ruleOffer(tagged)]
+        var conversation = Conversation(id: id, title: "Garden", messages: [], updatedAt: Date())
+        try repository.saveConversation(conversation)
+        try repository.saveMessage(message, conversationID: id, ordinal: 0)
+        conversation.isPersisted = true
+        conversation.messages = [message]
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        func open(_ manager: NativeMCPManager) -> ChatStore {
+            let store = ChatStore(nativeConfig: config, nativeTransport: RuleOfferTransport(), repository: repository, nativeMCP: manager)
+            store.conversations.insert(conversation, at: 0)
+            return store
+        }
+        let manager = NativeMCPManager(servers: [configured])
+        let store = open(manager)
+        try require(manager.servers.first?.tools.isEmpty == true && store.ruleOfferInForce(tagged, messageID: message.id),
+                    "A whole service allowed in Plugins keeps its line while the service is disconnected and lists no tools")
+        try require(!store.ruleOfferInForce(untagged, messageID: message.id),
+                    "An older block without its service tag still needs the tool list for a whole-service allowance")
+        let relaunched = open(NativeMCPManager(servers: [try hub(address)]))
+        let reread = try repository.messages(conversationID: id).first?.displayBlocks.first
+        guard case .ruleOffer(let stored)? = reread else { throw NativeTaskFixture.Failure.assertion("The offer reads back after a relaunch") }
+        try require(stored.serviceTag == configured.ruleTag && relaunched.ruleOfferInForce(stored, messageID: message.id),
+                    "After a relaunch, before the service reconnects, the line still shows")
+        manager.authority.access.replaceServers([try hub(URL(string: "https://garden-switches.test/v2/mcp")!)])
+        manager.refresh()
+        try require(!store.ruleOfferInForce(tagged, messageID: message.id), "A service moved to another address no longer keeps the line")
+        manager.authority.access.replaceServers([])
+        manager.refresh()
+        try require(!store.ruleOfferInForce(tagged, messageID: message.id), "A removed service no longer keeps the line")
     }
 }

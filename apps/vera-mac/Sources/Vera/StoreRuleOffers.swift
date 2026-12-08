@@ -159,6 +159,7 @@ extension ChatStore {
                 guard kept || held != nil || ruleOfferStillAsks(subject, conversationID: conversationID) else { settle(.closed); return }
                 guard writeServiceSetting(NativeServiceSetting(tag: tag, toolID: toolID, allowed: true)) else { show(.waiting, failed: true); return }
                 guard withdrawn() else { return }
+                offer.serviceTag = tag
                 settle(.allowedEverywhere)
                 return
             }
@@ -171,21 +172,32 @@ extension ChatStore {
     }
 
     func ruleOfferInForce(_ offer: NativeRuleOffer, messageID: UUID) -> Bool {
-        guard let subject = offer.subject else { return true }
-        switch offer.state {
-        case .waiting, .closed:
-            return true
-        case .allowedHere:
+        guard let subject = offer.subject, offer.state == .allowedHere || offer.state == .allowedEverywhere else { return true }
+        let conversationID = conversations.first(where: { $0.messages.contains { $0.id == messageID } })?.id
+        if offer.state == .allowedHere {
             let now = Date()
             let live = nativeRuleSource.currentRecords.filter { $0.isLive(at: now) }
             if let ruleID = offer.ruleID { return live.contains { $0.id == ruleID } }
-            guard let conversationID = conversations.first(where: { $0.messages.contains { $0.id == messageID } })?.id else { return true }
+            guard let conversationID else { return true }
             let wanted = RuleOffer.record(subject, conversationID: conversationID)
             return live.contains { RuleOffer.same($0, wanted) }
-        case .allowedEverywhere:
-            if let toolID = subject.toolID { return pluginsAllows(toolID: toolID) }
-            return nativeRules.choice(for: subject.action) == .act
         }
+        if let toolID = subject.toolID {
+            let allowed = Self.offerAllows(toolID: toolID, tag: offer.serviceTag, servers: nativeMCP?.servers ?? [])
+            guard allowed, let conversationID else { return allowed }
+            var resolver = ruleResolver(for: conversationID, requestText: "")
+            resolver.connectionPermission = true
+            let tag = offer.serviceTag ?? ruleServiceTags()[toolID]
+            let subjects = tag.map { [NativeRuleTarget.serviceSubject(tag: $0, arguments: [:])] } ?? []
+            if case .act = resolver.tool(toolID, subjects: subjects).decision(for: .serviceChanges) { return true }
+            return false
+        }
+        guard let conversationID else { return true }
+        return ruleResolver(for: conversationID, requestText: "").choice(for: subject.action) == .act
+    }
+
+    func transcriptMessages(_ messages: [Message]) -> [Message] {
+        messages.filter { message in TranscriptVisibility.shows(message) { ruleOfferInForce($0, messageID: message.id) } }
     }
 
     func updateRuleOffer(_ offer: NativeRuleOffer, messageID: UUID) {

@@ -188,6 +188,7 @@ struct NativeRuleOffer: Codable, Hashable, Identifiable, Sendable {
     var toolID: String? = nil
     var service: NativeServiceTool? = nil
     var ruleID: String? = nil
+    var serviceTag: String? = nil
 
     init(id: String = UUID().uuidString.lowercased(), subject: RuleOfferSubject, state: State = .waiting, failed: Bool = false) {
         self.id = id
@@ -225,6 +226,7 @@ struct NativeRuleOffer: Codable, Hashable, Identifiable, Sendable {
         case toolID = "tool_id"
         case actionName = "action"
         case ruleID = "rule_id"
+        case serviceTag = "service_tag"
     }
 
     init(from decoder: any Decoder) throws {
@@ -236,5 +238,6 @@ struct NativeRuleOffer: Codable, Hashable, Identifiable, Sendable {
         toolID = (try? container.decodeIfPresent(String.self, forKey: .toolID)) ?? nil
         service = (try? container.decodeIfPresent(NativeServiceTool.self, forKey: .service)) ?? nil
         ruleID = (try? container.decodeIfPresent(String.self, forKey: .ruleID)) ?? nil
+        serviceTag = (try? container.decodeIfPresent(String.self, forKey: .serviceTag)) ?? nil
     }
 }

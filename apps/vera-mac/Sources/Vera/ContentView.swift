@@ -449,7 +449,7 @@ struct ChatPane: View {
     private func transcriptRows(_ convo: Conversation) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(convo.messages.filter(TranscriptVisibility.shows)) { msg in
+                ForEach(store.transcriptMessages(convo.messages)) { msg in
                     let confirmation = store.turnConfirmations[msg.id]
                     let confirmationToken = store.turnConfirmationTokens[msg.id]
                     MessageRow(message: msg, nativeActions: true,
@@ -1004,7 +1004,8 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil, shows: offerShown) {
+        if TranscriptVisibility.shows(message, offerShown: offerShown) || !TranscriptVisibility.shows(message),
+           !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil, shows: offerShown) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
                 if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {

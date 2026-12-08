@@ -288,8 +288,9 @@ enum ServiceAllowSelftest {
         guard let wideService = wideOffer.service else { throw NativeTaskFixture.Failure.assertion("The offer carries the tool") }
         store.answerRuleOffer(.allowEverywhere, messageID: wideMessage, blockID: wideOffer.blockID, confirmed: ServiceAllowConfirm.tool(wideService).confirmed, everywhere: { _ in true })
         try require(shown(wide).first?.1.state == .allowedEverywhere && !store.ruleRecords.contains { $0.toolID == ids["close_update"] && $0.status != .revoked }
-                    && allowed("close_update") && !allowed("post_update") && store.nativeRules.choice(for: .serviceChanges) == .ask,
-                    "Allow everywhere on the offer sets that one tool in the service's settings, saves no rule and leaves the Rules setting")
+                    && allowed("close_update") && !allowed("post_update") && store.nativeRules.choice(for: .serviceChanges) == .ask
+                    && shown(wide).first?.1.serviceTag == ids["close_update"].flatMap { store.ruleServiceTags()[$0] },
+                    "Allow everywhere on the offer sets that one tool in the service's settings, saves no rule, leaves the Rules setting and keeps the service's tag on the offer")
         _ = try chat()
         try require(!(try await turn("close_update")), "The tool allowed from the offer runs with no card in another chat")
 
