@@ -42,6 +42,30 @@ struct CutOffSummaryTransport: NativeChatTransport {
     }
 }
 
+struct DocumentThenNothingTransport: NativeChatTransport {
+    enum End: CaseIterable { case empty, drops, length, waits }
+    let end: End
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        let second = messages.contains { $0.role == "tool" }
+        return AsyncThrowingStream { continuation in
+            guard second else {
+                continuation.yield(NativeChatStreamSnapshot(content: ReplyClaimEveryChatSelftest.readMe, toolCalls: [NativeChatToolCall(id: "look", name: "look", arguments: "{}")], finishReason: "tool_calls"))
+                continuation.finish()
+                return
+            }
+            continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil))
+            switch end {
+            case .waits: return
+            case .drops: continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped."))
+            case .empty, .length:
+                continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: end == .empty ? "stop" : "length"))
+                continuation.finish()
+            }
+        }
+    }
+}
+
 struct SlowDocumentTransport: NativeChatTransport {
     func discoverModels() async throws -> [String] { ["local-model"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
@@ -116,6 +140,7 @@ enum ReplyClaimEveryChatSelftest {
         try await writtenDocument(nil)
         for stopped in [true, false] { try await heldThenHalfWritten(stopped: stopped) }
         try await slowDocument()
+        for end in DocumentThenNothingTransport.End.allCases { try await documentThenNothing(end) }
         try await openings()
         try await cutOffSummary()
         print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
@@ -212,6 +237,25 @@ enum ReplyClaimEveryChatSelftest {
         let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
         try require(saved == NativeCompanionPromise.nothingDone && store.activeArtifact == nil,
                     "A document that isn't whole yet releases nothing at \(stopped ? "a stop" : "a lost connection"): \(saved)")
+    }
+
+    static func documentThenNothing(_ end: DocumentThenNothingTransport.End) async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: DocumentThenNothingTransport(end: end), repository: repository, artifactPersistenceEnabled: false)
+        defer { store.conversationTurnLoop?.cancel() }
+        store.newConversation()
+        try require(store.sendText("Write a read me and look something up.", fromComposer: true), "The message sends")
+        if end == .waits {
+            try await NativeSessionFixture.eventually("The second step begins") { store.selected?.messages.last?.toolActivities.first.map { $0.state != .pending } == true }
+            try await Task.sleep(for: .milliseconds(100))
+            if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
+        }
+        try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.toolActivities.isEmpty == false }
+        let shown = store.selected?.messages.last
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last
+        try require(store.activeArtifact?.content == "# Site\n\n```bash\nnpm install\n```\n\nDone." && shown?.text.contains("vera-artifact") == false
+                    && shown?.text.contains("```") == false && saved?.text == shown?.text,
+                    "A document from an earlier step stays when the next brings no text (\(end)): \(shown?.text ?? "-"), saved \(saved?.text ?? "-")")
     }
 
     static func slowDocument() async throws {

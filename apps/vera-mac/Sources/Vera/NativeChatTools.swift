@@ -962,11 +962,10 @@ struct NativeToolLoop: Sendable {
                             }
                         }
                         try Task.checkCancellation()
-                        content = Self.join(content, last.content)
+                        content = last.finishReason == nil ? Self.join(content, last.content) : Self.arrived(content, last)
                         if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
-                            if unfinished { content = Artifact.arriving(content) }
                             if empty { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
@@ -1653,8 +1652,7 @@ struct NativeToolLoop: Sendable {
     }
 
     static func arrived(_ content: String, _ snapshot: NativeChatStreamSnapshot) -> String {
-        let text = join(content, snapshot.content)
-        return snapshot.toolCalls.isEmpty && snapshot.finishReason != "stop" ? Artifact.arriving(text) : text
+        join(content, snapshot.toolCalls.isEmpty && snapshot.finishReason != "stop" ? Artifact.arriving(snapshot.content) : snapshot.content)
     }
 
     static func resultFailed(_ value: NativeJSONValue, toolName: String) -> Bool {
