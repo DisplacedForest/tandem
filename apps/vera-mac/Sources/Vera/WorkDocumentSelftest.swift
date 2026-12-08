@@ -20,7 +20,7 @@ enum WorkDocumentSelftest {
         try widths()
         try covered()
         try await controls()
-        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it)")
+        print("  document pane OK (only written sections show, in order, a revision replaces its draft, the pane keeps its document from writing to finished, one pane per chat, closing stops nothing, the card opens it, a document started in the chat you're looking at opens by itself)")
     }
 
     static let outline: [[String: Any]] = [
@@ -120,6 +120,36 @@ enum WorkDocumentSelftest {
         store.openWorkDocument(card: first.id.uuidString)
         try check(store.shownWorkDocument != nil && !store.showCanvas, "and opening the document replaces that in turn")
         store.closeWorkDocument()
+        let here = UUID(), there = UUID()
+        store.openWorkDocument(card: first.id.uuidString, in: here)
+        try check(store.shownWorkDocument(in: here) != nil && store.shownWorkDocument(in: there) == nil,
+                  "a document opened in one window shows in that window only")
+        store.releaseWorkDocument(from: here)
+        try check(store.shownWorkDocument(in: there) != nil, "when that window closes, the document isn't left open where nothing can show it")
+        store.closeWorkDocument()
+
+        let known = Set([first.id])
+        let scheduled = try OngoingWorkFixture.reference(
+            conversationID: "one", title: "Weekly plan", workerType: "document", state: "running",
+            request: NativeResearchTaskRequest(objective: "Weekly plan", deliverables: ["A plan"], workerType: "document",
+                                               title: "Weekly plan", scheduleID: UUID().uuidString))
+        let elsewhere = try OngoingWorkFixture.reference(conversationID: "two", title: "Other plan", workerType: "document", state: "running")
+        let lookup = try OngoingWorkFixture.reference(conversationID: "one", title: "Prices", state: "running")
+        let done = try OngoingWorkFixture.reference(conversationID: "one", title: "Done plan", workerType: "document", state: "completed",
+                                                    result: OngoingWorkFixture.documentResult("Done plan"))
+        try check(WorkDocument.started(known: known, references: [first, second], conversationID: "one")?.id == second.id,
+                  "a document that just started in this chat is the one to open")
+        try check(WorkDocument.started(known: known, references: [first, scheduled, elsewhere, lookup, done], conversationID: "one") == nil,
+                  "nothing opens by itself for work already known, a scheduled run, another chat's document, a lookup or a finished document")
+        store.section = .chat
+        store.selectedID = "one"
+        store.openStartedDocument(known: known)
+        try check(store.shownWorkDocument?.title == "Second plan", "a document started in the chat you're looking at opens beside it")
+        store.closeWorkDocument()
+        store.selectedID = "two"
+        store.openStartedDocument(known: known)
+        try check(store.openWorkDocument == nil, "a document started in a chat you're not looking at opens nothing")
+        store.selectedID = "one"
         store.openWorkDocument(card: "not-an-id")
         try check(store.openWorkDocument == nil, "a card with no work behind it opens nothing")
     }

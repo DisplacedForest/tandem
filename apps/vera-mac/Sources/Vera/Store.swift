@@ -267,6 +267,7 @@ final class ChatStore: ObservableObject {
     @Published var grantConsentTick = 0
     @Published var openWorkDocument: OpenWorkDocument?
     var workDocumentCache: WorkDocumentCache?
+    var taskReferencesLoaded = false
     let nativeGrantSource = NativeFolderGrantSource()
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }

@@ -93,7 +93,10 @@ struct ContentView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         .environment(\.revealPane, revealPane)
-        .onDisappear { store.releaseReveal(from: revealPane) }
+        .onDisappear {
+            store.releaseReveal(from: revealPane)
+            store.releaseWorkDocument(from: revealPane)
+        }
         .modifier(WindowStripChrome(sidebarWide: sidebarWide, collapsed: sidebarCollapsed, fullScreen: fullScreen,
                                     canGoBack: history.canGoBack, canGoForward: history.canGoForward,
                                     back: { step(forward: false) }, forward: { step(forward: true) }) { sidebarCollapsed.toggle() })
@@ -139,7 +142,7 @@ struct ContentView: View {
         CompanionProfileState.available(section: store.section, companionThread: store.isVeraThread(store.selectedID))
     }
     private var wideEnoughForWork: Bool { windowWidth >= OngoingWorkMetrics.minimumWindowWidth }
-    private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument : nil }
+    private var shownDocument: WorkDocument? { chatSection && !companionThread ? store.shownWorkDocument(in: revealPane) : nil }
     private var documentWidth: CGFloat? { WorkDocumentMetrics.paneWidth(available: contentWidth) }
 
     private var deletionTitle: String {
@@ -537,13 +540,26 @@ struct ChatPane: View {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard applies() else { return }
                 remaining -= .milliseconds(350)
-                openedWorkReport = artifact
+                open(artifact)
             }
             try? await Task.sleep(for: remaining)
             guard applies() else { return }
             if store.highlightedTaskID == taskID { store.highlightedTaskID = nil }
             revealTask = nil
             revealConversationID = nil
+        }
+    }
+
+    private var paneArtifact: NativeResearchArtifact? {
+        guard let open = store.openWorkDocument, open.conversationID == conversation?.id, open.pane == revealPane else { return nil }
+        return open.artifact
+    }
+
+    private func open(_ artifact: NativeResearchArtifact) {
+        if artifact.isDocument, !store.isVeraThread(conversation?.id) {
+            store.openWorkDocument(artifact, in: revealPane)
+        } else {
+            openedWorkReport = artifact
         }
     }
 
@@ -566,7 +582,7 @@ struct ChatPane: View {
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             let document = store.takePendingDocument(id, in: conversation?.messages ?? [])
             store.clearPendingHighlight(id)
-            if let document { openedWorkReport = document }
+            if let document { open(document) }
             highlightedMessageID = id
             highlightVisible = true
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -642,7 +658,7 @@ struct ChatPane: View {
                         revealPendingSource(proxy)
                         revealPendingTask(proxy)
                     }
-                    .modifier(WorkDocumentSheet(document: $openedWorkReport))
+                    .modifier(WorkDocumentSheet(document: $openedWorkReport, inPane: paneArtifact))
                 }
                 if convo.isPersisted, store.isPulseConfigured {
                     HStack(spacing: 12) {
@@ -933,6 +949,7 @@ struct ComposerControlGlyph: View {
 
 struct MessageRow: View {
     @EnvironmentObject private var store: ChatStore
+    @Environment(\.revealPane) private var revealPane
     let message: Message
     var nativeActions = true
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
@@ -1020,8 +1037,8 @@ struct MessageRow: View {
                             highlightedTaskID: store.highlightedTaskID,
                             onRuleOffer: onRuleOffer,
                             ranAt: cardRanAt,
-                            onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0) },
-                            onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0) })
+                            onOpenDocument: companionThread ? nil : { store.openWorkDocument(card: $0, in: revealPane) },
+                            onOpenArtifact: companionThread ? nil : { store.openWorkDocument($0, in: revealPane) })
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)

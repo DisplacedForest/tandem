@@ -4,6 +4,9 @@ struct OpenWorkDocument: Equatable, Sendable {
     var referenceID: UUID?
     var artifact: NativeResearchArtifact?
     let conversationID: String
+    var pane: UUID? = nil
+
+    func belongs(to window: UUID?) -> Bool { pane == nil || window == nil || pane == window }
 }
 
 struct WorkDocumentCache {
@@ -35,6 +38,14 @@ struct WorkDocument: Equatable, Identifiable {
         }
         guard !sections.isEmpty else { return "" }
         return "# \(title)\n\n" + sections.joined(separator: "\n\n") + "\n"
+    }
+
+    static func started(known: Set<UUID>, references: [NativeTaskReference], conversationID: String) -> NativeTaskReference? {
+        references.last { reference in
+            !known.contains(reference.id) && reference.createRequest.workerType == "document"
+                && reference.origin.conversationID == conversationID && reference.request.scheduleID == nil
+                && !(reference.snapshot?.state.isTerminal ?? false) && !reference.cancelRequested
+        }
     }
 
     static func reference(_ open: OpenWorkDocument, in references: [NativeTaskReference]) -> NativeTaskReference? {
@@ -74,8 +85,10 @@ enum WorkDocumentMetrics {
 }
 
 extension ChatStore {
-    var shownWorkDocument: WorkDocument? {
-        guard let open = openWorkDocument, open.conversationID == selectedID else { return nil }
+    var shownWorkDocument: WorkDocument? { shownWorkDocument(in: nil) }
+
+    func shownWorkDocument(in window: UUID?) -> WorkDocument? {
+        guard let open = openWorkDocument, open.conversationID == selectedID, open.belongs(to: window) else { return nil }
         let reference = WorkDocument.reference(open, in: nativeTaskReferences)
         if let cached = workDocumentCache, cached.open == open, cached.reference == reference { return cached.document }
         let document = WorkDocument.make(open, reference: reference)
@@ -83,20 +96,31 @@ extension ChatStore {
         return document
     }
 
-    func openWorkDocument(card value: String) {
+    func openWorkDocument(card value: String, in window: UUID? = nil) {
         guard let id = UUID(uuidString: value), let conversationID = selectedID else { return }
         if showCanvas { closeCanvas() }
-        openWorkDocument = OpenWorkDocument(referenceID: id, artifact: nil, conversationID: conversationID)
+        openWorkDocument = OpenWorkDocument(referenceID: id, artifact: nil, conversationID: conversationID, pane: window)
     }
 
-    func openWorkDocument(_ artifact: NativeResearchArtifact) {
+    func openWorkDocument(_ artifact: NativeResearchArtifact, in window: UUID? = nil) {
         guard let conversationID = selectedID else { return }
         if showCanvas { closeCanvas() }
         let reference = nativeTaskReferences.first { $0.remoteTaskID == artifact.id }
-        openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID)
+        openWorkDocument = OpenWorkDocument(referenceID: reference?.id, artifact: artifact, conversationID: conversationID, pane: window)
     }
 
     func closeWorkDocument() { openWorkDocument = nil }
+
+    func releaseWorkDocument(from window: UUID) {
+        if openWorkDocument?.pane == window { openWorkDocument?.pane = nil }
+    }
+
+    func openStartedDocument(known: Set<UUID>) {
+        guard section == .chat, let conversationID = selectedID, !isVeraThread(conversationID),
+              let started = WorkDocument.started(known: known, references: nativeTaskReferences, conversationID: conversationID) else { return }
+        if showCanvas { closeCanvas() }
+        openWorkDocument = OpenWorkDocument(referenceID: started.id, artifact: nil, conversationID: conversationID)
+    }
 }
 
 struct WorkDocumentPane: View {
