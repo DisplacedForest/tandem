@@ -912,7 +912,7 @@ struct NativeToolLoop: Sendable {
                                     try await unchanged(used)
                                 }) {
                                     try Task.checkCancellation()
-                                    last = snapshot.withoutStrayCalls
+                                    last = snapshot
                                     for call in snapshot.toolCalls {
                                         let definition = definitions[call.name]
                                         let activity = NativeToolActivity(
@@ -959,6 +959,7 @@ struct NativeToolLoop: Sendable {
                         }
                         try Task.checkCancellation()
                         let whole = !last.toolCalls.isEmpty || last.finishReason == nil || last.finishReason == "stop"
+                        last = NativeChatStreamSnapshot(content: NativeStrayCall.removed(last.content, arriving: !whole), toolCalls: last.toolCalls, finishReason: last.finishReason)
                         content = Self.join(content, whole ? Artifact.closed(last.content) : Artifact.arriving(last.content))
                         if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1596,7 +1597,7 @@ struct NativeToolLoop: Sendable {
                     guard snapshot.toolCalls.isEmpty, snapshot.content.utf8.count <= 65536 else {
                         throw NativeToolError.failed(Self.unusableAnswerMessage)
                     }
-                    final = snapshot.withoutStrayCalls
+                    final = NativeChatStreamSnapshot(content: NativeStrayCall.removed(snapshot.content), toolCalls: [], finishReason: snapshot.finishReason)
                     received.set(Self.arrived("", snapshot))
                 }
                 try Task.checkCancellation()
@@ -1621,7 +1622,7 @@ struct NativeToolLoop: Sendable {
     }
 
     static func arrived(_ content: String, _ snapshot: NativeChatStreamSnapshot) -> String {
-        guard snapshot.toolCalls.isEmpty, snapshot.finishReason != "stop" else { return join(content, snapshot.withoutStrayCalls.content) }
+        guard snapshot.toolCalls.isEmpty, snapshot.finishReason != "stop" else { return join(content, NativeStrayCall.removed(snapshot.content)) }
         return join(content, Artifact.arriving(NativeStrayCall.removed(snapshot.content, arriving: true)))
     }
 

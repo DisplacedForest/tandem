@@ -16,6 +16,18 @@ final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
     }
 }
 
+struct BrokenCallTransport: NativeChatTransport {
+    let text: String
+    let drops: Bool
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: drops ? nil : "length"))
+            continuation.finish(throwing: drops ? NativeChatClient.ClientError.server("The connection dropped.") : nil)
+        }
+    }
+}
+
 struct CutOffSummaryTransport: NativeChatTransport {
     let text: String
     let drops: Bool
@@ -284,27 +296,55 @@ enum ReplyClaimEveryChatSelftest {
         let header = "vera-artifact id=\"soup\" title=\"Soup\" type=\"markdown\""
         let garbled = "<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n</function>\n</tool_call>"
         for text in ["Here it is.<tool_call>:::" + header + "\n" + letterBody + "\n:::", "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::",
-                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>", "Here it is.<tool_call><tool_call>:::" + header + "\n" + letterBody] {
+                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>", "Here it is.<tool_call><tool_call>:::" + header + "\n" + letterBody,
+                     "Here it is.\n<tool_call>\n<function=create>\n<parameter=content>\n:::" + header + "\n" + letterBody + "\n:::\n</parameter>\n</function>\n</tool_call>",
+                     "Here it is.\n<tool_call>\n<function=create>\n```" + header + "\n" + letterBody + "\n```\n</function>\n</tool_call>",
+                     "<tool_call>\n<function=x>\nHere it is.\n\n:::" + header + "\n" + letterBody + "\n:::",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=content>\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>{\"name\": \"vera-artifact\", \"arguments\": {\"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}}</tool_call>",
+                     "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n:::" + header + "\n" + letterBody + "\n</tool_call>",
+                     "Here it is.\n:::" + header + "\n" + letterBody + "\n<tool_call>\n<function=x>\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n:::\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=" + header + ">" + letterBody + "</function>"] {
             let read = Artifact.parse(Artifact.closed(NativeStrayCall.removed(text)))
             try require(read.clean == "Here it is." && read.artifacts.map(\.content) == [letterBody] && read.artifacts[0].title == "Soup", "A document behind a stray tag opens: \(read)")
             for end in text.indices {
                 let shown = Artifact.parse(Artifact.arriving(NativeStrayCall.removed(String(text[..<end]), arriving: true))).clean
-                try require("Here it is.".hasPrefix(shown), "No part of a tag shows while it arrives: \(shown)")
+                try require(!["<", "tool", "function", "parameter", "{", "name"].contains { shown.contains($0) }, "No part of a tag shows while it arrives: \(shown)")
             }
         }
         for (text, left) in [(garbled, ""), ("I'll make it." + garbled, "I'll make it."), ("<tool_call>\n<function=Artifacts>\n<parameter=title>\nSoup", ""), ("Tips.<tool_call> Start early.", "Tips. Start early."),
-                             ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("<tool_call>{braces} stay", "{braces} stay")] {
+                             ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("<tool_call>{braces} stay", "{braces} stay"),
+                             ("<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n</tool_call>", ""), ("<tool_call>{\"name\": \"look\"}\nDone", "\nDone"),
+                             ("<function=look>\n<parameter=q>\na\n</parameter>\n</function>\n</tool_call>", ""), ("<tool_call>\n<function=x>\nHere is the answer.", "\n\nHere is the answer."),
+                             ("<tool_call><function=a></function>\nKeep this.\n<tool_call><function=b></function></tool_call> End.", "\nKeep this.\n End.")] {
             try require(NativeStrayCall.removed(text) == left, "Only the model's own words stay: \(NativeStrayCall.removed(text))")
         }
-        for same in ["```xml\n" + garbled + "\n```", "The `<tool_call>` tag opens it.", ":::" + header + "\n" + garbled + "\n:::", "a < b and <b>bold</b>", "Less than <"] {
+        for same in ["```xml\n" + garbled + "\n```", "The `<tool_call>` tag opens it.", ":::" + header + "\n" + garbled + "\n:::", "Like this:\n\n    <tool_call>\n    <function=x>\n    </tool_call>\n\nDone.", "a < b and <b>bold</b>", "Less than <"] {
             try require(NativeStrayCall.removed(same) == same, "Quoted tags and other text stay: \(NativeStrayCall.removed(same))")
+        }
+        var cut = Message(role: .assistant, text: "Dig the bed and")
+        for saved in [NativeToolLoop.unfinishedLead, "This answer is unfinished. You can ask a follow-up or retry the answer."] {
+            cut.failure = saved
+            try require(cut.interruptionNote == NativeToolLoop.unfinishedLead, "A reply that breaks off in its own text says so once, below it: \(cut.interruptionNote ?? "-")")
+        }
+        for drops in [true, false] {
+            for broken in ["{\"name\": \"look\", \"arguments\": {\"q\": \"a", "<function=look>\n<parameter=q>\na"] {
+                let loop = NativeToolLoop(transport: BrokenCallTransport(text: "I'll look.\n<tool_call>\n" + broken, drops: drops), registry: NativeToolRegistry(definitions: []))
+                var shown: [String] = []
+                do {
+                    for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Look")], model: "local-model", enabledToolIDs: []) { shown.append(snapshot.content) }
+                } catch is NativeChatClient.ClientError {}
+                try require(!shown.isEmpty && shown.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines) == "I'll look." }, "A reply cut off inside a call shows none of it: \(shown)")
+            }
         }
         for place in Place.allCases {
             let harness = try harness(judged: CompanionTalkBox(0), verdict: { _ in "{\"kind\": \"work\"}" }) { _, _ in Talk.say(garbled) }
             defer { harness.store.conversationTurnLoop?.cancel() }
             let id = try chat(harness, place)
             let answer = try await CompanionAskedWorkFixture.send(harness, "Make it.", conversationID: id, typed: true, unfinished: true)
-            try require(answer.text == NativeToolLoop.unfinishedLead + " " + (NativeUnfinishedReason.cutOff.sentence ?? ""), "In \(place.rawValue), a reply that is only a garbled call is an empty one: \(answer.text)")
+            try require(answer.text == NativeToolLoop.unfinishedLead && answer.state == .interrupted && answer.interruptionNote == nil, "In \(place.rawValue), a reply that is only a garbled call is an empty one: \(answer.text)")
         }
     }
 

@@ -3,67 +3,167 @@ import Foundation
 enum NativeStrayCall {
     private static let tag = "<tool_call>"
     private static let end = "</tool_call>"
-    private static let function = "<function"
-    private static let document = ":::vera-artifact"
-    private static let documents = try? NSRegularExpression(pattern: "(?m)^:::vera-artifact[^\\n]*\\n[\\s\\S]*?(?:\\n:::\\s*$|\\z)")
-    private static let written = try? NSRegularExpression(pattern: "\\A<function=vera-artifact[ \\t]+([^\\n]*?)>?[ \\t]*\\n([\\s\\S]*?)(?:(?:\\s*</parameter>)?\\s*</function>(?:\\s*</tool_call>)?|\\z)")
+    private static let settings: Set<String> = ["id", "title", "type", "language", "lang"]
 
-    static func removed(_ given: String, arriving: Bool = false) -> String {
-        var text = given
-        if arriving, let start = text.lastIndex(of: "<"), text[start...] != tag, tag.hasPrefix(text[start...]) || end.hasPrefix(text[start...]),
-           !isProtected(start, in: text) {
-            text = String(text[..<start])
-        }
-        while let range = first(tag, in: text) { text = String(text[..<range.lowerBound]) + rest(text[range.upperBound...], arriving: arriving) }
-        while let range = first(end, in: text) { text.removeSubrange(range) }
-        return text
-    }
+    private static func pattern(_ text: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: text) }
 
-    private static func rest(_ after: Substring, arriving: Bool) -> String {
-        let body = after.drop(while: \.isWhitespace)
-        if body.hasPrefix(document) || body.hasPrefix(tag) { return "\n\n" + body }
-        if body.hasPrefix("{") {
-            let close = body.range(of: end)
-            let call = body[..<(close?.lowerBound ?? body.endIndex)]
-            if let object = try? JSONSerialization.jsonObject(with: Data(call.utf8)) as? [String: Any], object["name"] is String { return close.map { String(body[$0.upperBound...]) } ?? "" }
-            if arriving, close == nil { return "" }
-        }
-        guard body.hasPrefix(function) else { return arriving && (function.hasPrefix(body) || document.hasPrefix(body)) ? "" : String(after) }
-        let text = String(body)
+    private static let marks = pattern("<tool_call>|</tool_call>|(?m)^[ \\t]*<function=[\\w.:-]+")
+    private static let documents = pattern("(?m)^:::vera-artifact[^\\n]*\\n[\\s\\S]*?\\n:::\\s*$")
+    private static let opening = pattern("(?m)(?:^|(?<=>))[ \\t]*(?::::|`{3,}[ \\t]*|~{3,}[ \\t]*)vera-artifact\\b")
+    private static let artifact = pattern("\\A<function=vera-artifact((?:[^>\"\\n]|\"[^\"\\n]*\")*)>?")
+    private static let parameter = pattern("<parameter=([\\w.:-]+)[^>\\n]*>([\\s\\S]*?)</parameter>")
+    private static let openParameter = pattern("<parameter[^>\\n]*>[\\s\\S]*\\z")
+    private static let markup = pattern("</?(?:tool_call|function|parameter|invoke)[^>\\n]*>")
+    private static let closers = pattern("(?:\\s*</(?:parameter|function|invoke|tool_call)>)+\\s*\\z")
+    private static let partialClosers = pattern("(?:\\s*</(?:parameter|function|invoke|tool_call)>)*\\s*</?\\w*\\z")
+    private static let attribute = pattern("(?m)^[ \\t]*(\\w+)=\"([^\"\\n]*)\"[ \\t]*$")
+    private static let json = pattern("\\A\\{\\s*\"")
+
+    static func removed(_ text: String, arriving: Bool = false) -> String {
+        guard text.contains("<") else { return text }
         let ns = text as NSString
-        if let match = written?.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let past = ns.substring(from: match.range.location + match.range.length)
-            let closed = match.range.length > match.range(at: 2).location + match.range(at: 2).length
-            return "\n\n" + document + " " + ns.substring(with: match.range(at: 1)) + "\n" + ns.substring(with: match.range(at: 2)) + (closed ? "\n:::\n" : "") + past
+        let whole = NSRange(location: 0, length: ns.length)
+        let found = marks?.matches(in: text, range: whole).map(\.range) ?? []
+        let held = arriving ? heldBack(text) : ns.length
+        guard !found.isEmpty || held < ns.length else { return text }
+        let quoted = NativeTaskDelivery.protectedRanges(ns) + (documents?.matches(in: text, range: whole).map(\.range) ?? [])
+        let starts = found.filter { mark in !quoted.contains { NSLocationInRange(mark.location, $0) } && !isIndented(mark.location, in: ns) }
+        var output = ""
+        var cursor = 0
+        for mark in starts where mark.location >= cursor {
+            output += ns.substring(with: NSRange(location: cursor, length: mark.location - cursor))
+            cursor = mark.location + mark.length
+            let name = ns.substring(with: mark)
+            if name == end { continue }
+            let next = starts.first { $0.location >= cursor && ns.substring(with: $0) == tag }?.location ?? ns.length
+            let from = name == tag ? cursor : mark.location
+            let body = ns.substring(with: NSRange(location: from, length: max(next - from, 0)))
+            let (left, used) = read(body, last: next == ns.length, arriving: arriving)
+            output += left
+            cursor = from + used
         }
-        if let line = body.firstIndex(of: ">") {
-            let inside = body[body.index(after: line)...].drop(while: \.isWhitespace)
-            if inside.hasPrefix(document) { return "\n\n" + inside }
-        }
-        guard let close = body.range(of: end) ?? body.range(of: "</function>") else { return "" }
-        return String(body[close.upperBound...])
+        let limit = held < ns.length && !quoted.contains(where: { NSLocationInRange(held, $0) }) ? held : ns.length
+        if limit > cursor { output += ns.substring(with: NSRange(location: cursor, length: limit - cursor)) }
+        return output.allSatisfy(\.isWhitespace) && !starts.isEmpty ? "" : output
     }
 
-    private static func first(_ mark: String, in text: String) -> Range<String.Index>? {
-        guard text.contains(mark) else { return nil }
-        var from = text.startIndex
-        while let found = text.range(of: mark, range: from..<text.endIndex) {
-            if !isProtected(found.lowerBound, in: text) { return found }
-            from = found.upperBound
+    private static func heldBack(_ text: String) -> Int {
+        guard let start = text.lastIndex(of: "<") else { return (text as NSString).length }
+        let piece = text[start...]
+        let partial = [tag, end, "<function="].contains { $0.hasPrefix(piece) && $0 != piece } || (piece.hasPrefix("<function=") && !piece.contains(">") && !piece.contains("\n"))
+        return partial ? NSRange(text.startIndex..<start, in: text).length : (text as NSString).length
+    }
+
+    private static func isIndented(_ location: Int, in text: NSString) -> Bool {
+        let line = text.substring(with: text.lineRange(for: NSRange(location: location, length: 0)))
+        return line.hasPrefix("    ") || line.hasPrefix("\t")
+    }
+
+    private static func read(_ body: String, last: Bool, arriving: Bool) -> (String, Int) {
+        let ns = body as NSString
+        let lead = ns.length - (String(body.drop(while: \.isWhitespace)) as NSString).length
+        let text = ns.substring(from: lead)
+        if arriving, last, ["<function", ":::vera-artifact", "{"].contains(where: { $0.hasPrefix(text) }) { return ("", ns.length) }
+        if json?.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil {
+            let close = ns.range(of: end)
+            let used = close.location != NSNotFound ? close.location + close.length : lead + (balanced(text).map { (String(text[..<$0]) as NSString).length } ?? (text as NSString).length)
+            let call = close.location != NSNotFound ? ns.substring(with: NSRange(location: lead, length: close.location - lead)) : ns.substring(with: NSRange(location: lead, length: used - lead))
+            return (writing(call), used)
+        }
+        guard text.hasPrefix("<function") else {
+            let first = opening?.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length))
+            return first?.range.location == 0 ? ("\n\n", lead) : ("", 0)
+        }
+        let (length, ended) = extent(text)
+        let call = (text as NSString).substring(to: length)
+        let used = lead + length
+        let inside = opening?.firstMatch(in: call, range: NSRange(location: 0, length: length))
+        if let inside, !(artifact?.firstMatch(in: call, range: NSRange(location: 0, length: length)).map { $0.range.length > inside.range.location } ?? false) {
+            let before = free((call as NSString).substring(to: inside.range.location))
+            let found = (call as NSString).substring(from: inside.range.location)
+            let document = trimmed(arriving && !ended ? without(partialClosers, in: found) : found).drop { $0 == " " || $0 == "\t" }
+            return (before + "\n\n" + document + "\n", used)
+        }
+        if arriving, last, !ended { return ("", ns.length) }
+        if let match = artifact?.firstMatch(in: call, range: NSRange(location: 0, length: length)) {
+            let header = (call as NSString).substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            let rest = (call as NSString).substring(from: match.range.length)
+            if !header.isEmpty { return (written(header, trimmed(rest)), used) }
+            var values = pairs(parameter, in: rest) + pairs(attribute, in: rest)
+            let heading = values.filter { settings.contains($0.0) }.map { $0.0 + "=\"" + $0.1.replacingOccurrences(of: "\"", with: "'") + "\"" }.joined(separator: " ")
+            values.removeAll { settings.contains($0.0) }
+            return (written(heading, (values.map(\.1) + [free(rest)]).filter { !$0.isEmpty }.joined(separator: "\n\n")), used)
+        }
+        return (free(call), used)
+    }
+
+    private static func extent(_ text: String) -> (Int, Bool) {
+        let ns = text as NSString
+        let close = ns.range(of: "</function>")
+        guard close.location != NSNotFound else {
+            let outer = ns.range(of: end)
+            return outer.location == NSNotFound ? (ns.length, false) : (outer.location + outer.length, true)
+        }
+        let past = close.location + close.length
+        let after = ns.substring(from: past)
+        let blank = (String(after.prefix(while: \.isWhitespace)) as NSString).length
+        return (after.drop(while: \.isWhitespace).hasPrefix(end) ? past + blank + (end as NSString).length : past, true)
+    }
+
+    private static func written(_ heading: String, _ body: String) -> String {
+        var lines = body.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+        if lines.last?.trimmingCharacters(in: .whitespaces) == ":::" { lines.removeLast() }
+        guard lines.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else { return "" }
+        return "\n\n:::vera-artifact " + heading + "\n" + lines.joined(separator: "\n") + "\n:::\n"
+    }
+
+    private static func writing(_ call: String) -> String {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(call.utf8)) as? [String: Any], object["name"] as? String == "vera-artifact" else { return "" }
+        let given = object["arguments"] as? [String: Any]
+            ?? (object["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+        let values = given.compactMap { key, value in (value as? String).map { (key, $0) } }.sorted { $0.0 < $1.0 }
+        let heading = values.filter { settings.contains($0.0) }.map { $0.0 + "=\"" + $0.1.replacingOccurrences(of: "\"", with: "'") + "\"" }.joined(separator: " ")
+        return written(heading, values.filter { !settings.contains($0.0) }.map(\.1).joined(separator: "\n\n"))
+    }
+
+    private static func pairs(_ expression: NSRegularExpression?, in text: String) -> [(String, String)] {
+        let ns = text as NSString
+        return expression?.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
+            (ns.substring(with: $0.range(at: 1)), ns.substring(with: $0.range(at: 2)).trimmingCharacters(in: .newlines))
+        } ?? []
+    }
+
+    private static func free(_ text: String) -> String {
+        let left = [parameter, openParameter, markup, attribute].reduce(text) { without($1, in: $0) }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return left.isEmpty || left.hasPrefix("{") ? "" : "\n\n" + left
+    }
+
+    private static func trimmed(_ text: String) -> String { without(closers, in: text) }
+
+    private static func without(_ expression: NSRegularExpression?, in text: String) -> String {
+        expression?.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "") ?? text
+    }
+
+    private static func balanced(_ text: String) -> String.Index? {
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for index in text.indices {
+            let character = text[index]
+            if escaped { escaped = false; continue }
+            if quoted {
+                if character == "\\" { escaped = true } else if character == "\"" { quoted = false }
+                continue
+            }
+            switch character {
+            case "\"": quoted = true
+            case "{": depth += 1
+            case "}":
+                depth -= 1
+                if depth == 0 { return text.index(after: index) }
+            default: break
+            }
         }
         return nil
-    }
-
-    private static func isProtected(_ index: String.Index, in text: String) -> Bool {
-        let ns = text as NSString
-        let location = NSRange(index..<index, in: text).location
-        let ranges = NativeTaskDelivery.protectedRanges(ns) + (documents?.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range) ?? [])
-        return ranges.contains { NSLocationInRange(location, $0) }
-    }
-}
-
-extension NativeChatStreamSnapshot {
-    var withoutStrayCalls: NativeChatStreamSnapshot {
-        NativeChatStreamSnapshot(content: NativeStrayCall.removed(content), toolCalls: toolCalls, finishReason: finishReason)
     }
 }

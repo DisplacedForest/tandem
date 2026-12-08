@@ -36,6 +36,11 @@ struct Message: Identifiable, Hashable {
         NativeMessageEnvelope(spokenText: spokenText ?? text, displayBlocks: displayBlocks)
     }
 
+    var interruptionNote: String? {
+        let note = failure.map(SavedWording.current) ?? "The response was interrupted"
+        return text.contains(note) ? nil : note
+    }
+
     /// Build an assistant message from raw reply text, splitting out artifacts then any `vera:ask` block.
     static func assistant(from raw: String, sources: [PulseSource] = []) -> Message {
         let (afterArtifacts, artifacts) = Artifact.parse(raw)
