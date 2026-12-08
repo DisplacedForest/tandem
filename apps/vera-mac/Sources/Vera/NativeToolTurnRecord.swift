@@ -6,9 +6,20 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         let line: String
     }
 
+    private struct Refusal: Equatable, Sendable {
+        let key: Data
+        let line: String
+        let shown: String
+    }
+
     private(set) var changed: [Entry] = []
     private(set) var looked: [Entry] = []
     private(set) var unsureOf: [Entry] = []
+    private(set) var did: [String] = []
+    private var refusals: [Refusal] = []
+
+    var notDone: [String] { refusals.map(\.line) }
+    var notRun: [String] { refusals.map(\.shown) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -35,6 +46,16 @@ struct NativeToolTurnRecord: Equatable, Sendable {
     mutating func unsure(_ id: String, _ line: String) {
         guard !changed.contains(where: { $0.id == id }), !unsureOf.contains(where: { $0.id == id }) else { return }
         unsureOf.append(Entry(id: id, line: line))
+    }
+
+    mutating func did(_ key: Data, _ line: String) {
+        refusals.removeAll { $0.key == key }
+        did.append(line)
+    }
+
+    mutating func refused(_ key: Data, _ line: String, shown: String) {
+        guard !refusals.contains(where: { $0.key == key }) else { return }
+        refusals.append(Refusal(key: key, line: line, shown: shown))
     }
 
     static func makesChange(_ definition: NativeToolDefinition) -> Bool {

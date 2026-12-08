@@ -30,6 +30,7 @@ enum CompanionClaimSelftest {
     static func harness(_ answers: @escaping @Sendable (String, [NativeChatMessage]) -> NativeChatStreamSnapshot?,
                         verdicts: @escaping @Sendable (String) -> String) throws -> Harness {
         let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
+            if messages.first?.content == NativeReplyMatch.claimPrompt { return Talk.say(NativeRequestAuthorizer.plainClaim(messages)) }
             if judged(messages) { return Talk.say(verdicts(reply(messages))) }
             return answers(user, messages)
         }

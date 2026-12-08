@@ -460,6 +460,7 @@ enum NativeHandedOffFixture {
         let done = try await settle(rig)
         try require(done.state == .completed && rig.harness.service.count("water_bed") == 0 && rig.harness.service.appliedCount == 0,
                     "A ruled out change never runs even when the rules say act")
+        try require(rig.harness.model.matchCalls.isEmpty, "The report already says what wasn't run, so the reply isn't checked again")
         try require(try rig.harness.effects(id).isEmpty, "Nothing is proposed for a ruled out change")
         try require(noted(try checkpoint(done.checkpoint), "Water a bed", NativeRefusalList.ruledOutReason)
                     && (answer(rig, "water") ?? "").contains(NativeRefusalList.ruledOutSentence),
