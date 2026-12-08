@@ -56,7 +56,7 @@ enum CompanionPromiseCarryOnFixture {
     }
 
     nonisolated static func verdict(_ messages: [NativeChatMessage], promises: [String]) -> NativeChatStreamSnapshot {
-        if NativeReplyMatch.asks(messages.first?.content) { return CompanionAskedWorkTransport.say(NativeRequestAuthorizer.plainClaim(messages)) }
+        if messages.first?.content == NativeReplyMatch.claimPrompt { return CompanionAskedWorkTransport.say(NativeRequestAuthorizer.plainClaim(messages)) }
         let asked = messages.last?.content ?? ""
         let promised = promises.contains { asked.hasSuffix("The reply:\n<<<\n" + $0 + "\n>>>") }
         return CompanionAskedWorkTransport.say(promised ? notFinished : finishedReply)

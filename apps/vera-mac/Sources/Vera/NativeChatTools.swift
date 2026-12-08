@@ -872,7 +872,6 @@ struct NativeToolLoop: Sendable {
                     var quietRounds = 0
                     func unsettledChange() -> String? {
                         guard changeRetried, !profileChanged, let promise else { return nil }
-                        guard turnRecord.changes.isEmpty, turnRecord.unsure.isEmpty else { return Self.ranLine(turnRecord, kept: kept) }
                         return promise.unchanged(claimedRule, kept: kept)
                     }
                     func working(_ text: String, _ shown: [NativeToolActivity]) -> NativeToolTurnSnapshot {
@@ -1061,10 +1060,6 @@ struct NativeToolLoop: Sendable {
                         let ids = last.toolCalls.map(\.id)
                         if ids.contains(where: { $0.isEmpty || issuedCallIDs.contains($0) }) || Set(ids).count != ids.count {
                             Self.failPending(in: &activities, message: "The requested tool calls could not be safely matched and were not run.")
-                            for call in last.toolCalls where definitions[call.name].map(NativeToolTurnRecord.makesChange) ?? true {
-                                turnRecord.miss(call, NativeReplyMatch.named(definitions[call.name]?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments),
-                                                unknown: definitions[call.name] == nil)
-                            }
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
                                 continuation.finish()
@@ -1105,9 +1100,6 @@ struct NativeToolLoop: Sendable {
                             var askedPerson = true
                             var described: String?
                             var refused = false
-                            var writtenWrong = false
-                            var notStarted = false
-                            var changedNothing = false
                             do {
                                 guard callCount < Self.maximumCalls else {
                                     stopped = true
@@ -1124,7 +1116,6 @@ struct NativeToolLoop: Sendable {
                                 }
                                 guard let definition = definitions[call.name], definition.isAvailable() else {
                                     usesStart = false
-                                    writtenWrong = true
                                     let unknown = NativeToolRepair.unknown(NativeToolError.unavailable.localizedDescription,
                                                                            offered: offered.filter { $0.isAvailable() }.map(\.name))
                                     let answer = repairs.answer(NativeToolRepair.named(unknown, definitions[call.name], raw: call.arguments), key: repairKey)
@@ -1142,7 +1133,6 @@ struct NativeToolLoop: Sendable {
                                 } catch {
                                     if error is CancellationError { throw error }
                                     usesStart = false
-                                    writtenWrong = true
                                     let problem = NativeToolRepair.problem(definition, raw: call.arguments, error: error)
                                     let answer = repairs.answer(NativeToolRepair.named(problem, definition, raw: call.arguments), key: repairKey)
                                     repairsSpent = repairsSpent || repairs.isClosed(repairKey)
@@ -1295,12 +1285,6 @@ struct NativeToolLoop: Sendable {
                                     guard let activity = activities.first(where: { $0.id == call.id }) else {
                                         throw NativeToolError.failed("The tool call could not be matched to its request")
                                     }
-                                    if changeRetried, !profileChanged, let promise, NativeToolTurnRecord.makesChange(definition) {
-                                        var sending = turnRecord
-                                        sending.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
-                                        await promise.settle(Self.ranLine(sending, kept: kept))
-                                        try await checkAuthorization()
-                                    }
                                     let progressActivities = activities
                                     let progressContent = unsettledChange() == nil ? content : ""
                                     let gate = NativeToolProgressGate()
@@ -1376,8 +1360,6 @@ struct NativeToolLoop: Sendable {
                                 repairs.settled(repairKey)
                                 result = try NativeToolResultBudget.serialized(value, maximumBytes: resultBudget)
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
-                                changedNothing = NativeToolTurnRecord.makesChange(definition) && !NativeToolTurnRecord.madeChange(definition, value)
-                                notStarted = changedNothing && definition.id == NativeTaskTools.toolID
                                 let ranWithFailure = NativeToolTurnRecord.makesChange(definition) && NativeCompanionWorker.ranWithFailure(value)
                                 if askedKey.map(unconfirmedWrites.contains) == true || ranWithFailure {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
@@ -1406,7 +1388,6 @@ struct NativeToolLoop: Sendable {
                                 state = .failed
                             } catch NativeToolError.invalidArguments(let detail) {
                                 let key = definitions[call.name] == nil ? NativeToolRepairs.unknownKey : call.name
-                                writtenWrong = true
                                 let fault = NativeToolRepair.handlerFault(NativeToolError.invalidArguments(detail).localizedDescription)
                                 let answer = repairs.answer(NativeToolRepair.named(fault, definitions[call.name], raw: call.arguments), key: key)
                                 repairsSpent = repairsSpent || repairs.isClosed(key)
@@ -1424,15 +1405,9 @@ struct NativeToolLoop: Sendable {
                                 activities[index].why = why
                                 activities[index].ranBecause = state == .succeeded && reasonSink.value == .instruction ? .instruction : nil
                             }
-                            let known = definitions[call.name]
-                            let line = described ?? NativeReplyMatch.named(known?.title ?? NativeToolRepair.unknownStep, argumentsJSON: call.arguments)
-                            let uncertain = turnRecord.unsureOf.contains(where: { $0.id == call.id }) || askedKey.map(unconfirmedWrites.contains) == true
-                            if state == .succeeded, !notStarted, !uncertain {
-                                if changedNothing { turnRecord.recovered(call) } else { turnRecord.did(call, line) }
-                            } else if known.map(NativeToolTurnRecord.makesChange) ?? true || refused, !uncertain {
-                                turnRecord.miss(call, line, unknown: known == nil, writtenWrong: writtenWrong)
+                            if let askedKey, let described {
+                                if state == .succeeded { turnRecord.did(askedKey, described) } else if refused { turnRecord.refused(askedKey, described) }
                             }
-                            if changeRetried, let promise, let settled = unsettledChange() { await promise.settle(settled) }
                             if usesStart { otherToolRan = true }
                             try Task.checkCancellation()
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))

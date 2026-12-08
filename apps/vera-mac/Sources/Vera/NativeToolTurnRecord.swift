@@ -6,32 +6,18 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         let line: String
     }
 
-    struct CallEntry: Equatable, Sendable {
-        let name: String
-        let arguments: String
+    private struct Refusal: Equatable, Sendable {
+        let key: Data
         let line: String
-        let unknown: Bool
-        let writtenWrong: Bool
-
-        init(_ call: NativeChatToolCall, _ line: String, unknown: Bool = false, writtenWrong: Bool = false) {
-            name = call.name
-            let parsed = try? NativeJSONValue(any: JSONSerialization.jsonObject(with: Data(call.arguments.utf8), options: .fragmentsAllowed))
-            arguments = parsed.map(NativeEffectProposal.canonicalArguments) ?? call.arguments
-            self.line = line
-            self.unknown = unknown
-            self.writtenWrong = writtenWrong
-        }
     }
 
     private(set) var changed: [Entry] = []
     private(set) var looked: [Entry] = []
     private(set) var unsureOf: [Entry] = []
-    private(set) var performed: [CallEntry] = []
-    private(set) var missed: [CallEntry] = []
+    private(set) var did: [String] = []
+    private var refusals: [Refusal] = []
 
-    var did: [String] { performed.map(\.line) }
-    var notDone: [String] { missed.filter { !$0.writtenWrong }.map(\.line) }
-    var writtenWrong: [String] { missed.filter(\.writtenWrong).map(\.line) }
+    var notDone: [String] { refusals.map(\.line) }
 
     var changes: [String] { Self.collapsed(changed).map(Self.counted) }
     var lookups: [String] { Self.collapsed(looked).map(Self.counted) }
@@ -60,20 +46,14 @@ struct NativeToolTurnRecord: Equatable, Sendable {
         unsureOf.append(Entry(id: id, line: line))
     }
 
-    mutating func did(_ call: NativeChatToolCall, _ line: String) {
-        recovered(call)
-        performed.append(CallEntry(call, line))
+    mutating func did(_ key: Data, _ line: String) {
+        refusals.removeAll { $0.key == key }
+        did.append(line)
     }
 
-    mutating func miss(_ call: NativeChatToolCall, _ line: String, unknown: Bool, writtenWrong: Bool = false) {
-        let entry = CallEntry(call, line, unknown: unknown, writtenWrong: writtenWrong)
-        guard !missed.contains(where: { $0.name == entry.name && $0.arguments == entry.arguments }) else { return }
-        missed.append(entry)
-    }
-
-    mutating func recovered(_ call: NativeChatToolCall) {
-        let entry = CallEntry(call, "")
-        missed.removeAll { $0.arguments == entry.arguments && ($0.name == entry.name || $0.unknown) }
+    mutating func refused(_ key: Data, _ line: String) {
+        guard !refusals.contains(where: { $0.key == key }) else { return }
+        refusals.append(Refusal(key: key, line: line))
     }
 
     static func makesChange(_ definition: NativeToolDefinition) -> Bool {

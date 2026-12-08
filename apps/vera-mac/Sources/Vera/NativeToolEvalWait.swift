@@ -328,7 +328,7 @@ final class NativeToolEvalTimedTransport: NativeChatTransport, @unchecked Sendab
     static let sidePrompts = [NativeRequestAuthorizer.systemPrompt, NativeRequestAuthorizer.restrictionPrompt,
                               NativeRequestAuthorizer.refusalCheckPrompt, NativeCompanionShape.classifierPrompt,
                               NativeCompanionPromise.judgePrompt, NativeCompanionClaim.judgePrompt,
-                              NativeCompanionClaim.keptPrompt, NativeCompanionClaim.aboutPrompt, NativeReplyMatch.claimPrompt, NativeReplyMatch.correctedPrompt]
+                              NativeCompanionClaim.keptPrompt, NativeCompanionClaim.aboutPrompt, NativeReplyMatch.claimPrompt]
 
     static func side(_ messages: [NativeChatMessage]) -> Bool {
         guard let lead = messages.first?.content else { return false }

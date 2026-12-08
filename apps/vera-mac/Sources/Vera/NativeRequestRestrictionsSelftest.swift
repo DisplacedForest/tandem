@@ -18,7 +18,7 @@ extension NativeRequestAuthorizer {
     static let plainReply = "{\"kind\": \"outcome\"}"
 
     static func plainClaim(_ messages: [NativeChatMessage]) -> String {
-        NativeReplyMatch.asks(messages.first?.content) ? "{\"claims\": false}" : plainReply
+        messages.first?.content == NativeReplyMatch.claimPrompt ? "{\"claims\": false}" : plainReply
     }
 
     static func asksClaim(_ messages: [NativeChatMessage]) -> Bool {

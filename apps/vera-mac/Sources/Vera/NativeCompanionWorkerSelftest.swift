@@ -77,7 +77,7 @@ final class NativeCompanionScriptedModel: @unchecked Sendable {
             }
             return try reply()
         }
-        if NativeReplyMatch.asks(messages.first?.content) {
+        if messages.first?.content == NativeReplyMatch.claimPrompt {
             let answer = lock.withLock { () -> @Sendable (String) -> String in
                 matched.append(messages.last?.content ?? "")
                 return matchReply
