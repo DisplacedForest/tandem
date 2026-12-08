@@ -227,7 +227,7 @@ enum ReplyClaimEveryChatSelftest {
         store.newConversation()
         try require(store.sendText("Write a read me as a document.", fromComposer: true), "The message sends")
         if stopped {
-            try await NativeSessionFixture.eventually("The second try arrives") { store.selected?.messages.last?.text.hasPrefix("I've emailed") == true }
+            try await NativeSessionFixture.eventually("The text arrives") { store.selected?.messages.last?.text.hasPrefix("I've emailed") == true }
             if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
         }
         try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.text.isEmpty == false }
@@ -304,7 +304,7 @@ enum ReplyClaimEveryChatSelftest {
             try require(Artifact.parse(Artifact.arriving(String(nested[..<end]))).artifacts.isEmpty, "Nothing opens before the document is whole: \(nested[..<end])")
         }
         try require(!Artifact.parse(Artifact.arriving(nested)).artifacts.isEmpty && Artifact.arriving("```\nx\n```") == "```\nx\n```", "A whole document and ordinary code arrive as written")
-        for same in ["Plain text", "Use `vera-artifact` here.", nested, guide, letter(":::", ":::"), ":::vera-artifact title=\"A\""] {
+        for same in ["Plain text", "Use `vera-artifact` here.", nested, guide, letter(":::", ":::"), ":::vera-artifact title=\"A\"", ":::vera-artifact title=\"A\"\n", "```vera-artifact title=\"A\"\n\n"] {
             try require(Artifact.closed(same) == same, "Nothing is added where nothing is open: \(Artifact.closed(same))")
         }
         let line = NativeReplyMatch.line(["Send the letter"])
