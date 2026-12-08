@@ -22,6 +22,8 @@ enum NativeAskedRequestSelftest {
             try await reaches(kind, String(repeating: "Keep the garden notes. ", count: 13_000) + typed, relaunch: false)
             try await reaches(kind, String(repeating: "Keep the garden notes. ", count: 13_000) + typed, relaunch: true)
             try await unmarked(kind)
+            try await edited(kind)
+            try await hugeMessage(kind)
         }
         try await companion()
         for place in [ReplyClaimEveryChatSelftest.Place.ordinary, .project] { try await handedOff(place) }
@@ -143,6 +145,29 @@ enum NativeAskedRequestSelftest {
         try require(saved?.report.contains("Keep the garden notes") == false && saved?.report.contains(NativeAskedRequest.wordsLead) == false, "the result doesn't repeat the message")
     }
 
+    static func edited(_ kind: String) async throws {
+        let marked = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: kind).ruling(out: .unread))
+        let before = marked.reading(typed)
+        try require(before.key("one") == marked.reading(typed).key("one") && before.key("one") != marked.reading(typed + " On Sunday.").key("one") && marked.reading(nil).key("one") == "one",
+                    "an edited message asks again instead of clashing with the saved answer, and work without a message keeps its key")
+        try require(before.key(UUID().uuidString).utf8.count == before.key("one").utf8.count && before.key("one") != before.key("two"), "the key keeps its length after a retry and still tells tries apart")
+        let huge = String(repeating: "a", count: 760_000)
+        try require(marked.reading(huge).deliverables.isEmpty && marked.reading(huge).words == nil, "a message too big for saved progress is left out, as on older work")
+    }
+
+    static func hugeMessage(_ kind: String) async throws {
+        let repository = try LocalChatRepository(inMemory: true)
+        let recorder = NativeTaskJobRecorder()
+        let active = try harness(repository, recorder)
+        try await active.start()
+        let request = try NativeResearchTaskRequest(objective: objective, deliverables: [], workerType: kind).ruling(out: NativeCarriedRefusals(items: [refused]))
+        for size in [430_000, 760_000] {
+            let reference = try await active.service.submit(origin: try origin(repository, String(repeating: "a", count: size) + typed), request: request, profile: active.profile)
+            try require(try await active.wait { try active.state(reference) == .completed }, "\(kind) with a \(size) byte message finishes")
+        }
+        await active.stop()
+    }
+
     static func unmarked(_ kind: String) async throws {
         let repository = try LocalChatRepository(inMemory: true)
         let recorder = NativeTaskJobRecorder()
@@ -202,6 +227,9 @@ enum NativeAskedRequestSelftest {
         let after = try await assignment(changed)
         try require(after.contains(change) && after.contains(last) && after.contains(refused) && after.components(separatedBy: NativeAskedRequest.wordsLead).count == 2,
                     "changed work reads the message that changed it, with the first request carried as before: \(after)")
+        let crowded = NativeCompanionCarried(request: String(repeating: "Earlier notes. ", count: 2_400))
+        let tight = try await assignment(NativeCompanionTaskPayload(assignment: objective, mode: "manual", said: String(repeating: "a", count: 8_000) + typed, carried: crowded, refusals: list, readsMessage: true))
+        try require(!tight.contains(last) && tight.contains(refused) && tight.contains("Earlier notes."), "a message that fits alone is left out when the rest of the request needs the room")
         let old = try await assignment(NativeCompanionTaskPayload(assignment: objective, mode: "manual", said: typed, refusals: list))
         try require(old == "Assignment:\n" + objective, "companion work started before this keeps its assignment: \(old)")
         let same = try await assignment(NativeCompanionTaskPayload(assignment: typed, mode: "manual", said: typed, readsMessage: true))

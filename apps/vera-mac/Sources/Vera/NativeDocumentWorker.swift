@@ -838,7 +838,7 @@ enum NativeDocumentWorker {
             checkpoint.phase = NativeDocumentPhase.draft.rawValue
             return try progress(checkpoint)
         }
-        let attempt = checkpoint.attempt
+        let attempt = payload.key(checkpoint.attempt)
         func call(_ phase: String, _ messages: [NativeTaskGenerationMessage]) async throws -> String {
             try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard(binding)) {
                 try await exchange.complete(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: 0, messages: messages)

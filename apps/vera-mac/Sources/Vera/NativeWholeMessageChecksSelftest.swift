@@ -986,7 +986,7 @@ enum NativeWholeMessageFixture {
             let overLimit = try await harness.store.companionHandOff(said: edge + "a", profile: profile)(work)
             try require(overLimit.dot?.said == "" && (try saved(overLimit, profile)).count <= NativeTaskStore.maximumJSONBytes,
                         "One byte over the saved limit leaves the typed words out")
-            let emptyChange = try ChatStore.companionRequest(work, said: "", carried: carried)
+            let emptyChange = try ChatStore.companionRequest(work, said: "", carried: carried, readsMessage: true)
             let changeRoom = NativeTaskStore.maximumJSONBytes - ChatStore.savedBytes(emptyChange, profile: profile, engine: engine)
             let changeEdge = String(repeating: "a", count: changeRoom)
             for text in [changeEdge, changeEdge + "a"] {

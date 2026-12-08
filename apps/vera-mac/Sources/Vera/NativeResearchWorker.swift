@@ -501,7 +501,7 @@ enum NativeResearchWorker {
         }
         var ordinal = 0
         let phase = checkpoint.phase
-        let attempt = checkpoint.attempt
+        let attempt = payload.key(checkpoint.attempt)
         func call(_ messages: [NativeTaskGenerationMessage]) async throws -> String {
             defer { ordinal += 1 }
             return try await NativeTaskRequestPreparation.$prepare.withValue(identity.rulesGuard(binding)) {

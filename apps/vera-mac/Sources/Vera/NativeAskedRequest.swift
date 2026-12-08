@@ -39,24 +39,33 @@ enum NativeAskedRequest {
 
 extension NativeResearchTaskPayload {
     func reading(_ typed: String?) -> NativeResearchTaskPayload {
-        guard refusals != nil, let words = NativeAskedRequest.words(typed, beside: query) else { return self }
+        guard refusals != nil, let words = NativeAskedRequest.words(typed, beside: query),
+              NativeResourcePolicy.wireCost(words) <= NativeTaskStore.maximumCheckpointBytes - NativeTaskStore.maximumJSONBytes else { return self }
         var copy = self
         copy.deliverables.append(words)
         copy.words = words
         return copy
+    }
+
+    func key(_ attempt: String) -> String {
+        words.map { piHash(Data((attempt + "\n" + $0).utf8)) } ?? attempt
     }
 }
 
 extension NativeCompanionRun {
     var askedSection: String {
         guard dot.readsMessage else { return "" }
-        var parts = NativeAskedRequest.ruledOut(dot.refusals).map { [$0] } ?? []
-        if let words = NativeAskedRequest.words(typedRequest, beside: dot.assignment) {
-            let room = resultRoom
-            let limit = NativeToolResultBudget.promptRoom(room.contextTokens ?? NativeDSHWorker.assumedContextTokens, room.outputTokens) / 2
-            if NativeResourcePolicy.wireCost(words) <= limit { parts.insert(words, at: 0) }
-        }
-        return parts.map { "\n\n" + $0 }.joined()
+        let ruledOut = NativeAskedRequest.ruledOut(dot.refusals).map { "\n\n" + $0 } ?? ""
+        guard let words = NativeAskedRequest.words(typedRequest, beside: dot.assignment), let system = try? systemPrompt(finishing: false) else { return ruledOut }
+        let binding = NativeTaskGenerationExchange.binding(of: task)
+        let contextTokens = binding?.contextTokens ?? NativeDSHWorker.assumedContextTokens
+        let room = NativeToolResultBudget.promptRoom(contextTokens, binding?.outputTokens ?? NativeDSHWorker.defaultOutputTokens(contextTokens: contextTokens))
+        let beside = NativeRulePrompt.requestBytes([
+            NativeTaskGenerationMessage(role: "system", content: system),
+            NativeTaskGenerationMessage(role: "user", content: dot.assignment + ruledOut + NativeCompanionWorker.carriedSection(dot.carried)),
+        ]) + ((try? JSONEncoder().encode(offered).count) ?? room)
+        guard NativeResourcePolicy.wireCost(words) <= (room - beside) / 2 else { return ruledOut }
+        return "\n\n" + words + ruledOut
     }
 
     func assignmentText(_ checkpoint: NativeCompanionCheckpoint) -> String {
