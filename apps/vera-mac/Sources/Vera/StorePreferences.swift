@@ -22,12 +22,10 @@ extension NativePreferenceStore {
 
 final class NativeStepPreferences: @unchecked Sendable {
     private let lock = NSLock()
-    private let opening: [String]
     private var last: [String]
     private let read: @Sendable () throws -> [String]
 
     init(opening: [String], read: @escaping @Sendable () throws -> [String]) {
-        self.opening = opening
         last = opening
         self.read = read
     }
@@ -37,7 +35,7 @@ final class NativeStepPreferences: @unchecked Sendable {
         return lock.withLock {
             if let fresh {
                 let active = Set(fresh)
-                last = opening.filter { active.contains($0) }
+                last = last.filter { active.contains($0) }
             }
             return last
         }

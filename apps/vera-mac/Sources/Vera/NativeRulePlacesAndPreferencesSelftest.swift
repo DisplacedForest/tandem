@@ -39,6 +39,7 @@ final class NativeStepPreferenceBox: @unchecked Sendable {
 
     func set(_ next: [String]) { lock.withLock { list = next } }
     func fail() { lock.withLock { failing = true } }
+    func readAgain() throws -> [String] { lock.withLock { failing = false; return list } }
 
     func read() throws -> [String] {
         try lock.withLock {
@@ -131,8 +132,12 @@ extension NativeRulePromptSelftest {
         try require(holder.next() == ["Use metric units.", "Reply in French."], "unchanged preferences are sent as they were")
         box.set(["Use metric units.", "Keep replies short."])
         try require(holder.next() == ["Use metric units."], "a removal applies mid-reply and an addition waits for the next reply")
+        box.set(["Use metric units.", "Reply in French."])
+        try require(holder.next() == ["Use metric units."], "a preference dropped mid-reply stays dropped for the rest of the reply when it becomes active again")
         box.fail()
         try require(holder.next() == ["Use metric units."], "a failed read keeps the last list, so a removed preference stays gone")
+        let fresh = NativeStepPreferences(opening: try box.readAgain()) { try box.read() }
+        try require(fresh.next().contains("Reply in French."), "the next reply's opening has the preference that came back")
     }
 
     @MainActor
