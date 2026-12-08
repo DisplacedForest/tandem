@@ -52,7 +52,7 @@ extension ChatStore {
                                                         projectFolders: companion && !allProjectFolders.isEmpty),
             assistantProfile: dotContext(for: conversationID, requestText: ""),
             companionReach: companion ? companionReach(said: "Show my reminders.") : nil,
-            rules: try? NativeRulePrompt.section(nativeRuleSource, conversationID: conversationID, withdrawn: withdrawnRules(for: conversationID))))
+            rules: try? NativeRulePrompt.section(nativeRuleSource, conversationID: conversationID)))
         let companionInstruction = companionProfileInstruction(conversationID: conversationID)
         let grantNote = NativeFolderTools.turnGrantNote(enabledIDs: enabledToolIDs, grants: turnGrants)
         let parts = NativeSystemPrompt.parts(assembled: assembled, companionInstruction: companionInstruction,

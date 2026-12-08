@@ -957,18 +957,6 @@ struct NativeRuleRecordStore: Sendable {
         try database.read { db in try Self.fetch(db, id: id) }
     }
 
-    func withdrawn(since: Date, context: NativeRuleContext) throws -> [NativeRuleRecord] {
-        try database.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT \(Self.columns) FROM native_rule_records
-                WHERE status IN ('revoked', 'disabled') AND COALESCE(revoked_at, updated_at) > ?
-                    AND remaining_uses IS NULL AND NOT (effect = 'allow' AND target_kind IS 'conditions')
-                    AND (scope_kind = 'everywhere' OR (scope_kind = 'conversation' AND scope_id = ?) OR (scope_kind = 'project' AND scope_id = ?))
-                ORDER BY created_at, id
-                """, arguments: [since.timeIntervalSince1970, context.conversationID, context.projectID]).compactMap(Self.decode)
-        }
-    }
-
     func record(originMessageID: String) throws -> NativeRuleRecord? {
         try database.read { db in try Self.fetch(db, originMessageID: originMessageID) }
     }

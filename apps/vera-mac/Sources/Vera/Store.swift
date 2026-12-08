@@ -2984,8 +2984,7 @@ final class ChatStore: ObservableObject {
                         otherWorkRule: otherWorkRule, companionEventInstruction: eventInstruction)
                 }
                 let ruleSource = nativeRuleSource
-                let withdrawn = withdrawnRules(for: id)
-                let readRules: @Sendable () throws -> String? = { try NativeRulePrompt.section(ruleSource, conversationID: id, withdrawn: withdrawn) }
+                let readRules: @Sendable () throws -> String? = { try NativeRulePrompt.section(ruleSource, conversationID: id) }
                 let preferenceStore = nativePreferenceStore
                 let readPreferences: @Sendable ([String]) -> [String] = { last in
                     guard let preferenceStore, let current = try? preferenceStore.active() else { return last }
@@ -3001,7 +3000,7 @@ final class ChatStore: ObservableObject {
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
-                    contextCeiling: nativeConfig.options.contextCeiling, ruleInForce: ruleInForce())
+                    contextCeiling: nativeConfig.options.contextCeiling)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
                 var transientRetries = 0
                 var streamedAny = false

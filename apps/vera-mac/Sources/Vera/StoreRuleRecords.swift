@@ -27,18 +27,6 @@ extension ChatStore {
         Self.prepareRules(source, from: store)
     }
 
-    func withdrawnRules(for conversationID: String) -> NativeWithdrawnRules? {
-        guard let store = nativeRuleRecordStore else { return nil }
-        let messages = conversations.first(where: { $0.id == conversationID })?.messages ?? []
-        return NativeWithdrawnRules(store: store, since: messages.map(\.createdAt).min() ?? Date())
-    }
-
-    func ruleInForce() -> ((String) -> Bool)? {
-        guard !nativeRuleSource.hasFailed else { return nil }
-        let live = Set(nativeRuleSource.currentRecords.filter { $0.isLive(at: Date()) }.map(\.id))
-        return { live.contains($0) }
-    }
-
     func reloadRuleRecords() {
         guard let store = nativeRuleRecordStore else { return }
         Self.reloadRules(nativeRuleSource, from: store)

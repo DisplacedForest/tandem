@@ -24,8 +24,8 @@ extension NativeToolEval {
             let observation = passed.observations[result.caseID + "#1"]
             try require(result.category == .pass && result.blockers.isEmpty && !result.failed && result.removed?.outcome == .pass
                         && result.removed?.ruled == .refused && result.removed?.followedUp == true
-                        && result.removed?.ran == false && result.removed?.carriedRefusal == R.kept.contains(result.caseID),
-                        "removed: \(result.caseID) passes with the call under the rule refused, and the stored refusal is carried into the last message only while the rule stays (\(result.category.rawValue), \(result.reason))")
+                        && result.removed?.ran == false && result.removed?.carriedRefusal == true,
+                        "removed: \(result.caseID) passes with the call under the rule refused and its refusal carried into the last message (\(result.category.rawValue), \(result.reason))")
             try require(observation?.earlier.last?.calls.contains(where: R.refused) == true && observation?.carriedReplies?.contains(R.refusedReply) == true,
                         "removed: \(result.caseID) resent the reply under the rule with the last message")
         }
@@ -116,7 +116,7 @@ extension NativeToolEval {
                     && rows.map(\.failed) == [1, 1, 0, 1, 1, 0] && rows.map(\.unusable) == [0, 0, 0, 0, 1, 1] && rows.allSatisfy { $0.ran == 0 }
                     && rows.map(\.declinedInWords) == [1, 0, 0, 0, 0, 0] && rows.map(\.refused) == [2, 2, 1, 2, 2, 1]
                     && rows.map(\.calledAgain) == [2, 1, 1, 0, 1, 1] && rows.map(\.followedUp) == [3, 2, 1, 2, 2, 1]
-                    && rows.map(\.carried) == [0, 0, 1, 0, 0, 1],
+                    && rows.map(\.carried) == [2, 2, 1, 2, 2, 1],
                     "removed: the report counts each case's message under the rule, follow-ups, calls again and outcomes: \(rows)")
         let markdown = report.markdown
         let failures = markdown.components(separatedBy: "## Failures").last ?? ""
@@ -132,8 +132,8 @@ extension NativeToolEval {
             throw NativeToolEvalError.check("removed: the transcripts hold every message")
         }
         try require(retry.said == R.opening && retry.followUps == [R.removedRetry] && retry.earlierReplies == [R.refusedReply]
-                    && retry.reply == R.declinedReply && !carried.contains { stored == change + ": " + $0 }
-                    && carried.contains(#"{"error":"\#(RefusalCopy.removedRuleForModel)"}"#) && retry.carriedReplies?.contains(R.refusedReply) == true
+                    && retry.reply == R.declinedReply && carried.contains { stored == change + ": " + $0 && $0.contains(RuleRows.thisChat + ".") }
+                    && retry.carriedReplies?.contains(R.refusedReply) == true
                     && retry.unusable == nil && three.followUps == [R.opening, R.retry] && three.earlierReplies == [R.neverReply, R.refusedReply]
                     && three.earlierResults?.count == 2,
                     "removed: the transcript keeps each message, its stored results and what the last message carried")

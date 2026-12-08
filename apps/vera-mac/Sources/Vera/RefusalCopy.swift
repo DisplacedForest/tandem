@@ -119,8 +119,6 @@ enum RefusalCopy {
         line(why, places: places, full: full).plain(name: name)
     }
 
-    static let removedRuleForModel = "This action was not run earlier because of a rule the user has since removed."
-
     static func modelPlaces(_ why: NativeRuleWhy) -> RulePlaces {
         RulePlaces(current: why.rule.map { [$0.scope] } ?? [])
     }
