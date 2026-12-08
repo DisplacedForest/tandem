@@ -81,6 +81,10 @@ extension NativeCompanionRun {
             guard case .object(let fields)? = record.receipt else { return false }
             return fields["observed"] == .string("absent")
         }
+        func approvedTooLate(_ record: NativeEffectRecord) -> Bool {
+            guard case .object(let fields)? = record.decisionReply, case .string(let given)? = fields["action"] else { return false }
+            return NativeCardChoices.kind(wire: NativeCardChoices.split(given).choice)?.approves == true
+        }
         var ran: [NativeEffectProposal] = []
         var unsure: [NativeEffectProposal] = []
         var missed: [NativeEffectProposal] = []
@@ -92,6 +96,8 @@ extension NativeCompanionRun {
             case .completed:
                 ran.append(proposal)
                 missed.removeAll { identity($0) == identity(proposal) }
+            case .declined where approvedTooLate(record):
+                break
             case .declined:
                 missed.append(proposal)
             case .uncertain where absent(record):

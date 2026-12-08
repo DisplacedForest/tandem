@@ -187,6 +187,7 @@ enum ServiceAllowSelftest {
         try expiring.reply(lateCard, NativeCardChoices.confirmedWire(ServiceAllowConfirm.tool(lateShown).confirmed), digest: lateDecision["digest"] as? String)
         _ = try await expiring.runUntilSettled()
         try require(lateConnection.count("post_update") == 0 && late.all.isEmpty, "An approval that expired saves nothing and runs nothing: \(late.all)")
+        try require(expiring.model.matchCalls.isEmpty, "An approval given too late isn't treated as a decline: \(expiring.model.matchCalls)")
 
         let stopped = ServiceSettingsWritten()
         var (refusing, stoppedConnection, _, _) = try await harness()
