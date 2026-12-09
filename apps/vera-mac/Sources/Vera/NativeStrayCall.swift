@@ -93,10 +93,9 @@ enum NativeStrayCall {
                 return (written(header, lines[..<close].joined(separator: "\n")) + lines.dropFirst(close + 1).map { "\n" + $0 }.joined(), used)
             }
             let outside = without(looseParameter, in: rest)
-            var values = pairs(looseParameter, in: rest) + pairs(attribute, in: outside)
-            let heading = values.filter { settings.contains($0.0) }.map { $0.0 + "=\"" + $0.1.replacingOccurrences(of: "\"", with: "'") + "\"" }.joined(separator: " ")
-            values.removeAll { settings.contains($0.0) }
-            return (written(heading, (values.map(\.1) + [free(outside)]).filter { !$0.isEmpty }.joined(separator: "\n\n")), used)
+            let left = without(attribute, in: without(markup, in: outside)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let given = fields(left)
+            return (document(pairs(looseParameter, in: rest) + pairs(attribute, in: outside) + (given ?? []), given == nil ? left : ""), used)
         }
         return (free(call), used)
     }
@@ -123,11 +122,32 @@ enum NativeStrayCall {
     private static func writing(_ call: String) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(call.utf8)) as? [String: Any], let name = object["name"] as? String else { return nil }
         guard name == "vera-artifact" else { return "" }
-        let given = object["arguments"] as? [String: Any]
-            ?? (object["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
-        let values = given.compactMap { key, value in (value as? String).map { (key, $0) } }.sorted { $0.0 < $1.0 }
-        let heading = values.filter { settings.contains($0.0) }.map { $0.0 + "=\"" + $0.1.replacingOccurrences(of: "\"", with: "'") + "\"" }.joined(separator: " ")
-        return written(heading, values.filter { !settings.contains($0.0) }.map(\.1).joined(separator: "\n\n"))
+        return document(fields(call) ?? [], "")
+    }
+
+    private static func fields(_ text: String) -> [(String, String)]? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
+        var found: [(String, String)] = []
+        for (key, value) in object.sorted(by: { $0.key < $1.key }) where key != "name" {
+            if let nested = value as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: nested) {
+                found += fields(String(decoding: data, as: UTF8.self)) ?? []
+            } else if let words = value as? String {
+                found += (key == "arguments" ? fields(words) : nil) ?? [(key, words)]
+            }
+        }
+        return found
+    }
+
+    private static func document(_ values: [(String, String)], _ text: String) -> String {
+        var heading: [String] = []
+        var body: [String] = []
+        for (key, value) in values {
+            guard settings.contains(key) else { body.append(value); continue }
+            let lines = value.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+            heading.append(key + "=\"" + lines[0].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\"", with: "'") + "\"")
+            body.append(lines.dropFirst().joined(separator: "\n"))
+        }
+        return written(heading.joined(separator: " "), (body + [text]).filter { !$0.allSatisfy(\.isWhitespace) }.map { $0.trimmingCharacters(in: .newlines) }.joined(separator: "\n\n"))
     }
 
     private static func pairs(_ expression: NSRegularExpression?, in text: String) -> [(String, String)] {
