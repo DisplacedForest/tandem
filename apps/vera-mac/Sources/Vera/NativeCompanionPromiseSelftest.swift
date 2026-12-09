@@ -108,12 +108,12 @@ enum NativeCompanionPromiseFixture {
     static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String) throws {
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
-        try require(record.state == .failed && text == NativeCompanionPromise.nothingDone
+        try require(record.state == .failed && text == promise
                     && checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason,
-                    "\(label): nothing done ends as not finished with the sentence as its report: \(record.state) \(text)")
-        try require(try delivered(harness, record) == 1, "\(label): one result says nothing was done")
+                    "\(label): nothing done ends as not finished with the model's own words as its report: \(record.state) \(text)")
+        try require(try delivered(harness, record) == 1, "\(label): one result is delivered")
         let shown = try shown(record)
-        try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the conversation gets exactly the sentence: \(shown.message ?? "-")")
+        try require(shown.message == promise, "\(label): the conversation gets exactly those words: \(shown.message ?? "-")")
         try require(shown.card.statusTitle == "Couldn't finish" && shown.card.milestone == "I couldn't finish this.",
                     "\(label): the card reads as not finished: \(shown.card.statusTitle) / \(shown.card.milestone)")
     }
