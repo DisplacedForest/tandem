@@ -1059,7 +1059,7 @@ struct MessageRow: View {
                     }
                     if nativeActions && !message.displayBlocks.isEmpty {
                         NativeDisplayBlocksView(blocks: NativeTaskTranscript.visibleBlocks(in: message, companionThread: companionThread),
-                            companionThread: companionThread,
+                            companionThread: companionThread && !NativeTaskDelivery.arrivesAsCard(message),
                             connectedTaskIDs: store.connectedNativeTaskIDs,
                             onCancel: store.cancelNativeTask, onRetry: store.retryNativeTask,
                             onDecide: store.answerNativeTask,

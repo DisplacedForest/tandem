@@ -340,7 +340,8 @@ enum WorkDocumentSelftest {
         try check(card?.status == .failed && card?.canCancel == false && arrived?.text.isEmpty == true,
                   "after writing sections, what arrives is its card and no separate sentence: \(arrived?.text ?? "none")")
         let heard = arrived.map { NativeTurnHistoryMessage($0).text } ?? ""
-        try check(heard.contains("couldn't finish") && heard.contains("2 of 3"),
+        try check(heard.hasPrefix(NativeTaskDelivery.modelLead) && heard.hasSuffix(NativeTaskDelivery.modelTail)
+                  && heard.contains("couldn't finish") && heard.contains("2 of 3"),
                   "the companion is told in words that aren't shown: \(heard)")
         if let card, let arrived {
             try check(TranscriptVisibility.shows(arrived), "the card's message is drawn in the conversation")
@@ -351,12 +352,28 @@ enum WorkDocumentSelftest {
                       "that card offers Open document and nothing else: \(offered)")
             let line = NativeTaskCardView.underHeading(card.milestone, card: card)
             try check(line.hasPrefix("Saved 2") && !line.contains("couldn't"), "its line says what was saved, once: \(line)")
-            try check(NativeDisplayBlocksView.documentCard(card), "it draws as the same card in the companion's conversation")
+            try check(NativeTaskDelivery.arrivesAsCard(arrived), "it draws as the same card in the companion's conversation")
+            let small = CompanionPanelView.recent([arrived])
+            try check(small.count == 1 && CompanionPanelView.shownText(arrived) == "I couldn't finish the planting plan. I'd written 2 of 3 sections.",
+                      "the companion's small window says it couldn't finish, as before: \(CompanionPanelView.shownText(arrived))")
             written.store.openWorkDocument(card: card.id)
             let shown = written.store.shownWorkDocument
             try check(shown?.text.contains("Sow in March.") == true && shown?.status.isEmpty == false,
                       "it opens what was written, with the line above the text")
         }
+        if let card {
+            var reasoned = card
+            reasoned.milestone = NativeDocumentWorker.progressTooLargeMessage
+            let words = NativeTaskDelivery.unseenWords("I couldn't finish the planting plan.", card: reasoned)
+            try check(words.hasSuffix(NativeDocumentWorker.progressTooLargeMessage) && words.hasPrefix("I couldn't finish"),
+                      "a reason the card gives is in the words the companion is told: \(words)")
+            try check(NativeTaskDelivery.unseenWords("I couldn't finish the planting plan.", card: card) == "I couldn't finish the planting plan.",
+                      "the usual case isn't said twice")
+        }
+        let gapped = try await ended("document", drafts: ["Bed one has lettuce.", " ", "Water at dusk."])
+        let gappedHeard = gapped.told.first.map { NativeTurnHistoryMessage($0).text } ?? ""
+        try check(gappedHeard.contains("2 of 3") && !gappedHeard.contains("3 of 3"),
+                  "the companion is told the same count the card shows: \(gappedHeard)")
         for (name, other) in [("a document that couldn't finish before writing anything", try await ended("document", drafts: [])),
                               ("a document with only an empty section", try await ended("document", drafts: [" "])),
                               ("a lookup that couldn't finish", try await ended("research", drafts: []))] {

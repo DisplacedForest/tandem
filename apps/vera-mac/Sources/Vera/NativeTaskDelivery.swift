@@ -148,6 +148,14 @@ enum NativeTaskDelivery {
             .contains { start.hasPrefix($0) }
     }
 
+    static func unseenWords(_ sentence: String, card: NativeTaskCardPresentation) -> String {
+        card.milestone.hasPrefix(NativeTaskProjection.unfinishedWriting) ? sentence : sentence + " " + card.milestone
+    }
+
+    static func arrivesAsCard(_ message: Message) -> Bool {
+        message.delivery?.unseen != nil && message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } }
+    }
+
     static func unfinishedDocumentCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot) -> NativeTaskCardPresentation? {
         guard snapshot.state == .failed, reference.createRequest.workerType == "document", reference.request.scheduleID == nil,
               WorkDocument.writtenSections(snapshot.checkpoint) > 0 else { return nil }
@@ -167,7 +175,8 @@ enum NativeTaskDelivery {
             if let card = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
                 var message = delivered(text: "", kind: NativeDeliveredMessage.result,
                                         delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
-                                                                         title: requestTitle ?? "", finished: false, unseen: text), now: now)
+                                                                         title: requestTitle ?? "", finished: false,
+                                                                         unseen: unseenWords(text, card: card)), now: now)
                 message.displayBlocks = [.taskCard(card)]
                 return message
             }
@@ -291,7 +300,7 @@ enum NativeTaskDelivery {
                 + read.map { "- " + link(title: $0.title, url: $0.url) }.joined(separator: "\n")
         }
         if workerType == "document", snapshot.checkpoint.outline.count > 0 {
-            let written = max(snapshot.checkpoint.revisions.count, snapshot.checkpoint.drafts.count)
+            let written = WorkDocument.writtenSections(snapshot.checkpoint)
             if written > 0 {
                 return opening + (scheduled ? " I'd got through \(written) of \(snapshot.checkpoint.outline.count) parts."
                     : " I'd written \(written) of \(snapshot.checkpoint.outline.count) sections.")
