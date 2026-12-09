@@ -41,6 +41,7 @@ enum NativeToolEvalKeptStore {
     @discardableResult
     static func keepRunning(_ repository: LocalChatRepository, case id: String, in chosen: URL? = folder, wanted: Bool = whileRunning) -> URL? {
         guard wanted, let chosen, !keptRunning.contains(id), !refuses(chosen) else { return nil }
+        keptRunning.insert(id)
         let base = plainName(id) + "-running"
         var candidate = chosen.appendingPathComponent(base + ".sqlite")
         var step = 2
@@ -50,7 +51,6 @@ enum NativeToolEvalKeptStore {
         }
         do {
             try repository.database.vacuum(into: candidate.path)
-            keptRunning.insert(id)
             print("tool-eval: kept the conversations of \(id) while its work was running in \(candidate.path)")
             return candidate
         } catch {

@@ -101,10 +101,11 @@ enum NativeTaskDelivery {
             """, arguments: [id.uuidString, NativeDeliveredMessage.result]) ?? false
     }
 
-    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, running: Bool = false,
+    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, running asked: Bool = false,
                           shownBefore: Bool = false) -> Bool {
-        if reference.replacedBy != nil, reference.createRequest.workerType != "document" { return false }
-        guard let snapshot else { return reference.deliveryState == .rejected || running }
+        let replaced = reference.replacedBy != nil && reference.createRequest.workerType != "document"
+        let running = asked && !replaced
+        guard let snapshot else { return (reference.deliveryState == .rejected && !replaced) || running }
         if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return running }
         switch snapshot.state {
         case .needsDecision, .blocked: return true

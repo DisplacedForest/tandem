@@ -246,6 +246,10 @@ enum SavedRunShotSelftest {
         try check(midway?.lastPathComponent == "document-pane-running.sqlite"
                   && NativeToolEvalKeptStore.keepRunning(second.repository, case: "document-pane") == nil,
                   "the conversations are kept once per case while its work is going: \(midway?.lastPathComponent ?? "none")")
+        _ = NativeToolEvalKeptStore.keep(second.repository, case: "document-pane", run: 2, in: keepFolder)
+        let nextRun = NativeToolEvalKeptStore.keepRunning(second.repository, case: "document-pane")
+        try check(nextRun?.lastPathComponent == "document-pane-running-2.sqlite",
+                  "the next run of the same case keeps its own copy: \(nextRun?.lastPathComponent ?? "none")")
         NativeToolEvalKeptStore.choose(["--tool-eval-live"])
         let drawn = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.chat, stores: [first.path], conversation: nil, pane: true))
         defer { try? FileManager.default.removeItem(at: drawn.scratch) }

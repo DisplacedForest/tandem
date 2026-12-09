@@ -401,7 +401,16 @@ enum NativeTaskDeliverySelftest {
         replaced.replacedBy = UUID()
         try require(!NativeTaskDelivery.showsCard(reference: replaced, snapshot: nil, running: true)
                     && !NativeTaskDelivery.showsCard(reference: replaced, snapshot: try snapshot(plain.reference, remote: plain.remote, state: "running"), running: true),
-                    "Work that was replaced by a changed request shows no card in any state")
+                    "Work that was replaced by a changed request shows no running card")
+        var refused = replaced
+        refused.deliveryState = .rejected
+        try require(!NativeTaskDelivery.showsCard(reference: refused, snapshot: nil, running: true)
+                    && !NativeTaskDelivery.showsCard(reference: replaced, snapshot: try snapshot(plain.reference, remote: plain.remote, state: "canceled", canceled: true),
+                                                     running: true, shownBefore: true),
+                    "Replaced work that was stopped, or refused before it started, leaves no card")
+        try require(NativeTaskDelivery.showsCard(reference: replaced, snapshot: try snapshot(plain.reference, remote: plain.remote, state: "blocked",
+                                                                                              checkpoint: ["native_unavailable": "saved-profile"]), running: true),
+                    "Replaced work that still needs the person keeps that card")
         var replacedDocument = reference
         replacedDocument.replacedBy = UUID()
         let documentRemote = try repository.taskReferences(conversationID: thread).first { $0.id == reference.id }?.remoteTaskID ?? ""
