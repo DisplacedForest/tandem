@@ -230,7 +230,7 @@ struct NativeDisplayBlocksView: View {
                         onRetry: connected(card) ? onRetry.map { action in { action(card.id) } } : nil,
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
-                        companionThread: companionThread && !Self.documentCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
+                        companionThread: companionThread && !Self.runningCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
                         onOpen: shown.card.isDocument && (shown.card.canCancel || (shown.card.status != .completed && canOpenDocument(card.id))) ? onOpenDocument.map { action in { action(card.id) } } : nil)
                 case .link(let link):
                     if let destination = link.destination {
@@ -262,8 +262,8 @@ struct NativeDisplayBlocksView: View {
         .sheet(item: $openReport) { NativeResearchReportView(artifact: $0) }
     }
 
-    static func documentCard(_ card: NativeTaskCardPresentation) -> Bool {
-        card.isDocument && [.preparing, .queued, .working, .stopping, .stopped].contains(card.status)
+    static func runningCard(_ card: NativeTaskCardPresentation) -> Bool {
+        [.preparing, .queued, .working, .stopping, .stopped].contains(card.status)
     }
 
     private func connected(_ card: NativeTaskCardPresentation) -> Bool {

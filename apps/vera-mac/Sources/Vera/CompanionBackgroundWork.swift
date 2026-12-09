@@ -120,7 +120,7 @@ extension ChatStore {
                     ?? runStart[reference.id] ?? .distantPast
                 let type = CompanionCurrentWork.shownWorkerType(reference)
                 let phase = reference.snapshot?.checkpoint.phase
-                take(started, index, carded: type == "document" && reference.origin.conversationID == threadID,
+                take(started, index, carded: reference.request.scheduleID == nil && reference.origin.conversationID == threadID,
                      CompanionCurrentWork(kind: CompanionCurrentWork.kind(workerType: type, phase: phase),
                                                           words: CompanionCurrentWork.words(workerType: type, phase: phase, title: display.card.title)))
             }

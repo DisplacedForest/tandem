@@ -233,6 +233,20 @@ enum SavedRunShotSelftest {
                   "each kept run gets its own readable file name: \(first.lastPathComponent) \(again.lastPathComponent)")
         try check(NativeToolEvalKeptStore.keep(second.repository, case: "document-pane", run: 1, in: config.appendingPathComponent("kept")) == nil,
                   "a run is never kept inside the real settings folder")
+        try check(NativeToolEvalKeptStore.choose(["--tool-eval-live", NativeToolEvalKeptStore.runningFlag]) != nil,
+                  "keeping a run while its work is going needs a folder")
+        try check(NativeToolEvalKeptStore.choose(["--tool-eval-live", NativeToolEvalKeptStore.flag, keepFolder.path]) == nil
+                  && !NativeToolEvalKeptStore.whileRunning
+                  && NativeToolEvalKeptStore.keepRunning(second.repository, case: "document-pane") == nil,
+                  "nothing is kept mid-run unless asked")
+        try check(NativeToolEvalKeptStore.choose(["--tool-eval-live", NativeToolEvalKeptStore.flag, keepFolder.path,
+                                                  NativeToolEvalKeptStore.runningFlag]) == nil && NativeToolEvalKeptStore.whileRunning,
+                  "a run can be asked to keep its conversations while work is going")
+        let midway = NativeToolEvalKeptStore.keepRunning(second.repository, case: "document-pane")
+        try check(midway?.lastPathComponent == "document-pane-running.sqlite"
+                  && NativeToolEvalKeptStore.keepRunning(second.repository, case: "document-pane") == nil,
+                  "the conversations are kept once per case while its work is going: \(midway?.lastPathComponent ?? "none")")
+        NativeToolEvalKeptStore.choose(["--tool-eval-live"])
         let drawn = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.chat, stores: [first.path], conversation: nil, pane: true))
         defer { try? FileManager.default.removeItem(at: drawn.scratch) }
         try check(drawn.store.selected?.messages.map(\.id) == second.fixture.messageIDs && drawn.store.openWorkDocument?.referenceID == second.fixture.documentID,

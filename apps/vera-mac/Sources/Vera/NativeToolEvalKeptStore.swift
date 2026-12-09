@@ -3,7 +3,10 @@ import Foundation
 @MainActor
 enum NativeToolEvalKeptStore {
     static let flag = "--keep-store"
+    static let runningFlag = "--keep-while-running"
     private(set) static var folder: URL?
+    private(set) static var whileRunning = false
+    private static var keptRunning: Set<String> = []
 
     static func refuses(_ folder: URL, home: URL? = AppLocations.accountHome, locations: AppLocations = AppLocations.current,
                         headless: URL? = AppLocations.headlessRoot) -> Bool {
@@ -14,9 +17,11 @@ enum NativeToolEvalKeptStore {
 
     @discardableResult
     static func choose(_ arguments: [String]) -> String? {
+        whileRunning = false
+        keptRunning = []
         guard arguments.contains(flag) else {
             folder = nil
-            return nil
+            return arguments.contains(runningFlag) ? "\(runningFlag) needs \(flag) with a folder to keep the conversations in." : nil
         }
         guard let raw = NativeToolEval.value(flag, in: arguments), !raw.isEmpty, !raw.hasPrefix("--") else {
             return "\(flag) takes a folder to keep each run's conversations in."
@@ -29,7 +34,28 @@ enum NativeToolEvalKeptStore {
             return "\(flag) was given \(chosen.path), and that folder couldn't be made."
         }
         folder = chosen
+        whileRunning = arguments.contains(runningFlag)
         return nil
+    }
+
+    @discardableResult
+    static func keepRunning(_ repository: LocalChatRepository, case id: String, in chosen: URL? = folder, wanted: Bool = whileRunning) -> URL? {
+        guard wanted, let chosen, !keptRunning.contains(id), !refuses(chosen) else { return nil }
+        keptRunning.insert(id)
+        var candidate = chosen.appendingPathComponent(fileName(case: id, run: 0).replacingOccurrences(of: "-run-0", with: "-running") + ".sqlite")
+        var step = 2
+        while AppLocations.fileType(candidate.path) != nil {
+            candidate = chosen.appendingPathComponent(fileName(case: id, run: 0).replacingOccurrences(of: "-run-0", with: "-running-\(step)") + ".sqlite")
+            step += 1
+        }
+        do {
+            try repository.database.vacuum(into: candidate.path)
+            print("tool-eval: kept the conversations of \(id) while its work was running in \(candidate.path)")
+            return candidate
+        } catch {
+            print("tool-eval: the conversations of \(id) could not be kept while its work was running.")
+            return nil
+        }
     }
 
     static func fileName(case id: String, run: Int) -> String {

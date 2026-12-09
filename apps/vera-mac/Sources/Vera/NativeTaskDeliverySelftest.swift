@@ -348,21 +348,57 @@ enum NativeTaskDeliverySelftest {
         }
         try require(started && cards > 0, "A document running in the companion's conversation draws its card there, as in any chat: \(cards)")
         let plain = try NativeTaskDeliverySelftest.work(repository, conversationID: thread)
+        let onScreen = {
+            if let index = store.conversations.firstIndex(where: { $0.id == thread }) {
+                store.conversations[index].messages = try repository.messages(conversationID: thread)
+            }
+        }
+        try onScreen()
         let shownForLookup = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: plain.reference) }
         let shownForDocument = try await repository.database.read { try NativeTaskDelivery.showsRunningCard($0, reference: reference) }
-        try require(!shownForLookup && shownForDocument, "Only documents draw a running card in the companion's conversation")
-        let cardless = { (state: String, canceled: Bool) throws -> Bool in
-            if let update = try save(repository, plain, try snapshot(plain.reference, remote: plain.remote, state: state, canceled: canceled)) {
+        try require(shownForLookup && shownForDocument, "Work asked for in the companion's conversation draws a running card, whatever kind it is")
+        let carded = { (state: String?, canceled: Bool) throws -> NativeTaskCardPresentation? in
+            if let state, let update = try save(repository, plain, try snapshot(plain.reference, remote: plain.remote, state: state, canceled: canceled)) {
                 store.applyNativeTaskUpdates([update])
             }
-            return !hasCard(try replyMessage(repository, plain)) && !hasCard(shownReply(store, plain.reference.origin))
+            let saved = card(try replyMessage(repository, plain))
+            return saved != nil && saved == card(shownReply(store, plain.reference.origin)) ? saved : nil
         }
-        let queuedPlain = !hasCard(try replyMessage(repository, plain)) && !hasCard(shownReply(store, plain.reference.origin))
-        let runningPlain = try cardless("running", false)
-        let stoppingPlain = try cardless("running", true)
-        let stoppedPlain = try cardless("canceled", true)
-        try require(queuedPlain && runningPlain && stoppingPlain && stoppedPlain,
-                    "Other work in the companion's conversation draws no card while queued, running, stopping or stopped: \(queuedPlain) \(runningPlain) \(stoppingPlain) \(stoppedPlain)")
+        let queuedPlain = try carded(nil, false)
+        let runningPlain = try carded("running", false)
+        store.reloadNativeTaskReferences()
+        let both = store.companionBackgroundWork
+        try require(both.running == 2 && both.conversationLine == nil,
+                    "With only carded work running, the line above the composer says nothing: \(String(describing: both.conversationLine?.words))")
+        let stoppingPlain = try carded("running", true)
+        let stoppedPlain = try carded("canceled", true)
+        try require(queuedPlain?.status == .queued && queuedPlain?.canCancel == true && queuedPlain?.stopTitle == "Stop research"
+                    && runningPlain?.status == .working && runningPlain?.canCancel == true
+                    && stoppingPlain?.status == .stopping && stoppingPlain?.canCancel == false
+                    && stoppedPlain?.status == .stopped && stoppedPlain?.canCancel == false,
+                    "A lookup asked for in the companion's conversation draws its card while queued, running, stopping and stopped, saved and on screen: \(String(describing: queuedPlain?.status)) \(String(describing: runningPlain?.status)) \(String(describing: stoppingPlain?.status)) \(String(describing: stoppedPlain?.status))")
+        try require([queuedPlain, runningPlain, stoppingPlain, stoppedPlain].allSatisfy { $0.map(NativeDisplayBlocksView.runningCard) == true },
+                    "Those cards read as they do in any chat")
+        let timed = try NativeTaskDeliverySelftest.work(repository, scheduled: true, conversationID: thread, scheduleID: "morning-check")
+        try onScreen()
+        try require(shownReply(store, timed.reference.origin) != nil, "The scheduled run's reply is loaded on screen")
+        let timedHidden = { () throws -> Bool in
+            !hasCard(try replyMessage(repository, timed)) && !hasCard(shownReply(store, timed.reference.origin))
+        }
+        let timedQueued = try timedHidden()
+        if let update = try save(repository, timed, try snapshot(timed.reference, remote: timed.remote, state: "running")) {
+            store.applyNativeTaskUpdates([update])
+        }
+        let timedRunning = try timedHidden()
+        store.reloadNativeTaskReferences()
+        let beside = store.companionBackgroundWork
+        try require(beside.conversationLine != nil && beside.conversationLine?.more == 0,
+                    "A scheduled run beside carded work is the one thing the line above the composer names: \(String(describing: beside.conversationLine?.words)) \(beside.conversationLine?.more ?? -1)")
+        if let update = try save(repository, timed, try snapshot(timed.reference, remote: timed.remote, state: "running", canceled: true)) {
+            store.applyNativeTaskUpdates([update])
+        }
+        try require(timedQueued && timedRunning && (try timedHidden()),
+                    "A scheduled run in the companion's conversation draws no card while queued, running or stopping")
         let writing = try await harness.wait {
             store.reloadNativeTaskReferences()
             return store.companionBackgroundWork.current?.kind == .writing

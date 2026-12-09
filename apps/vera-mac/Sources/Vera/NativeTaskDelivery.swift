@@ -101,8 +101,9 @@ enum NativeTaskDelivery {
             """, arguments: [id.uuidString, NativeDeliveredMessage.result]) ?? false
     }
 
-    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, ordinaryChat: Bool = false,
+    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, ordinaryChat running: Bool = false,
                           shownBefore: Bool = false) -> Bool {
+        let ordinaryChat = running && reference.replacedBy == nil
         guard let snapshot else { return reference.deliveryState == .rejected || ordinaryChat }
         if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return ordinaryChat }
         switch snapshot.state {
@@ -115,14 +116,7 @@ enum NativeTaskDelivery {
     }
 
     static func showsRunningCard(_ db: Database, reference: NativeTaskReference) throws -> Bool {
-        if reference.createRequest.workerType == "document", reference.request.scheduleID == nil { return true }
-        return try startedInOrdinaryChat(db, reference: reference)
-    }
-
-    static func startedInOrdinaryChat(_ db: Database, reference: NativeTaskReference) throws -> Bool {
-        guard reference.request.scheduleID == nil else { return false }
-        return try Bool.fetchOne(db, sql: "SELECT 1 FROM conversations WHERE id = ? AND origin_type = ? AND origin_id = ?",
-                                 arguments: [reference.origin.conversationID, ChatStore.veraThreadOriginType, ChatStore.veraThreadOriginID]) != true
+        reference.request.scheduleID == nil
     }
 
     static func shownTitle(_ value: String?) -> String? {

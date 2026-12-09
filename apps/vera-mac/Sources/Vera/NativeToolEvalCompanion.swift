@@ -806,6 +806,7 @@ enum NativeToolEvalCompanion {
             var waiting = false
             for reference in references where !finished.contains(reference.id) {
                 let snapshot = (try? projections.taskProjection(id: reference.id))?.snapshot
+                if snapshot?.state == .running { NativeToolEvalKeptStore.keepRunning(repository, case: evalCase.id) }
                 if let snapshot, snapshot.state == .needsDecision, let decision = snapshot.decision, !decided.contains(decision.id) {
                     decided.insert(decision.id)
                     let record = decision.digest.flatMap { digest in (try? ledger.records(taskID: snapshot.id))?.first { $0.digest == digest } }

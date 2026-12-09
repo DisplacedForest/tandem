@@ -447,9 +447,12 @@ enum CompanionTalkControlFixture {
         try await eventually("The other work finishes") { (try? engineRecord(harness, second))??.state == .completed }
         try await eventually("The other work is delivered") { harness.store.deliveredMessageID(for: second.id) != nil }
         let after = try harness.repository.messages(conversationID: harness.threadID)
-        try require(harness.store.deliveredMessageID(for: first.id) == nil
-                    && !after.contains { message in message.displayBlocks.contains { $0.id == "task:" + first.id.uuidString } },
-                    "The stopped work posts nothing, even though its runner kept going")
+        let stoppedCards = after.flatMap(\.displayBlocks).filter { $0.id == "task:" + first.id.uuidString }
+        let readsStopped = stoppedCards.count == 1 && stoppedCards.allSatisfy { block in
+            if case .taskCard(let card) = block { card.status == .stopped && !card.canCancel } else { false }
+        }
+        try require(harness.store.deliveredMessageID(for: first.id) == nil && readsStopped,
+                    "The stopped work posts no result and its one card reads stopped, even though its runner kept going: \(stoppedCards.count)")
         let failed = NativeToolActivity(id: "x", toolID: CompanionTalkTools.toolID, name: CompanionTalkTools.stopName, title: CompanionTalkCopy.stopTitle,
                                         round: 1, request: "{}", result: "{\"error\":\"raw\"}", state: .failed, confirmationRequired: false)
         var shown = reply
