@@ -587,7 +587,7 @@ enum DocumentDownloadSelftest {
 
         let uncited = DocumentDownloadContent(title: "Frost", text: "# Frost\n\nCover the beds on cold nights.\n", sources: [
             PulseSource(n: 1, title: "Frost outlook", url: "https://example.com/frost"),
-            PulseSource(n: 2, title: "Saved note", url: "file:///Users/someone/note.txt"),
+            PulseSource(n: 2, title: "Saved note", url: "file:///notes/note.txt"),
         ])
         let uncitedMarkdown = DocumentDownload.markdownText(uncited)
         try check(uncitedMarkdown == "# Frost\n\nCover the beds on cold nights.\n\n## Sources\n\n1. Frost outlook (https://example.com/frost)\n",
