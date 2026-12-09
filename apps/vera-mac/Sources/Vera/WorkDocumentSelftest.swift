@@ -370,6 +370,19 @@ enum WorkDocumentSelftest {
             try check(NativeTaskDelivery.unseenWords("I couldn't finish the planting plan.", card: card) == "I couldn't finish the planting plan.",
                       "the usual case isn't said twice")
         }
+        let reasonWork = try NativeTaskDeliverySelftest.work(
+            try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch), workerType: "document", title: "Planting plan")
+        let reasonSnapshot = try NativeTaskDeliverySelftest.snapshot(
+            reasonWork.reference, remote: reasonWork.remote, state: "failed",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."], "failure_reason": "progress_too_large"])
+        let reasoned = NativeTaskDelivery.resultMessage(reference: reasonWork.reference, snapshot: reasonSnapshot, scheduled: false)
+        let reasonCard = NativeTaskDeliverySelftest.card(reasoned)
+        try check(reasonCard?.milestone.hasPrefix(NativeDocumentWorker.progressTooLargeMessage) == true
+                  && reasonCard?.milestone.hasSuffix("Saved 2 sections of 3.") == true,
+                  "a card that gives a reason still says how much was saved: \(reasonCard?.milestone ?? "none")")
+        try check(reasoned?.delivery?.unseen?.contains(NativeDocumentWorker.progressTooLargeMessage) == true
+                  && reasoned?.delivery?.unseen?.hasPrefix("I couldn't finish") == true,
+                  "the reason on the card reaches the companion through the delivered record: \(reasoned?.delivery?.unseen ?? "none")")
         let gapped = try await ended("document", drafts: ["Bed one has lettuce.", " ", "Water at dusk."])
         let gappedHeard = gapped.told.first.map { NativeTurnHistoryMessage($0).text } ?? ""
         try check(gappedHeard.contains("2 of 3") && !gappedHeard.contains("3 of 3"),

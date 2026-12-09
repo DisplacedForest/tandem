@@ -159,7 +159,11 @@ enum NativeTaskDelivery {
     static func unfinishedDocumentCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot) -> NativeTaskCardPresentation? {
         guard snapshot.state == .failed, reference.createRequest.workerType == "document", reference.request.scheduleID == nil,
               WorkDocument.writtenSections(snapshot.checkpoint) > 0 else { return nil }
-        return (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card
+        guard var card = (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card else { return nil }
+        if let saved = NativeTaskProjection.documentProgress(snapshot.checkpoint), !card.milestone.contains(saved) {
+            card.milestone += " " + saved
+        }
+        return card
     }
 
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
