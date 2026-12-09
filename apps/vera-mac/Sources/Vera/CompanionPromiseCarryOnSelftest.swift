@@ -44,7 +44,7 @@ enum CompanionPromiseCarryOnFixture {
         try await retriedAfterWorkStarted()
         try await unclosedBlock()
         try await focusedChat()
-        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, retried after work started, unclosed block, focused chat unchanged)")
+        print("  companion promise carry-on OK (starts on second turn, nothing started, carried on then declined, plain answer, question, refusal, promise with a call, formatted promise, sent without the composer, no hand-off tool, unreadable judgements, unreadable after the extra turn, long promise, retried after work started, unclosed block, one answer in a focused chat)")
     }
 
     nonisolated static func judged(_ messages: [NativeChatMessage]) -> Bool {
@@ -212,8 +212,8 @@ enum CompanionPromiseCarryOnFixture {
                                                 judge: NativeRequestAuthorizer.chat(transport: transport, model: "fixture"))
         let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), promise: check)
         let final = try await NativeBoundedToolFixture.collect(loop, enabled: [])
-        try require(final.content == NativeCompanionPromise.nothingDone && mainCalls.value == 1 && judgeCount(transport) == 1,
-                    "Without the hand-off tool a promise becomes the nothing-started line, with no extra turn: \(final.content)")
+        try require(final.content == promise && mainCalls.value == 1 && judgeCount(transport) == 1,
+                    "Without the hand-off tool a promise stays as the model wrote it, with no extra turn: \(final.content)")
     }
 
     static func unreadableJudge(_ verdictText: String, _ label: String) async throws {
@@ -228,9 +228,9 @@ enum CompanionPromiseCarryOnFixture {
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
             let answer = try await CompanionAskedWorkFixture.send(harness, storing, typed: true)
-            try require(try answer.text == reply + "\n\n" + NativeCompanionPromiseCheck.unjudgedLine && turns(harness).count == 1
+            try require(try answer.text == reply && turns(harness).count == 1
                         && references(harness).isEmpty,
-                        "With \(label) the reply is kept, says plainly nothing was started, and is not carried on: \(answer.text)")
+                        "With \(label) the reply stays as it is and is not carried on: \(answer.text)")
         }
     }
 
@@ -246,9 +246,9 @@ enum CompanionPromiseCarryOnFixture {
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
-        try require(try answer.text == again + "\n\n" + NativeCompanionPromiseCheck.unjudgedLine && references(harness).isEmpty
+        try require(try answer.text == again && references(harness).isEmpty
                     && turns(harness).count == 2,
-                    "An unreadable judgement after the extra turn still says nothing was started: \(answer.text)")
+                    "An unreadable judgement after the extra turn leaves the reply as it is: \(answer.text)")
     }
 
     static func longPromise() async throws {
@@ -312,8 +312,8 @@ enum CompanionPromiseCarryOnFixture {
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, typed: true)
-        try require(answer.text.hasPrefix(NativeCompanionPromiseCheck.unjudgedLine),
-                    "When a trailing block would hide it, the nothing-started line goes first and stays visible: \(answer.text)")
+        try require(answer.text == promise,
+                    "A reply with an unclosed block gets no line of the app's own: \(answer.text)")
     }
 
     static func focusedChat() async throws {
@@ -328,8 +328,8 @@ enum CompanionPromiseCarryOnFixture {
             throw NativeTaskFixture.Failure.assertion("A focused chat opens")
         }
         let answer = try await CompanionAskedWorkFixture.send(harness, research, conversationID: focused, typed: true)
-        try require(answer.text == started && judgeCount(harness) == 2 && turns(harness).count == 2,
-                    "An ordinary chat gets the same one carry-on as the companion: \(answer.text)")
+        try require(answer.text == promise && judgeCount(harness) == 1 && turns(harness).count == 1,
+                    "An ordinary chat gets one answer, as the model wrote it: \(answer.text)")
         try require(try harness.repository.taskReferences(conversationID: nil).isEmpty,
                     "An ordinary chat never has work started on the person's behalf")
     }

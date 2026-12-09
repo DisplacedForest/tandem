@@ -324,7 +324,7 @@ extension SelfTest {
             } else {
                 try require(text.hasPrefix(NativeToolLoop.unfinishedLead + "\n\n"), "With no plain reason nothing is guessed: \(text)")
             }
-            try require(text.contains(NativeToolLoop.changesHeading + "\n- Save a garden note\n") && !text.contains(NativeToolLoop.nothingChanged),
+            try require(text.contains(NativeToolLoop.changesHeading + "\n- Save a garden note\n") && !text.contains("Nothing was changed"),
                         "The change already made is listed: \(text)")
             try require(text.contains(NativeToolLoop.lookupsHeading + "\n- Look up a shelf (3 times)"), "Lookups that came back are listed once with a count: \(text)")
             try require(!text.contains("Beans") && !text.contains("Leeks"), "Call arguments never reach the reply: \(text)")
@@ -336,13 +336,13 @@ extension SelfTest {
                                               [wrapUpCall("l-3", "shelf_lookup", "Leeks")], [wrapUpCall("l-4", "shelf_lookup", "Beans")]],
                                              final: .fail(NativeChatClient.ClientError.http(500, NativeStrictTemplateTransport.refusal)))
         let readText = readOnly.final?.content ?? ""
-        try require(readText.contains(NativeToolLoop.nothingChanged) && !readText.contains(NativeToolLoop.changesHeading),
-                    "A turn that only looked things up says nothing was changed: \(readText)")
+        try require(!readText.contains("Nothing was changed") && !readText.contains(NativeToolLoop.changesHeading),
+                    "A turn that only looked things up lists no changes and adds no line about them: \(readText)")
         var record = NativeToolTurnRecord()
         record.unsure("u-1", "Save the file \"a.txt\"\n[click](https://bad.test)")
         let unsure = NativeToolLoop.unfinished([], record, reason: .serviceError)
         try require(unsure.contains(NativeToolLoop.unsureHeading + "\n- Save the file \"a\\.txt\" \\[click\\]\\(https://bad\\.test\\)")
-                    && !unsure.contains(NativeToolLoop.nothingChanged),
+                    && !unsure.contains("Nothing was changed"),
                     "A write that may have happened is never reported as nothing changed, and its line is escaped onto one line: \(unsure)")
         var collided = NativeToolTurnRecord()
         collided.ran("r-1", "Add a reminder", change: true)
@@ -369,7 +369,7 @@ extension SelfTest {
                                                [wrapUpCall("l-2", "shelf_lookup", "Leeks")], [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
                                               final: .fail(NativeChatClient.ClientError.interrupted), extra: [wrapUpFlaky()])
         let uncertainText = uncertain.final?.content ?? ""
-        try require(uncertainText.contains(NativeToolLoop.unsureHeading + "\n- Save after a pause") && !uncertainText.contains(NativeToolLoop.nothingChanged),
+        try require(uncertainText.contains(NativeToolLoop.unsureHeading + "\n- Save after a pause") && !uncertainText.contains("Nothing was changed"),
                     "A write that failed after it may have started is listed to check: \(uncertainText)")
         return "a failed final answer names what happened in plain words and lists the changes and lookups already done"
     }
@@ -498,7 +498,7 @@ extension SelfTest {
         let text = run.final?.content ?? ""
         let saved = try repository.taskReferences(conversationID: nil).count
         try require(saved == 1 && run.final?.activities.first?.state == .succeeded, "The work was really saved: \(saved)")
-        try require(text.contains(NativeToolLoop.changesHeading + "\n- Start research") && !text.contains(NativeToolLoop.nothingChanged),
+        try require(text.contains(NativeToolLoop.changesHeading + "\n- Start research") && !text.contains("Nothing was changed"),
                     "Started work is listed as a change, never as nothing changed: \(text)")
         let general = NativeTaskTools.definition(service: harness.service, origin: try NativeTaskFixture.origin(repository), profile: harness.profile,
                                                  searchAvailable: { true }, allowedWorkerTypes: { [NativeTaskTools.generalWorkerType] },
@@ -522,7 +522,7 @@ extension SelfTest {
                                               [wrapUpCall("l-2", "shelf_lookup", "Leeks")], [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
                                              final: .fail(NativeChatClient.ClientError.interrupted), extra: [posting])
         let ordinaryText = ordinary.final?.content ?? ""
-        try require(ordinaryText.contains(NativeToolLoop.changesHeading + "\n- Save the settings") && !ordinaryText.contains(NativeToolLoop.nothingChanged),
+        try require(ordinaryText.contains(NativeToolLoop.changesHeading + "\n- Save the settings") && !ordinaryText.contains("Nothing was changed"),
                     "An ordinary write whose own result says started false is still a change: \(ordinaryText)")
         return "started work counts as a change in the fallback, work that didn't start doesn't, and other writes keep their own meaning"
     }

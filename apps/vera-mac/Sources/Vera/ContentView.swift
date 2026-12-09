@@ -1089,8 +1089,10 @@ struct MessageRow: View {
                         }
                     }
                     if nativeActions && message.state == .interrupted {
-                        Label { Text(message.failure.map { companionThread ? SavedWording.spoken(SavedWording.current($0)) : SavedWording.current($0) } ?? "The response was interrupted") } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
-                            .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                        if let note = message.interruptionNote {
+                            Label { Text(companionThread ? SavedWording.spoken(note) : note) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                                .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                        }
                         Button("Retry answer") { store.retryAnswer(message.id) }
                             .buttonStyle(ConversationButtonStyle(kind: .secondary))
                     }

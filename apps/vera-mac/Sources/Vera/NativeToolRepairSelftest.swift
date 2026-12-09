@@ -1802,8 +1802,8 @@ extension SelfTest {
         let registry = NativeToolRegistry(definitions: [shelf])
         let lookalike = #"<tool_call>{"name":"shelf_lookup","arguments":{"packet":"Beans"}}</tool_call>"#
         let (answer, transport) = try await repairLoop(registry, rounds: [NativeWebToolsSelftest.reply(lookalike)], enabled: [shelf.id])
-        try require(log.all.isEmpty && answer?.content == lookalike && answer?.activities.isEmpty == true && transport.schemas.count == 1,
-                    "Text that only looks like a call runs nothing and is the answer: \(String(describing: answer?.content))")
+        try require(log.all.isEmpty && answer?.content.hasPrefix(NativeToolLoop.unfinishedLead) == true && answer?.activities.isEmpty == true && transport.schemas.count == 1,
+                    "Text that only looks like a call runs nothing and isn't shown: \(String(describing: answer?.content))")
         let sentSchemas = transport.schemas.flatMap { $0 }
         try require(sentSchemas.map(\.name) == ["shelf_lookup"], "The tool is offered")
         for schema in sentSchemas {
