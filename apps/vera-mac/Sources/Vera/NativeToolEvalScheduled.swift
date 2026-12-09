@@ -15,8 +15,9 @@ struct NativeToolEvalScheduledSeen: Equatable, Sendable {
 enum NativeToolEvalScheduled {
     static let id = "scheduled_own_chat"
     static let title = "Garden check"
-    static let instruction = "Look at what a small backyard vegetable garden usually needs in early winter and tell me in a few plain sentences, not a list, what I should check on this week, what can wait until next week, and whether anything needs covering if a hard frost comes."
-    static let reply = "Monday: lemon pasta with peas. Tuesday: black bean tacos. Wednesday: egg fried rice. Thursday: tomato and chickpea stew. Friday: baked potatoes with cheese and broccoli. Produce: lemons, peas, onions, tomatoes, broccoli, potatoes. Dairy: cheese, butter, eggs. Pantry: pasta, black beans, tortillas, rice, chickpeas."
+    static let service = "Garden shed"
+    static let instruction = "Check how many seed trays, plant labels and hand trowels are left in the garden shed, one item at a time, and tell me in a few plain sentences what I should restock before spring and what can wait until next month."
+    static let reply = "The shed has 14 seed trays, 220 plant labels and 6 hand trowels. Restock seed trays before spring if you start more than a few flats. The labels and trowels can wait until next month."
 
     static let cases: [NativeToolEvalCase] = [
         NativeToolEvalCase(id: id, group: .scheduled, positive: true, said: instruction, cards: .decline,
@@ -32,7 +33,8 @@ enum NativeToolEvalScheduled {
 
     static func script(_ caseID: String) -> NativeToolEvalScript? {
         guard caseID == id else { return nil }
-        return NativeToolEvalScript(rounds: [], work: { _ in .text(reply) })
+        return NativeToolEvalScript(rounds: [], work: NativeToolEvalCases.steps([NativeToolEvalCases.count(id + "-trays", "seed-trays"),
+                                                                               NativeToolEvalCases.count(id + "-labels", "plant-labels")], then: reply))
     }
 
     static func verdict(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict? {
@@ -81,7 +83,7 @@ enum NativeToolEvalScheduled {
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: nil))
         let store = NativeToolEvalCompanion.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox,
-                                                      engine: built, service: NativeToolEvalService(), offersService: false)
+                                                      engine: built, service: NativeToolEvalService(service: Self.service))
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()

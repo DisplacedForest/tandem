@@ -11,6 +11,60 @@ enum ScheduledRunChatSelftest {
         try divider()
         try failedRun()
         try wording()
+        try steps()
+    }
+
+    static func tool(_ id: String, _ title: String, service: String? = nil) -> NativeToolDefinition {
+        var definition = NativeToolDefinition(id: id, name: id, title: title, description: "", parameters: .object([:]), confirmation: .none,
+                                              isAvailable: { true }, execute: { _ in .null })
+        definition.serviceName = service
+        return definition
+    }
+
+    static func steps() throws {
+        let require = NativeTaskFixture.require
+        let drive = NativeRunStep.made(tool("mcp_drive", "Google Drive: Get document", service: "Google Drive"), ["title": .string("Purchasing workflow")])
+        try require(drive == NativeRunStep(tool: "mcp_drive", line: "Get document: Purchasing workflow", service: "Google Drive"),
+                    "A service step keeps its short line and its service, without the service name in front: \(drive)")
+        let search = NativeRunStep.made(tool(NativeWebTools.searchToolID, "Search the web"), ["query": .string("frost dates")])
+        try require(search.line == "Search the web: frost dates" && search.service == nil, "A built-in step reads like the step in an ordinary chat")
+        let command = NativeRunStep.made(tool(NativeCommandTools.toolID, "Run a command"), ["command": .string("cat notes.md\n| head -3")])
+        try require(command.isCommand && command.line == "cat notes.md | head -3", "A command step is its command text on one line: \(command.line)")
+
+        let json = #"{"steps":[{"tool":"mcp_drive","line":"Get document","service":"Google Drive"}]}"#
+        let decoded = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: Data(json.utf8))
+        try require(decoded.steps == [NativeRunStep(tool: "mcp_drive", line: "Get document", service: "Google Drive")], "The saved state carries the steps")
+        try require(try JSONDecoder().decode(NativeTaskCheckpoint.self, from: Data("{}".utf8)).steps.isEmpty, "A run saved before this has no steps")
+        var companion = NativeCompanionCheckpoint()
+        companion.steps = [drive]
+        let round = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try JSONEncoder().encode(companion))
+        try require(round.steps == [drive], "Steps the work records reach the saved state the app reads")
+
+        let shop = NativeRunStep(tool: "mcp_shop", line: "GraphQL Query", service: "Shopify")
+        let rows = ScheduledRunSteps.grouped([drive, shop, shop, drive, command])
+        try require(rows.map(ScheduledRunSteps.line) == ["Get document: Purchasing workflow", "GraphQL Query \u{00B7} 2 calls",
+                                                          "Get document: Purchasing workflow", "cat notes.md | head -3"],
+                    "Repeats in a row merge, others stay apart: \(rows.map(ScheduledRunSteps.line))")
+        try require(ScheduledRunSteps.summary([drive, shop, command]) == "Used Google Drive and Shopify integrations, ran commands",
+                    "The summary reads like the screenshot: \(ScheduledRunSteps.summary([drive, shop, command]) ?? "-")")
+        try require(ScheduledRunSteps.summary([drive]) == "Used Google Drive integration", "One service")
+        let names: (String) -> String? = { $0 == NativeWebTools.searchToolID ? "Web search" : nil }
+        try require(ScheduledRunSteps.summary([search, drive], name: names) == "Used web search and the Google Drive integration",
+                    "A built-in tool is named as in Settings: \(ScheduledRunSteps.summary([search, drive], name: names) ?? "-")")
+        try require(ScheduledRunSteps.summary([command]) == "Ran commands" && ScheduledRunSteps.summary([]) == nil,
+                    "Only commands, or nothing at all")
+        try require(ScheduledRunSteps.listed(["A", "B", "C"]) == "A, B and C", "Three names")
+
+        let store = ChatStore()
+        let reference = try OngoingWorkFixture.reference(conversationID: "scheduled-run-chat", title: "Shed check", workerType: "companion",
+                                                         state: "completed", checkpoint: ["steps": [["tool": "mcp_drive", "line": "Get document", "service": "Google Drive"]]])
+        store.nativeTaskReferences = [reference]
+        var result = Message(role: .assistant, text: "Done.", state: .complete)
+        result.delivery = NativeDeliveredMessage(referenceID: reference.id.uuidString.uppercased(), kind: NativeDeliveredMessage.result, title: "", finished: true)
+        try require(store.scheduledResultSteps(result) == [NativeRunStep(tool: "mcp_drive", line: "Get document", service: "Google Drive")],
+                    "A reply finds its run's steps")
+        result.delivery = NativeDeliveredMessage(referenceID: UUID().uuidString, kind: NativeDeliveredMessage.result, title: "", finished: true)
+        try require(store.scheduledResultSteps(result).isEmpty, "A reply with no recorded run has no steps, so no arrow")
     }
 
     static func prompt(_ text: String = "Check the water district's notices before I top off the aquarium.") -> Message {

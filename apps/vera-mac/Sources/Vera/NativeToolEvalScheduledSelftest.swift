@@ -77,5 +77,12 @@ extension NativeToolEval {
         let runs = try schedules.all().flatMap { try schedules.runs(scheduleID: $0.id) }
         try require(runs.count == 1 && runs.allSatisfy { $0.startedAt != nil && $0.finishedAt != nil && $0.conversationID == conversationID },
                     "scheduled: the kept store holds the run's start and finish")
+        let references = try reopened.taskReferences(conversationID: conversationID)
+        let steps = references.compactMap { $0.snapshot?.checkpoint.steps }.first { !$0.isEmpty } ?? []
+        try require(steps.count == 2 && steps.allSatisfy { $0.service == S.service && $0.line == "Count stock" && $0.tool == NativeToolEvalService.toolID },
+                    "scheduled: the run kept both of its reads as steps of its service: \(steps)")
+        try require(ScheduledRunSteps.grouped(steps).map(ScheduledRunSteps.line) == ["Count stock \u{00B7} 2 calls"]
+                    && ScheduledRunSteps.summary(steps) == "Used \(S.service) integration",
+                    "scheduled: the steps read as one merged line under the service's summary")
     }
 }

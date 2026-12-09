@@ -99,9 +99,10 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dsh: Bool?
     var dshOpening: String?
     var earlierUndone: Bool?
+    var steps: [NativeRunStep]?
 
     private enum CodingKeys: String, CodingKey {
-        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
+        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening, steps
         case earlierUndone = "earlier_undone"
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
@@ -1524,7 +1525,10 @@ struct NativeCompanionRun {
                 var requested: String?
                 if case .string(let address)? = arguments["url"] { requested = address.trimmingCharacters(in: .whitespacesAndNewlines) }
                 let value = checkpoint.numbered(raw, definition: definition, requested: requested)
-                if !NativeToolLoop.resultFailed(raw, toolName: definition.name) { checkpoint.settle(actionIdentity(call)) }
+                if !NativeToolLoop.resultFailed(raw, toolName: definition.name) {
+                    checkpoint.settle(actionIdentity(call))
+                    checkpoint.steps = (checkpoint.steps ?? []) + [NativeRunStep.made(definition, arguments)]
+                }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return
             } catch {

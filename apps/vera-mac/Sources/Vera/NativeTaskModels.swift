@@ -672,6 +672,27 @@ struct NativeTaskDecision: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+struct NativeRunStep: Codable, Equatable, Hashable, Sendable {
+    var tool: String
+    var line: String
+    var service: String? = nil
+
+    var isCommand: Bool { tool == NativeCommandTools.toolID }
+
+    static func made(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> NativeRunStep {
+        if definition.id == NativeCommandTools.toolID, case .string(let command)? = arguments["command"] {
+            let line = command.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            return NativeRunStep(tool: definition.id, line: line)
+        }
+        var base = definition.title
+        if let service = definition.serviceName, let split = definition.title.range(of: ": ") {
+            base = RuleRows.readableTool(String(definition.title[split.upperBound...]), service: service)
+        }
+        let line = NativeCompanionWorker.subject(arguments).map { base + ": " + $0 } ?? base
+        return NativeRunStep(tool: definition.id, line: line, service: definition.serviceName)
+    }
+}
+
 struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     let phase: String?
     let nextQuery: Int
@@ -685,6 +706,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var pending: NativeCompanionPending? = nil
     var note: NativeTaskNote? = nil
     var shrinkStep: String? = nil
+    var steps: [NativeRunStep] = []
     var reaskReason: String? = nil
     var splitting: Bool? = nil
     var unrevised: [Int] = []
@@ -692,7 +714,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var rewrite: [Int]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite
+        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite, steps
         case shrinkStep = "shrink_step"
         case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
@@ -719,6 +741,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         shrinkStep = try? container.decodeIfPresent(String.self, forKey: .shrinkStep)
         reaskReason = try? container.decodeIfPresent(String.self, forKey: .reaskReason)
         splitting = try? container.decodeIfPresent(Bool.self, forKey: .splitting)
+        steps = (try? container.decodeIfPresent([NativeRunStep].self, forKey: .steps)) ?? []
     }
 
     var unconfirmedEffects: [String] {

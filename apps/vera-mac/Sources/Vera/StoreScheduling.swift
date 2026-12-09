@@ -223,6 +223,18 @@ extension ChatStore {
         return scheduleRunStart(delivery.referenceID)
     }
 
+    func scheduledResultSteps(_ message: Message) -> [NativeRunStep] {
+        guard let id = message.delivery?.referenceID.lowercased(),
+              let reference = nativeTaskReferences.first(where: { $0.id.uuidString.lowercased() == id }) else { return [] }
+        return reference.snapshot?.checkpoint.steps ?? []
+    }
+
+    func scheduledStepIcon(_ service: String?) -> String? {
+        guard let service, let server = nativeMCP?.servers.first(where: { NativeToolRepair.plain($0.configuration.name) == service }) else { return nil }
+        let entries = (try? IntegrationsCatalogue.loaded.get())?.entries ?? []
+        return IntegrationsPageModel.entry(for: server, in: entries)?.icon
+    }
+
     func scheduledResultWorked(_ message: Message) -> TimeInterval? {
         guard let start = scheduledResultStart(message), let referenceID = message.delivery?.referenceID else { return nil }
         let end = scheduleRunEnds[referenceID.lowercased()] ?? message.createdAt

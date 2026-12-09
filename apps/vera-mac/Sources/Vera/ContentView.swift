@@ -976,6 +976,7 @@ struct ComposerControlGlyph: View {
 struct MessageRow: View {
     @EnvironmentObject private var store: ChatStore
     @Environment(\.revealPane) private var revealPane
+    @Environment(\.scheduledStepsShown) private var shownSteps
     let message: Message
     var nativeActions = true
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
@@ -1008,7 +1009,9 @@ struct MessageRow: View {
                     switch ScheduledRunHeader.kind(companionThread: companionThread, ranAt: resultRanAt,
                                                    worked: companionThread ? nil : store.scheduledResultWorked(message)) {
                     case .ran(let date): ScheduledRunTimeLine(date: date)
-                    case .worked(let seconds): ScheduledRunWorkedLine(seconds: seconds)
+                    case .worked(let seconds):
+                        ScheduledRunWorkedLine(seconds: seconds, steps: store.scheduledResultSteps(message), icon: { store.scheduledStepIcon($0) },
+                                               startsOpen: shownSteps > 0, listStartsOpen: shownSteps > 1)
                     case .none: EmptyView()
                     }
                     AssistantBody(message: message, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)

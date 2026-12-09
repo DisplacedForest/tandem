@@ -14,6 +14,8 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let stepsFlag = "--steps"
+    static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
     struct Refused: Error, CustomStringConvertible {
@@ -31,6 +33,7 @@ enum SavedRunShot {
         let stores: [String]
         let conversation: String?
         let pane: Bool
+        var steps = 0
     }
 
     struct Saved {
@@ -165,7 +168,14 @@ enum SavedRunShot {
             sources.append(source)
         }
         let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
-        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag))
+        var steps = 0
+        if arguments.contains(stepsFlag) {
+            guard let raw = NativeToolEval.value(stepsFlag, in: arguments), let shown = stepsShown[raw] else {
+                throw Refused(description: "\(stepsFlag) takes summary or list.")
+            }
+            steps = shown
+        }
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps)
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -377,6 +387,7 @@ enum SavedRunShot {
         let shot = ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
                             height: size.height, transcript: saved.messages, width: size.width)
         let content = AnyView(shot
+            .environment(\.scheduledStepsShown, request.steps)
             .environment(\.renderSafe, true)
             .environmentObject(store)
             .environmentObject(config)
