@@ -322,18 +322,19 @@ struct DocumentWordWriter {
                 }
             }
         }
-        var borders = ""
+        var leftBorder = false
+        var bottomBorder = false
         var shade: String?
         var blockIndent: CGFloat = 0
         let inCell = Self.cell(style) != nil
         for block in style.textBlocks where !(block is NSTextTableBlock) && !inCell {
             blockIndent += block.width(for: .margin, edge: .minX)
             if block.width(for: .border, edge: .minX) > 0 {
-                borders += "<w:left w:val=\"single\" w:sz=\"16\" w:space=\"8\" w:color=\"\(Self.hex(DocumentStyledText.rule) ?? "999999")\"/>"
+                leftBorder = true
                 blockIndent += 12
             }
             if block.width(for: .border, edge: .maxY) > 0 {
-                borders += "<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"\(Self.hex(DocumentStyledText.rule) ?? "999999")\"/>"
+                bottomBorder = true
             }
             if let fill = Self.hex(block.backgroundColor) {
                 shade = fill
@@ -344,6 +345,10 @@ struct DocumentWordWriter {
         if style.headerLevel > 0 { properties += "<w:pStyle w:val=\"Heading\(min(6, style.headerLevel))\"/><w:keepNext/>" }
         if shade != nil { properties += "<w:keepLines/>" }
         properties += numbering
+        let rule = Self.hex(DocumentStyledText.rule) ?? "999999"
+        var borders = ""
+        if leftBorder { borders += "<w:left w:val=\"single\" w:sz=\"16\" w:space=\"8\" w:color=\"\(rule)\"/>" }
+        if bottomBorder { borders += "<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"\(rule)\"/>" }
         if !borders.isEmpty { properties += "<w:pBdr>\(borders)</w:pBdr>" }
         if let shade { properties += "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\(shade)\"/>" }
         properties += "<w:spacing w:before=\"\(Self.twips(style.paragraphSpacingBefore))\" w:after=\"\(Self.twips(style.paragraphSpacing))\"/>"

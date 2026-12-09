@@ -566,6 +566,52 @@ enum DocumentDownloadSelftest {
         try check(!tableXML.isEmpty && !tableXML.contains("pBdr") && !tableXML.contains("<w:ind ") && tableXML.contains("<w:tblInd"),
                   "In Word, a table in a quote has plain cells and sits indented with the quote")
 
+        let nestedQuote = DocumentDownloadContent(title: "Quotes", text: "> Outer line.\n>\n> > Inner line.\n> >\n> > ---\n> >\n> > After the rule.\n", sources: [])
+        let nestedBody = xml(try unzip(try await offMain(.word, nestedQuote), in: root), "word/document.xml")
+        let borderBlocks = nestedBody.components(separatedBy: "<w:pBdr>").dropFirst().map { $0.components(separatedBy: "</w:pBdr>").first ?? "" }
+        let innerIndents = ["Inner line", "After the rule"].map { needle -> String? in
+            guard let found = nestedBody.range(of: needle) else { return nil }
+            let before = nestedBody[..<found.lowerBound]
+            guard let start = before.range(of: "<w:p>", options: .backwards) else { return nil }
+            return String(nestedBody[start.lowerBound..<found.lowerBound])
+        }
+        try check(!borderBlocks.isEmpty && borderBlocks.allSatisfy { $0.components(separatedBy: "<w:left ").count <= 2 && $0.components(separatedBy: "<w:bottom ").count <= 2 }
+                  && borderBlocks.contains { $0.contains("<w:bottom ") && $0.contains("<w:left ") },
+                  "In Word, each paragraph border has one left and one bottom edge, even in a nested quote")
+        let outerIndent = nestedBody.range(of: "Outer line").flatMap { found in
+            nestedBody[..<found.lowerBound].range(of: "<w:p>", options: .backwards).map { String(nestedBody[$0.lowerBound..<found.lowerBound]) }
+        }
+        func left(_ text: String?) -> Int { Int(text?.components(separatedBy: "<w:ind w:left=\"").dropFirst().first?.prefix { $0.isNumber } ?? "") ?? 0 }
+        try check(innerIndents.allSatisfy { left($0) > left(outerIndent) } && left(outerIndent) > 0,
+                  "In Word, a nested quote is indented further than its outer quote")
+
+        let uncited = DocumentDownloadContent(title: "Frost", text: "# Frost\n\nCover the beds on cold nights.\n", sources: [
+            PulseSource(n: 1, title: "Frost outlook", url: "https://example.com/frost"),
+            PulseSource(n: 2, title: "Saved note", url: "file:///Users/someone/note.txt"),
+        ])
+        let uncitedMarkdown = DocumentDownload.markdownText(uncited)
+        try check(uncitedMarkdown == "# Frost\n\nCover the beds on cold nights.\n\n## Sources\n\n1. Frost outlook (https://example.com/frost)\n",
+                  "Sources without markers are listed in the Markdown, and an unsafe one is left out, got \(uncitedMarkdown.debugDescription)")
+        try check(CitationResolver.exportText(uncited.text, sources: uncited.sources) == uncited.text, "The Library's export of the same text is unchanged")
+        let uncitedBody = xml(try unzip(try await offMain(.word, uncited), in: root), "word/document.xml")
+        let uncitedPDF = PDFDocument(data: try await offMain(.pdf, uncited))?.string ?? ""
+        try check(uncitedBody.contains("Frost outlook") && uncitedPDF.contains("Frost outlook") && !uncitedBody.contains("Saved note")
+                  && !uncitedPDF.contains("Saved note"), "Sources without markers are listed in the PDF and Word too")
+        let written = DocumentDownloadContent(title: "Frost", text: "# Frost\n\nCover the beds.\n\n## Sources\n\n1. Frost outlook (https://example.com/frost)\n",
+                                              sources: [PulseSource(n: 1, title: "Frost outlook", url: "https://example.com/frost")])
+        try check(DocumentDownload.markdownText(written) == written.text, "A document with its own written list is not given a second one")
+        let marked = DocumentDownloadContent(title: "Frost", text: "# Frost\n\nCover the beds [1].\n",
+                                             sources: [PulseSource(n: 1, title: "Frost outlook", url: "https://example.com/frost")])
+        try check(DocumentDownload.markdownText(marked) == CitationResolver.exportText(marked.text, sources: marked.sources),
+                  "With markers the download still equals the Library's export")
+
+        let margin = DocumentPDFRenderer.margin
+        try check(DocumentDownload.paper(from: CGSize(width: 595, height: 842)) == CGSize(width: 595, height: 842)
+                  && DocumentDownload.paper(from: CGSize(width: margin * 2, height: 842)) == DocumentDownload.letter
+                  && DocumentDownload.paper(from: CGSize(width: margin * 2 + 1, height: margin * 2 + 1)) == CGSize(width: margin * 2 + 1, height: margin * 2 + 1)
+                  && DocumentDownload.paper(from: .zero) == DocumentDownload.letter,
+                  "The print paper is used whenever it leaves room for text inside the margins")
+
         let opened = OpenWorkDocument(referenceID: UUID(), artifact: nil, conversationID: "c")
         let writing = WorkDocument(id: opened.referenceID?.uuidString ?? "", title: "Plan", text: "# Plan\n", sources: [], finished: false, status: "")
         let finished = WorkDocument(id: "artifact-plan", title: "Plan", text: "# Plan\n\nDone.\n", sources: [], finished: true, status: "")
@@ -586,6 +632,18 @@ enum DocumentDownloadSelftest {
         await pending.value
         try check(notices.notice?.isSaved == false && notices.notice?.canChooseLocation == true,
                   "A save started while the document was written still shows its result after it finishes")
+
+        let shared = DocumentDownloadNotices()
+        let wide = WorkDocumentPane(document: writing, opened: opened, onClose: {}, notices: shared)
+        let filled = WorkDocumentPane(document: writing, fills: true, opened: opened, onClose: {}, notices: shared)
+        try check(wide.notices === shared && filled.notices === shared && wide.downloadKey == filled.downloadKey,
+                  "Both places the pane is drawn share one set of save notices and one key")
+        shared.show(document: wide.downloadKey)
+        let crossing = Task { await shared.begin(.word, DocumentDownloadContent(title: "Plan", text: writing.text, sources: []), flow: slow, announce: false) }
+        try await Task.sleep(for: .milliseconds(100))
+        shared.show(document: filled.downloadKey)
+        await crossing.value
+        try check(shared.notice?.isSaved == false, "A save started in the side pane shows its result after the pane fills the window")
     }
 
     static func buttonElements(_ element: Any) -> [NSObject] {
@@ -605,8 +663,9 @@ enum DocumentDownloadSelftest {
         defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
         var chosen: [DocumentDownloadFormat] = []
         let hosting = NSHostingView(rootView: DocumentDownloadList { chosen.append($0) })
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 220)
-        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 320, height: 220), styleMask: [.titled], backing: .buffered, defer: false)
+        let fitted = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: fitted)
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: fitted.width, height: fitted.height), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = hosting
         window.orderFrontRegardless()
         hosting.layoutSubtreeIfNeeded()
@@ -622,6 +681,17 @@ enum DocumentDownloadSelftest {
         try check(labels == ["Word, Editable .docx document", "PDF, Document for printing and sharing", "Markdown, Plain-text .md file"],
                   "The download list is three buttons, Word, PDF, Markdown, each named with its line, found \(labels)")
         try check(chosen == [.word], "Pressing the first row chooses Word, got \(chosen)")
+        typealias Metrics = DocumentDownloadListMetrics
+        let expected = CGSize(width: Metrics.panelWidth, height: 3 * Metrics.rowHeight + 2 * Metrics.panelPadding)
+        try check(abs(fitted.width - expected.width) < 1 && abs(fitted.height - expected.height) < 1,
+                  "The list is three rows at the reference's proportions, got \(fitted), expected \(expected)")
+        try check(abs(Metrics.detail / Metrics.title - 20.3 / 22.7) < 0.001 && abs(Metrics.rowHeight / Metrics.title - 80 / 22.7) < 0.001
+                  && abs(Metrics.tile / Metrics.title - 52 / 22.7) < 0.001 && abs(Metrics.panelRadius / Metrics.title - 20 / 22.7) < 0.001,
+                  "The list's sizes keep the reference's ratios to the title")
+        let glyphBounds = DownloadGlyphShape().path(in: CGRect(x: 0, y: 0, width: 22, height: 23)).boundingRect
+        try check(abs(glyphBounds.width - 22) < 0.01 && abs(glyphBounds.height - 23) < 0.01
+                  && abs(Metrics.glyphStroke / Metrics.glyphWidth - 2.0 / 22) < 0.001,
+                  "The download glyph fills its box and keeps the reference's stroke ratio, got \(glyphBounds)")
     }
 
     static func run() async throws {

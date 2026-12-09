@@ -160,7 +160,9 @@ struct WorkDocumentPane: View {
     var downloads = DocumentDownloadFlow(choose: DocumentDownloadFlow.chooseDestination)
     @Environment(\.renderSafe) private var renderSafe
     @Environment(\.documentDownloadsShown) private var shotDownloads
-    @StateObject private var notices = DocumentDownloadNotices()
+    var notices: DocumentDownloadNotices? = nil
+    @StateObject private var ownNotices = DocumentDownloadNotices()
+    private var activeNotices: DocumentDownloadNotices { notices ?? ownNotices }
     @State private var showingDownloads = false
 
     static let downloadTitle = "Download"
@@ -189,10 +191,7 @@ struct WorkDocumentPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            if let notice = notices.notice {
-                ArtifactExportStrip(notice: notice, renderSafe: renderSafe,
-                                    chooseAnother: { chooseAnother() }, dismiss: { notices.dismiss() })
-            }
+            DocumentDownloadStrip(notices: activeNotices, renderSafe: renderSafe, chooseAnother: { chooseAnother() })
             scrolled {
                 VStack(alignment: .leading, spacing: 18) {
                     if !document.status.isEmpty {
@@ -220,20 +219,18 @@ struct WorkDocumentPane: View {
         .overlay(alignment: .topTrailing) {
             if Self.drawsDownloads(asked: downloadsShown || shotDownloads, renderSafe: renderSafe, text: document.text) {
                 DocumentDownloadList { _ in }
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
                     .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
                     .padding(.top, 60)
                     .padding(.trailing, 10)
             }
         }
-        .onAppear { notices.show(document: downloadKey) }
-        .onChange(of: downloadKey) { notices.show(document: downloadKey) }
+        .onAppear { activeNotices.show(document: downloadKey) }
+        .onChange(of: downloadKey) { activeNotices.show(document: downloadKey) }
     }
 
     private var downloadMenu: some View {
         Button { showingDownloads.toggle() } label: {
-            Image(systemName: "square.and.arrow.down").font(.system(size: 13))
+            DownloadGlyph()
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -244,6 +241,7 @@ struct WorkDocumentPane: View {
                 showingDownloads = false
                 begin(format)
             }
+            .presentationBackground(.clear)
         }
     }
 
@@ -251,6 +249,7 @@ struct WorkDocumentPane: View {
         let content = download
         let downloads = downloads
         let announce = !renderSafe
+        let notices = activeNotices
         notices.show(document: downloadKey)
         Task { await notices.begin(format, content, flow: downloads, announce: announce) }
     }
@@ -259,6 +258,7 @@ struct WorkDocumentPane: View {
         let content = download
         let downloads = downloads
         let announce = !renderSafe
+        let notices = activeNotices
         Task { await notices.chooseAnother(content, flow: downloads, announce: announce) }
     }
 
@@ -293,6 +293,18 @@ struct WorkDocumentPane: View {
         }
         .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
         .padding(.horizontal, 14).padding(.top, 36).padding(.bottom, 10)
+    }
+}
+
+struct DocumentDownloadStrip: View {
+    @ObservedObject var notices: DocumentDownloadNotices
+    let renderSafe: Bool
+    let chooseAnother: () -> Void
+
+    var body: some View {
+        if let notice = notices.notice {
+            ArtifactExportStrip(notice: notice, renderSafe: renderSafe, chooseAnother: chooseAnother, dismiss: { notices.dismiss() })
+        }
     }
 }
 
@@ -346,17 +358,74 @@ final class DocumentDownloadNotices: ObservableObject {
     }
 }
 
+enum DocumentDownloadListMetrics {
+    static let referenceTitle: CGFloat = 22.7
+    static let title: CGFloat = 14
+    static let scale = title / referenceTitle
+    static let detail = 20.3 * scale
+    static let rowHeight = 80 * scale
+    static let tile = 52 * scale
+    static let tileRadius = 10 * scale
+    static let tileIcon = 32 * scale
+    static let tileGap = 15 * scale
+    static let lineGap: CGFloat = 2.5
+    static let inset = 39 * scale
+    static let glyphWidth = 22 * scale
+    static let glyphHeight = 23 * scale
+    static let glyphStroke = 2 * scale
+    static let trailingCenter = 54 * scale
+    static let panelRadius = 20 * scale
+    static let panelWidth = 705 * scale
+    static let panelPadding = 12 * scale
+}
+
+struct DownloadGlyphShape: Shape {
+    static let box = CGSize(width: 22, height: 23)
+
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / Self.box.width
+        let sy = rect.height / Self.box.height
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        var path = Path()
+        path.move(to: point(11, 0))
+        path.addLine(to: point(11, 15))
+        path.move(to: point(5, 9.5))
+        path.addLine(to: point(11, 15.5))
+        path.addLine(to: point(17, 9.5))
+        path.move(to: point(0, 16))
+        path.addLine(to: point(0, 21.5))
+        path.addQuadCurve(to: point(1.5, 23), control: point(0, 23))
+        path.addLine(to: point(20.5, 23))
+        path.addQuadCurve(to: point(22, 21.5), control: point(22, 23))
+        path.addLine(to: point(22, 16))
+        return path
+    }
+}
+
+struct DownloadGlyph: View {
+    private typealias Metrics = DocumentDownloadListMetrics
+
+    var body: some View {
+        DownloadGlyphShape()
+            .stroke(style: StrokeStyle(lineWidth: Metrics.glyphStroke, lineCap: .round, lineJoin: .round))
+            .frame(width: Metrics.glyphWidth, height: Metrics.glyphHeight)
+            .padding(Metrics.glyphStroke / 2)
+    }
+}
+
 struct DocumentDownloadList: View {
     let choose: (DocumentDownloadFormat) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(DocumentDownloadFormat.allCases, id: \.self) { format in
                 DocumentDownloadRow(format: format) { choose(format) }
             }
         }
-        .padding(8)
-        .frame(width: 320)
+        .padding(.vertical, DocumentDownloadListMetrics.panelPadding)
+        .frame(width: DocumentDownloadListMetrics.panelWidth)
+        .background(RoundedRectangle(cornerRadius: DocumentDownloadListMetrics.panelRadius).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: DocumentDownloadListMetrics.panelRadius).stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -367,20 +436,41 @@ struct DocumentDownloadRow: View {
 
     static func label(_ format: DocumentDownloadFormat) -> String { "\(format.title), \(format.detail)" }
 
+    private typealias Metrics = DocumentDownloadListMetrics
+
+    private var tile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Metrics.tileRadius).fill(Theme.surface)
+            RoundedRectangle(cornerRadius: Metrics.tileRadius).stroke(Theme.hairline, lineWidth: 1)
+            Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: Metrics.tileIcon, height: Metrics.tileIcon)
+        }
+        .frame(width: Metrics.tile, height: Metrics.tile)
+        .accessibilityHidden(true)
+    }
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(format.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
-                    Text(format.detail).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: Metrics.tileGap) {
+                tile
+                VStack(alignment: .leading, spacing: Metrics.lineGap) {
+                    Text(format.title).font(.system(size: Metrics.title, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                    Text(format.detail).font(.system(size: Metrics.detail)).foregroundStyle(Theme.textSecondary)
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "square.and.arrow.down").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: Metrics.tileGap)
+                DownloadGlyph()
+                    .foregroundStyle(Theme.textPrimary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.leading, Metrics.inset)
+            .padding(.trailing, Metrics.trailingCenter - (Metrics.glyphWidth + Metrics.glyphStroke) / 2)
+            .frame(height: Metrics.rowHeight)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Theme.surfaceHover : Color.clear))
+            .background(RoundedRectangle(cornerRadius: Metrics.tileRadius)
+                .fill(hovering ? Theme.surfaceHover : Color.clear)
+                .padding(.horizontal, Metrics.inset / 3))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

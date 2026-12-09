@@ -57,7 +57,11 @@ enum DocumentDownload {
     }
 
     static func markdownText(_ content: DocumentDownloadContent) -> String {
-        CitationResolver.exportText(content.text, sources: content.sources)
+        let exported = CitationResolver.exportText(content.text, sources: content.sources)
+        guard exported == content.text, !content.sources.isEmpty,
+              !CitationResolver.hasWrittenList(content.text.components(separatedBy: "\n")),
+              let listed = CitationResolver.withSourcesList(content.text, sources: content.sources) else { return exported }
+        return listed
     }
 
     static func markdown(_ content: DocumentDownloadContent) -> Data {
@@ -95,8 +99,12 @@ enum DocumentDownload {
 
     @MainActor
     static func paper() -> CGSize {
-        let size = NSPrintInfo.shared.paperSize
-        guard size.width >= 200, size.height >= 200 else { return letter }
+        paper(from: NSPrintInfo.shared.paperSize)
+    }
+
+    static func paper(from size: CGSize) -> CGSize {
+        let edges = DocumentPDFRenderer.margin * 2
+        guard size.width > edges, size.height > edges else { return letter }
         return size
     }
 

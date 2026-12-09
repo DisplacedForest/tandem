@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var search = ""
     @AppStorage("sidebarCollapsed", store: AppLocations.preferences) private var sidebarCollapsed = false
     @StateObject private var workflowEditor = WorkflowEditorStore()
+    @StateObject private var downloadNotices = DocumentDownloadNotices()
     @State private var windowWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 1200
     @State private var fullScreen = false
@@ -72,12 +73,14 @@ struct ContentView: View {
                 .accessibilityHidden(documentFills)
                 .overlay {
                     if documentFills, let document {
-                        WorkDocumentPane(document: document, fills: true, opened: store.openWorkDocument, onClose: store.closeWorkDocument)
+                        WorkDocumentPane(document: document, fills: true, opened: store.openWorkDocument, onClose: store.closeWorkDocument,
+                                         notices: downloadNotices)
                     }
                 }
                 if let document, let width = paneWidth {
                     Divider()
-                    WorkDocumentPane(document: document, opened: store.openWorkDocument, onClose: store.closeWorkDocument).frame(width: width)
+                    WorkDocumentPane(document: document, opened: store.openWorkDocument, onClose: store.closeWorkDocument,
+                                     notices: downloadNotices).frame(width: width)
                 } else if document != nil {
                     EmptyView()
                 } else if store.showCanvas, chatSection {
