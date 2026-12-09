@@ -20,6 +20,7 @@ enum OutboundGuard {
     static let refusalCode = 1
     static let optInSettings = ["VERA_MEMORY_LIVE_BASE", "VERA_IMAGE_LIVE_BASE", "VERA_PAGE_FETCH_LIVE_URL"]
     static let evaluationSetting = "VERA_TOOL_EVAL_BASE"
+    static let evaluationHomeSetting = "VERA_TOOL_EVAL_HOME_ADDRESS"
     static let localSchemes: Set<String> = ["file", "data", "about", "blob"]
 
     nonisolated(unsafe) private(set) static var policy: Policy = .open
@@ -31,7 +32,7 @@ enum OutboundGuard {
     static func policy(for mode: LaunchPlan.Mode, environment: [String: String]) -> Policy {
         guard LaunchPlan.isHeadless(mode, environment: environment) else { return .open }
         if mode == .run(LaunchPlan.weatherLiveMode) { return .open }
-        if mode == .run(LaunchPlan.toolEvalLiveMode) { return .loopbackOnly(evaluationHost(environment).map { Set([$0]) } ?? []) }
+        if mode == .run(LaunchPlan.toolEvalLiveMode) { return .loopbackOnly(evaluationHosts(environment)) }
         return .loopbackOnly(optInHosts(environment))
     }
 
@@ -43,6 +44,14 @@ enum OutboundGuard {
         while path.hasSuffix("/") { path.removeLast() }
         guard path.hasSuffix("/v1") else { return nil }
         return normalized(host)
+    }
+
+    static func evaluationHosts(_ environment: [String: String]) -> Set<String> {
+        guard let model = evaluationHost(environment) else { return [] }
+        guard let raw = environment[evaluationHomeSetting]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return [model] }
+        return [model, normalized(host)]
     }
 
     static func optInHosts(_ environment: [String: String]) -> Set<String> {

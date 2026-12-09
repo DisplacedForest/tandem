@@ -230,9 +230,12 @@ extension ChatStore {
     }
 
     func scheduledStepIcon(_ service: String?) -> String? {
-        guard let service, let server = nativeMCP?.servers.first(where: { NativeToolRepair.plain($0.configuration.name) == service }) else { return nil }
+        guard let service else { return nil }
         let entries = (try? IntegrationsCatalogue.loaded.get())?.entries ?? []
-        return IntegrationsPageModel.entry(for: server, in: entries)?.icon
+        if let server = nativeMCP?.servers.first(where: { NativeToolRepair.plain($0.configuration.name) == service }) {
+            return IntegrationsPageModel.entry(for: server, in: entries)?.icon
+        }
+        return entries.first { NativeToolRepair.plain($0.name) == service }?.icon
     }
 
     func scheduledResultWorked(_ message: Message) -> TimeInterval? {

@@ -70,6 +70,9 @@ enum ScheduledRunChatSelftest {
                     "A reply finds its run's steps")
         result.delivery = NativeDeliveredMessage(referenceID: UUID().uuidString, kind: NativeDeliveredMessage.result, title: "", finished: true)
         try require(store.scheduledResultSteps(result).isEmpty, "A reply with no recorded run has no steps, so no arrow")
+        try require(store.scheduledStepIcon("Home Assistant") == "home_assistant.png" && store.scheduledStepIcon("Garden shed") == nil
+                    && store.scheduledStepIcon(nil) == nil,
+                    "A service with no saved connection still shows the catalog's own icon for its name, and an unknown one shows none")
     }
 
     static func prompt(_ text: String = "Check the water district's notices before I top off the aquarium.") -> Message {

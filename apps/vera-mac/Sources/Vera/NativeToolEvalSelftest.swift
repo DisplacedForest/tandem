@@ -618,6 +618,12 @@ extension NativeToolEval {
             ("the evaluation mode with the other live addresses set",
              OutboundGuard.policy(for: live, environment: others.merging([setting: "https://model.example/v1"]) { first, _ in first }),
              .loopbackOnly(["model.example"])),
+            ("the evaluation mode with a home address", OutboundGuard.policy(for: live, environment: [setting: "http://model.example/v1",
+                OutboundGuard.evaluationHomeSetting: "http://House.Example:8123/api/mcp"]), .loopbackOnly(["model.example", "house.example"])),
+            ("a home address without a model address", OutboundGuard.policy(for: live, environment: [OutboundGuard.evaluationHomeSetting: "http://house.example/api/mcp"]),
+             .loopbackOnly([])),
+            ("a home address in another mode", OutboundGuard.policy(for: .run(LaunchPlan.selftestMode), environment: [setting: "http://model.example/v1",
+                OutboundGuard.evaluationHomeSetting: "http://house.example/api/mcp"]), .loopbackOnly([])),
         ]
         for (label, seen, expected) in policies {
             try require(seen == expected, "network: \(label) gave \(seen) instead of \(expected)")

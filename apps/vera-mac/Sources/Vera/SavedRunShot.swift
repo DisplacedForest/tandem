@@ -15,6 +15,7 @@ enum SavedRunShot {
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
     static let stepsFlag = "--steps"
+    static let heightFlag = "--height"
     static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
@@ -34,6 +35,7 @@ enum SavedRunShot {
         let conversation: String?
         let pane: Bool
         var steps = 0
+        var height: CGFloat? = nil
     }
 
     struct Saved {
@@ -175,7 +177,14 @@ enum SavedRunShot {
             }
             steps = shown
         }
-        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps)
+        var height: CGFloat?
+        if arguments.contains(heightFlag) {
+            guard let raw = NativeToolEval.value(heightFlag, in: arguments), let points = Double(raw), points.isFinite, points > 0 else {
+                throw Refused(description: "Pass \(heightFlag) with the picture's height in points.")
+            }
+            height = CGFloat(points)
+        }
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height)
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -379,7 +388,7 @@ enum SavedRunShot {
             return Prepared(store: store, content: content, size: size, scratch: scratch)
         }
         let wide = store.openWorkDocument != nil
-        let size = CGSize(width: wide ? 1400 : 1180, height: request.view == chat ? 860 : 1040)
+        let size = CGSize(width: wide ? 1400 : 1180, height: request.height ?? (request.view == chat ? 860 : 1040))
         let panel = request.view == companion && !wide
             ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                            rules: store.companionRulesSummary, activity: [], results: [])

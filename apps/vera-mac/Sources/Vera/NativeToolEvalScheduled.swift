@@ -189,10 +189,10 @@ enum NativeToolEvalScheduled {
 }
 
 enum NativeToolEvalHome {
-    static let addressSetting = "VERA_TOOL_EVAL_HOME_ADDRESS"
+    static let addressSetting = OutboundGuard.evaluationHomeSetting
     static let tokenSetting = "VERA_TOOL_EVAL_HOME_TOKEN_FILE"
     static let entryID = "home-assistant"
-    static let readTool = "GetLiveContext"
+    static let readTool = "homeassistant__GetLiveContext"
 
     @MainActor
     static func server(address: String) -> NativeMCPServerConfiguration? {
