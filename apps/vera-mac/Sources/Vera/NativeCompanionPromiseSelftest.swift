@@ -350,6 +350,13 @@ enum NativeCompanionPromiseFixture {
     }
 
     static func scheduledOnlyPromises(_ way: Way) async throws {
+        let unscheduled = try harness { _ in .text(promise) }
+        unscheduled.model.judge { .text(finished) }
+        _ = try unscheduled.create(assignment, mode: "proactive")
+        let other = try await settle(unscheduled, way)
+        let otherText: String = try report(other.record)
+        try require(other.record.state == .failed && otherText == NativeCompanionPromise.nothingDone,
+                    "\(way.rawValue): work that wasn't scheduled keeps the plain sentence when it only promised: \(otherText)")
         let harness = try harness { _ in .text(promise) }
         harness.model.judge { .text(finished) }
         _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)

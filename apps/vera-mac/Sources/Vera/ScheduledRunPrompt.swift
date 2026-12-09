@@ -43,8 +43,14 @@ struct ScheduledRunPrompt: View {
         return lines
     }
 
-    static func folds(_ text: String, rowWidth: CGFloat) -> Bool {
-        lineCount(text, width: textWidth(row: rowWidth)) > foldedLines
+    @MainActor private static var measured: [String: Bool] = [:]
+
+    @MainActor static func folds(_ text: String, rowWidth: CGFloat) -> Bool {
+        let key = "\(Int(rowWidth.rounded()))|\(text)"
+        if let known = measured[key] { return known }
+        let folded = lineCount(text, width: textWidth(row: rowWidth)) > foldedLines
+        measured[key] = folded
+        return folded
     }
 
     private var folds: Bool { Self.folds(message.text, rowWidth: rowWidth ?? Self.defaultRowWidth) }

@@ -9,6 +9,8 @@ enum NativeCompanionPromise {
 
     static let carryOnNote = "Your last reply said what you were going to do and then ended, so nothing has been done yet. Do it now with your tools. If it can't be done, say plainly that it wasn't done and why."
 
+    static let nothingDone = "I didn't get to this. Nothing was looked up or changed. Ask me again and I'll try once more."
+
     static let noToolNote = "Your last reply ended the work without using a tool, so nothing has been looked up or done yet. If the assignment needs a tool, use it now. If it can't be done, say plainly that it wasn't done and why."
 
     static func judgeMessages(assignment: String, reply: String) -> [NativeTaskGenerationMessage] {
@@ -112,7 +114,8 @@ extension NativeCompanionRun {
 
     func undone(_ checkpoint: inout NativeCompanionCheckpoint, text: String) async throws -> NativeTaskStepResult {
         checkpoint.keep = false
-        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: text), text: text)
+        let shown = origin.scheduleID == nil ? NativeCompanionPromise.nothingDone : text
+        return try NativeCompanionPromise.undone(try await conclude(&checkpoint, text: shown), text: shown)
     }
 
     func promised(_ checkpoint: NativeCompanionCheckpoint, text: String) async throws -> Bool {

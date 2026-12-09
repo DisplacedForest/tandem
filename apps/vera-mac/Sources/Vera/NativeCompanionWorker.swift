@@ -101,6 +101,10 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var earlierUndone: Bool?
     var steps: [NativeRunStep]?
 
+    mutating func stepped(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) {
+        steps = (steps ?? []) + [NativeRunStep.made(definition, arguments)]
+    }
+
     private enum CodingKeys: String, CodingKey {
         case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening, steps
         case earlierUndone = "earlier_undone"
@@ -1527,7 +1531,7 @@ struct NativeCompanionRun {
                 let value = checkpoint.numbered(raw, definition: definition, requested: requested)
                 if !NativeToolLoop.resultFailed(raw, toolName: definition.name) {
                     checkpoint.settle(actionIdentity(call))
-                    checkpoint.steps = (checkpoint.steps ?? []) + [NativeRunStep.made(definition, arguments)]
+                    checkpoint.stepped(definition, arguments)
                 }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return
@@ -1560,6 +1564,7 @@ struct NativeCompanionRun {
             switch existing.state {
             case .completed:
                 checkpoint.note(action: actionIdentity(call, proposal: existing.proposal), kind: kind(call, proposal: existing.proposal), title, NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) ? "failed" : "done")
+                if !NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) { checkpoint.stepped(definition, arguments) }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(existing.receipt ?? .null,
                                                                       bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
@@ -1707,6 +1712,7 @@ struct NativeCompanionRun {
             }
             try environment.ledger.settle(digest: record.digest, receipt: value, modelClaim: nil)
             checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, NativeCompanionWorker.ranWithFailure(value) ? "failed" : "done")
+            if !NativeCompanionWorker.ranWithFailure(value) { checkpoint.stepped(definition, arguments) }
             checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: limit))
             return nil
         } catch {
@@ -1794,6 +1800,7 @@ struct NativeCompanionRun {
             switch observation {
             case .applied(let receipt):
                 checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, "done")
+                checkpoint.stepped(definition, arguments)
                 checkpoint.answer(call, NativeCompanionWorker.bounded(receipt, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
             case .absent:
