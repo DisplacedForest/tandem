@@ -106,7 +106,8 @@ enum Shot {
         let integrationsSeed = view.hasPrefix("integrations") ? IntegrationsShotFixture.store(variant: view.replacingOccurrences(of: "integrations-detail", with: "integrations")) : nil
         let workSeed = view == "conversation-work" || view == "conversation-narrow" ? OngoingWorkFixture.store()
             : WorkDocumentShot.views.contains(view) ? WorkDocumentShot.store(finished: view == "document-beside-chat-finished", companion: view == "document-beside-companion",
-                                                                               stopped: view == "document-beside-chat-stopped") : nil
+                                                                               stopped: view == "document-beside-chat-stopped",
+                                                                               failed: view == "document-beside-chat-failed") : nil
         unsetenv("VERA_ASSISTANT_NAME")
         if CompanionNameShot.views.contains(view) {
             CompanionNameShot.render(to: path, appearance: appearance)
@@ -784,6 +785,7 @@ enum Shot {
                          fullScreenShot: view == "chat-fullscreen",
                          mentions: view == "chats-mentions",
                          jumpToLatest: view == "chats-jump",
+                         height: WorkDocumentShot.views.contains(view) ? size.height : 760,
                          artifactSelection: artifactSeed?.selection,
                          artifactFilter: artifactSeed?.filter ?? .all,
                          artifactSearch: artifactSeed?.search ?? "",
