@@ -183,7 +183,8 @@ struct CompanionPanelView: View {
     }
 
     static func shownText(_ message: Message) -> String {
-        NativeTaskDelivery.showsOnlyDocument(message) ? message.delivery?.title ?? "" : message.text
+        if NativeTaskDelivery.showsOnlyDocument(message) { return message.delivery?.title ?? "" }
+        return message.text.isEmpty ? message.delivery?.unseen ?? "" : message.text
     }
 
     private var canSend: Bool {

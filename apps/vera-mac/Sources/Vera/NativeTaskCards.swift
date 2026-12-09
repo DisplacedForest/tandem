@@ -175,9 +175,13 @@ struct NativeTaskCardView: View {
 
     static let stoppedLead = "Stopped. "
 
+    static let unfinishedLead = NativeTaskProjection.unfinishedWriting + " "
+
     static func underHeading(_ milestone: String, card: NativeTaskCardPresentation) -> String {
-        guard card.isDocument, card.status == .stopped, milestone.hasPrefix(stoppedLead) else { return milestone }
-        let rest = String(milestone.dropFirst(stoppedLead.count))
+        guard card.isDocument else { return milestone }
+        let lead = card.status == .stopped ? stoppedLead : card.status == .failed ? unfinishedLead : nil
+        guard let lead, milestone.hasPrefix(lead) else { return milestone }
+        let rest = String(milestone.dropFirst(lead.count))
         return rest.isEmpty ? milestone : rest
     }
 

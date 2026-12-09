@@ -15,18 +15,20 @@ struct NativeDeliveredMessage: Codable, Equatable, Hashable, Sendable {
     var title: String
     var finished: Bool
     var document: Bool = false
+    var unseen: String? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case kind, title, finished, document
+        case kind, title, finished, document, unseen
         case referenceID = "reference_id"
     }
 
-    init(referenceID: String, kind: String, title: String, finished: Bool, document: Bool = false) {
+    init(referenceID: String, kind: String, title: String, finished: Bool, document: Bool = false, unseen: String? = nil) {
         self.referenceID = referenceID
         self.kind = kind
         self.title = title
         self.finished = finished
         self.document = document
+        self.unseen = unseen
     }
 
     init(from decoder: Decoder) throws {
@@ -36,6 +38,13 @@ struct NativeDeliveredMessage: Codable, Equatable, Hashable, Sendable {
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
         finished = try container.decodeIfPresent(Bool.self, forKey: .finished) ?? false
         document = try container.decodeIfPresent(Bool.self, forKey: .document) ?? false
+        unseen = try container.decodeIfPresent(String.self, forKey: .unseen)
+    }
+
+    func modelWords(shown text: String) -> String {
+        if !text.isEmpty { return text }
+        if let unseen, !unseen.isEmpty { return unseen }
+        return title
     }
 
     var isResult: Bool { kind == Self.result }
@@ -139,6 +148,26 @@ enum NativeTaskDelivery {
             .contains { start.hasPrefix($0) }
     }
 
+    static func unseenWords(_ sentence: String, reason: String) -> String {
+        reason.hasPrefix(NativeTaskProjection.unfinishedWriting) ? sentence : sentence + " " + reason
+    }
+
+    static func arrivesAsCard(_ message: Message) -> Bool {
+        message.delivery?.unseen != nil && message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } }
+    }
+
+    static func unfinishedDocumentCard(reference: NativeTaskReference,
+                                       snapshot: NativeTaskSnapshot) -> (card: NativeTaskCardPresentation, reason: String)? {
+        guard snapshot.state == .failed, reference.createRequest.workerType == "document", reference.request.scheduleID == nil,
+              WorkDocument.writtenSections(snapshot.checkpoint) > 0 else { return nil }
+        guard var card = (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card else { return nil }
+        let reason = card.milestone
+        if let saved = NativeTaskProjection.documentProgress(snapshot.checkpoint), !card.milestone.contains(saved) {
+            card.milestone += " " + saved
+        }
+        return (card, reason)
+    }
+
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
                               now: Date = Date()) -> Message? {
         guard snapshot.state.isTerminal, snapshot.state != .canceled,
@@ -149,6 +178,14 @@ enum NativeTaskDelivery {
         if snapshot.state == .failed {
             let text = failureText(snapshot: snapshot, workerType: workerType, subject: subject(reference: reference, snapshot: snapshot),
                                    scheduled: reference.request.scheduleID != nil)
+            if let unfinished = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
+                var message = delivered(text: "", kind: NativeDeliveredMessage.result,
+                                        delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
+                                                                         title: requestTitle ?? "", finished: false,
+                                                                         unseen: unseenWords(text, reason: unfinished.reason)), now: now)
+                message.displayBlocks = [.taskCard(unfinished.card)]
+                return message
+            }
             return delivered(text: text, kind: NativeDeliveredMessage.result,
                              delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
                                                               title: requestTitle ?? "", finished: false), now: now)
@@ -269,7 +306,7 @@ enum NativeTaskDelivery {
                 + read.map { "- " + link(title: $0.title, url: $0.url) }.joined(separator: "\n")
         }
         if workerType == "document", snapshot.checkpoint.outline.count > 0 {
-            let written = max(snapshot.checkpoint.revisions.count, snapshot.checkpoint.drafts.count)
+            let written = WorkDocument.writtenSections(snapshot.checkpoint)
             if written > 0 {
                 return opening + (scheduled ? " I'd got through \(written) of \(snapshot.checkpoint.outline.count) parts."
                     : " I'd written \(written) of \(snapshot.checkpoint.outline.count) sections.")
