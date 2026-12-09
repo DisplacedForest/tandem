@@ -130,13 +130,12 @@ enum NativeUnfinishedReason: Equatable, Sendable {
     var sentence: String? {
         switch self {
         case .tookTooLong: return "It took too long, so I stopped."
-        case .cutOff: return "The reply stopped before it was complete."
         case .serviceError: return "The model returned an error."
         case .unreachable: return "I couldn't reach the model."
         case .contextChanged: return NativeToolLoop.contextChangedMessage
         case .rulesUnavailable: return NativeRulePrompt.unavailableMessage
         case .rulesTooLarge: return NativeRulePrompt.tooLargeMessage
-        case .unknown: return nil
+        case .cutOff, .unknown: return nil
         }
     }
 }

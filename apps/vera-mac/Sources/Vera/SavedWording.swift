@@ -2,6 +2,7 @@ import Foundation
 
 enum SavedWording {
     static let earlier: [(String, String)] = [
+        ("This answer is unfinished. You can ask a follow-up or retry the answer.", NativeToolLoop.unfinishedLead),
         ("Tandem closed before this run reached the task engine.", NativeScheduler.closedBeforeStartNote),
         ("The run never reached the task engine.", NativeScheduler.neverStartedNote),
         ("The task engine refused the run.", NativeScheduler.refusedNote),

@@ -3078,8 +3078,7 @@ final class ChatStore: ObservableObject {
                     markAnsweredAsk(conversation: location.conversation, reply: location.reply)
                     followArtifact(conversations[location.conversation].messages[location.reply])
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
-                    conversations[location.conversation].messages[location.reply].failure = partialAnswer
-                        ? "This answer is unfinished. You can ask a follow-up or retry the answer." : nil
+                    conversations[location.conversation].messages[location.reply].failure = partialAnswer ? NativeToolLoop.unfinishedLead : nil
                     conversations[location.conversation].updatedAt = Date()
                     let finalMessage = conversations[location.conversation].messages[location.reply]
                     let completedAt = conversations[location.conversation].updatedAt

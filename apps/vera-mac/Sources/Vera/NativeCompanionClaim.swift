@@ -114,12 +114,6 @@ enum NativeCompanionClaim {
 
     static let preferenceNotSaved = "Your preference wasn't saved. You can add it in Settings, Persona."
 
-    static let restNotDone = "I didn't get to the rest. Ask me again and I'll try once more."
-
-    static func nothingDone(kept: String?) -> String {
-        kept.map { $0 + " " + restNotDone } ?? NativeCompanionPromise.nothingDone
-    }
-
     static func carryOn(_ note: String, kept: String?) -> String {
         guard let kept else { return note }
         return note + " One thing is done and true: before your reply the app did this for the person: " + kept + " Don't say that part wasn't done."
@@ -129,8 +123,6 @@ enum NativeCompanionClaim {
         guard let rule, let choice else { return kept.map { $0 + " " + nothingElse } ?? unchangedLead }
         return (kept ?? unchangedLead) + " " + rule.title + " is still set to " + choice.title + ". " + byHand
     }
-
-    static let workCarryOnNote = "Your last reply said something was done, but no tool ran in this turn, so nothing was done. If the person's message asked for it, do it now with your tools. If it can't be done, say plainly that it wasn't done and why."
 
     static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
 }

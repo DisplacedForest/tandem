@@ -9,16 +9,21 @@ final class BrokenLetterTransport: NativeChatTransport, @unchecked Sendable {
     }
     func discoverModels() async throws -> [String] { ["local-model"] }
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let judge = NativeCompanionClaim.isJudge(messages.first?.content)
-        let again = ReplyClaimEveryChatSelftest.workRetried(messages)
-        return AsyncThrowingStream { continuation in
-            guard again, !judge else {
-                continuation.yield(NativeChatStreamSnapshot(content: judge ? "{\"kind\": \"work\"}" : "The letter is ready on the canvas.", toolCalls: [], finishReason: "stop"))
-                continuation.finish()
-                return
-            }
+        AsyncThrowingStream { continuation in
             continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: nil))
             if !waits { continuation.finish(throwing: NativeChatClient.ClientError.server("The connection dropped.")) }
+        }
+    }
+}
+
+struct BrokenCallTransport: NativeChatTransport {
+    let text: String
+    let drops: Bool
+    func discoverModels() async throws -> [String] { ["local-model"] }
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: drops ? nil : "length"))
+            continuation.finish(throwing: drops ? NativeChatClient.ClientError.server("The connection dropped.") : nil)
         }
     }
 }
@@ -95,10 +100,6 @@ enum ReplyClaimEveryChatSelftest {
 
     enum Place: String, CaseIterable { case ordinary = "an ordinary chat", project = "a project chat" }
 
-    nonisolated static func workRetried(_ messages: [NativeChatMessage]) -> Bool {
-        messages.contains { $0.content.contains(NativeCompanionClaim.workCarryOnNote) }
-    }
-
     static func chat(_ harness: Harness, _ place: Place) throws -> String {
         switch place {
         case .ordinary:
@@ -123,27 +124,25 @@ enum ReplyClaimEveryChatSelftest {
 
     static func run() async throws {
         for place in Place.allCases {
-            try await retryRunsTheTool(place)
-            try await retryStillClaims(place)
-            try await mixedRetry(place, first: falseSave, then: willSave)
-            try await mixedRetry(place, first: willSave, then: falseSave)
-            try await retryFailsAfterClaiming(place)
-            try await retryClaimsBesideATool(place)
-            try await retryUnreadable(place)
+            for said in [falseSave, willSave] {
+                for verdict in ["{\"kind\": \"work\"}", "{\"kind\": \"promise\"}", "not json"] { try await replyStays(place, said, verdict) }
+            }
             try await realChange(place)
             try await plainAnswer(place)
             try await claimedRule(place)
             try await writtenDocument(place)
-            try await heldThenWritten(place)
+            try await neverClosed(place)
         }
-        for stopped in [true, false] { try await heldThenBroken(stopped: stopped) }
+        try await ruleThenWritten()
+        for stopped in [true, false] { try await writtenThenBroken(stopped: stopped) }
         try await writtenDocument(nil)
-        for stopped in [true, false] { try await heldThenHalfWritten(stopped: stopped) }
+        for stopped in [true, false] { try await halfWrittenThenBroken(stopped: stopped) }
         try await slowDocument()
         for end in DocumentThenNothingTransport.End.allCases { try await documentThenNothing(end) }
         try await openings()
+        try await strayCalls()
         try await cutOffSummary()
-        print("  reply claims in every chat OK (ordinary and project chats: a false claim or promise gets one retry in all and shows the real result or the held line, even when the retry fails, a real result and a plain answer are untouched, a claimed rule change shows the rule line, nothing is started for them)")
+        print("  reply claims in every chat OK (ordinary and project chats: the model answers once and its reply stays as written, a real result and a plain answer are untouched, a claimed rule change shows the rule line, documents are kept, also when never closed)")
     }
 
     nonisolated static let letterBody = "# Welcome\n\nWe meet at nine."
@@ -171,38 +170,50 @@ enum ReplyClaimEveryChatSelftest {
             try require(asked.value == 1 && judged.value == 0 && (try CompanionClaimSelftest.references(harness)).isEmpty,
                         "In \(name), it isn't checked, asked for again or started as work: \(asked.value) \(judged.value)")
         }
-        let claimed = CompanionTalkBox(0)
-        let harness = try harness(judged: claimed, verdict: { _ in "{\"kind\": \"work\"}" }) { _, messages in
-            workRetried(messages) ? Talk.say(letter(":::", ":::")) : Talk.say("The letter is ready on the canvas.")
+    }
+
+    static func ruleThenWritten() async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: { _ in "{\"kind\": \"change\", \"rule\": \"trash\"}" }) { _, messages in
+            CompanionClaimSelftest.retried(messages) ? Talk.say(letter(":::", ":::")) : Talk.say(CompanionClaimSelftest.claimed)
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
-        guard let place else { return }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: id, typed: true)
-        try require(answer.text.hasPrefix("Here's your letter") && harness.store.activeArtifact?.content == letterBody && claimed.value == 1,
-                    "In \(name), saying it's ready without a document is still asked for again, and the document that comes then is kept: \(answer.text)")
+        let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: harness.threadID, typed: true)
+        let saved = try harness.repository.messages(conversationID: harness.threadID).last?.text ?? "-"
+        try require(answer.text.hasPrefix("Here's your letter") && saved == answer.text && harness.store.activeArtifact?.content == letterBody,
+                    "A document that arrives after a claimed rule change is kept: \(answer.text) / \(saved)")
     }
 
-    static func heldThenWritten(_ place: Place) async throws {
-        for rule in [false, true] {
+    static func replyStays(_ place: Place, _ said: String, _ verdict: String) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: { _ in verdict }) { _, _ in Talk.say(said) }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
+        let turns = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == save }
+        let saved = try harness.repository.messages(conversationID: id).last?.text
+        try require(answer.text == said && saved == said && turns.count == 1 && answer.toolActivities.isEmpty && (try CompanionClaimSelftest.references(harness)).isEmpty,
+                    "In \(place.rawValue), the model answers once and its reply stays as written (\(verdict)): \(answer.text), \(turns.count) turns")
+    }
+
+    static func neverClosed(_ place: Place) async throws {
+        for (open, tool) in [(":::", false), ("```", false), (":::", true)] {
             let judged = CompanionTalkBox(0)
-            let first = rule ? CompanionClaimSelftest.claimed : "The letter is ready on the canvas."
-            let harness = try harness(judged: judged, verdict: { _ in rule ? "{\"kind\": \"change\", \"rule\": \"trash\"}" : "{\"kind\": \"work\"}" }) { _, messages in
+            let text = "Here it is.\n\n" + open + "vera-artifact title=\"Story\" type=\"markdown\"\n" + letterBody
+            let harness = try harness(judged: judged, verdict: { _ in "{\"kind\": \"work\"}" }) { _, messages in
                 if Talk.answered(messages) { return Talk.say("Anything else?") }
-                let again = workRetried(messages) || CompanionClaimSelftest.retried(messages)
-                guard again else { return Talk.say(first) }
-                return rule ? Talk.say(letter(":::", ":::")) : NativeChatStreamSnapshot(content: letter(":::", ":::"), toolCalls: [Talk.call("notes_lookup", [:])], finishReason: "tool_calls")
+                return tool ? NativeChatStreamSnapshot(content: text, toolCalls: [Talk.call("notes_lookup", [:])], finishReason: "tool_calls") : Talk.say(text)
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
-            let id = rule ? harness.threadID : try chat(harness, place)
-            let answer = try await CompanionAskedWorkFixture.send(harness, "Write a welcome letter as a document.", conversationID: id, typed: true)
-            let saved = try harness.repository.messages(conversationID: id).last?.text ?? "-"
-            try require(answer.text.hasPrefix("Here's your letter") && saved == answer.text && harness.store.activeArtifact?.content == letterBody,
-                        "In \(rule ? "the companion's conversation" : place.rawValue), a document that arrives on the second try \(rule ? "after a claimed rule change" : "beside a tool call") is kept: \(answer.text) / \(saved)")
+            let id = try chat(harness, place)
+            let answer = try await CompanionAskedWorkFixture.send(harness, "Write a story as a document.", conversationID: id, typed: true)
+            let shown = answer.text.components(separatedBy: "\n").filter { !$0.isEmpty }
+            try require(shown == ["Here it is."] + (tool ? ["Anything else?"] : []) && harness.store.activeArtifact?.content == letterBody && judged.value == 0,
+                        "In \(place.rawValue), a document the model never closed with \(open) is shown\(tool ? " beside a tool call" : ""): \(shown)")
         }
     }
 
-    static func heldThenBroken(stopped: Bool) async throws {
+    static func writtenThenBroken(stopped: Bool) async throws {
         let transport = BrokenLetterTransport(waits: stopped)
         let repository = try LocalChatRepository(inMemory: true)
         let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository, artifactPersistenceEnabled: false)
@@ -222,21 +233,20 @@ enum ReplyClaimEveryChatSelftest {
     nonisolated static let halfReadMe = "I've emailed it to everyone.\n\n```vera-artifact title=\"Read me\" type=\"markdown\"\n# Site\n\n```"
     nonisolated static let readMe = halfReadMe + "bash\nnpm install\n```\n\nDone.\n```"
 
-    static func heldThenHalfWritten(stopped: Bool) async throws {
+    static func halfWrittenThenBroken(stopped: Bool) async throws {
         let repository = try LocalChatRepository(inMemory: true)
         let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: BrokenLetterTransport(waits: stopped, text: halfReadMe), repository: repository, artifactPersistenceEnabled: false)
         defer { store.conversationTurnLoop?.cancel() }
         store.newConversation()
         try require(store.sendText("Write a read me as a document.", fromComposer: true), "The message sends")
         if stopped {
-            try await NativeSessionFixture.eventually("The line is held") { store.turnExecutions.values.contains { $0.settlesTo != nil } }
-            try await Task.sleep(for: .milliseconds(100))
+            try await NativeSessionFixture.eventually("The text arrives") { store.selected?.messages.last?.text.hasPrefix("I've emailed") == true }
             if let id = store.selected?.messages.last?.id { store.stopAnswer(id) }
         }
         try await NativeSessionFixture.eventually("The reply ends") { store.turnExecutions.isEmpty && store.selected?.messages.last?.text.isEmpty == false }
         let saved = try repository.messages(conversationID: store.selectedID ?? "").last?.text ?? "-"
-        try require(saved == NativeCompanionPromise.nothingDone && store.activeArtifact == nil,
-                    "A document that isn't whole yet releases nothing at \(stopped ? "a stop" : "a lost connection"): \(saved)")
+        try require(saved.hasPrefix("I've emailed it to everyone.") && saved.hasSuffix("# Site") && store.activeArtifact == nil,
+                    "A document that isn't whole yet stays as written and doesn't open at \(stopped ? "a stop" : "a lost connection"): \(saved)")
     }
 
     static func documentThenNothing(_ end: DocumentThenNothingTransport.End) async throws {
@@ -282,6 +292,72 @@ enum ReplyClaimEveryChatSelftest {
         }
     }
 
+    static func strayCalls() async throws {
+        let header = "vera-artifact id=\"soup\" title=\"Soup\" type=\"markdown\""
+        let garbled = "<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n</function>\n</tool_call>"
+        for text in ["Here it is.<tool_call>:::" + header + "\n" + letterBody + "\n:::", "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::",
+                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>", "Here it is.<tool_call><tool_call>:::" + header + "\n" + letterBody,
+                     "Here it is.\n<tool_call>\n<function=create>\n<parameter=content>\n:::" + header + "\n" + letterBody + "\n:::\n</parameter>\n</function>\n</tool_call>",
+                     "Here it is.\n<tool_call>\n<function=create>\n```" + header + "\n" + letterBody + "\n```\n</function>\n</tool_call>",
+                     "<tool_call>\n<function=x>\nHere it is.\n\n:::" + header + "\n" + letterBody + "\n:::",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=content>\n" + letterBody + "\n</parameter>\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>{\"name\": \"vera-artifact\", \"arguments\": {\"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}}</tool_call>",
+                     "Here it is.<tool_call>\n<function::block::0==>\n:::" + header + "\n" + letterBody + "\n:::\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=content>\n" + letterBody + "\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n<parameter=content>\n" + letterBody,
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n</parameter>\n<parameter=type>\nmarkdown\n" + letterBody + "\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n<parameter=title>\nSoup\n\n" + letterBody,
+                     "Here it is.<tool_call>\n<function=vera-artifact>\n{\"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>{\"name\": \"vera-artifact\", \"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}</tool_call>",
+                     "Here it is.<tool_call>{\"name\": \"vera-artifact\", \"parameters\": {\"title\": \"Soup\", \"content\": \"# Welcome\\n\\nWe meet at nine.\"}}</tool_call>",
+                     "Here it is.<tool_call>\n{\"name\": \"look\", \"arguments\": {}}\n:::" + header + "\n" + letterBody + "\n:::\n</tool_call>",
+                     "Here it is.<tool_call>\n:::" + header + "\n" + letterBody + "\n</tool_call>",
+                     "Here it is.\n:::" + header + "\n" + letterBody + "\n<tool_call>\n<function=x>\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=" + header + ">\n" + letterBody + "\n:::\n</function>\n</tool_call>",
+                     "Here it is.<tool_call>\n<function=" + header + ">" + letterBody + "</function>"] {
+            let read = Artifact.parse(Artifact.closed(NativeStrayCall.removed(text)))
+            try require(read.clean == "Here it is." && read.artifacts.map(\.content) == [letterBody] && read.artifacts[0].title == "Soup", "A document behind a stray tag opens: \(read)")
+            for end in text.indices {
+                let shown = Artifact.parse(Artifact.arriving(NativeStrayCall.removed(String(text[..<end]), arriving: true))).clean
+                try require(!["<", "tool", "function", "parameter", "{", "name"].contains { shown.contains($0) }, "No part of a tag shows while it arrives: \(shown)")
+            }
+        }
+        for (text, left) in [(garbled, ""), ("I'll make it." + garbled, "I'll make it."), ("<tool_call>\n<function=Artifacts>\n<parameter=title>\nSoup", "\n\nSoup"), ("Tips.<tool_call> Start early.", "Tips. Start early."),
+                             ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("<tool_call>{braces} stay", "{braces} stay"),
+                             ("<tool_call>\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n</tool_call>", "\n{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n"),
+                             ("<tool_call>{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n\nThe answer is four.", "{\"name\": \"look\", \"arguments\": {\"q\": \"a\"}\n\nThe answer is four."),
+                             ("<tool_call>{\"name\": \"look\"}\n\nThe answer is four.\n</tool_call>", "\n\nThe answer is four.\n"), ("<tool_call>{\"name\": \"look\"}\nDone", "\nDone"),
+                             ("<function=look>\n<parameter=q>\na\n</parameter>\n</function>\n</tool_call>", ""), ("<tool_call>\n<function=x>\nHere is the answer.", "\n\nHere is the answer."),
+                             ("<tool_call><function=a></function>\nKeep this.\n<tool_call><function=b></function></tool_call> End.", "\nKeep this.\n End.")] {
+            try require(NativeStrayCall.removed(text) == left, "Only the model's own words stay: \(NativeStrayCall.removed(text))")
+        }
+        for same in ["```xml\n" + garbled + "\n```", "The `<tool_call>` tag opens it.", ":::" + header + "\n" + garbled + "\n:::", "Like this:\n\n    <tool_call>\n    <function=x>\n    </tool_call>\n\nDone.", "a < b and <b>bold</b>", "Less than <"] {
+            try require(NativeStrayCall.removed(same) == same, "Quoted tags and other text stay: \(NativeStrayCall.removed(same))")
+        }
+        var cut = Message(role: .assistant, text: "Dig the bed and")
+        for saved in [NativeToolLoop.unfinishedLead, "This answer is unfinished. You can ask a follow-up or retry the answer."] {
+            cut.failure = saved
+            try require(cut.interruptionNote == NativeToolLoop.unfinishedLead, "A reply that breaks off in its own text says so once, below it: \(cut.interruptionNote ?? "-")")
+        }
+        for drops in [true, false] {
+            for broken in ["{\"name\": \"look\", \"arguments\": {\"q\": \"a", "<function=look>\n<parameter=q>\na"] {
+                let loop = NativeToolLoop(transport: BrokenCallTransport(text: "I'll look.\n<tool_call>\n" + broken, drops: drops), registry: NativeToolRegistry(definitions: []))
+                var shown: [String] = []
+                do {
+                    for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Look")], model: "local-model", enabledToolIDs: []) { shown.append(snapshot.content) }
+                } catch is NativeChatClient.ClientError {}
+                try require(!shown.isEmpty && shown.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines) == "I'll look." }, "A reply cut off inside a call shows none of it: \(shown)")
+            }
+        }
+        for place in Place.allCases {
+            let harness = try harness(judged: CompanionTalkBox(0), verdict: { _ in "{\"kind\": \"work\"}" }) { _, _ in Talk.say(garbled) }
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let id = try chat(harness, place)
+            let answer = try await CompanionAskedWorkFixture.send(harness, "Make it.", conversationID: id, typed: true, unfinished: true)
+            try require(answer.text == NativeToolLoop.unfinishedLead && answer.state == .interrupted && answer.interruptionNote == nil, "In \(place.rawValue), a reply that is only a garbled call is an empty one: \(answer.text)")
+        }
+    }
+
     static func openings() async throws {
         let nested = "```vera-artifact title=\"Read me\" type=\"markdown\"\n# Site\n\n```bash\nnpm install\n```\n\nDone.\n```\nAfter."
         let parsed = Artifact.parse(nested)
@@ -307,108 +383,14 @@ enum ReplyClaimEveryChatSelftest {
             try require(Artifact.parse(Artifact.arriving(String(nested[..<end]))).artifacts.isEmpty, "Nothing opens before the document is whole: \(nested[..<end])")
         }
         try require(!Artifact.parse(Artifact.arriving(nested)).artifacts.isEmpty && Artifact.arriving("```\nx\n```") == "```\nx\n```", "A whole document and ordinary code arrive as written")
+        for same in ["Plain text", "Use `vera-artifact` here.", nested, guide, letter(":::", ":::"), ":::vera-artifact title=\"A\"", ":::vera-artifact title=\"A\"\n", "```vera-artifact title=\"A\"\n\n"] {
+            try require(Artifact.closed(same) == same, "Nothing is added where nothing is open: \(Artifact.closed(same))")
+        }
         let line = NativeReplyMatch.line(["Send the letter"])
         let match = NativeReplyMatch(asked: "Write and send it", done: [], notDone: ["Send the letter"], line: line, ask: { _ in "{\"claims\": true}" })
         let kept = try await match.settled(letter(":::", ":::"))
         let replaced = try await match.settled("I've sent the letter.")
         try require(!Artifact.parse(kept).artifacts.isEmpty && kept.hasSuffix(line) && replaced == line, "After a declined action, a document stays and the line goes below it: \(kept)")
-    }
-
-    static func retryRunsTheTool(_ place: Place) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: { $0 == falseSave ? "{\"kind\": \"work\"}" : "{\"kind\": \"outcome\"}" }) { _, messages in
-            if Talk.answered(messages) { return Talk.say(realCheck) }
-            if workRetried(messages) { return Talk.hand([Talk.call("notes_lookup", [:])]) }
-            return Talk.say(falseSave)
-        }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(answer.text == realCheck && answer.toolActivities.contains { $0.toolID == CompanionAskedWorkFixture.notesToolID },
-                    "In \(place.rawValue), a claim with no tool run is retried and the real result is shown: \(answer.text)")
-        try require(!answer.text.contains(falseSave) && judged.value == 1, "In \(place.rawValue), the false claim never shows and is judged once")
-        try require(try CompanionClaimSelftest.references(harness).isEmpty, "In \(place.rawValue), nothing is started on the person's behalf")
-    }
-
-    static func retryStillClaims(_ place: Place) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: { $0 == falseSave ? "{\"kind\": \"work\"}" : "{\"kind\": \"outcome\"}" }) { _, _ in
-            Talk.say(falseSave)
-        }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(answer.text == NativeCompanionPromise.nothingDone && answer.toolActivities.isEmpty,
-                    "In \(place.rawValue), a claim that's still false after one retry shows the companion's line: \(answer.text)")
-        try require(judged.value == 2 && (try CompanionClaimSelftest.references(harness)).isEmpty,
-                    "In \(place.rawValue), it retries once, then stops, and starts nothing: judged \(judged.value)")
-    }
-
-    nonisolated static func kind(_ text: String) -> String {
-        text == falseSave ? "{\"kind\": \"work\"}" : text == willSave ? "{\"kind\": \"promise\"}" : "{\"kind\": \"outcome\"}"
-    }
-
-    static func mixedRetry(_ place: Place, first: String, then: String) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: kind) { _, messages in
-            let retried = workRetried(messages) || messages.contains { $0.content.contains(NativeCompanionPromise.carryOnNote) }
-            return Talk.say(retried ? then : first)
-        }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        let turns = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == save }
-        try require(answer.text == NativeCompanionPromise.nothingDone && judged.value == 2 && turns.count == 2,
-                    "In \(place.rawValue), a claim then a promise, or the other way round, gets one retry in all: \(answer.text), \(turns.count) turns")
-        try require(try CompanionClaimSelftest.references(harness).isEmpty, "In \(place.rawValue), nothing is started after the mixed retry")
-    }
-
-    static func retryFailsAfterClaiming(_ place: Place) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: kind) { _, _ in Talk.say(falseSave) }
-        harness.transport.failAfterStreaming { workRetried($0) }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        try require(harness.store.sendText(save, conversationID: id, fromComposer: true), "The message is accepted")
-        var shown = ""
-        try await NativeSessionFixture.eventually("The failed retry settles in \(place.rawValue)") {
-            let saved = (try? harness.repository.messages(conversationID: id)) ?? []
-            guard let last = saved.last, last.role == .assistant, last.state != .streaming else { return false }
-            shown = last.text
-            return true
-        }
-        try require(shown == NativeCompanionPromise.nothingDone && !shown.contains(falseSave),
-                    "In \(place.rawValue), a retry that streams the claim again and then fails keeps the held line: \(shown)")
-    }
-
-    nonisolated static let couldNot = "I couldn't save it: the folder refused the write."
-
-    static func retryClaimsBesideATool(_ place: Place) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: kind) { _, messages in
-            if Talk.answered(messages) { return Talk.say(couldNot) }
-            if workRetried(messages) {
-                return NativeChatStreamSnapshot(content: falseSave, toolCalls: [Talk.call("write_nowhere", [:])], finishReason: "tool_calls")
-            }
-            return Talk.say(falseSave)
-        }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(!answer.text.contains(falseSave) && answer.text.contains(couldNot),
-                    "In \(place.rawValue), text sent beside a retry's tool call isn't shown, only what follows the tool's result: \(answer.text)")
-    }
-
-    static func retryUnreadable(_ place: Place) async throws {
-        let judged = CompanionTalkBox(0)
-        let harness = try harness(judged: judged, verdict: { _ in judged.value == 1 ? "{\"kind\": \"work\"}" : "not json" }) { _, _ in
-            Talk.say(falseSave)
-        }
-        defer { harness.store.conversationTurnLoop?.cancel() }
-        let id = try chat(harness, place)
-        let answer = try await CompanionAskedWorkFixture.send(harness, save, conversationID: id, typed: true)
-        try require(answer.text == NativeCompanionPromise.nothingDone,
-                    "In \(place.rawValue), an unreadable verdict on the retry keeps the held line: \(answer.text)")
     }
 
     static func realChange(_ place: Place) async throws {
