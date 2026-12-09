@@ -19,6 +19,11 @@ struct DocumentStyledText {
     static let rule = NSColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1)
     static let codeShade = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.95, alpha: 1)
     static let numbered = NSTextList.MarkerFormat(rawValue: "{decimal}.")
+    static let numberedParen = NSTextList.MarkerFormat(rawValue: "{decimal})")
+
+    static func isNumbered(_ format: NSTextList.MarkerFormat) -> Bool {
+        format == numbered || format == numberedParen
+    }
     static let checked = "\u{2611}"
     static let unchecked = "\u{2610}"
     static let extensions = ["autolink", "strikethrough", "tagfilter", "tasklist", "table"]
@@ -47,7 +52,23 @@ struct DocumentStyledText {
     private var keepID = 0
 
     init(source: String) {
-        lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { Array($0.utf8) }
+        var found: [[UInt8]] = []
+        var current: [UInt8] = []
+        var previous: UInt8 = 0
+        for byte in source.utf8 {
+            if byte == 10 {
+                if previous != 13 { found.append(current) }
+                current = []
+            } else if byte == 13 {
+                found.append(current)
+                current = []
+            } else {
+                current.append(byte)
+            }
+            previous = byte
+        }
+        found.append(current)
+        lines = found
     }
 
     static func make(_ markdown: String) -> NSAttributedString {
@@ -63,7 +84,9 @@ struct DocumentStyledText {
         var builder = DocumentStyledText(source: markdown)
         builder.blocks(of: root)
         if builder.out.length > 0, builder.out.string.hasSuffix("\n") {
-            builder.out.deleteCharacters(in: NSRange(location: builder.out.length - 1, length: 1))
+            let style = builder.out.attribute(.paragraphStyle, at: builder.out.length - 1, effectiveRange: nil) as? NSParagraphStyle
+            let structural = style.map { !$0.textLists.isEmpty || $0.textBlocks.contains { $0 is NSTextTableBlock } } ?? false
+            if !structural { builder.out.deleteCharacters(in: NSRange(location: builder.out.length - 1, length: 1)) }
         }
         return builder.out
     }
@@ -138,7 +161,9 @@ struct DocumentStyledText {
             quotes.removeLast()
         case "list":
             let ordered = cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
-            let list = NSTextList(markerFormat: ordered ? Self.numbered : (lists.count % 2 == 0 ? .disc : .circle), options: 0)
+            let paren = cmark_node_get_list_delim(node) == CMARK_PAREN_DELIM
+            let format: NSTextList.MarkerFormat = ordered ? (paren ? Self.numberedParen : Self.numbered) : (lists.count % 2 == 0 ? .disc : .circle)
+            let list = NSTextList(markerFormat: format, options: 0)
             let start = ordered ? Int(cmark_node_get_list_start(node)) : 1
             list.startingItemNumber = start
             lists.append(ListLevel(list: list, tight: cmark_node_get_list_tight(node) != 0, next: start))
@@ -147,7 +172,7 @@ struct DocumentStyledText {
             if lists.isEmpty, quotes.isEmpty { spaceAfterLastParagraph(6) }
         case "item", "tasklist":
             guard var level = lists.popLast() else { blocks(of: node); return }
-            let ordered = level.list.markerFormat == Self.numbered
+            let ordered = Self.isNumbered(level.list.markerFormat)
             let written = writtenNumber(node) ?? level.next
             let number = ordered && written > level.next ? written : level.next
             var marker = level.list.marker(forItemNumber: number)

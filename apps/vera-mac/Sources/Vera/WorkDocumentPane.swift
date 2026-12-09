@@ -154,12 +154,19 @@ extension ChatStore {
 struct WorkDocumentPane: View {
     let document: WorkDocument
     var fills = false
+    var opened: OpenWorkDocument? = nil
     let onClose: () -> Void
     var downloads = DocumentDownloadFlow(choose: DocumentDownloadFlow.chooseDestination)
     @Environment(\.renderSafe) private var renderSafe
     @StateObject private var notices = DocumentDownloadNotices()
 
     static let downloadTitle = "Download"
+
+    var downloadKey: String {
+        guard let opened else { return document.id }
+        return [opened.conversationID, opened.referenceID?.uuidString ?? "", opened.artifact?.id ?? "", opened.pane?.uuidString ?? ""]
+            .joined(separator: "|")
+    }
 
     var download: DocumentDownloadContent {
         DocumentDownloadContent(title: document.title, text: document.text, sources: document.sources)
@@ -203,8 +210,8 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
-        .onAppear { notices.show(document: document.id) }
-        .onChange(of: document.id) { notices.show(document: document.id) }
+        .onAppear { notices.show(document: downloadKey) }
+        .onChange(of: downloadKey) { notices.show(document: downloadKey) }
     }
 
     private var downloadMenu: some View {
@@ -227,7 +234,7 @@ struct WorkDocumentPane: View {
         let content = download
         let downloads = downloads
         let announce = !renderSafe
-        notices.show(document: document.id)
+        notices.show(document: downloadKey)
         Task { await notices.begin(format, content, flow: downloads, announce: announce) }
     }
 

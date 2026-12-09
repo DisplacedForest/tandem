@@ -136,12 +136,6 @@ struct DocumentDownloadPanel: Equatable {
     static func make(_ format: DocumentDownloadFormat, fileName: String, directory: URL?) -> DocumentDownloadPanel {
         DocumentDownloadPanel(fileName: fileName, directory: directory, types: [type(format)])
     }
-
-    static func named(_ url: URL, _ format: DocumentDownloadFormat) -> URL {
-        let found = url.pathExtension.lowercased()
-        let accepted = format == .markdown ? ["md", "markdown"] : [format.fileExtension]
-        return accepted.contains(found) ? url : url.appendingPathExtension(format.fileExtension)
-    }
 }
 
 struct DocumentDownloadFlow {
@@ -166,8 +160,7 @@ struct DocumentDownloadFlow {
     func begin(_ format: DocumentDownloadFormat, _ content: DocumentDownloadContent,
                fileName: String? = nil, directory: URL? = nil) async -> ArtifactExportNotice? {
         let name = fileName ?? DocumentDownload.fileName(title: content.title, format: format)
-        guard let picked = choose(DocumentDownloadPanel.make(format, fileName: name, directory: directory)) else { return nil }
-        let destination = DocumentDownloadPanel.named(picked, format)
+        guard let destination = choose(DocumentDownloadPanel.make(format, fileName: name, directory: directory)) else { return nil }
         let outcome = await run(format, content, to: destination, paper: DocumentDownload.paper())
         return Self.notice(outcome, title: content.title, format: format, destination: destination)
     }

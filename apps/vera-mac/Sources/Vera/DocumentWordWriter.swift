@@ -8,6 +8,7 @@ struct DocumentWordWriter {
 
     private struct Abstract {
         let bullet: String?
+        let close: String
         let start: Int
     }
 
@@ -167,7 +168,7 @@ struct DocumentWordWriter {
             var lvls = ""
             for level in 0..<9 {
                 let format = abstract.bullet == nil ? "decimal" : "bullet"
-                let label = abstract.bullet.map(Self.escape) ?? "%\(level + 1)."
+                let label = abstract.bullet.map(Self.escape) ?? "%\(level + 1)\(abstract.close)"
                 let indent = Self.twips(CGFloat(level + 1) * DocumentStyledText.listStep)
                 lvls += """
                 <w:lvl w:ilvl="\(level)"><w:start w:val="\(abstract.start)"/><w:numFmt w:val="\(format)"/>\
@@ -197,9 +198,10 @@ struct DocumentWordWriter {
         if let known = listAbstract[key] {
             abstract = known
         } else {
-            let bullet: String? = list.markerFormat == DocumentStyledText.numbered
+            let bullet: String? = DocumentStyledText.isNumbered(list.markerFormat)
                 ? nil : (list.markerFormat == .circle ? "\u{25E6}" : "\u{2022}")
-            abstracts.append(Abstract(bullet: bullet, start: list.startingItemNumber))
+            let close = list.markerFormat == DocumentStyledText.numberedParen ? ")" : "."
+            abstracts.append(Abstract(bullet: bullet, close: close, start: list.startingItemNumber))
             abstract = abstracts.count - 1
             listAbstract[key] = abstract
         }
@@ -255,11 +257,20 @@ struct DocumentWordWriter {
 
     private mutating func table(_ table: NSTextTable, _ cells: [(NSRange, NSParagraphStyle, NSTextTableBlock)]) -> String {
         let columns = max(1, table.numberOfColumns)
-        let width = Self.twips(paper.width - margin * 2)
+        var inset = table.width(for: .margin, edge: .minX)
+        if let first = cells.first {
+            for block in first.1.textBlocks where !(block is NSTextTableBlock) {
+                inset += block.width(for: .margin, edge: .minX)
+                if block.width(for: .border, edge: .minX) > 0 { inset += 12 }
+            }
+        }
+        let width = Self.twips(max(72, paper.width - margin * 2 - inset))
         let border = Self.hex(DocumentStyledText.rule) ?? "999999"
         let edges = ["top", "left", "bottom", "right", "insideH", "insideV"]
             .map { "<w:\($0) w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"\(border)\"/>" }.joined()
-        var out = "<w:tbl><w:tblPr><w:tblW w:w=\"\(width)\" w:type=\"dxa\"/><w:tblBorders>\(edges)</w:tblBorders>"
+        var out = "<w:tbl><w:tblPr><w:tblW w:w=\"\(width)\" w:type=\"dxa\"/>"
+        if inset > 0 { out += "<w:tblInd w:w=\"\(Self.twips(inset))\" w:type=\"dxa\"/>" }
+        out += "<w:tblBorders>\(edges)</w:tblBorders>"
         out += "<w:tblLayout w:type=\"autofit\"/><w:tblCellMar><w:top w:w=\"60\" w:type=\"dxa\"/><w:left w:w=\"80\" w:type=\"dxa\"/>"
         out += "<w:bottom w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"80\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>"
         out += String(repeating: "<w:gridCol w:w=\"\(width / columns)\"/>", count: columns) + "</w:tblGrid>"
@@ -305,7 +316,7 @@ struct DocumentWordWriter {
                     hanging = DocumentStyledText.listStep
                 } else {
                     let written = text.attribute(.documentListNumber, at: rest.location, effectiveRange: nil) as? Int
-                    let id = numberID(for: style.textLists[level], level: level, number: written)
+                    let id = numberID(for: style.textLists[style.textLists.count - 1], level: level, number: written)
                     numbering = "<w:numPr><w:ilvl w:val=\"\(level)\"/><w:numId w:val=\"\(id)\"/></w:numPr>"
                     listed = true
                 }
@@ -314,7 +325,8 @@ struct DocumentWordWriter {
         var borders = ""
         var shade: String?
         var blockIndent: CGFloat = 0
-        for block in style.textBlocks where !(block is NSTextTableBlock) {
+        let inCell = Self.cell(style) != nil
+        for block in style.textBlocks where !(block is NSTextTableBlock) && !inCell {
             blockIndent += block.width(for: .margin, edge: .minX)
             if block.width(for: .border, edge: .minX) > 0 {
                 borders += "<w:left w:val=\"single\" w:sz=\"16\" w:space=\"8\" w:color=\"\(Self.hex(DocumentStyledText.rule) ?? "999999")\"/>"

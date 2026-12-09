@@ -72,12 +72,12 @@ struct ContentView: View {
                 .accessibilityHidden(documentFills)
                 .overlay {
                     if documentFills, let document {
-                        WorkDocumentPane(document: document, fills: true, onClose: store.closeWorkDocument)
+                        WorkDocumentPane(document: document, fills: true, opened: store.openWorkDocument, onClose: store.closeWorkDocument)
                     }
                 }
                 if let document, let width = paneWidth {
                     Divider()
-                    WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
+                    WorkDocumentPane(document: document, opened: store.openWorkDocument, onClose: store.closeWorkDocument).frame(width: width)
                 } else if document != nil {
                     EmptyView()
                 } else if store.showCanvas, chatSection {

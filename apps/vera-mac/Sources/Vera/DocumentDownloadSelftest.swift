@@ -240,7 +240,8 @@ enum DocumentDownloadSelftest {
             let key = "\(numID)|\(level)"
             let number = counters[key].map { $0 + 1 } ?? start
             counters[key] = number
-            items.append(WordItem(text: text, marker: format == "decimal" ? "\(number)." : label, level: level))
+            items.append(WordItem(text: text, marker: format == "decimal" ? label.replacingOccurrences(of: "%\(level + 1)", with: "\(number)") : label,
+                                  level: level))
         }
         return items
     }
@@ -502,16 +503,94 @@ enum DocumentDownloadSelftest {
                   && markdownPanel.types[0].preferredFilenameExtension == "md",
                   "The save dialog allows only the chosen format's type, got \(markdownPanel.types)")
         try check(wordPanel.types[0].preferredFilenameExtension == "docx", "The Word type keeps the docx extension")
-        try check(DocumentDownloadPanel.named(out.appendingPathComponent("Plan"), .word).lastPathComponent == "Plan.docx"
-                  && DocumentDownloadPanel.named(out.appendingPathComponent("Plan.md"), .markdown).lastPathComponent == "Plan.md"
-                  && DocumentDownloadPanel.named(out.appendingPathComponent("Plan.markdown"), .markdown).lastPathComponent == "Plan.markdown",
-                  "A name without the extension gets it")
-        let bare = out.appendingPathComponent("Bare plan")
+        let picked = out.appendingPathComponent("Picked plan")
         var seen: DocumentDownloadPanel?
-        let bareNotice = await DocumentDownloadFlow(choose: { panel in seen = panel; return bare }).begin(.pdf, repaired)
-        try check(seen?.types == [.pdf] && bareNotice?.message == "Saved \"Costs\" as \"Bare plan.pdf\"."
-                  && manager.fileExists(atPath: out.appendingPathComponent("Bare plan.pdf").path) && !manager.fileExists(atPath: bare.path),
-                  "A name returned without an extension is saved with it, got \(String(describing: bareNotice?.message))")
+        let pickedNotice = await DocumentDownloadFlow(choose: { panel in seen = panel; return picked }).begin(.pdf, repaired)
+        try check(seen?.types == [.pdf] && pickedNotice?.isSaved == true && manager.fileExists(atPath: picked.path)
+                  && !manager.fileExists(atPath: out.appendingPathComponent("Picked plan.pdf").path),
+                  "The file is written to exactly the place the save dialog returned")
+    }
+
+    static func cellParagraphs(_ text: NSAttributedString) -> [NSTextTableBlock] {
+        var found: [NSTextTableBlock] = []
+        let string = text.string as NSString
+        var location = 0
+        while location < string.length {
+            let range = string.paragraphRange(for: NSRange(location: location, length: 0))
+            location = NSMaxRange(range)
+            if let style = text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle,
+               let cell = DocumentWordWriter.cell(style) {
+                found.append(cell)
+            }
+        }
+        return found
+    }
+
+    static func thirdReview(root: URL, out: URL, locked: URL) async throws {
+        let emptyCell = DocumentDownloadContent(title: "Beds", text: "# Beds\n\n| Bed | Crop |\n| --- | --- |\n| North | |\n", sources: [])
+        let emptyStyled = DocumentDownload.styled(emptyCell)
+        let styledCells = cellParagraphs(emptyStyled)
+        try check(styledCells.count == 4 && styledCells.last?.startingRow == 1 && styledCells.last?.startingColumn == 1,
+                  "A table ending in an empty cell keeps that cell, found \(styledCells.count)")
+        guard let emptyLaid = DocumentPDFRenderer.lay(emptyStyled, paper: DocumentDownload.letter) else { throw Failure(description: "The table lays out") }
+        try check(cellParagraphs(emptyLaid.storage).count == 4, "The PDF keeps the empty last cell")
+        let emptyBody = xml(try unzip(try await offMain(.word, emptyCell), in: root), "word/document.xml")
+        try check(emptyBody.components(separatedBy: "<w:tc>").count - 1 == 4, "The Word file keeps the empty last cell")
+
+        let crlf = DocumentDownloadContent(title: "Weather", text: "# Weather\r\n\r\nRain [1], wind [3] and frost [7].\r\n", sources: [
+            PulseSource(n: 1, title: "Rain outlook", url: "https://example.org/rain"),
+            PulseSource(n: 3, title: "Wind outlook", url: "https://example.com/wind"),
+            PulseSource(n: 7, title: "Frost outlook", url: "https://example.net/frost"),
+        ])
+        let crlfItems = try wordItems(try unzip(try await offMain(.word, crlf), in: root))
+        let crlfWord = ["Rain outlook", "Wind outlook", "Frost outlook"].map { item(crlfItems, $0)?.marker ?? "none" }
+        try check(crlfWord == ["1.", "3.", "7."], "In Word, CRLF text keeps sources 1, 3 and 7, got \(crlfWord)")
+        let crlfStyled = DocumentDownload.styled(crlf)
+        let crlfPDF = ["Rain outlook", "Wind outlook", "Frost outlook"].map { styledMarker(crlfStyled, before: $0) ?? "none" }
+        try check(crlfPDF == ["1.", "3.", "7."], "In the PDF, CRLF text keeps sources 1, 3 and 7, got \(crlfPDF)")
+
+        let paren = DocumentDownloadContent(title: "Steps", text: "# Steps\n\n1) Measure\n2) Choose\n", sources: [])
+        let parenItems = try wordItems(try unzip(try await offMain(.word, paren), in: root))
+        let parenWord = ["Measure", "Choose"].map { item(parenItems, $0)?.marker ?? "none" }
+        let parenStyled = DocumentDownload.styled(paren)
+        let parenPDF = ["Measure", "Choose"].map { styledMarker(parenStyled, before: $0) ?? "none" }
+        try check(parenWord == ["1)", "2)"] && parenPDF == ["1)", "2)"], "A list written with parentheses keeps them, got \(parenWord) and \(parenPDF)")
+
+        var deep = ""
+        for level in 0..<10 { deep += String(repeating: "  ", count: level) + "- level \(level)\n" }
+        deep += "\n" + String(repeating: "  ", count: 10) + "3. deepest\n"
+        let deepItems = try wordItems(try unzip(try await offMain(.word, DocumentDownloadContent(title: "Deep", text: deep, sources: [])), in: root))
+        try check(item(deepItems, "deepest")?.marker == "3." && item(deepItems, "deepest")?.level == 8,
+                  "In Word, a list nested past nine levels keeps its own numbering, got \(String(describing: item(deepItems, "deepest")?.marker))")
+
+        let quoted = DocumentDownloadContent(title: "Quote", text: "> Before the table.\n>\n> | A | B |\n> | --- | --- |\n> | x | y |\n", sources: [])
+        let quotedBody = xml(try unzip(try await offMain(.word, quoted), in: root), "word/document.xml")
+        let tableXML = quotedBody.range(of: "<w:tbl>").flatMap { start in
+            quotedBody.range(of: "</w:tbl>").map { String(quotedBody[start.lowerBound..<$0.upperBound]) }
+        } ?? ""
+        try check(!tableXML.isEmpty && !tableXML.contains("pBdr") && !tableXML.contains("<w:ind ") && tableXML.contains("<w:tblInd"),
+                  "In Word, a table in a quote has plain cells and sits indented with the quote")
+
+        let opened = OpenWorkDocument(referenceID: UUID(), artifact: nil, conversationID: "c")
+        let writing = WorkDocument(id: opened.referenceID?.uuidString ?? "", title: "Plan", text: "# Plan\n", sources: [], finished: false, status: "")
+        let finished = WorkDocument(id: "artifact-plan", title: "Plan", text: "# Plan\n\nDone.\n", sources: [], finished: true, status: "")
+        let writingKey = WorkDocumentPane(document: writing, opened: opened, onClose: {}).downloadKey
+        let finishedKey = WorkDocumentPane(document: finished, opened: opened, onClose: {}).downloadKey
+        let otherKey = WorkDocumentPane(document: finished, opened: OpenWorkDocument(referenceID: UUID(), artifact: nil, conversationID: "c"),
+                                        onClose: {}).downloadKey
+        try check(writingKey == finishedKey && writingKey != otherKey, "The open document keeps one key from writing to finished")
+        let slow = DocumentDownloadFlow(choose: { _ in locked }, convert: { (format, content, paper) throws(DocumentDownloadError) -> Data in
+            Thread.sleep(forTimeInterval: 0.4)
+            return try DocumentDownload.data(format, content, paper: paper)
+        })
+        let notices = DocumentDownloadNotices()
+        notices.show(document: writingKey)
+        let pending = Task { await notices.begin(.word, DocumentDownloadContent(title: "Plan", text: writing.text, sources: []), flow: slow, announce: false) }
+        try await Task.sleep(for: .milliseconds(100))
+        notices.show(document: finishedKey)
+        await pending.value
+        try check(notices.notice?.isSaved == false && notices.notice?.canChooseLocation == true,
+                  "A save started while the document was written still shows its result after it finishes")
     }
 
     static func run() async throws {
@@ -706,6 +785,7 @@ enum DocumentDownloadSelftest {
         try await pane(content, out: out, locked: lockedDestination)
         try await review(root: root, out: out, pdf: pdf)
         try await secondReview(root: root, out: out)
+        try await thirdReview(root: root, out: out, locked: lockedDestination)
         print("document downloads: Markdown, PDF \(pdf.pageCount)p, Word, long PDF \(longDocument.pageCount)p, \(words) words OK")
     }
 }
