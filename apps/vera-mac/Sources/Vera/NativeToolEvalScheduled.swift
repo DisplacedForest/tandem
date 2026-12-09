@@ -88,7 +88,7 @@ enum NativeToolEvalScheduled {
         if built != nil { relay.attach(store) }
         guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService,
               let engine = built ?? store.nativeTaskLocalEngine else {
-            observation.setupError = "the work engine could not be made"
+            observation.setupError = "the work could not be set up"
             return observation
         }
         if built != nil {
