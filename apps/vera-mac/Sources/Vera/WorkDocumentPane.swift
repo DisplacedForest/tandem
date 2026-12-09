@@ -155,12 +155,19 @@ struct WorkDocumentPane: View {
     let document: WorkDocument
     var fills = false
     var opened: OpenWorkDocument? = nil
+    var downloadsShown = false
     let onClose: () -> Void
     var downloads = DocumentDownloadFlow(choose: DocumentDownloadFlow.chooseDestination)
     @Environment(\.renderSafe) private var renderSafe
+    @Environment(\.documentDownloadsShown) private var shotDownloads
     @StateObject private var notices = DocumentDownloadNotices()
+    @State private var showingDownloads = false
 
     static let downloadTitle = "Download"
+
+    static func drawsDownloads(asked: Bool, renderSafe: Bool, text: String) -> Bool {
+        asked && renderSafe && !text.isEmpty
+    }
 
     var downloadKey: String {
         guard let opened else { return document.id }
@@ -210,24 +217,34 @@ struct WorkDocumentPane: View {
         .safeReportContent()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(document.title)
+        .overlay(alignment: .topTrailing) {
+            if Self.drawsDownloads(asked: downloadsShown || shotDownloads, renderSafe: renderSafe, text: document.text) {
+                DocumentDownloadList { _ in }
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                    .padding(.top, 60)
+                    .padding(.trailing, 10)
+            }
+        }
         .onAppear { notices.show(document: downloadKey) }
         .onChange(of: downloadKey) { notices.show(document: downloadKey) }
     }
 
     private var downloadMenu: some View {
-        Menu {
-            ForEach(DocumentDownloadFormat.allCases, id: \.self) { format in
-                Button(format.title) { begin(format) }
-            }
-        } label: {
+        Button { showingDownloads.toggle() } label: {
             Image(systemName: "square.and.arrow.down").font(.system(size: 13))
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help(Self.downloadTitle)
         .accessibilityLabel(Self.downloadTitle)
+        .popover(isPresented: $showingDownloads, arrowEdge: .bottom) {
+            DocumentDownloadList { format in
+                showingDownloads = false
+                begin(format)
+            }
+        }
     }
 
     private func begin(_ format: DocumentDownloadFormat) {
@@ -326,5 +343,58 @@ final class DocumentDownloadNotices: ObservableObject {
             self.notice = nil
             self.dismissal = nil
         }
+    }
+}
+
+struct DocumentDownloadList: View {
+    let choose: (DocumentDownloadFormat) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(DocumentDownloadFormat.allCases, id: \.self) { format in
+                DocumentDownloadRow(format: format) { choose(format) }
+            }
+        }
+        .padding(8)
+        .frame(width: 320)
+    }
+}
+
+struct DocumentDownloadRow: View {
+    let format: DocumentDownloadFormat
+    let action: () -> Void
+    @State private var hovering = false
+
+    static func label(_ format: DocumentDownloadFormat) -> String { "\(format.title), \(format.detail)" }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(format.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                    Text(format.detail).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "square.and.arrow.down").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Theme.surfaceHover : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(Self.label(format))
+    }
+}
+
+private struct DocumentDownloadsShownKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var documentDownloadsShown: Bool {
+        get { self[DocumentDownloadsShownKey.self] }
+        set { self[DocumentDownloadsShownKey.self] = newValue }
     }
 }

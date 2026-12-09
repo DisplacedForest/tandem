@@ -14,6 +14,7 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let downloadsFlag = "--downloads"
     static let copyName = "saved.sqlite"
 
     struct Refused: Error, CustomStringConvertible {
@@ -31,6 +32,7 @@ enum SavedRunShot {
         let stores: [String]
         let conversation: String?
         let pane: Bool
+        var downloads = false
     }
 
     struct Saved {
@@ -163,7 +165,8 @@ enum SavedRunShot {
             sources.append(source)
         }
         let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
-        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag))
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag),
+                       downloads: arguments.contains(downloadsFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -372,6 +375,7 @@ enum SavedRunShot {
                             height: size.height, transcript: saved.messages, width: size.width)
         let content = AnyView(shot
             .environment(\.renderSafe, true)
+            .environment(\.documentDownloadsShown, request.downloads)
             .environmentObject(store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)

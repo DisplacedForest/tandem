@@ -2,15 +2,23 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum DocumentDownloadFormat: String, CaseIterable, Sendable {
-    case markdown
-    case pdf
     case word
+    case pdf
+    case markdown
 
     var title: String {
         switch self {
         case .markdown: return "Markdown"
         case .pdf: return "PDF"
         case .word: return "Word"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .word: return "Editable .docx document"
+        case .pdf: return "Document for printing and sharing"
+        case .markdown: return "Plain-text .md file"
         }
     }
 

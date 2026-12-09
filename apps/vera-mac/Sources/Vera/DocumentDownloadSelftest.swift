@@ -121,16 +121,7 @@ enum DocumentDownloadSelftest {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".download") }
     }
 
-    static func menuLabels(_ element: Any) -> [String] {
-        guard let object = element as? NSObject else { return [] }
-        var found: [String] = []
-        if MenuAccessSelftest.role(object) == NSAccessibility.Role.menuButton.rawValue {
-            found.append((MenuAccessSelftest.send(object, "accessibilityHelp") as? String) ?? "")
-        }
-        return found + MenuAccessSelftest.children(object).flatMap(menuLabels)
-    }
-
-    static func paneMenus(_ pane: WorkDocumentPane, store: ChatStore, config: ConfigStore) -> [String] {
+    static func paneControls(_ pane: WorkDocumentPane, store: ChatStore, config: ConfigStore) -> (buttons: [String], menus: Int) {
         let root = pane.environmentObject(store).environmentObject(config).frame(width: 640, height: 240)
         let hosting = NSHostingView(rootView: root)
         hosting.frame = NSRect(x: 0, y: 0, width: 640, height: 240)
@@ -141,10 +132,15 @@ enum DocumentDownloadSelftest {
         window.displayIfNeeded()
         MenuAccessSelftest.settle()
         hosting.layoutSubtreeIfNeeded()
-        let labels = menuLabels(window)
+        let buttons = buttonElements(window).map { element -> String in
+            let label = (MenuAccessSelftest.send(element, "accessibilityLabel") as? String) ?? ""
+            let help = (MenuAccessSelftest.send(element, "accessibilityHelp") as? String) ?? ""
+            return label.isEmpty ? help : label
+        }
+        let menus = MenuAccessSelftest.pressableMenus(window)
         window.orderOut(nil)
         window.contentView = nil
-        return labels
+        return (buttons, menus)
     }
 
     static func pane(_ content: DocumentDownloadContent, out: URL, locked: URL) async throws {
@@ -167,16 +163,15 @@ enum DocumentDownloadSelftest {
         let disk = EndpointEditorFixtureDisk()
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { disk.contents },
                                  nativeMCP: NativeMCPManager(servers: []), writeConfiguration: { disk.contents = $0 })
-        let wideMenus = paneMenus(pane, store: store, config: config)
-        try check(wideMenus == [WorkDocumentPane.downloadTitle], "The pane has one menu, its tooltip Download, beside Close, found \(wideMenus)")
-        try check(paneMenus(WorkDocumentPane(document: stopped, fills: true, onClose: {}), store: store, config: config)
-                  == [WorkDocumentPane.downloadTitle], "The narrow pane has the Download menu")
         let plain = WorkDocument(id: "p", title: "Planting plan", text: "# Planting plan\n\nText.", sources: [], finished: true, status: "")
-        let paneButtons = MenuAccessSelftest.buttons(WorkDocumentPane(document: plain, onClose: {}), store: store, config: config)
-        try check(paneButtons == 1, "Download is a menu, and Close stays the one button, found \(paneButtons)")
+        let wide = paneControls(WorkDocumentPane(document: plain, onClose: {}), store: store, config: config)
+        try check(wide.buttons == [WorkDocumentPane.downloadTitle, WorkDocument.closeTitle] && wide.menus == 0,
+                  "The pane has a Download button beside Close and no menu, found \(wide)")
+        let narrow = paneControls(WorkDocumentPane(document: plain, fills: true, onClose: {}), store: store, config: config)
+        try check(narrow.buttons.contains(WorkDocumentPane.downloadTitle) && narrow.menus == 0, "The narrow pane has the Download button, found \(narrow)")
         let empty = WorkDocument(id: "e", title: content.title, text: "", sources: [], finished: false, status: "Writing the first section.")
-        try check(paneMenus(WorkDocumentPane(document: empty, onClose: {}), store: store, config: config).isEmpty,
-                  "A document with no saved text has no Download menu")
+        try check(!paneControls(WorkDocumentPane(document: empty, onClose: {}), store: store, config: config).buttons.contains(WorkDocumentPane.downloadTitle),
+                  "A document with no saved text has no Download button")
 
         let savedNotice = DocumentDownloadFlow.notice(.saved(fileName: "Greenhouse heating plan.pdf"), title: content.title,
                                                       format: .pdf, destination: out.appendingPathComponent("Greenhouse heating plan.pdf"))
@@ -593,6 +588,42 @@ enum DocumentDownloadSelftest {
                   "A save started while the document was written still shows its result after it finishes")
     }
 
+    static func buttonElements(_ element: Any) -> [NSObject] {
+        guard let object = element as? NSObject else { return [] }
+        var found: [NSObject] = []
+        if MenuAccessSelftest.role(object) == NSAccessibility.Role.button.rawValue,
+           object.responds(to: NSSelectorFromString("accessibilityPerformPress")) {
+            found.append(object)
+        }
+        return found + MenuAccessSelftest.children(object).flatMap(buttonElements)
+    }
+
+    static func listRows() throws {
+        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+        let previous = NSApplication.shared.accessibilityAttributeValue(enhanced) ?? false
+        NSApplication.shared.accessibilitySetValue(true, forAttribute: enhanced)
+        defer { NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced) }
+        var chosen: [DocumentDownloadFormat] = []
+        let hosting = NSHostingView(rootView: DocumentDownloadList { chosen.append($0) })
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 220)
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 320, height: 220), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        hosting.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        MenuAccessSelftest.settle()
+        hosting.layoutSubtreeIfNeeded()
+        let rows = buttonElements(window)
+        let labels = rows.map { (MenuAccessSelftest.send($0, "accessibilityLabel") as? String) ?? "" }
+        if let first = rows.first { _ = first.perform(NSSelectorFromString("accessibilityPerformPress")) }
+        MenuAccessSelftest.settle()
+        window.orderOut(nil)
+        window.contentView = nil
+        try check(labels == ["Word, Editable .docx document", "PDF, Document for printing and sharing", "Markdown, Plain-text .md file"],
+                  "The download list is three buttons, Word, PDF, Markdown, each named with its line, found \(labels)")
+        try check(chosen == [.word], "Pressing the first row chooses Word, got \(chosen)")
+    }
+
     static func run() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory
@@ -605,7 +636,15 @@ enum DocumentDownloadSelftest {
         }
         let content = DocumentDownloadContent(title: "Greenhouse heating plan", text: sample, sources: sources)
 
-        try check(DocumentDownloadFormat.allCases.map(\.title) == ["Markdown", "PDF", "Word"], "The formats read Markdown, PDF, Word in that order")
+        try check(DocumentDownloadFormat.allCases.map(\.title) == ["Word", "PDF", "Markdown"], "The formats read Word, PDF, Markdown in that order")
+        try check(DocumentDownloadFormat.allCases.map(\.detail) == ["Editable .docx document", "Document for printing and sharing", "Plain-text .md file"],
+                  "Each format has its one line")
+        try listRows()
+        try check(WorkDocumentPane.drawsDownloads(asked: true, renderSafe: true, text: "# Plan")
+                  && !WorkDocumentPane.drawsDownloads(asked: true, renderSafe: false, text: "# Plan")
+                  && !WorkDocumentPane.drawsDownloads(asked: false, renderSafe: true, text: "# Plan")
+                  && !WorkDocumentPane.drawsDownloads(asked: true, renderSafe: true, text: ""),
+                  "The open download list is drawn in the pane only for a picture, never in the app")
         try check(DocumentDownload.fileName(title: "Greenhouse: plan/2026?", format: .pdf) == "Greenhouse plan 2026.pdf",
                   "A file name drops characters the file system can't take, got \(DocumentDownload.fileName(title: "Greenhouse: plan/2026?", format: .pdf))")
         try check(DocumentDownload.fileName(title: "  ", format: .word) == "Document.docx", "An empty title falls back to Document")
