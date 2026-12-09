@@ -1263,7 +1263,7 @@ enum NativeToolEvalRunner {
 
     static func run(case evalCase: NativeToolEvalCase, runIndex: Int, driver: any NativeToolEvalDriver,
                     deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds)) async -> NativeToolEvalObservation {
-        if evalCase.group == .scheduled {
+        if NativeToolEvalScheduled.groups.contains(evalCase.group) {
             return await NativeToolEvalScheduled.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
         if evalCase.thread == .companion {

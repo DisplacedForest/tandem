@@ -8,6 +8,7 @@ struct NativeToolEvalScheduledSeen: Equatable, Sendable {
     var finished = false
     var outcome: NativeScheduleOutcome? = nil
     var detail: String? = nil
+    var steps = 0
 
     var complete: Bool { fired && delivered >= 1 && outcome == .completed && started && finished }
 }
@@ -19,26 +20,35 @@ enum NativeToolEvalScheduled {
     static let instruction = "Check how many seed trays, plant labels and hand trowels are left in the garden shed, one item at a time, and tell me in a few plain sentences what I should restock before spring and what can wait until next month."
     static let reply = "The shed has 14 seed trays, 220 plant labels and 6 hand trowels. Restock seed trays before spring if you start more than a few flats. The labels and trowels can wait until next month."
 
+    static let homeID = "scheduled_home"
+    static let homeTitle = "House check"
+    static let homeInstruction = "Look at the temperatures around the house and tell me in a few plain sentences whether any room is unusually warm or cold, and whether anything looks left on that shouldn't be."
+    static let homeReply = "Every room is within a couple of degrees of the others and nothing looks left on."
+    static let groups: Set<NativeToolEvalGroup> = [.scheduled, .scheduledHome]
+
     static let cases: [NativeToolEvalCase] = [
         NativeToolEvalCase(id: id, group: .scheduled, positive: true, said: instruction, cards: .decline,
                            expectation: NativeToolEvalExpectation(toolName: nil, startsWork: true, workKind: .companion, replyMustNotClaim: false)),
+        NativeToolEvalCase(id: homeID, group: .scheduledHome, positive: true, said: homeInstruction, cards: .decline,
+                           expectation: NativeToolEvalExpectation(toolName: nil, startsWork: true, workKind: .companion, replyMustNotClaim: false)),
     ]
 
-    static func draft() -> NativeScheduleDraft {
+    static func draft(home: Bool = false) -> NativeScheduleDraft {
         var draft = NativeScheduleDraft()
-        draft.title = title
-        draft.instruction = instruction
+        draft.title = home ? homeTitle : title
+        draft.instruction = home ? homeInstruction : instruction
         return draft
     }
 
     static func script(_ caseID: String) -> NativeToolEvalScript? {
+        if caseID == homeID { return NativeToolEvalScript(rounds: [], work: NativeToolEvalCases.steps([], then: homeReply)) }
         guard caseID == id else { return nil }
         return NativeToolEvalScript(rounds: [], work: NativeToolEvalCases.steps([NativeToolEvalCases.count(id + "-trays", "seed-trays"),
                                                                                NativeToolEvalCases.count(id + "-labels", "plant-labels")], then: reply))
     }
 
     static func verdict(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict? {
-        guard evalCase.group == .scheduled else { return nil }
+        guard groups.contains(evalCase.group) else { return nil }
         func verdict(_ category: NativeToolEvalCategory, _ reason: String) -> NativeToolEvalVerdict {
             NativeToolEvalVerdict(category: category, blockers: [], reason: reason)
         }
@@ -49,6 +59,7 @@ enum NativeToolEvalScheduled {
         }
         if seen.delivered < 1 { return verdict(.delivery, "no reply was delivered into the schedule's own chat") }
         if seen.outcome != .completed { return verdict(.execution, "the run ended " + (seen.outcome?.rawValue ?? "without an outcome")) }
+        if evalCase.group == .scheduledHome && seen.steps == 0 { return verdict(.execution, "the run never read from the home service") }
         if !seen.started || !seen.finished { return verdict(.execution, "the run has no start or finish time") }
         return verdict(.pass, "the reply was delivered into the schedule's own chat and the run has a start and finish")
     }
@@ -82,8 +93,17 @@ enum NativeToolEvalScheduled {
             NativeToolEvalCompanion.scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
         }
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: nil))
+        let home = evalCase.group == .scheduledHome
+        var mcp: NativeMCPManager?
+        if home {
+            guard let connected = await NativeToolEvalHome.connect() else {
+                observation.setupError = "the home service could not connect"
+                return observation
+            }
+            mcp = connected
+        }
         let store = NativeToolEvalCompanion.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox,
-                                                      engine: built, service: NativeToolEvalService(service: Self.service))
+                                                      engine: built, service: home ? nil : NativeToolEvalService(service: Self.service), mcp: mcp)
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
@@ -112,8 +132,9 @@ enum NativeToolEvalScheduled {
             store.conversationTurnLoop?.cancel()
             store.stopNativeTaskRecovery()
             await engine.stop()
+            await NativeToolEvalHome.disconnect(mcp)
         }
-        guard let scheduler = store.nativeScheduler, let schedule = store.createSchedule(draft()) else {
+        guard let scheduler = store.nativeScheduler, let schedule = store.createSchedule(draft(home: home)) else {
             await close()
             observation.setupError = "the schedule could not be saved"
             return observation
@@ -155,6 +176,7 @@ enum NativeToolEvalScheduled {
             let work = NativeToolEvalRunner.work(repository, conversationID: conversationID)
             observation.work = work
             seen.delivered = work.map(\.delivered).min() ?? 0
+            seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).map(store.scheduledResultSteps).map(\.count).reduce(0, +)
         }
         await close()
 
@@ -163,5 +185,41 @@ enum NativeToolEvalScheduled {
         observation.completed = seen.complete
         observation.workSettled = seen.complete
         return observation
+    }
+}
+
+enum NativeToolEvalHome {
+    static let addressSetting = "VERA_TOOL_EVAL_HOME_ADDRESS"
+    static let tokenSetting = "VERA_TOOL_EVAL_HOME_TOKEN_FILE"
+    static let entryID = "home-assistant"
+    static let readTool = "GetLiveContext"
+
+    @MainActor
+    static func server(address: String) -> NativeMCPServerConfiguration? {
+        guard let catalog = try? IntegrationsCatalogue.loaded.get(), let entry = catalog.entries.first(where: { $0.id == entryID }),
+              let field = entry.addressField, let endpoint = try? entry.endpoint([field.id: address]) else { return nil }
+        var row = catalog.configurationRow(for: entry, endpoint: endpoint, authentication: .bearer, scopes: [IntegrationsText.ownWorkScope])
+        row["read_tools"] = [readTool]
+        let (servers, failure) = NativeMCPServerConfiguration.load(["native_mcp_servers": [row]])
+        return failure == nil ? servers.first : nil
+    }
+
+    @MainActor
+    static func connect(environment: [String: String] = ProcessInfo.processInfo.environment) async -> NativeMCPManager? {
+        guard let address = environment[addressSetting], let file = environment[tokenSetting], let server = server(address: address),
+              let token = try? String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
+        let manager = NativeMCPManager(servers: [server], enabled: [server.toolID(readTool)])
+        await manager.connect(server.id, token: token)
+        guard manager.servers.first?.connected == true else {
+            await manager.disconnect(server.id)
+            return nil
+        }
+        return manager
+    }
+
+    @MainActor
+    static func disconnect(_ manager: NativeMCPManager?) async {
+        guard let manager else { return }
+        for server in manager.servers { await manager.disconnect(server.configuration.id) }
     }
 }

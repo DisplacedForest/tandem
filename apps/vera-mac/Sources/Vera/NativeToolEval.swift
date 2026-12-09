@@ -37,6 +37,7 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case services
     case removed
     case scheduled
+    case scheduledHome = "scheduled-home"
 
     var usesServices: Bool { self == .services || self == .removed }
 }

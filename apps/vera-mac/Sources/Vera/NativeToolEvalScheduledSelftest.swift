@@ -9,6 +9,19 @@ extension NativeToolEval {
         try require(NativeToolEvalLampHouse.refusal([NativeToolEvalLampHouse.savedConditionFlag, "--group", "scheduled"]) != nil
                     && NativeToolEvalForced.groups(["scheduled"]) != .groups([.ruledOut]),
                     "scheduled: the services saved condition and forced attempts refuse the group")
+        typealias H = NativeToolEvalHome
+        try require(!liveGroups.contains(.scheduledHome) && NativeToolEvalCases.ready([.scheduledHome], live: true).map(\.id) == [S.homeID],
+                    "scheduled home: the group runs only when named, with its one case")
+        let home = await H.server(address: "http://homeassistant.local:8123/api/mcp")
+        try require(home?.readTools == [H.readTool] && home?.actTools.isEmpty == true && home?.scopes == [IntegrationsText.ownWorkScope]
+                    && home?.authentication == .bearer && home?.name == "Home Assistant",
+                    "scheduled home: the service is the catalog's home entry, reachable only by scheduled work, with one read and nothing that changes: \(String(describing: home.map { ($0.readTools, $0.actTools, $0.scopes, $0.authentication, $0.name) }))")
+        let entries = await MainActor.run { (try? IntegrationsCatalogue.loaded.get())?.entries ?? [] }
+        try require(home.map { server in entries.first { $0.matches(server) }?.icon } == "home_assistant.png",
+                    "scheduled home: the steps carry the catalog's own icon")
+        let unset = await H.connect(environment: [:])
+        try require(unset == nil && S.draft(home: true).instruction == S.homeInstruction,
+                    "scheduled home: without an address and a token file nothing connects")
         let draft = S.draft()
         try require(draft.owner == .conversation && draft.workerType == NativeSchedule.companionWorkerType
                     && { if case .daily = draft.cadence { true } else { false } }()
@@ -53,7 +66,7 @@ extension NativeToolEval {
             try? FileManager.default.removeItem(at: kept)
         }
         try require(NativeToolEvalKeptStore.choose([NativeToolEvalKeptStore.flag, kept.path]) == nil, "scheduled: the kept store folder is accepted")
-        let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: S.cases, runs: 1, revision: "fixture", preferences: false)
+        let outcome = await evaluate(driver: NativeToolEvalFixtureDriver(), cases: S.cases.filter { $0.group == .scheduled }, runs: 1, revision: "fixture", preferences: false)
         guard let result = outcome.report.results.first, let seen = outcome.observations[S.id + "#1"]?.scheduled,
               let conversationID = seen.conversationID else {
             throw NativeToolEvalError.check("scheduled: the fixture run reported its run and chat")
