@@ -676,8 +676,10 @@ struct NativeRunStep: Codable, Equatable, Hashable, Sendable {
     var tool: String
     var line: String
     var service: String? = nil
+    var subject: String? = nil
 
     var isCommand: Bool { tool == NativeCommandTools.toolID }
+    var shown: String { subject.map { line + " \"" + $0 + "\"" } ?? line }
 
     static func made(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> NativeRunStep {
         if definition.id == NativeCommandTools.toolID, case .string(let command)? = arguments["command"] {
@@ -688,8 +690,7 @@ struct NativeRunStep: Codable, Equatable, Hashable, Sendable {
         if let service = definition.serviceName, let split = definition.title.range(of: ": ") {
             base = RuleRows.readableTool(String(definition.title[split.upperBound...]), service: service)
         }
-        let line = NativeCompanionWorker.subject(arguments).map { base + ": " + $0 } ?? base
-        return NativeRunStep(tool: definition.id, line: line, service: definition.serviceName)
+        return NativeRunStep(tool: definition.id, line: base, service: definition.serviceName, subject: NativeCompanionWorker.subject(arguments))
     }
 }
 

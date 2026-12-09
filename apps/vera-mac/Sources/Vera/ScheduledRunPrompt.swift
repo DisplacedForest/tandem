@@ -149,7 +149,24 @@ enum ScheduledRunSteps {
     }
 
     static func line(_ row: ScheduledRunStepRow) -> String {
-        row.count > 1 ? "\(row.step.line) \u{00B7} \(row.count) calls" : row.step.line
+        row.count > 1 ? "\(row.step.shown) \u{00B7} \(row.count) calls" : row.step.shown
+    }
+
+    static func lead(_ steps: [NativeRunStep]) -> NativeRunStep? {
+        steps.first { $0.service != nil } ?? steps.first { !$0.isCommand } ?? steps.first
+    }
+
+    static func builtInIcon(_ tool: String) -> InterfaceIcon {
+        switch tool {
+        case NativeCommandTools.toolID: return .terminal
+        case NativeWebTools.searchToolID: return .search
+        case NativeWebTools.fetchToolID: return .link
+        case NativeWebTools.researchToolID: return .research
+        case NativeFolderTools.toolID: return .folder
+        case NativeImageTools.toolID: return .image
+        case "apple-reminders": return .reminders
+        default: return .tool
+        }
     }
 
     static func listed(_ names: [String]) -> String {
@@ -176,7 +193,7 @@ enum ScheduledRunSteps {
                 if !services.contains(service) { services.append(service) }
                 continue
             }
-            let shown = name(step.tool) ?? String(step.line.split(separator: ":", maxSplits: 1).first ?? Substring(step.line))
+            let shown = name(step.tool) ?? step.line
             let lowered = shown.prefix(1).lowercased() + shown.dropFirst()
             if !tools.contains(lowered) { tools.append(lowered) }
         }
@@ -190,24 +207,38 @@ enum ScheduledRunSteps {
     }
 }
 
+enum ScheduledRunLook {
+    static let size = ConversationMetrics.bodySize
+    static let muted = Color(light: "#8B8B8B", dark: "#828282")
+    static let rule = Color(light: "#E6E6E6", dark: "#292929")
+    static let headerGap = (2.59 - 1.19) * size
+    static let stepGap = (2.31 - 1.19) * size
+    static let after = (2.79 - 1.19) * size - 8
+    static let summaryIcon = 0.98 * size
+    static let stepIcon = 0.91 * size
+    static let summaryText = 1.68 * size
+    static let stepLead = 1.75 * size
+    static let stepText = 3.36 * size
+    static let ruleLead = 0.52 * size
+    static let chevron = 0.6 * size
+    static let chevronGap = 0.45 * size
+}
+
 struct ScheduledRunStepIcon: View {
+    let step: NativeRunStep
     let icon: String?
-    var command = false
+    let size: CGFloat
 
     var body: some View {
         Group {
-            if command {
-                InterfaceIconView(icon: .terminal, size: InterfaceIconSize.small)
-                    .foregroundStyle(Theme.warmTextSecondary)
-                    .frame(width: 16, height: 16)
-            } else if let icon {
-                IntegrationsEntryIcon(name: icon, size: 16)
+            if step.service != nil, let icon {
+                IntegrationsEntryIcon(name: icon, size: size)
             } else {
-                InterfaceIconView(icon: .done, size: InterfaceIconSize.small)
-                    .foregroundStyle(Theme.warmTextSecondary)
-                    .frame(width: 16, height: 16)
+                InterfaceIconView(icon: step.service != nil ? .plugins : ScheduledRunSteps.builtInIcon(step.tool), size: size)
+                    .foregroundStyle(ScheduledRunLook.muted)
             }
         }
+        .frame(width: size, height: size)
     }
 }
 
@@ -221,57 +252,66 @@ struct ScheduledRunWorkedLine: View {
     @State private var listOpen: Bool?
     @State private var hovering = false
 
+    private typealias Look = ScheduledRunLook
     private var isOpen: Bool { open ?? startsOpen }
     private var isListOpen: Bool { listOpen ?? listStartsOpen }
 
-    private var worked: some View {
-        Text(NativeScheduleClock.worked(seconds))
+    private func chevron(_ down: Bool) -> some View {
+        Image(systemName: down ? "chevron.down" : "chevron.right")
+            .font(.system(size: Look.chevron, weight: .medium))
+            .frame(width: Look.chevron, height: Look.chevron)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if steps.isEmpty {
-                worked
+                Text(NativeScheduleClock.worked(seconds))
             } else {
                 Button { open = !isOpen } label: {
-                    HStack(spacing: 6) {
-                        worked
-                        Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold))
+                    HStack(spacing: Look.chevronGap) {
+                        Text(NativeScheduleClock.worked(seconds))
+                        chevron(isOpen)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if isOpen, let summary = ScheduledRunSteps.summary(steps) {
+                if isOpen, let summary = ScheduledRunSteps.summary(steps), let lead = ScheduledRunSteps.lead(steps) {
                     Button { listOpen = !isListOpen } label: {
-                        HStack(spacing: 8) {
-                            ScheduledRunStepIcon(icon: icon(steps.first?.service), command: steps.first?.isCommand == true)
-                            Text(summary)
-                            if isListOpen || hovering {
-                                Image(systemName: isListOpen ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold))
-                            }
+                        HStack(spacing: 0) {
+                            ScheduledRunStepIcon(step: lead, icon: icon(lead.service), size: Look.summaryIcon)
+                                .frame(width: Look.summaryText, alignment: .leading)
+                            Text(summary).lineLimit(1)
+                            chevron(isListOpen).padding(.leading, Look.chevronGap).opacity(isListOpen || hovering ? 1 : 0)
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering = $0 }
+                    .padding(.top, Look.headerGap)
                     if isListOpen {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: Look.stepGap) {
                             ForEach(Array(ScheduledRunSteps.grouped(steps).enumerated()), id: \.offset) { _, row in
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    ScheduledRunStepIcon(icon: icon(row.step.service), command: row.step.isCommand)
+                                HStack(spacing: 0) {
+                                    ScheduledRunStepIcon(step: row.step, icon: icon(row.step.service), size: Look.stepIcon)
+                                        .frame(width: Look.stepText - Look.stepLead, alignment: .leading)
                                     Text(ScheduledRunSteps.line(row)).lineLimit(1).truncationMode(.tail)
                                 }
                             }
                         }
-                        .padding(.leading, 14)
-                        .overlay(alignment: .leading) { Rectangle().fill(Theme.hairline).frame(width: 1) }
-                        .padding(.leading, 7)
+                        .padding(.leading, Look.stepLead)
+                        .overlay(alignment: .topLeading) {
+                            Rectangle().fill(Look.rule).frame(width: 1)
+                                .padding(.vertical, -2)
+                                .padding(.leading, Look.ruleLead)
+                        }
+                        .padding(.top, Look.stepGap)
                     }
                 }
             }
         }
-        .font(.system(size: ConversationMetrics.metaSize))
-        .foregroundStyle(Theme.warmTextSecondary)
+        .font(.system(size: Look.size))
+        .foregroundStyle(Look.muted)
+        .padding(.bottom, Look.after)
     }
 }
 

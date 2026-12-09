@@ -24,12 +24,13 @@ enum ScheduledRunChatSelftest {
     static func steps() throws {
         let require = NativeTaskFixture.require
         let drive = NativeRunStep.made(tool("mcp_drive", "Google Drive: Get document", service: "Google Drive"), ["title": .string("Purchasing workflow")])
-        try require(drive == NativeRunStep(tool: "mcp_drive", line: "Get document: Purchasing workflow", service: "Google Drive"),
+        try require(drive == NativeRunStep(tool: "mcp_drive", line: "Get document", service: "Google Drive", subject: "Purchasing workflow")
+                    && drive.shown == "Get document \"Purchasing workflow\"",
                     "A service step keeps its short line and its service, without the service name in front: \(drive)")
         let search = NativeRunStep.made(tool(NativeWebTools.searchToolID, "Search the web"), ["query": .string("frost dates")])
-        try require(search.line == "Search the web: frost dates" && search.service == nil, "A built-in step reads like the step in an ordinary chat")
+        try require(search.shown == "Search the web \"frost dates\"" && search.service == nil, "A built-in step reads like the step in an ordinary chat")
         let command = NativeRunStep.made(tool(NativeCommandTools.toolID, "Run a command"), ["command": .string("cat notes.md\n| head -3")])
-        try require(command.isCommand && command.line == "cat notes.md | head -3", "A command step is its command text on one line: \(command.line)")
+        try require(command.isCommand && command.shown == "cat notes.md | head -3", "A command step is its command text on one line: \(command.line)")
 
         let json = #"{"steps":[{"tool":"mcp_drive","line":"Get document","service":"Google Drive"}]}"#
         let decoded = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: Data(json.utf8))
@@ -42,8 +43,8 @@ enum ScheduledRunChatSelftest {
 
         let shop = NativeRunStep(tool: "mcp_shop", line: "GraphQL Query", service: "Shopify")
         let rows = ScheduledRunSteps.grouped([drive, shop, shop, drive, command])
-        try require(rows.map(ScheduledRunSteps.line) == ["Get document: Purchasing workflow", "GraphQL Query \u{00B7} 2 calls",
-                                                          "Get document: Purchasing workflow", "cat notes.md | head -3"],
+        try require(rows.map(ScheduledRunSteps.line) == ["Get document \"Purchasing workflow\"", "GraphQL Query \u{00B7} 2 calls",
+                                                          "Get document \"Purchasing workflow\"", "cat notes.md | head -3"],
                     "Repeats in a row merge, others stay apart: \(rows.map(ScheduledRunSteps.line))")
         try require(ScheduledRunSteps.summary([drive, shop, command]) == "Used Google Drive and Shopify integrations, ran commands",
                     "The summary reads like the screenshot: \(ScheduledRunSteps.summary([drive, shop, command]) ?? "-")")
@@ -54,6 +55,10 @@ enum ScheduledRunChatSelftest {
         try require(ScheduledRunSteps.summary([command]) == "Ran commands" && ScheduledRunSteps.summary([]) == nil,
                     "Only commands, or nothing at all")
         try require(ScheduledRunSteps.listed(["A", "B", "C"]) == "A, B and C", "Three names")
+        try require(ScheduledRunSteps.lead([command, search, drive]) == drive && ScheduledRunSteps.lead([command, search]) == search
+                    && ScheduledRunSteps.lead([command]) == command, "The summary carries the first service's icon, else a tool's, else the command's")
+        let icons = [command, search].map { ScheduledRunSteps.builtInIcon($0.tool) }
+        try require(icons == [.terminal, .search] && !icons.contains(.done), "Steps never show a check mark: \(icons)")
 
         let store = ChatStore()
         let reference = try OngoingWorkFixture.reference(conversationID: "scheduled-run-chat", title: "Shed check", workerType: "companion",
