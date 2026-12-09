@@ -169,7 +169,7 @@ enum NativeTaskDelivery {
     }
 
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
-                              now: Date = Date()) -> Message? {
+                              scheduleChat: Bool = false, now: Date = Date()) -> Message? {
         guard snapshot.state.isTerminal, snapshot.state != .canceled,
               (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot)) != nil else { return nil }
         let id = reference.id.uuidString
@@ -177,7 +177,7 @@ enum NativeTaskDelivery {
         let requestTitle = shownTitle(reference.request.title)
         if snapshot.state == .failed {
             let text = failureText(snapshot: snapshot, workerType: workerType, subject: subject(reference: reference, snapshot: snapshot),
-                                   scheduled: reference.request.scheduleID != nil)
+                                   scheduled: reference.request.scheduleID != nil, ownWords: scheduleChat)
             if let unfinished = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
                 var message = delivered(text: "", kind: NativeDeliveredMessage.result,
                                         delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
@@ -284,11 +284,12 @@ enum NativeTaskDelivery {
         return first.lowercased() + rest
     }
 
-    static func failureText(snapshot: NativeTaskSnapshot, workerType: String, subject: String? = nil, scheduled: Bool = false) -> String {
+    static func failureText(snapshot: NativeTaskSnapshot, workerType: String, subject: String? = nil, scheduled: Bool = false,
+                            ownWords: Bool = false) -> String {
         if let report = snapshot.result?.report.trimmingCharacters(in: .whitespacesAndNewlines), !report.isEmpty {
             let sources = (try? NativeTaskProjection.displaySources(snapshot.result?.sources ?? [])) ?? []
             let lead = NativeCompanionWorker.stoppedShortFallback
-            let unfinished = snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason && !report.hasPrefix(lead)
+            let unfinished = !ownWords && snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason && !report.hasPrefix(lead)
             return linked(unfinished ? lead + "\n\n" + report : report, sources: sources)
         }
         let opening: String
@@ -592,8 +593,10 @@ extension LocalChatRepository {
             if snapshot.state.isTerminal {
                 let scheduled = try String.fetchOne(db, sql: "SELECT content_type FROM messages WHERE id = ?",
                     arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
+                let scheduleChat = try scheduled && String.fetchOne(db, sql: "SELECT origin_type FROM conversations WHERE id = ?",
+                    arguments: [conversationID]) == ChatStore.scheduleOriginType
                 guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,
-                                                                   scheduled: scheduled, now: now) else { return [] }
+                                                                   scheduled: scheduled, scheduleChat: scheduleChat, now: now) else { return [] }
                 message = built
                 kind = NativeDeliveredMessage.result
             } else {

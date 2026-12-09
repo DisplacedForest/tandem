@@ -101,6 +101,15 @@ extension ChatStore {
 }
 
 enum TranscriptVisibility {
+    static func shows(_ message: Message, in conversation: Conversation?) -> Bool {
+        scheduledPrompt(message, in: conversation) || shows(message)
+    }
+
+    static func scheduledPrompt(_ message: Message, in conversation: Conversation?) -> Bool {
+        message.contentType == .runOrigin && message.role == .user && conversation?.originType == ChatStore.scheduleOriginType
+            && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func shows(_ message: Message) -> Bool {
         if message.contentType == .runOrigin { return message.role == .assistant && !message.displayBlocks.isEmpty }
         guard message.role == .assistant, message.state == .complete else { return true }

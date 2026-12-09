@@ -36,6 +36,8 @@ enum SavedRunShot {
     struct Saved {
         let conversation: Conversation?
         let references: [NativeTaskReference]
+        var runStarts: [String: Date] = [:]
+        var runEnds: [String: Date] = [:]
     }
 
     struct Prepared {
@@ -252,7 +254,9 @@ enum SavedRunShot {
                 throw Refused(description: "The saved run in \(path) has no conversation \(id), so no picture was drawn.")
             }
             conversation.messages = try repository.messages(conversationID: id)
-            return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id))
+            let schedules = NativeScheduleStore(database: repository.database)
+            return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id),
+                         runStarts: (try? schedules.runStarts()) ?? [:], runEnds: (try? schedules.runEnds()) ?? [:])
         } catch let refused as Refused {
             throw refused
         } catch {
@@ -334,11 +338,13 @@ enum SavedRunShot {
         }
         let references = loaded.references
         store.nativeTaskReferences = references
+        store.scheduleRunStarts = loaded.runStarts
+        store.scheduleRunEnds = loaded.runEnds
         if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
         let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
         if request.view == chat {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
-                                                    updatedAt: saved.updatedAt), at: 0)
+                                                    updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
             store.section = .chat
         } else {
             store.dotProfile = NativeDotProfile(state: .active, setupCompleted: true)
