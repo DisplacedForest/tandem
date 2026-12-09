@@ -361,15 +361,6 @@ enum WorkDocumentSelftest {
             try check(shown?.text.contains("Sow in March.") == true && shown?.status.isEmpty == false,
                       "it opens what was written, with the line above the text")
         }
-        if let card {
-            var reasoned = card
-            reasoned.milestone = NativeDocumentWorker.progressTooLargeMessage
-            let words = NativeTaskDelivery.unseenWords("I couldn't finish the planting plan.", card: reasoned)
-            try check(words.hasSuffix(NativeDocumentWorker.progressTooLargeMessage) && words.hasPrefix("I couldn't finish"),
-                      "a reason the card gives is in the words the companion is told: \(words)")
-            try check(NativeTaskDelivery.unseenWords("I couldn't finish the planting plan.", card: card) == "I couldn't finish the planting plan.",
-                      "the usual case isn't said twice")
-        }
         let reasonWork = try NativeTaskDeliverySelftest.work(
             try LocalChatRepository(inMemory: true, artifactDirectory: NativeTaskDeliverySelftest.scratch), workerType: "document", title: "Planting plan")
         let reasonSnapshot = try NativeTaskDeliverySelftest.snapshot(
@@ -380,8 +371,9 @@ enum WorkDocumentSelftest {
         try check(reasonCard?.milestone.hasPrefix(NativeDocumentWorker.progressTooLargeMessage) == true
                   && reasonCard?.milestone.hasSuffix("Saved 2 sections of 3.") == true,
                   "a card that gives a reason still says how much was saved: \(reasonCard?.milestone ?? "none")")
-        try check(reasoned?.delivery?.unseen?.contains(NativeDocumentWorker.progressTooLargeMessage) == true
-                  && reasoned?.delivery?.unseen?.hasPrefix("I couldn't finish") == true,
+        try check(reasoned?.delivery?.unseen == "I couldn't finish the planting plan. I'd written 2 of 3 sections. "
+                  + NativeDocumentWorker.progressTooLargeMessage
+                  && reasoned.map(CompanionPanelView.shownText) == reasoned?.delivery?.unseen,
                   "the reason on the card reaches the companion through the delivered record: \(reasoned?.delivery?.unseen ?? "none")")
         let gapped = try await ended("document", drafts: ["Bed one has lettuce.", " ", "Water at dusk."])
         let gappedHeard = gapped.told.first.map { NativeTurnHistoryMessage($0).text } ?? ""

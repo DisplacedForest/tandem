@@ -148,22 +148,24 @@ enum NativeTaskDelivery {
             .contains { start.hasPrefix($0) }
     }
 
-    static func unseenWords(_ sentence: String, card: NativeTaskCardPresentation) -> String {
-        card.milestone.hasPrefix(NativeTaskProjection.unfinishedWriting) ? sentence : sentence + " " + card.milestone
+    static func unseenWords(_ sentence: String, reason: String) -> String {
+        reason.hasPrefix(NativeTaskProjection.unfinishedWriting) ? sentence : sentence + " " + reason
     }
 
     static func arrivesAsCard(_ message: Message) -> Bool {
         message.delivery?.unseen != nil && message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } }
     }
 
-    static func unfinishedDocumentCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot) -> NativeTaskCardPresentation? {
+    static func unfinishedDocumentCard(reference: NativeTaskReference,
+                                       snapshot: NativeTaskSnapshot) -> (card: NativeTaskCardPresentation, reason: String)? {
         guard snapshot.state == .failed, reference.createRequest.workerType == "document", reference.request.scheduleID == nil,
               WorkDocument.writtenSections(snapshot.checkpoint) > 0 else { return nil }
         guard var card = (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card else { return nil }
+        let reason = card.milestone
         if let saved = NativeTaskProjection.documentProgress(snapshot.checkpoint), !card.milestone.contains(saved) {
             card.milestone += " " + saved
         }
-        return card
+        return (card, reason)
     }
 
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
@@ -176,12 +178,12 @@ enum NativeTaskDelivery {
         if snapshot.state == .failed {
             let text = failureText(snapshot: snapshot, workerType: workerType, subject: subject(reference: reference, snapshot: snapshot),
                                    scheduled: reference.request.scheduleID != nil)
-            if let card = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
+            if let unfinished = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
                 var message = delivered(text: "", kind: NativeDeliveredMessage.result,
                                         delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
                                                                          title: requestTitle ?? "", finished: false,
-                                                                         unseen: unseenWords(text, card: card)), now: now)
-                message.displayBlocks = [.taskCard(card)]
+                                                                         unseen: unseenWords(text, reason: unfinished.reason)), now: now)
+                message.displayBlocks = [.taskCard(unfinished.card)]
                 return message
             }
             return delivered(text: text, kind: NativeDeliveredMessage.result,
