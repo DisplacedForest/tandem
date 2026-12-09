@@ -209,11 +209,11 @@ extension LocalChatRepository: NativeTaskProjectionRepository {
                 displayBlocks: try bytes.map { try JSONDecoder().decode([NativeDisplayBlock].self, from: $0) } ?? [])
             let oldBlocks = envelope.displayBlocks
             let settledBefore = try NativeTaskDelivery.isSettledBefore(db, id: id)
-            let ordinaryChat = try NativeTaskDelivery.showsRunningCard(db, reference: reference)
+            let running = NativeTaskDelivery.showsRunningCard(reference)
             let copies = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical)
             let block = "task:" + id.uuidString
             let shownBefore = oldBlocks.contains { $0.id == block }
-            let shows = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical, ordinaryChat: ordinaryChat,
+            let shows = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical, running: running,
                                                                       shownBefore: shownBefore)
             let artifact = settledBefore ? display.artifact : nil
             envelope.reconcile(card: display.card, artifact: artifact)

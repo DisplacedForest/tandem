@@ -446,11 +446,19 @@ enum CompanionTalkControlFixture {
         try await settle(harness, first, .stopped)
         try await eventually("The other work finishes") { (try? engineRecord(harness, second))??.state == .completed }
         try await eventually("The other work is delivered") { harness.store.deliveredMessageID(for: second.id) != nil }
-        let after = try harness.repository.messages(conversationID: harness.threadID)
-        let stoppedCards = after.flatMap(\.displayBlocks).filter { $0.id == "task:" + first.id.uuidString }
-        let readsStopped = stoppedCards.count == 1 && stoppedCards.allSatisfy { block in
-            if case .taskCard(let card) = block { card.status == .stopped && !card.canCancel } else { false }
+        func stoppedCard(_ messages: [Message]) -> [NativeDisplayBlock] {
+            messages.flatMap(\.displayBlocks).filter { $0.id == "task:" + first.id.uuidString }
         }
+        func readStopped(_ blocks: [NativeDisplayBlock]) -> Bool {
+            blocks.count == 1 && blocks.allSatisfy { block in
+                if case .taskCard(let card) = block { card.status == .stopped && !card.canCancel } else { false }
+            }
+        }
+        try await eventually("The stopped work's card reads stopped") {
+            readStopped(stoppedCard((try? harness.repository.messages(conversationID: harness.threadID)) ?? []))
+        }
+        let stoppedCards = stoppedCard(try harness.repository.messages(conversationID: harness.threadID))
+        let readsStopped = readStopped(stoppedCards)
         try require(harness.store.deliveredMessageID(for: first.id) == nil && readsStopped,
                     "The stopped work posts no result and its one card reads stopped, even though its runner kept going: \(stoppedCards.count)")
         let failed = NativeToolActivity(id: "x", toolID: CompanionTalkTools.toolID, name: CompanionTalkTools.stopName, title: CompanionTalkCopy.stopTitle,

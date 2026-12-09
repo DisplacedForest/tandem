@@ -263,7 +263,7 @@ struct NativeDisplayBlocksView: View {
     }
 
     static func runningCard(_ card: NativeTaskCardPresentation) -> Bool {
-        [.preparing, .queued, .working, .stopping, .stopped].contains(card.status)
+        (card.isDocument || card.scheduled != true) && [.preparing, .queued, .working, .stopping, .stopped, .setAside].contains(card.status)
     }
 
     private func connected(_ card: NativeTaskCardPresentation) -> Bool {

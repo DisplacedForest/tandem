@@ -109,6 +109,9 @@ extension ChatStore {
         }
         let known = Set(references.map(\.id))
         let messages = conversations.first { $0.id == threadID }?.messages ?? []
+        let carded = Set(messages.flatMap(\.displayBlocks).compactMap { block -> String? in
+            if case .taskCard(let card) = block { card.id } else { nil }
+        })
         for (index, reference) in references.enumerated() {
             guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot) else { continue }
             if display.card.status == .needsInput {
@@ -120,7 +123,7 @@ extension ChatStore {
                     ?? runStart[reference.id] ?? .distantPast
                 let type = CompanionCurrentWork.shownWorkerType(reference)
                 let phase = reference.snapshot?.checkpoint.phase
-                take(started, index, carded: reference.request.scheduleID == nil && reference.origin.conversationID == threadID,
+                take(started, index, carded: carded.contains(reference.id.uuidString),
                      CompanionCurrentWork(kind: CompanionCurrentWork.kind(workerType: type, phase: phase),
                                                           words: CompanionCurrentWork.words(workerType: type, phase: phase, title: display.card.title)))
             }

@@ -101,21 +101,21 @@ enum NativeTaskDelivery {
             """, arguments: [id.uuidString, NativeDeliveredMessage.result]) ?? false
     }
 
-    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, ordinaryChat running: Bool = false,
+    static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, running: Bool = false,
                           shownBefore: Bool = false) -> Bool {
-        let ordinaryChat = running && reference.replacedBy == nil
-        guard let snapshot else { return reference.deliveryState == .rejected || ordinaryChat }
-        if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return ordinaryChat }
+        if reference.replacedBy != nil, reference.createRequest.workerType != "document" { return false }
+        guard let snapshot else { return reference.deliveryState == .rejected || running }
+        if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return running }
         switch snapshot.state {
         case .needsDecision, .blocked: return true
         case .completed: return snapshot.result?.stop?.drawable == true
-        case .queued, .running, .paused: return ordinaryChat
-        case .canceled: return ordinaryChat && shownBefore
+        case .queued, .running, .paused: return running
+        case .canceled: return running && shownBefore
         case .failed, .unknown: return false
         }
     }
 
-    static func showsRunningCard(_ db: Database, reference: NativeTaskReference) throws -> Bool {
+    static func showsRunningCard(_ reference: NativeTaskReference) -> Bool {
         reference.request.scheduleID == nil
     }
 

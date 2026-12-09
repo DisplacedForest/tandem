@@ -41,15 +41,16 @@ enum NativeToolEvalKeptStore {
     @discardableResult
     static func keepRunning(_ repository: LocalChatRepository, case id: String, in chosen: URL? = folder, wanted: Bool = whileRunning) -> URL? {
         guard wanted, let chosen, !keptRunning.contains(id), !refuses(chosen) else { return nil }
-        keptRunning.insert(id)
-        var candidate = chosen.appendingPathComponent(fileName(case: id, run: 0).replacingOccurrences(of: "-run-0", with: "-running") + ".sqlite")
+        let base = plainName(id) + "-running"
+        var candidate = chosen.appendingPathComponent(base + ".sqlite")
         var step = 2
         while AppLocations.fileType(candidate.path) != nil {
-            candidate = chosen.appendingPathComponent(fileName(case: id, run: 0).replacingOccurrences(of: "-run-0", with: "-running-\(step)") + ".sqlite")
+            candidate = chosen.appendingPathComponent("\(base)-\(step).sqlite")
             step += 1
         }
         do {
             try repository.database.vacuum(into: candidate.path)
+            keptRunning.insert(id)
             print("tool-eval: kept the conversations of \(id) while its work was running in \(candidate.path)")
             return candidate
         } catch {
@@ -58,10 +59,14 @@ enum NativeToolEvalKeptStore {
         }
     }
 
-    static func fileName(case id: String, run: Int) -> String {
+    static func plainName(_ id: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let plain = String(id.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
-        return "\(plain.isEmpty ? "case" : plain)-run-\(run)"
+        return plain.isEmpty ? "case" : plain
+    }
+
+    static func fileName(case id: String, run: Int) -> String {
+        "\(plainName(id))-run-\(run)"
     }
 
     static func available(in folder: URL, case id: String, run: Int) -> URL {
@@ -77,6 +82,7 @@ enum NativeToolEvalKeptStore {
 
     @discardableResult
     static func keep(_ repository: LocalChatRepository, case id: String, run: Int, in chosen: URL? = folder) -> URL? {
+        keptRunning.remove(id)
         guard let chosen else { return nil }
         guard !refuses(chosen) else {
             print("tool-eval: the conversations of \(id) run \(run) were not kept, because \(chosen.path) is beside or inside the app's real settings or data.")
