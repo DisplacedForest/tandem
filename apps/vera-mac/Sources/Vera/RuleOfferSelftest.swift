@@ -500,7 +500,7 @@ extension SelfTest {
             await store.connect()
             return store
         }
-        func approve(_ store: ChatStore, _ id: String) async throws {
+        func approve(_ store: ChatStore, _ id: String, elsewhere: [ChatStore] = []) async throws {
             store.select(id)
             let count = store.conversations.first { $0.id == id }?.messages.count ?? 0
             guard store.sendText("Run printf hello in the folder", conversationID: id) else { throw NativeTaskFixture.Failure.assertion("The message sends") }
@@ -514,7 +514,10 @@ extension SelfTest {
                 if card, messages.count >= count + 2, messages.last?.state == .complete, store.turnExecutions.isEmpty, store.turnConfirmations.isEmpty { break }
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
-            try require(card, "Each approval shows a card")
+            let messages = store.conversations.first { $0.id == id }?.messages ?? []
+            let latest = messages.dropFirst(count).map { "\($0.role) \($0.state) tools \($0.toolActivities.map { "\($0.state)" }) text \($0.text.prefix(160))" }
+            let turns = store.conversationTurns.filter { $0.conversationID == id }.map { "\($0.state)" }
+            try require(card, "Each approval shows a card: new messages \(latest), turns \(turns), running \(store.turnExecutions.count), cards in the earlier stores \(elsewhere.map { $0.turnConfirmations.count })")
         }
         func waiting(_ store: ChatStore, _ id: String) -> (UUID, NativeRuleOffer)? {
             for message in store.conversations.first(where: { $0.id == id })?.messages ?? [] {
@@ -528,6 +531,7 @@ extension SelfTest {
         guard let id = opened.selectedID else { throw NativeTaskFixture.Failure.assertion("A chat is selected") }
         try await approve(opened, id)
         try await approve(opened, id)
+        opened.suspendsTurnScheduling = true
         opened.conversationTurnLoop?.cancel()
         let second = try await open()
         if second.conversations.first(where: { $0.id == id })?.messages.isEmpty != false {
@@ -537,8 +541,9 @@ extension SelfTest {
             }
         }
         try require(second.grants(for: id).count == 1 && waiting(second, id) == nil, "The chat reopens with its folder and no offer yet")
-        try await approve(second, id)
+        try await approve(second, id, elsewhere: [opened])
         guard waiting(second, id) != nil else { throw NativeTaskFixture.Failure.assertion("The third approval after a relaunch offers") }
+        second.suspendsTurnScheduling = true
         second.conversationTurnLoop?.cancel()
         let third = try await open()
         if let index = third.conversations.firstIndex(where: { $0.id == id }), third.conversations[index].messages.isEmpty {
