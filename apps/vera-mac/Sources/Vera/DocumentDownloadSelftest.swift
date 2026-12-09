@@ -193,7 +193,7 @@ enum DocumentDownloadSelftest {
 
         var offered: [(String, URL?)] = []
         let elsewhere = out.appendingPathComponent("Elsewhere.docx")
-        let another = DocumentDownloadFlow(choose: { name, directory in offered.append((name, directory)); return elsewhere })
+        let another = DocumentDownloadFlow(choose: { panel in offered.append((panel.fileName, panel.directory)); return elsewhere })
         guard let attempt = refused.attempt else { throw Failure(description: "A failed download keeps what was tried") }
         let retried = await another.chooseAnother(attempt, content)
         try check(retried?.isSaved == true && manager.fileExists(atPath: elsewhere.path), "Saving somewhere else writes the file there")
@@ -348,12 +348,12 @@ enum DocumentDownloadSelftest {
         }
         let wideName = DocumentDownload.fileName(title: wide, format: .word)
         let wideDestination = out.appendingPathComponent(wideName)
-        let wideNotice = await DocumentDownloadFlow(choose: { _, _ in wideDestination }).begin(.word, DocumentDownloadContent(title: wide, text: "# Long\n", sources: []))
+        let wideNotice = await DocumentDownloadFlow(choose: { _ in wideDestination }).begin(.word, DocumentDownloadContent(title: wide, text: "# Long\n", sources: []))
         try check(wideNotice?.isSaved == true && manager.fileExists(atPath: wideDestination.path),
                   "A long title saves, got \(String(describing: wideNotice?.message))")
 
         let typed = out.appendingPathComponent(String(repeating: "n", count: 240) + ".md")
-        let typedNotice = await DocumentDownloadFlow(choose: { _, _ in typed }).begin(.markdown, cited)
+        let typedNotice = await DocumentDownloadFlow(choose: { _ in typed }).begin(.markdown, cited)
         try check(typedNotice?.isSaved == true && manager.fileExists(atPath: typed.path) && leftovers(out).isEmpty,
                   "A long name typed in the save dialog saves, got \(String(describing: typedNotice?.message))")
 
@@ -390,7 +390,7 @@ enum DocumentDownloadSelftest {
         try check(seal?.marker == nil && seal?.text.hasPrefix(DocumentStyledText.checked) == true, "A checklist item in Word shows its checkbox alone")
 
         let switching = out.appendingPathComponent("switching.md")
-        let slow = DocumentDownloadFlow(choose: { _, _ in switching }, convert: { (format, content, paper) throws(DocumentDownloadError) -> Data in
+        let slow = DocumentDownloadFlow(choose: { _ in switching }, convert: { (format, content, paper) throws(DocumentDownloadError) -> Data in
             Thread.sleep(forTimeInterval: 0.4)
             return try DocumentDownload.data(format, content, paper: paper)
         })
@@ -403,6 +403,115 @@ enum DocumentDownloadSelftest {
         try check(notices.notice == nil, "A download that finishes after the pane moves to another document shows nothing there")
         await notices.begin(.markdown, cited, flow: slow, announce: false)
         try check(notices.notice?.isSaved == true, "A download on the document still shown says it saved")
+    }
+
+    static func lastLines(_ laid: DocumentPDFRenderer.Laid) -> [(heading: Bool, top: Bool)] {
+        var lines: [(top: CGFloat, end: CGFloat, heading: Bool, first: Bool)] = []
+        let string = laid.storage.string as NSString
+        laid.layout.enumerateLineFragments(forGlyphRange: laid.layout.glyphRange(for: laid.container)) { rect, _, _, glyphs, _ in
+            let character = laid.layout.characterIndexForGlyph(at: glyphs.location)
+            let style = laid.storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle
+            let start = string.paragraphRange(for: NSRange(location: character, length: 0)).location
+            lines.append((rect.minY, rect.maxY, (style?.headerLevel ?? 0) > 0, start == character))
+        }
+        return laid.pages.dropLast().map { page in
+            let last = lines.filter { $0.end <= page.bottom + 0.5 }.max { $0.end < $1.end }
+            let opens = lines.contains { $0.heading && $0.first && abs($0.top - page.bottom) < 0.5 }
+            return (last?.heading ?? false, opens)
+        }
+    }
+
+    static func secondReview(root: URL, out: URL) async throws {
+        let manager = FileManager.default
+
+        let repaired = DocumentDownloadContent(title: "Costs", text: """
+        # Costs
+
+        Heating costs ~$5/night (~$150/month).
+
+        | Source | Seeds |
+        |---|---|
+        | [Seed chart | Garden Seeds](https://example.org/seeds) | Tomato |
+        """, sources: [])
+        let repairedStyled = DocumentDownload.styled(repaired)
+        var struck = false
+        repairedStyled.enumerateAttribute(.strikethroughStyle, in: NSRange(location: 0, length: repairedStyled.length)) { value, _, _ in
+            if (value as? Int ?? 0) != 0 { struck = true }
+        }
+        try check(!struck && repairedStyled.string.contains("~$5/night (~$150/month)"), "Single tildes stay literal in the PDF and Word, as in the pane")
+        let repairedString = repairedStyled.string as NSString
+        let seedRange = repairedString.range(of: "Seed chart | Garden Seeds")
+        let tomatoRange = repairedString.range(of: "Tomato")
+        let seedCell = seedRange.location == NSNotFound ? nil
+            : (repairedStyled.attribute(.paragraphStyle, at: seedRange.location, effectiveRange: nil) as? NSParagraphStyle).flatMap(DocumentWordWriter.cell)
+        let tomatoCell = tomatoRange.location == NSNotFound ? nil
+            : (repairedStyled.attribute(.paragraphStyle, at: tomatoRange.location, effectiveRange: nil) as? NSParagraphStyle).flatMap(DocumentWordWriter.cell)
+        let seedLink = seedRange.location == NSNotFound ? nil : repairedStyled.attribute(.link, at: seedRange.location, effectiveRange: nil) as? URL
+        try check(seedCell?.startingColumn == 0 && tomatoCell?.startingColumn == 1 && seedLink?.absoluteString == "https://example.org/seeds"
+                  && !repairedStyled.string.contains("]("), "A table row with a piped link keeps its cells and link, as in the pane")
+        let repairedBody = xml(try unzip(try await offMain(.word, repaired), in: root), "word/document.xml")
+        try check(!repairedBody.contains("<w:strike/>") && repairedBody.contains("Seed chart | Garden Seeds") && !repairedBody.contains("]("),
+                  "The Word file matches the pane's repaired text")
+        try check(String(decoding: DocumentDownload.markdown(repaired), as: UTF8.self) == repaired.text, "The Markdown keeps the Library's bytes")
+
+        let linked = DocumentDownloadContent(title: "Links", text: """
+        # Links
+
+        See [trusted site](https://trusted.example@evil.example/path), [write to us](mailto:team@example.org), \
+        [nowhere](https:///no-host) and [the guide](https://example.org/guide).
+        """, sources: [])
+        let linkedFolder = try unzip(try await offMain(.word, linked), in: root)
+        let linkedBody = xml(linkedFolder, "word/document.xml")
+        let linkedRelations = xml(linkedFolder, "word/_rels/document.xml.rels")
+        let hyperlinks = linkedBody.components(separatedBy: "<w:hyperlink").count - 1
+        try check(hyperlinks == 1 && linkedRelations.contains("https://example.org/guide") && !linkedRelations.contains("evil.example")
+                  && !linkedRelations.contains("mailto") && !linkedRelations.contains("no-host"),
+                  "In Word only the link the pane would open is a link, found \(hyperlinks)")
+        try check(["trusted site", "write to us", "nowhere", "the guide"].allSatisfy(linkedBody.contains), "In Word refused links stay as their text")
+        guard let linkedPDF = PDFDocument(data: try await offMain(.pdf, linked)) else { throw Failure(description: "The links PDF opens") }
+        let annotations = (0..<linkedPDF.pageCount).flatMap { linkedPDF.page(at: $0)?.annotations ?? [] }.compactMap(\.url)
+        try check(annotations.map(\.absoluteString) == ["https://example.org/guide"], "In the PDF only the link the pane would open is a link, found \(annotations)")
+        try check(["trusted site", "write to us", "nowhere"].allSatisfy((linkedPDF.string ?? "").contains), "In the PDF refused links stay as their text")
+
+        let repeated = DocumentDownloadContent(title: "Steps", text: "# Steps\n\n1. Measure\n1. Choose\n1. Fit\n", sources: [])
+        let repeatedItems = try wordItems(try unzip(try await offMain(.word, repeated), in: root))
+        let repeatedMarkers = ["Measure", "Choose", "Fit"].map { item(repeatedItems, $0)?.marker ?? "none" }
+        try check(repeatedMarkers == ["1.", "2.", "3."], "In Word a list written 1. 1. 1. counts 1, 2, 3, got \(repeatedMarkers)")
+        let repeatedStyled = DocumentDownload.styled(repeated)
+        let repeatedPDF = ["Measure", "Choose", "Fit"].map { styledMarker(repeatedStyled, before: $0) ?? "none" }
+        try check(repeatedPDF == ["1.", "2.", "3."], "In the PDF a list written 1. 1. 1. counts 1, 2, 3, got \(repeatedPDF)")
+
+        var stranded = 0
+        var carried = 0
+        for filler in 40...70 {
+            let lines = (1...filler).map { "Filler line \($0)." }.joined(separator: "\n\n")
+            let text = lines + "\n\n## Stranded heading\n\n### Second heading\n\nBody after the headings.\n\nTail.\n"
+            guard let laid = DocumentPDFRenderer.lay(DocumentStyledText.make(text), paper: DocumentDownload.letter) else { continue }
+            for page in lastLines(laid) {
+                if page.heading { stranded += 1 }
+                if page.top { carried += 1 }
+            }
+        }
+        try check(stranded == 0 && carried > 0, "No PDF page ends with a heading, found \(stranded), \(carried) headings carried over")
+
+        let pdfPanel = DocumentDownloadPanel.make(.pdf, fileName: "Plan.pdf", directory: nil)
+        let wordPanel = DocumentDownloadPanel.make(.word, fileName: "Plan.docx", directory: nil)
+        let markdownPanel = DocumentDownloadPanel.make(.markdown, fileName: "Plan.md", directory: nil)
+        try check(pdfPanel.types == [.pdf] && wordPanel.types.map(\.identifier) == ["org.openxmlformats.wordprocessingml.document"]
+                  && markdownPanel.types.count == 1 && markdownPanel.types[0].conforms(to: .plainText)
+                  && markdownPanel.types[0].preferredFilenameExtension == "md",
+                  "The save dialog allows only the chosen format's type, got \(markdownPanel.types)")
+        try check(wordPanel.types[0].preferredFilenameExtension == "docx", "The Word type keeps the docx extension")
+        try check(DocumentDownloadPanel.named(out.appendingPathComponent("Plan"), .word).lastPathComponent == "Plan.docx"
+                  && DocumentDownloadPanel.named(out.appendingPathComponent("Plan.md"), .markdown).lastPathComponent == "Plan.md"
+                  && DocumentDownloadPanel.named(out.appendingPathComponent("Plan.markdown"), .markdown).lastPathComponent == "Plan.markdown",
+                  "A name without the extension gets it")
+        let bare = out.appendingPathComponent("Bare plan")
+        var seen: DocumentDownloadPanel?
+        let bareNotice = await DocumentDownloadFlow(choose: { panel in seen = panel; return bare }).begin(.pdf, repaired)
+        try check(seen?.types == [.pdf] && bareNotice?.message == "Saved \"Costs\" as \"Bare plan.pdf\"."
+                  && manager.fileExists(atPath: out.appendingPathComponent("Bare plan.pdf").path) && !manager.fileExists(atPath: bare.path),
+                  "A name returned without an extension is saved with it, got \(String(describing: bareNotice?.message))")
     }
 
     static func run() async throws {
@@ -573,19 +682,19 @@ enum DocumentDownloadSelftest {
 
         var offered: [String] = []
         let before = try manager.contentsOfDirectory(atPath: out.path).sorted()
-        let cancelled = DocumentDownloadFlow(choose: { name, _ in offered.append(name); return nil })
+        let cancelled = DocumentDownloadFlow(choose: { panel in offered.append(panel.fileName); return nil })
         try check(await cancelled.begin(.pdf, content) == nil, "A cancelled dialog returns nothing")
         try check(offered == ["Greenhouse heating plan.pdf"], "The dialog is offered the suggested name, got \(offered)")
         try check(try manager.contentsOfDirectory(atPath: out.path).sorted() == before, "A cancelled dialog writes nothing")
 
         for format in DocumentDownloadFormat.allCases {
             let chosen = out.appendingPathComponent(DocumentDownload.fileName(title: content.title, format: format))
-            let flow = DocumentDownloadFlow(choose: { _, _ in chosen })
+            let flow = DocumentDownloadFlow(choose: { _ in chosen })
             let outcome = await flow.begin(format, content)
             try check(outcome?.isSaved == true && outcome?.message == "Saved \"\(chosen.lastPathComponent)\".", "Choosing a place saves the \(format.title) file, got \(String(describing: outcome))")
             try check(manager.fileExists(atPath: chosen.path), "The \(format.title) file is where the dialog pointed")
         }
-        let blocked = DocumentDownloadFlow(choose: { _, _ in lockedDestination })
+        let blocked = DocumentDownloadFlow(choose: { _ in lockedDestination })
         let blockedNotice = await blocked.begin(.word, content)
         guard case .failed(let blockedAttempt, let blockedProblem) = blockedNotice, blockedProblem == .notAllowed,
               blockedAttempt.source == .document(.word) else {
@@ -596,6 +705,7 @@ enum DocumentDownloadSelftest {
         try check(!manager.fileExists(atPath: lockedDestination.path), "A blocked place leaves no file")
         try await pane(content, out: out, locked: lockedDestination)
         try await review(root: root, out: out, pdf: pdf)
+        try await secondReview(root: root, out: out)
         print("document downloads: Markdown, PDF \(pdf.pageCount)p, Word, long PDF \(longDocument.pageCount)p, \(words) words OK")
     }
 }

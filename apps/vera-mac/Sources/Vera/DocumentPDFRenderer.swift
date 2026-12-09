@@ -133,9 +133,28 @@ enum DocumentPDFRenderer {
     static func paginate(layout: NSLayoutManager, storage: NSTextStorage, container: NSTextContainer,
                          total: CGFloat, height: CGFloat, tops: [(top: CGFloat, line: CGFloat)]) -> [Page] {
         var spans: [(CGFloat, CGFloat)] = []
-        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, _, _ in
+        var ends: [(end: CGFloat, heading: CGFloat?)] = []
+        var headingTops: [Int: CGFloat] = [:]
+        let string = storage.string as NSString
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, glyphs, _ in
             spans.append((rect.minY, rect.maxY))
+            let character = layout.characterIndexForGlyph(at: glyphs.location)
+            var heading: CGFloat?
+            if character < storage.length,
+               let style = storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle, style.headerLevel > 0 {
+                let start = string.paragraphRange(for: NSRange(location: character, length: 0)).location
+                if let known = headingTops[start] {
+                    heading = known
+                } else {
+                    let first = layout.glyphIndexForCharacter(at: start)
+                    let found = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil).minY
+                    headingTops[start] = found
+                    heading = found
+                }
+            }
+            ends.append((rect.maxY, heading))
         }
+        ends.sort { $0.end < $1.end }
         spans.sort { $0.0 < $1.0 }
         var breaks: [CGFloat] = []
         var reach: CGFloat = 0
@@ -173,6 +192,15 @@ enum DocumentPDFRenderer {
             guard low > 0, breaks[low - 1] > top else { return nil }
             return breaks[low - 1]
         }
+        func lastLine(atMost limit: CGFloat) -> (end: CGFloat, heading: CGFloat?)? {
+            var low = 0
+            var high = ends.count
+            while low < high {
+                let mid = (low + high) / 2
+                if ends[mid].end <= limit + 0.5 { low = mid + 1 } else { high = mid }
+            }
+            return low > 0 ? ends[low - 1] : nil
+        }
         var pages: [Page] = []
         var top: CGFloat = 0
         while top < total - 0.5 {
@@ -184,6 +212,10 @@ enum DocumentPDFRenderer {
             var cut = lastBreak(after: top, atMost: limit) ?? limit
             for keep in keeps where keep.0 > top && keep.0 < cut && keep.1 > cut && keep.1 - keep.0 <= height {
                 if let earlier = lastBreak(after: top, atMost: keep.0 + 0.5) { cut = min(cut, earlier) }
+            }
+            while let line = lastLine(atMost: cut), let heading = line.heading, heading > top + 0.5,
+                  let earlier = lastBreak(after: top, atMost: heading + 0.5), earlier < cut {
+                cut = earlier
             }
             pages.append(Page(top: top, bottom: cut))
             top = cut

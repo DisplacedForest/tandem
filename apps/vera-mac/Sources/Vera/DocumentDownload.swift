@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 enum DocumentDownloadFormat: String, CaseIterable, Sendable {
     case markdown
@@ -55,8 +56,12 @@ enum DocumentDownload {
         Data(markdownText(content).utf8)
     }
 
+    static func shown(_ content: DocumentDownloadContent) -> String {
+        MarkdownRepair.apply(markdownText(content))
+    }
+
     static func styled(_ content: DocumentDownloadContent) -> NSAttributedString {
-        DocumentStyledText.make(markdownText(content))
+        DocumentStyledText.make(shown(content))
     }
 
     static func pdf(_ content: DocumentDownloadContent, paper: CGSize = letter) throws(DocumentDownloadError) -> Data {
@@ -115,19 +120,44 @@ enum DocumentDownloadOutcome: Equatable, Sendable {
     case failed(DocumentDownloadError)
 }
 
+struct DocumentDownloadPanel: Equatable {
+    let fileName: String
+    let directory: URL?
+    let types: [UTType]
+
+    static func type(_ format: DocumentDownloadFormat) -> UTType {
+        switch format {
+        case .markdown: return UTType("net.daringfireball.markdown") ?? .plainText
+        case .pdf: return .pdf
+        case .word: return UTType("org.openxmlformats.wordprocessingml.document") ?? .data
+        }
+    }
+
+    static func make(_ format: DocumentDownloadFormat, fileName: String, directory: URL?) -> DocumentDownloadPanel {
+        DocumentDownloadPanel(fileName: fileName, directory: directory, types: [type(format)])
+    }
+
+    static func named(_ url: URL, _ format: DocumentDownloadFormat) -> URL {
+        let found = url.pathExtension.lowercased()
+        let accepted = format == .markdown ? ["md", "markdown"] : [format.fileExtension]
+        return accepted.contains(found) ? url : url.appendingPathExtension(format.fileExtension)
+    }
+}
+
 struct DocumentDownloadFlow {
-    var choose: @MainActor (_ fileName: String, _ directory: URL?) -> URL?
+    var choose: @MainActor (DocumentDownloadPanel) -> URL?
     var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1) }
     var convert: @Sendable (DocumentDownloadFormat, DocumentDownloadContent, CGSize) throws(DocumentDownloadError) -> Data = {
         try DocumentDownload.data($0, $1, paper: $2)
     }
 
     @MainActor
-    static func chooseDestination(fileName: String, directory: URL?) -> URL? {
+    static func chooseDestination(_ settings: DocumentDownloadPanel) -> URL? {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = fileName
+        panel.nameFieldStringValue = settings.fileName
+        panel.allowedContentTypes = settings.types
         panel.canCreateDirectories = true
-        if let directory { panel.directoryURL = directory }
+        if let directory = settings.directory { panel.directoryURL = directory }
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     }
@@ -136,7 +166,8 @@ struct DocumentDownloadFlow {
     func begin(_ format: DocumentDownloadFormat, _ content: DocumentDownloadContent,
                fileName: String? = nil, directory: URL? = nil) async -> ArtifactExportNotice? {
         let name = fileName ?? DocumentDownload.fileName(title: content.title, format: format)
-        guard let destination = choose(name, directory) else { return nil }
+        guard let picked = choose(DocumentDownloadPanel.make(format, fileName: name, directory: directory)) else { return nil }
+        let destination = DocumentDownloadPanel.named(picked, format)
         let outcome = await run(format, content, to: destination, paper: DocumentDownload.paper())
         return Self.notice(outcome, title: content.title, format: format, destination: destination)
     }

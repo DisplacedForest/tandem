@@ -148,7 +148,8 @@ struct DocumentStyledText {
         case "item", "tasklist":
             guard var level = lists.popLast() else { blocks(of: node); return }
             let ordered = level.list.markerFormat == Self.numbered
-            let number = ordered ? (writtenNumber(node) ?? level.next) : level.next
+            let written = writtenNumber(node) ?? level.next
+            let number = ordered && written > level.next ? written : level.next
             var marker = level.list.marker(forItemNumber: number)
             if Self.type(node) == "tasklist" {
                 marker = cmark_gfm_extensions_get_tasklist_item_checked(node) ? Self.checked : Self.unchecked
@@ -346,10 +347,7 @@ struct DocumentStyledText {
 
     static func linkURL(_ node: Node) -> URL? {
         guard let raw = cmark_node_get_url(node) else { return nil }
-        let text = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto"].contains(scheme) else { return nil }
-        return url
+        return NativeResearchReportSafety.destination(String(cString: raw))
     }
 
     private func writtenNumber(_ node: Node) -> Int? {
