@@ -565,6 +565,21 @@ enum DocumentDownloadSelftest {
         } ?? ""
         try check(!tableXML.isEmpty && !tableXML.contains("pBdr") && !tableXML.contains("<w:ind ") && tableXML.contains("<w:tblInd"),
                   "In Word, a table in a quote has plain cells and sits indented with the quote")
+        let deepQuoted = DocumentDownloadContent(title: "Quote", text: "> Outer.\n>\n> > | A | B |\n> > | --- | --- |\n> > | deep | cell |\n", sources: [])
+        for item in [quoted, deepQuoted] {
+            let quotedPDF = PDFDocument(data: try await offMain(.pdf, item))?.string ?? ""
+            try check(quotedPDF.contains("A") && (quotedPDF.contains("x") || quotedPDF.contains("deep")),
+                      "A PDF with a table inside a quote is drawn with its cells")
+            let cells = cellParagraphs(DocumentDownload.styled(item))
+            let styled = DocumentDownload.styled(item)
+            var quoteInCell = false
+            styled.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: styled.length)) { value, _, _ in
+                if let style = value as? NSParagraphStyle, style.textBlocks.contains(where: { $0 is NSTextTableBlock }),
+                   style.textBlocks.contains(where: { !($0 is NSTextTableBlock) }) { quoteInCell = true }
+            }
+            try check(!cells.isEmpty && !quoteInCell && (cells.first?.table.width(for: .margin, edge: .minX) ?? 0) > 0,
+                      "A table cell inside a quote carries only its own block and the table keeps the quote's indent")
+        }
 
         let nestedQuote = DocumentDownloadContent(title: "Quotes", text: "> Outer line.\n>\n> > Inner line.\n> >\n> > ---\n> >\n> > After the rule.\n", sources: [])
         let nestedBody = xml(try unzip(try await offMain(.word, nestedQuote), in: root), "word/document.xml")
@@ -656,6 +671,18 @@ enum DocumentDownloadSelftest {
         return found + MenuAccessSelftest.children(object).flatMap(buttonElements)
     }
 
+    static func labelledTexts(_ element: Any) -> [String] {
+        guard let object = element as? NSObject else { return [] }
+        var found: [String] = []
+        let role = MenuAccessSelftest.role(object)
+        if role != NSAccessibility.Role.button.rawValue, role != NSAccessibility.Role.window.rawValue, !role.isEmpty {
+            let value = (MenuAccessSelftest.send(object, "accessibilityValue") as? String) ?? ""
+            let label = (MenuAccessSelftest.send(object, "accessibilityLabel") as? String) ?? ""
+            found.append(value.isEmpty ? label : value)
+        }
+        return found + MenuAccessSelftest.children(object).flatMap(labelledTexts)
+    }
+
     static func listRows() throws {
         let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
         let previous = NSApplication.shared.accessibilityAttributeValue(enhanced) ?? false
@@ -674,24 +701,105 @@ enum DocumentDownloadSelftest {
         hosting.layoutSubtreeIfNeeded()
         let rows = buttonElements(window)
         let labels = rows.map { (MenuAccessSelftest.send($0, "accessibilityLabel") as? String) ?? "" }
+        let texts = labelledTexts(window)
         if let first = rows.first { _ = first.perform(NSSelectorFromString("accessibilityPerformPress")) }
         MenuAccessSelftest.settle()
         window.orderOut(nil)
         window.contentView = nil
-        try check(labels == ["Word, Editable .docx document", "PDF, Document for printing and sharing", "Markdown, Plain-text .md file"],
-                  "The download list is three buttons, Word, PDF, Markdown, each named with its line, found \(labels)")
+        try check(labels == ["Word", "PDF", "Markdown"], "The download list is three buttons, Word, PDF, Markdown, found \(labels)")
         try check(chosen == [.word], "Pressing the first row chooses Word, got \(chosen)")
         typealias Metrics = DocumentDownloadListMetrics
-        let expected = CGSize(width: Metrics.panelWidth, height: 3 * Metrics.rowHeight + 2 * Metrics.panelPadding)
-        try check(abs(fitted.width - expected.width) < 1 && abs(fitted.height - expected.height) < 1,
-                  "The list is three rows at the reference's proportions, got \(fitted), expected \(expected)")
-        try check(abs(Metrics.detail / Metrics.title - 20.3 / 22.7) < 0.001 && abs(Metrics.rowHeight / Metrics.title - 80 / 22.7) < 0.001
-                  && abs(Metrics.tile / Metrics.title - 52 / 22.7) < 0.001 && abs(Metrics.panelRadius / Metrics.title - 20 / 22.7) < 0.001,
+        let rowsOnly = 3 * Metrics.rowHeight + 2 * Metrics.panelPadding
+        let labelLine = NSFont.systemFont(ofSize: Metrics.label)
+        let labelBlock = labelLine.ascender - labelLine.descender + labelLine.leading + Metrics.labelBaseline + labelLine.descender
+        try check(abs(fitted.width - Metrics.panelWidth) < 1 && abs(fitted.height - rowsOnly - labelBlock) < 2,
+                  "The list is the label and three rows at the reference's proportions, got \(fitted), expected \(rowsOnly + labelBlock)")
+        try check(texts.contains(DocumentDownloadList.heading), "The list carries the Download as label, found \(texts)")
+        try check(abs(Metrics.rowHeight / Metrics.title - 80.0 / 24) < 0.001 && abs(Metrics.rowWidth / Metrics.title - 883.0 / 24) < 0.001
+                  && abs(Metrics.tile / Metrics.title - 57.0 / 24) < 0.001 && abs(Metrics.titleGap / Metrics.title - 16.0 / 24) < 0.001
+                  && abs(Metrics.glyphInset / Metrics.title - 20.0 / 24) < 0.001,
                   "The list's sizes keep the reference's ratios to the title")
-        let glyphBounds = DownloadGlyphShape().path(in: CGRect(x: 0, y: 0, width: 22, height: 23)).boundingRect
-        try check(abs(glyphBounds.width - 22) < 0.01 && abs(glyphBounds.height - 23) < 0.01
-                  && abs(Metrics.glyphStroke / Metrics.glyphWidth - 2.0 / 22) < 0.001,
+        let markBounds = MarkdownMarkShape().path(in: CGRect(x: 0, y: 0, width: 37, height: 24)).boundingRect
+        try check(abs(markBounds.width - 37) < 0.01 && abs(markBounds.height - 24) < 0.01
+                  && abs(Metrics.markdownWidth / Metrics.tile - 37.0 / 57) < 0.001 && abs(Metrics.pdfSide / Metrics.tile - 30.0 / 57) < 0.001,
+                  "The Markdown and PDF marks keep the reference's size within the tile, got \(markBounds)")
+        let pdfMark = NSHostingView(rootView: PDFMark()).fittingSize
+        try check(abs(pdfMark.width - Metrics.pdfSide) <= 1 && abs(pdfMark.height - Metrics.pdfSide) <= 1 && pdfMark.width == pdfMark.height,
+                  "The PDF mark keeps its measured square, got \(pdfMark)")
+        let glyphBounds = DownloadGlyphShape().path(in: CGRect(x: 0, y: 0, width: 24, height: 23)).boundingRect
+        try check(abs(glyphBounds.width - 24) < 0.01 && abs(glyphBounds.height - 23) < 0.01
+                  && abs(Metrics.glyphStroke / Metrics.glyphWidth - 2.5 / 24) < 0.001,
                   "The download glyph fills its box and keeps the reference's stroke ratio, got \(glyphBounds)")
+    }
+
+    static func pageBitmap(_ page: PDFPage) -> NSBitmapImageRep? {
+        let bounds = page.bounds(for: .mediaBox)
+        let image = page.thumbnail(of: NSSize(width: bounds.width * 2, height: bounds.height * 2), for: .mediaBox)
+        return image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+    }
+
+    static func lastRow(_ bitmap: NSBitmapImageRep, minimum: Int = 1, _ matches: (NSColor) -> Bool) -> Int? {
+        var found: Int?
+        for y in 0..<bitmap.pixelsHigh {
+            var count = 0
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 1) {
+                if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), matches(color) { count += 1 }
+            }
+            if count >= minimum { found = y }
+        }
+        return found
+    }
+
+    static func fourthReview(root: URL) async throws {
+        let listed = DocumentDownloadContent(title: "Inside", text: "- Item with a table\n\n  | A | B |\n  | --- | --- |\n  | listcell | two |\n", sources: [])
+        let quotedCode = DocumentDownloadContent(title: "Inside", text: "> Intro.\n>\n> ```\n> quotedcode line\n> ```\n", sources: [])
+        try check((PDFDocument(data: try await offMain(.pdf, listed))?.string ?? "").contains("listcell"), "A PDF with a table inside a list item is drawn with its cells")
+        try check((PDFDocument(data: try await offMain(.pdf, quotedCode))?.string ?? "").contains("quotedcode"), "A PDF with a code block inside a quote is drawn")
+
+        let titled = DocumentDownloadContent(title: "Titles", text: "# Titles\n\nSee [1] and [2].\n", sources: [
+            PulseSource(n: 1, title: "Using __init__ and *args | Python docs", url: "https://example.org/python"),
+            PulseSource(n: 2, title: "Line one\nLine two", url: "https://example.org/lines"),
+        ])
+        try check(DocumentDownload.markdownText(titled) == CitationResolver.exportText(titled.text, sources: titled.sources),
+                  "The Markdown file keeps the Library's bytes for source titles")
+        let titledStyled = DocumentDownload.styled(titled)
+        let titledString = titledStyled.string as NSString
+        let literal = titledString.range(of: "Using __init__ and *args | Python docs")
+        var plainTitle = literal.location != NSNotFound
+        if plainTitle {
+            titledStyled.enumerateAttribute(.font, in: titledString.paragraphRange(for: literal)) { value, _, _ in
+                if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) || font.fontDescriptor.symbolicTraits.contains(.italic) {
+                    plainTitle = false
+                }
+            }
+        }
+        try check(plainTitle, "In the PDF and Word a source title is its literal text, not bold or italic")
+        let joined = titledString.range(of: "Line one Line two")
+        try check(joined.location != NSNotFound && styledMarker(titledStyled, before: "Line one Line two") == "2.",
+                  "A source title with a line break stays one entry")
+        let titledBody = xml(try unzip(try await offMain(.word, titled), in: root), "word/document.xml")
+        try check(titledBody.contains("Using __init__ and *args | Python docs") && titledBody.contains("Line one Line two"),
+                  "The Word file shows source titles as written")
+
+        let codeEnd = DocumentDownloadContent(title: "End", text: "# End\n\nIntro line.\n\n```\nlast code line\n```\n", sources: [])
+        guard let codePDF = PDFDocument(data: try await offMain(.pdf, codeEnd)), let codePage = codePDF.page(at: codePDF.pageCount - 1),
+              let codeBitmap = pageBitmap(codePage) else { throw Failure(description: "The code-ending PDF draws") }
+        let shadeBottom = lastRow(codeBitmap, minimum: 40) { abs($0.redComponent - 0.95) < 0.015 && abs($0.blueComponent - 0.95) < 0.015 }
+        let inkBottom = lastRow(codeBitmap) { $0.redComponent < 0.4 }
+        try check(shadeBottom != nil && inkBottom != nil && (shadeBottom ?? 0) - (inkBottom ?? 0) >= 20,
+                  "A document ending in a code block keeps the block's bottom padding on the last page, shade \(String(describing: shadeBottom)) ink \(String(describing: inkBottom))")
+        let ruleEnd = DocumentDownloadContent(title: "End", text: "# End\n\nIntro line.\n\n---\n", sources: [])
+        guard let rulePDF = PDFDocument(data: try await offMain(.pdf, ruleEnd)), let rulePage = rulePDF.page(at: rulePDF.pageCount - 1),
+              let ruleBitmap = pageBitmap(rulePage) else { throw Failure(description: "The rule-ending PDF draws") }
+        let ruleRow = lastRow(ruleBitmap, minimum: ruleBitmap.pixelsWide / 2) { $0.redComponent < 0.85 && $0.redComponent > 0.4 }
+        try check(ruleRow != nil, "A document ending in a rule keeps the rule on the last page")
+
+        let broken = DocumentDownloadContent(title: "Heaters", text: "| Heater | Notes |\n| --- | --- |\n| Fan | 2 kW<br>fan assisted |\n\nOne<br/> two<BR>three\n", sources: [])
+        let brokenStyled = DocumentDownload.styled(broken)
+        try check(brokenStyled.string.contains("2 kW\u{2028}fan assisted") && brokenStyled.string.contains("One\u{2028}two\u{2028}three")
+                  && !brokenStyled.string.contains("<br"), "A line break tag breaks the line, as in the pane")
+        let brokenBody = xml(try unzip(try await offMain(.word, broken), in: root), "word/document.xml")
+        try check(brokenBody.contains("2 kW</w:t><w:br/>") && !brokenBody.contains("&lt;br"), "In Word a line break tag is a line break")
     }
 
     static func run() async throws {
@@ -707,8 +815,6 @@ enum DocumentDownloadSelftest {
         let content = DocumentDownloadContent(title: "Greenhouse heating plan", text: sample, sources: sources)
 
         try check(DocumentDownloadFormat.allCases.map(\.title) == ["Word", "PDF", "Markdown"], "The formats read Word, PDF, Markdown in that order")
-        try check(DocumentDownloadFormat.allCases.map(\.detail) == ["Editable .docx document", "Document for printing and sharing", "Plain-text .md file"],
-                  "Each format has its one line")
         try listRows()
         try check(WorkDocumentPane.drawsDownloads(asked: true, renderSafe: true, text: "# Plan")
                   && !WorkDocumentPane.drawsDownloads(asked: true, renderSafe: false, text: "# Plan")
@@ -895,6 +1001,7 @@ enum DocumentDownloadSelftest {
         try await review(root: root, out: out, pdf: pdf)
         try await secondReview(root: root, out: out)
         try await thirdReview(root: root, out: out, locked: lockedDestination)
+        try await fourthReview(root: root)
         print("document downloads: Markdown, PDF \(pdf.pageCount)p, Word, long PDF \(longDocument.pageCount)p, \(words) words OK")
     }
 }

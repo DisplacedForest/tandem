@@ -42,7 +42,18 @@ enum DocumentPDFRenderer {
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         layout.ensureLayout(for: container)
-        let total = layout.usedRect(for: container).maxY
+        var total = layout.usedRect(for: container).maxY
+        let string = storage.string as NSString
+        if string.length > 0 {
+            let last = string.paragraphRange(for: NSRange(location: string.length - 1, length: 0))
+            let glyphs = layout.glyphRange(forCharacterRange: last, actualCharacterRange: nil)
+            if glyphs.length > 0, let style = storage.attribute(.paragraphStyle, at: last.location, effectiveRange: nil) as? NSParagraphStyle {
+                for block in style.textBlocks {
+                    let bounds = layout.boundsRect(for: block, glyphRange: glyphs)
+                    total = max(total, bounds.maxY + block.width(for: .margin, edge: .maxY))
+                }
+            }
+        }
         let tops = blockTops(storage: storage, layout: layout)
         let pages = paginate(layout: layout, storage: storage, container: container, total: total, height: height, tops: tops)
         return Laid(storage: storage, layout: layout, container: container, pages: pages, blockTops: tops)

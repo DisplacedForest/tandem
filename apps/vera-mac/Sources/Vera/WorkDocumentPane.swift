@@ -359,45 +359,98 @@ final class DocumentDownloadNotices: ObservableObject {
 }
 
 enum DocumentDownloadListMetrics {
-    static let referenceTitle: CGFloat = 22.7
+    static let referenceTitle: CGFloat = 24
     static let title: CGFloat = 14
     static let scale = title / referenceTitle
-    static let detail = 20.3 * scale
     static let rowHeight = 80 * scale
-    static let tile = 52 * scale
-    static let tileRadius = 10 * scale
-    static let tileIcon = 32 * scale
-    static let tileGap = 15 * scale
-    static let lineGap: CGFloat = 2.5
-    static let inset = 39 * scale
-    static let glyphWidth = 22 * scale
-    static let glyphHeight = 23 * scale
-    static let glyphStroke = 2 * scale
-    static let trailingCenter = 54 * scale
+    static let rowWidth = 883 * scale
+    static let rowRadius = 14 * scale
+    static let panelInset = 29 * scale
+    static let panelPadding = 14 * scale
     static let panelRadius = 20 * scale
-    static let panelWidth = 705 * scale
-    static let panelPadding = 12 * scale
+    static let panelWidth = rowWidth + 2 * panelInset
+    static let tile = 57 * scale
+    static let tileRadius = 10 * scale
+    static let tileStroke = 2 * scale
+    static let tileInset = 14 * scale
+    static let titleGap = 16 * scale
+    static let wordIcon = 36 * scale
+    static let pdfSide = 30 * scale
+    static let pdfRadius = 7 * scale
+    static let pdfLettering = 17 * scale
+    static let pdfRed = Color(red: 229 / 255, green: 37 / 255, blue: 42 / 255)
+    static let markdownWidth = 37 * scale
+    static let markdownHeight = 24 * scale
+    static let glyphWidth = 24 * scale
+    static let glyphHeight = 23 * scale
+    static let glyphStroke = 2.5 * scale
+    static let glyphInset = 20 * scale
+    static let label = 20 * scale
+    static let labelBaseline = 16.5 * scale
+}
+
+struct PDFMark: View {
+    private typealias Metrics = DocumentDownloadListMetrics
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Metrics.pdfRadius)
+            .fill(Metrics.pdfRed)
+            .frame(width: Metrics.pdfSide, height: Metrics.pdfSide)
+            .overlay {
+                Text("PDF")
+                    .font(.system(size: Metrics.pdfLettering, weight: .bold).width(.compressed))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, Metrics.pdfSide * 4 / 30)
+            }
+    }
+}
+
+struct MarkdownMarkShape: Shape {
+    static let box = CGSize(width: 37, height: 24)
+
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / Self.box.width
+        let sy = rect.height / Self.box.height
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        let unit = min(sx, sy)
+        var outline = Path(roundedRect: CGRect(x: rect.minX + sx, y: rect.minY + sy, width: 35 * sx, height: 22 * sy), cornerRadius: 3 * unit)
+        outline = outline.strokedPath(StrokeStyle(lineWidth: 2 * unit))
+        var letter = Path()
+        letter.move(to: point(6.5, 17.5))
+        letter.addLine(to: point(6.5, 5.5))
+        letter.addLine(to: point(11.5, 12.5))
+        letter.addLine(to: point(16.5, 5.5))
+        letter.addLine(to: point(16.5, 17.5))
+        let stroked = letter.strokedPath(StrokeStyle(lineWidth: 3.5 * unit, lineCap: .butt, lineJoin: .miter))
+        var arrow = Path(CGRect(x: rect.minX + 24.75 * sx, y: rect.minY + 5 * sy, width: 3.5 * sx, height: 6.5 * sy))
+        arrow.move(to: point(21.5, 11.5))
+        arrow.addLine(to: point(31.5, 11.5))
+        arrow.addLine(to: point(26.5, 17.5))
+        arrow.closeSubpath()
+        var mark = outline
+        mark.addPath(stroked)
+        mark.addPath(arrow)
+        return mark
+    }
 }
 
 struct DownloadGlyphShape: Shape {
-    static let box = CGSize(width: 22, height: 23)
+    static let box = CGSize(width: 24, height: 23)
 
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / Self.box.width
         let sy = rect.height / Self.box.height
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
         var path = Path()
-        path.move(to: point(11, 0))
-        path.addLine(to: point(11, 15))
-        path.move(to: point(5, 9.5))
-        path.addLine(to: point(11, 15.5))
-        path.addLine(to: point(17, 9.5))
-        path.move(to: point(0, 16))
-        path.addLine(to: point(0, 21.5))
-        path.addQuadCurve(to: point(1.5, 23), control: point(0, 23))
-        path.addLine(to: point(20.5, 23))
-        path.addQuadCurve(to: point(22, 21.5), control: point(22, 23))
-        path.addLine(to: point(22, 16))
+        path.move(to: point(12, 0))
+        path.addLine(to: point(12, 17.5))
+        path.move(to: point(5, 10))
+        path.addLine(to: point(12, 17.5))
+        path.addLine(to: point(19, 10))
+        path.move(to: point(0, 23))
+        path.addLine(to: point(24, 23))
         return path
     }
 }
@@ -414,16 +467,25 @@ struct DownloadGlyph: View {
 }
 
 struct DocumentDownloadList: View {
+    static let heading = "Download as"
     let choose: (DocumentDownloadFormat) -> Void
+
+    private typealias Metrics = DocumentDownloadListMetrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Text(Self.heading)
+                .font(.system(size: Metrics.label))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.leading, Metrics.tileInset)
+                .padding(.bottom, Metrics.labelBaseline + NSFont.systemFont(ofSize: Metrics.label).descender)
+                .accessibilityAddTraits(.isHeader)
             ForEach(DocumentDownloadFormat.allCases, id: \.self) { format in
                 DocumentDownloadRow(format: format) { choose(format) }
             }
         }
         .padding(.vertical, DocumentDownloadListMetrics.panelPadding)
-        .frame(width: DocumentDownloadListMetrics.panelWidth)
+        .padding(.horizontal, DocumentDownloadListMetrics.panelInset)
         .background(RoundedRectangle(cornerRadius: DocumentDownloadListMetrics.panelRadius).fill(Theme.surface))
         .overlay(RoundedRectangle(cornerRadius: DocumentDownloadListMetrics.panelRadius).stroke(Theme.hairline, lineWidth: 1))
     }
@@ -434,18 +496,25 @@ struct DocumentDownloadRow: View {
     let action: () -> Void
     @State private var hovering = false
 
-    static func label(_ format: DocumentDownloadFormat) -> String { "\(format.title), \(format.detail)" }
-
     private typealias Metrics = DocumentDownloadListMetrics
 
     private var tile: some View {
         ZStack {
             RoundedRectangle(cornerRadius: Metrics.tileRadius).fill(Theme.surface)
-            RoundedRectangle(cornerRadius: Metrics.tileRadius).stroke(Theme.hairline, lineWidth: 1)
-            Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: Metrics.tileIcon, height: Metrics.tileIcon)
+            RoundedRectangle(cornerRadius: Metrics.tileRadius).strokeBorder(Theme.hairline, lineWidth: Metrics.tileStroke)
+            switch format {
+            case .word:
+                Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: Metrics.wordIcon, height: Metrics.wordIcon)
+            case .pdf:
+                PDFMark()
+            case .markdown:
+                MarkdownMarkShape()
+                    .fill(Theme.textPrimary)
+                    .frame(width: Metrics.markdownWidth, height: Metrics.markdownHeight)
+            }
         }
         .frame(width: Metrics.tile, height: Metrics.tile)
         .accessibilityHidden(true)
@@ -453,28 +522,23 @@ struct DocumentDownloadRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Metrics.tileGap) {
+            HStack(spacing: Metrics.titleGap) {
                 tile
-                VStack(alignment: .leading, spacing: Metrics.lineGap) {
-                    Text(format.title).font(.system(size: Metrics.title, weight: .medium)).foregroundStyle(Theme.textPrimary)
-                    Text(format.detail).font(.system(size: Metrics.detail)).foregroundStyle(Theme.textSecondary)
-                }
-                Spacer(minLength: Metrics.tileGap)
+                Text(format.title).font(.system(size: Metrics.title)).foregroundStyle(Theme.textPrimary)
+                Spacer(minLength: Metrics.titleGap)
                 DownloadGlyph()
                     .foregroundStyle(Theme.textPrimary)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, Metrics.inset)
-            .padding(.trailing, Metrics.trailingCenter - (Metrics.glyphWidth + Metrics.glyphStroke) / 2)
-            .frame(height: Metrics.rowHeight)
+            .padding(.leading, Metrics.tileInset)
+            .padding(.trailing, Metrics.glyphInset)
+            .frame(width: Metrics.rowWidth, height: Metrics.rowHeight)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Metrics.tileRadius)
-                .fill(hovering ? Theme.surfaceHover : Color.clear)
-                .padding(.horizontal, Metrics.inset / 3))
+            .background(RoundedRectangle(cornerRadius: Metrics.rowRadius).fill(hovering ? Theme.surfaceHover : Color.clear))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(Self.label(format))
+        .accessibilityLabel(format.title)
     }
 }
 

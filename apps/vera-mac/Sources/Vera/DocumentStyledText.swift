@@ -208,13 +208,13 @@ struct DocumentStyledText {
     private var listIndent: CGFloat { CGFloat(lists.count) * Self.listStep }
 
     private mutating func paragraph(_ content: NSAttributedString, spacing: CGFloat, before: CGFloat = 0, heading: Int = 0,
-                                    blocks extra: [NSTextBlock] = [], alignment: NSTextAlignment = .natural) {
+                                    blocks extra: [NSTextBlock] = [], alignment: NSTextAlignment = .natural, quoted: Bool = true) {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacing = spacing
         style.paragraphSpacingBefore = before
         style.alignment = alignment
         style.headerLevel = heading
-        style.textBlocks = quotes + extra
+        style.textBlocks = (quoted ? quotes : []) + extra
         let line = NSMutableAttributedString()
         if let marker = pendingMarker, !lists.isEmpty {
             let base = CGFloat(lists.count - 1) * Self.listStep
@@ -297,7 +297,10 @@ struct DocumentStyledText {
         table.layoutAlgorithm = .automaticLayoutAlgorithm
         table.collapsesBorders = true
         table.setContentWidth(100, type: .percentageValueType)
-        table.setWidth(listIndent, type: .absoluteValueType, for: .margin, edge: .minX)
+        let quoteIndent = quotes.reduce(CGFloat(0)) { total, quote in
+            total + quote.width(for: .margin, edge: .minX) + quote.width(for: .border, edge: .minX) + quote.width(for: .padding, edge: .minX)
+        }
+        table.setWidth(listIndent + quoteIndent, type: .absoluteValueType, for: .margin, edge: .minX)
         table.setWidth(8, type: .absoluteValueType, for: .margin, edge: .maxY)
         for (rowIndex, row) in Self.children(node).enumerated() {
             let header = Self.type(row) == "table_header"
@@ -311,7 +314,8 @@ struct DocumentStyledText {
                 var style = Inline()
                 style.bold = header
                 let content = column < cells.count ? inlines(cells[column], style) : NSAttributedString()
-                paragraph(content, spacing: 0, blocks: [cell], alignment: column < alignments.count ? alignments[column] : .natural)
+                paragraph(content, spacing: 0, blocks: [cell], alignment: column < alignments.count ? alignments[column] : .natural,
+                          quoted: false)
             }
         }
     }
@@ -336,8 +340,17 @@ struct DocumentStyledText {
 
     private func inline(_ node: Node, _ style: Inline, into result: NSMutableAttributedString) {
         switch Self.type(node) {
-        case "text", "html_inline":
-            result.append(NSAttributedString(string: Self.literal(node), attributes: Self.attributes(style)))
+        case "text":
+            var text = Self.literal(node)
+            if result.string.hasSuffix("\u{2028}") { text = String(text.drop { $0 == " " || $0 == "\t" }) }
+            result.append(NSAttributedString(string: text, attributes: Self.attributes(style)))
+        case "html_inline":
+            let html = Self.literal(node)
+            if Self.isLineBreakTag(html) {
+                result.append(NSAttributedString(string: "\u{2028}", attributes: Self.attributes(style)))
+            } else {
+                result.append(NSAttributedString(string: html, attributes: Self.attributes(style)))
+            }
         case "softbreak":
             result.append(NSAttributedString(string: " ", attributes: Self.attributes(style)))
         case "linebreak":
@@ -368,6 +381,10 @@ struct DocumentStyledText {
         default:
             for child in Self.children(node) { inline(child, style, into: result) }
         }
+    }
+
+    static func isLineBreakTag(_ html: String) -> Bool {
+        html.range(of: #"^<\s*br\s*/?\s*>$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     static func linkURL(_ node: Node) -> URL? {

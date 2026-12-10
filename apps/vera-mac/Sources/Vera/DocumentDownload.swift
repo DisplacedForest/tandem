@@ -14,14 +14,6 @@ enum DocumentDownloadFormat: String, CaseIterable, Sendable {
         }
     }
 
-    var detail: String {
-        switch self {
-        case .word: return "Editable .docx document"
-        case .pdf: return "Document for printing and sharing"
-        case .markdown: return "Plain-text .md file"
-        }
-    }
-
     var fileExtension: String {
         switch self {
         case .markdown: return "md"
@@ -68,8 +60,19 @@ enum DocumentDownload {
         Data(markdownText(content).utf8)
     }
 
+    static func literalTitle(_ title: String) -> String {
+        let collapsed = title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        var escaped = ""
+        for character in collapsed {
+            if character.isASCII, character.isPunctuation || character.isSymbol { escaped.append("\\") }
+            escaped.append(character)
+        }
+        return escaped
+    }
+
     static func shown(_ content: DocumentDownloadContent) -> String {
-        MarkdownRepair.apply(markdownText(content))
+        let sources = content.sources.map { PulseSource(n: $0.n, title: literalTitle($0.title), url: $0.url) }
+        return MarkdownRepair.apply(markdownText(DocumentDownloadContent(title: content.title, text: content.text, sources: sources)))
     }
 
     static func styled(_ content: DocumentDownloadContent) -> NSAttributedString {
