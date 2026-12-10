@@ -517,18 +517,23 @@ struct DocumentDownloadRow: View {
         return flat
     }
 
+    @MainActor static let wordAppIcon: NSImage? = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Metrics.wordIdentifier).map {
+        flattened(NSWorkspace.shared.icon(forFile: $0.path), side: Metrics.wordApp)
+    }
+    @MainActor static let wordFileIcon = NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(.word))
+
     private var tile: some View {
         ZStack {
             RoundedRectangle(cornerRadius: Metrics.tileRadius).fill(Theme.surface)
             switch format {
             case .word:
-                if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Metrics.wordIdentifier) {
-                    Image(nsImage: Self.flattened(NSWorkspace.shared.icon(forFile: app.path), side: Metrics.wordApp))
+                if let icon = Self.wordAppIcon {
+                    Image(nsImage: icon)
                         .resizable()
                         .interpolation(.high)
                         .frame(width: Metrics.wordApp, height: Metrics.wordApp)
                 } else {
-                    Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
+                    Image(nsImage: Self.wordFileIcon)
                         .resizable()
                         .interpolation(.high)
                         .frame(width: Metrics.wordIcon, height: Metrics.wordIcon)

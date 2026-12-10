@@ -558,17 +558,17 @@ enum DocumentDownloadSelftest {
         try check(item(deepItems, "deepest")?.marker == "3." && item(deepItems, "deepest")?.level == 8,
                   "In Word, a list nested past nine levels keeps its own numbering, got \(String(describing: item(deepItems, "deepest")?.marker))")
 
-        let quoted = DocumentDownloadContent(title: "Quote", text: "> Before the table.\n>\n> | A | B |\n> | --- | --- |\n> | x | y |\n", sources: [])
+        let quoted = DocumentDownloadContent(title: "Quote", text: "> Before the table.\n>\n> | A | B |\n> | --- | --- |\n> | shallowcell | y |\n", sources: [])
         let quotedBody = xml(try unzip(try await offMain(.word, quoted), in: root), "word/document.xml")
         let tableXML = quotedBody.range(of: "<w:tbl>").flatMap { start in
             quotedBody.range(of: "</w:tbl>").map { String(quotedBody[start.lowerBound..<$0.upperBound]) }
         } ?? ""
         try check(!tableXML.isEmpty && !tableXML.contains("pBdr") && !tableXML.contains("<w:ind ") && tableXML.contains("<w:tblInd"),
                   "In Word, a table in a quote has plain cells and sits indented with the quote")
-        let deepQuoted = DocumentDownloadContent(title: "Quote", text: "> Outer.\n>\n> > | A | B |\n> > | --- | --- |\n> > | deep | cell |\n", sources: [])
+        let deepQuoted = DocumentDownloadContent(title: "Quote", text: "> Outer.\n>\n> > | A | B |\n> > | --- | --- |\n> > | deepcell | z |\n", sources: [])
         for item in [quoted, deepQuoted] {
             let quotedPDF = PDFDocument(data: try await offMain(.pdf, item))?.string ?? ""
-            try check(quotedPDF.contains("A") && (quotedPDF.contains("x") || quotedPDF.contains("deep")),
+            try check(quotedPDF.contains("shallowcell") || quotedPDF.contains("deepcell"),
                       "A PDF with a table inside a quote is drawn with its cells")
             let cells = cellParagraphs(DocumentDownload.styled(item))
             let styled = DocumentDownload.styled(item)
@@ -793,6 +793,25 @@ enum DocumentDownloadSelftest {
               let ruleBitmap = pageBitmap(rulePage) else { throw Failure(description: "The rule-ending PDF draws") }
         let ruleRow = lastRow(ruleBitmap, minimum: ruleBitmap.pixelsWide / 2) { $0.redComponent < 0.85 && $0.redComponent > 0.4 }
         try check(ruleRow != nil, "A document ending in a rule keeps the rule on the last page")
+
+        for ending in ["```\nlast code line\n```\n", "---\n", "> last quoted line\n", "| A | B |\n| --- | --- |\n| one | two |\n"] {
+            for filler in 40...70 {
+                let text = (1...filler).map { "Filler line \($0)." }.joined(separator: "\n\n") + "\n\n" + ending
+                guard let laid = DocumentPDFRenderer.lay(DocumentStyledText.make(text), paper: DocumentDownload.letter),
+                      let lastPage = laid.pages.last else { throw Failure(description: "The document lays out") }
+                let used = laid.layout.usedRect(for: laid.container).maxY
+                try check(abs(lastPage.bottom - used) < 0.5 && lastPage.top < used - 0.5,
+                          "The last page ends with the text and no page is added for space under the last block, \(filler) lines, bottom \(lastPage.bottom), used \(used)")
+            }
+        }
+
+        let trailing = DocumentDownloadContent(title: "Heaters", text: "| Heater | Notes |\n| --- | --- |\n| Fan | 2 kW<br>fan assisted<br> |\n\nLast words<br>\n", sources: [])
+        let trailingStyled = DocumentDownload.styled(trailing)
+        try check(trailingStyled.string.contains("2 kW\u{2028}fan assisted\n") && trailingStyled.string.contains("Last words") && !trailingStyled.string.contains("Last words\u{2028}"),
+                  "A line break tag at the end of a cell or paragraph adds no empty line")
+        let trailingBody = xml(try unzip(try await offMain(.word, trailing), in: root), "word/document.xml")
+        try check(!trailingBody.contains("fan assisted</w:t><w:br/>") && !trailingBody.contains("Last words</w:t><w:br/>"),
+                  "In Word a line break tag at the end adds no empty line")
 
         let broken = DocumentDownloadContent(title: "Heaters", text: "| Heater | Notes |\n| --- | --- |\n| Fan | 2 kW<br>fan assisted |\n\nOne<br/> two<BR>three\n", sources: [])
         let brokenStyled = DocumentDownload.styled(broken)

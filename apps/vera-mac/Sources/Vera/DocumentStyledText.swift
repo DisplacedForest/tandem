@@ -323,6 +323,7 @@ struct DocumentStyledText {
     private func inlines(_ node: Node, _ style: Inline) -> NSAttributedString {
         let result = NSMutableAttributedString()
         for child in Self.children(node) { inline(child, style, into: result) }
+        while result.string.hasSuffix("\u{2028}") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
         return result
     }
 
