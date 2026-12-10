@@ -17,7 +17,9 @@ final class NativeSessionReadFailureRepository: ChatRepository, NativeConversati
     var completeFailGate: DispatchSemaphore?
     let completeLanded = NativeTurnCurrencyFlag()
     var checkpointFailGate: DispatchSemaphore?
-    var checkpointHold: TimeInterval = 0
+    var checkpointHoldGate: DispatchSemaphore?
+    let checkpointEntered = NativeTurnCurrencyFlag()
+    let checkpointReturned = NativeTurnCurrencyFlag()
     let checkpointLanded = NativeTurnCurrencyFlag()
     var dispatchGate: DispatchSemaphore?
     let dispatchWaiting = NativeTurnCurrencyFlag()
@@ -90,14 +92,20 @@ final class NativeSessionReadFailureRepository: ChatRepository, NativeConversati
             return taken
         }
         if let gate {
-            gate.wait()
+            checkpointEntered.raise()
+            _ = gate.wait(timeout: .now() + .seconds(NativeTurnCurrencyHold.ceilingSeconds))
+            checkpointReturned.raise()
             throw NativeToolError.failed("synthetic stale checkpoint failure")
         }
         if lock.withLock({ failTurnWrites }) { throw NativeToolError.failed("synthetic checkpoint failure") }
         try base.checkpointTurn(turn, message: message, ordinal: ordinal)
         checkpointLanded.raise()
-        let hold = lock.withLock { checkpointHold }
-        if hold > 0 { Thread.sleep(forTimeInterval: hold) }
+        let held = lock.withLock { () -> DispatchSemaphore? in
+            let taken = checkpointHoldGate
+            checkpointHoldGate = nil
+            return taken
+        }
+        if let held { _ = held.wait(timeout: .now() + .seconds(NativeTurnCurrencyHold.ceilingSeconds)) }
     }
     func finishTurn(_ id: UUID, attempt: UUID?, state: NativeConversationTurn.State, message: Message, ordinal: Int) throws {
         if lock.withLock({ failTurnWrites }) { throw NativeToolError.failed("synthetic final state failure") }
