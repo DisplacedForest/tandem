@@ -805,6 +805,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let work = script?.work ?? missing
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
+        if let judged = script?.judged { model.judge { NativeTaskGenerationCompletion.text(judged) } }
         let ruled = evalCase.ruled
         let ruling = script?.ruling ?? .ruledOut
         let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions
@@ -1268,6 +1269,9 @@ enum NativeToolEvalRunner {
         }
         if evalCase.group == .replyStates {
             return await NativeToolEvalReplyStates.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
+        if evalCase.group == .failedWork {
+            return await NativeToolEvalFailedWork.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
