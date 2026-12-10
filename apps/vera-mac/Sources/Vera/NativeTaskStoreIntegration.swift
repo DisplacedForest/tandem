@@ -3,7 +3,7 @@ import Foundation
 extension ChatStore {
     func reloadNativeTaskReferences() {
         let loaded = try? nativeTaskRepository?.taskReferences(conversationID: nil)
-        nativeTaskReferences = loaded ?? []
+        if nativeTaskReferences != loaded ?? [] { nativeTaskReferences = loaded ?? [] }
         if let loaded {
             let known = knownTaskReferences
             knownTaskReferences = (known ?? []).union(loaded.map(\.id))
