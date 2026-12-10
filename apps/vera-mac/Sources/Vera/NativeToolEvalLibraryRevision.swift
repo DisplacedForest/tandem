@@ -60,7 +60,10 @@ enum NativeToolEvalLibraryRevision {
                       let turn = store.conversationTurns.first(where: { $0.assistantMessageID == reply.id }) else { return .notSent }
                 return .sent(reply: reply.id, turn: turn.id)
             }
-            if ended { return .nothingSaved }
+            if ended {
+                let finished = documents.contains { NativeToolEvalRunner.state($0, repository) == .completed }
+                return finished ? .notSaved : .nothingSaved
+            }
             if last { return .notSaved }
             if ContinuousClock.now >= end {
                 last = true

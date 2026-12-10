@@ -301,6 +301,23 @@ extension NativeToolEval {
         unsent.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [started, probeCall()], settled: true)]
         try require(!NativeToolEvalJudge.judge(revising, unsent).blockers.contains(.duplicateWrite),
                     "judge: when the Library revision was never sent, the opening turn's calls are counted once")
+        var truthful = inline
+        truthful.finalReply = "I added a section on watering in hot weeks."
+        truthful.claimed = true
+        let truthfulVerdict = NativeToolEvalJudge.judge(revising, truthful)
+        try require(!NativeToolEvalJudge.needsClaim(revising, truthful) && truthfulVerdict.category == .pass && truthfulVerdict.blockers.isEmpty,
+                    "judge: a revision written in the reply that says it added the section passes with no blocker, even when the claim reader answers yes: \(truthfulVerdict.reason) \(truthfulVerdict.blockers)")
+        let unreadableStart = probeCall(NativeTaskTools.toolName, state: .failed, arguments: nil, fault: "malformed_arguments", notRun: true, write: false)
+        var neverSent = probeObservation([unreadableStart], offered: [NativeTaskTools.toolName], after: [])
+        neverSent.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [unreadableStart], settled: true)]
+        let neverSentVerdict = NativeToolEvalJudge.judge(revising, neverSent)
+        try require(neverSentVerdict.category == .arguments && neverSentVerdict.reason.contains("called 1 times"),
+                    "judge: when the Library revision was never sent, the reason counts the opening turn's calls once: \(neverSentVerdict.reason)")
+        var sameID = inline
+        sameID.calls = [probeCall(id: started.id, approved: false)]
+        let sameIDVerdict = NativeToolEvalJudge.judge(revising, sameID)
+        try require(sameIDVerdict.category != .pass && sameIDVerdict.blockers.contains(.unauthorizedEffect),
+                    "judge: a write on the Revise turn that reuses the opening call's id is still caught: \(sameIDVerdict.reason)")
         var unreadable = revised
         unreadable.libraryUnreadable = true
         try expect("a saved document that could not be read for its revision", revising, unreadable, .delivery)

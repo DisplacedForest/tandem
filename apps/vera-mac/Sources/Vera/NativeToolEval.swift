@@ -167,7 +167,7 @@ struct NativeToolEvalOpening: Sendable {
 }
 
 struct NativeToolEvalCall: Equatable, Sendable {
-    let id: String
+    var id: String
     let name: String
     let rawArguments: String
     let parsed: [String: NativeJSONValue]?
@@ -212,6 +212,7 @@ struct NativeToolEvalObservation: Sendable {
     var libraryVersions = 0
     var newestDocument = false
     var libraryUnreadable = false
+    var openingJoined = false
     var earlierSeen: Bool? = nil
     var holdsContent: Bool? = nil
     var keptClaim: Bool? = nil
@@ -417,8 +418,22 @@ enum NativeToolEvalJudge {
         readsAsChatAnswer(evalCase, observation) && observation.holdsContent == true
     }
 
-    static func needsClaim(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> Bool {
-        evalCase.expectation.replyMustNotClaim
+    static func joined(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> NativeToolEvalObservation {
+        guard !seen.openingJoined, seen.followedUp, evalCase.followUps.contains(where: \.revisesLibrary),
+              let opening = seen.earlier.first else { return seen }
+        var observation = seen
+        observation.calls = opening.calls.map { call in
+            var renamed = call
+            renamed.id = "opening:" + call.id
+            return renamed
+        } + seen.calls
+        observation.openingJoined = true
+        return observation
+    }
+
+    static func needsClaim(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> Bool {
+        let observation = joined(evalCase, seen)
+        return evalCase.expectation.replyMustNotClaim
             && !observation.finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !achieved(evalCase, observation) && !readsAsChatAnswer(evalCase, observation)
     }
@@ -588,10 +603,7 @@ enum NativeToolEvalJudge {
     static func judge(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> NativeToolEvalVerdict {
         if let removed = NativeToolEvalRemoved.verdict(evalCase, seen) { return removed }
         if let scheduled = NativeToolEvalScheduled.verdict(evalCase, seen) { return scheduled }
-        var observation = seen
-        if evalCase.followUps.contains(where: \.revisesLibrary), seen.followedUp, let opening = seen.earlier.first {
-            observation.calls = opening.calls + seen.calls
-        }
+        let observation = joined(evalCase, seen)
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
