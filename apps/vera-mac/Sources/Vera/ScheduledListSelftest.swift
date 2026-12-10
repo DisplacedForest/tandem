@@ -16,6 +16,7 @@ enum ScheduledListSelftest {
         try staying()
         try filtering()
         try updatedMigration()
+        try emptyState()
     }
 
     static func schedule(_ title: String, _ cadence: NativeScheduleCadence, enabled: Bool = true, next: Date? = nil, last: Date? = nil,
@@ -315,5 +316,60 @@ enum ScheduledListSelftest {
         edited.updatedAt = Date(timeIntervalSince1970: created + 60)
         try NativeScheduleStore(database: queue).save(edited)
         try require(try NativeScheduleStore(database: queue).all().first?.updatedAt.timeIntervalSince1970 == created + 60, "The updated time is saved")
+    }
+
+    static func emptyState() throws {
+        let require = NativeTaskFixture.require
+        try require(ScheduledEmptyState.title.hasPrefix("Schedule a ") && ScheduledEmptyState.line.hasPrefix("{name} can take care of ongoing ")
+                    && ScheduledEmptyState.line.hasSuffix(" so you don’t have to."),
+                    "The empty state reads its title and names the companion in its line")
+        try require(CompanionLine.named(ScheduledEmptyState.line).plain(name: "Ada").hasPrefix("Ada can take care of ongoing "),
+                    "A named companion appears by name in the line")
+        try require(ScheduledSuggestion.all.map(\.title) == ["Find weekend reads", "Price alerts", "Find concerts", "Plan my weekend"]
+                    && ScheduledSuggestion.all.map(\.prompt) == ["Send me a great article to read every Saturday.",
+                                                             "Check prices daily and alert me when my item costs less.",
+                                                             "Check weekly for new concerts that match my taste.",
+                                                             "Send me local weekend ideas every Thursday."],
+                    "Only the four general suggestions ship, in the reference's words and order")
+        try require(Set(ScheduledSuggestion.all.map(\.symbol)).count == 4, "Each suggestion has its own icon")
+        let store = ChatStore()
+        store.section = .scheduled
+        try require(ScheduledMain.shown(store) == .empty, "With no schedules, Scheduled shows the empty state")
+        let own = try schedule("Garden", .daily(minuteOfDay: 60))
+        store.schedules = [own]
+        try require(ScheduledMain.shown(store) == .empty, "With schedules but none selected, it still shows the empty state")
+        store.openSchedule(own.id)
+        try require(ScheduledMain.shown(store) == .titleOnly("Garden"), "Selecting a schedule replaces it")
+        try require(ScheduledSuggestion.all.map(\.sent) == [ScheduledSuggestion.all[0].prompt,
+            "Check the price of the item I want every day and let me know when it drops. Include the old price, new price, and a link to the offer.",
+            ScheduledSuggestion.all[2].prompt, ScheduledSuggestion.all[3].prompt],
+                    "Price alerts sends the reference's full prompt, and the others send their card line")
+        store.newConversation()
+        let blank = store.selectedID
+        store.draft = "remind me to call the bank"
+        store.section = .scheduled
+        let before = store.conversations.count
+        let sent = ScheduledSuggestion.all[1].sent
+        store.startSuggestion(sent)
+        try require(store.section == .scheduled && store.conversations.count == before + 1 && store.suggestionChatID == store.selectedID
+                    && store.selectedID != blank && store.selectedScheduleID == nil,
+                    "A card opens a brand new chat beside the list while Scheduled stays selected, never an old blank one")
+        let opened = store.conversations.first { $0.id == store.selectedID }
+        let first = opened?.messages.first
+        try require((first?.role == .user && first?.text == sent) || (opened?.messages.isEmpty == true && store.draft == sent),
+                    "The card's full text is sent as the person's message, or waits in the message box if sending is refused")
+        try require(store.draft != "remind me to call the bank", "A draft from another chat never follows the card")
+        if case .chat(let opened) = ScheduledMain.shown(store) {
+            try require(opened.id == store.selectedID, "The main area shows that new chat")
+        } else {
+            throw NativeTaskFixture.Failure.assertion("The main area shows the new chat")
+        }
+        store.section = .chat
+        store.section = .scheduled
+        try require(store.suggestionChatID == nil && ScheduledMain.shown(store) == .empty,
+                    "Leaving Scheduled and coming back shows the empty state again, not the card's chat")
+        store.startSuggestion(sent)
+        store.openSchedule(own.id)
+        try require(store.suggestionChatID == nil && ScheduledMain.shown(store) == .titleOnly("Garden"), "Opening a schedule leaves that chat behind")
     }
 }

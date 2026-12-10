@@ -375,6 +375,11 @@ extension ChatStore {
         schedules.first { $0.id == selectedScheduleID }
     }
 
+    var suggestionChat: Conversation? {
+        guard let id = suggestionChatID, id == selectedID else { return nil }
+        return conversations.first { $0.id == id }
+    }
+
     var shownScheduleChat: Conversation? {
         selectedScheduleChat.flatMap { $0.id == selectedID ? $0 : nil }
     }

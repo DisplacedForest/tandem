@@ -11,6 +11,7 @@ final class ChatStore: ObservableObject {
             if pendingSourceNotice?.conversationID != selectedID { pendingSourceNotice = nil }
             if selectedID != oldValue, let id = selectedScheduleID,
                schedules.first(where: { $0.id == id })?.conversationID != selectedID { selectedScheduleID = nil }
+            if selectedID != oldValue, suggestionChatID != nil, suggestionChatID != selectedID { suggestionChatID = nil }
         }
     }
     @Published var pendingSourceNotice: NativeMemorySourceNotice?
@@ -23,7 +24,10 @@ final class ChatStore: ObservableObject {
     nonisolated static let veraThreadOriginType = "assistant"
     nonisolated static let veraThreadOriginID = "vera"
     @Published var section: AppSection = .chat {
-        didSet { if oldValue == .vera, section != .vera { markCompanionSeen() } }
+        didSet {
+            if oldValue == .vera, section != .vera { markCompanionSeen() }
+            if section != .scheduled { suggestionChatID = nil }
+        }
     }
     @Published var settingsTab: SettingsTab = .connection  // selected Settings tab; deep links set it before opening Settings
     @Published var agenticPane: AgenticPane = .canvas   // which Agentic surface the sidebar shows
@@ -283,6 +287,7 @@ final class ChatStore: ObservableObject {
     @Published var selectedScheduleID: String?
     @Published var pendingScrollMessageID: UUID?
     @Published var scheduleNotice: String?
+    @Published var suggestionChatID: String?
     @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:] {
         didSet { refreshRunningScheduleRuns() }
     }
@@ -948,6 +953,7 @@ final class ChatStore: ObservableObject {
 
     func openSchedule(_ id: String) {
         scheduleNotice = nil
+        suggestionChatID = nil
         selectedScheduleID = id
         guard let schedule = schedules.first(where: { $0.id == id }), schedule.owner != .dot, let conversationID = schedule.conversationID else { return }
         if !conversations.contains(where: { $0.id == conversationID }), let repository,
@@ -964,6 +970,21 @@ final class ChatStore: ObservableObject {
         draft = drafts[conversationID] ?? ""
         loadMessagesIfNeeded(conversationID)
         reconcileTaskArtifacts(conversationID: conversationID)
+    }
+
+    func startSuggestion(_ prompt: String) {
+        stashDraft()
+        let convo = Conversation(id: UUID().uuidString, title: "New chat", messages: [], updatedAt: Date())
+        conversations.insert(convo, at: 0)
+        section = .scheduled
+        selectedID = convo.id
+        suggestionChatID = convo.id
+        draft = ""
+        lastFocusedConversationID = convo.id
+        if !sendText(prompt, conversationID: convo.id) {
+            draft = prompt
+            focusTick &+= 1
+        }
     }
 
     func openCompanionSchedule(_ id: String) {
