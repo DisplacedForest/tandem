@@ -970,11 +970,15 @@ final class ChatStore: ObservableObject {
     }
 
     func startSuggestion(_ prompt: String) {
-        newConversation()
-        guard let id = selectedID else { return }
+        stashDraft()
+        let convo = Conversation(id: UUID().uuidString, title: "New chat", messages: [], updatedAt: Date())
+        conversations.insert(convo, at: 0)
         section = .scheduled
-        suggestionChatID = id
-        _ = sendText(prompt, conversationID: id)
+        selectedID = convo.id
+        suggestionChatID = convo.id
+        draft = ""
+        lastFocusedConversationID = convo.id
+        if !sendText(prompt, conversationID: convo.id) { draft = prompt }
     }
 
     func openCompanionSchedule(_ id: String) {

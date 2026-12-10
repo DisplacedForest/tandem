@@ -344,10 +344,21 @@ enum ScheduledListSelftest {
             "Check the price of the item I want every day and let me know when it drops. Include the old price, new price, and a link to the offer.",
             ScheduledSuggestion.all[2].prompt, ScheduledSuggestion.all[3].prompt],
                     "Price alerts sends the reference's full prompt, and the others send their card line")
+        store.newConversation()
+        let blank = store.selectedID
+        store.draft = "remind me to call the bank"
+        store.section = .scheduled
         let before = store.conversations.count
-        store.startSuggestion("Send me a great article to read every Saturday.")
+        let sent = ScheduledSuggestion.all[1].sent
+        store.startSuggestion(sent)
         try require(store.section == .scheduled && store.conversations.count == before + 1 && store.suggestionChatID == store.selectedID
-                    && store.selectedScheduleID == nil, "A card opens a new chat beside the list while Scheduled stays selected")
+                    && store.selectedID != blank && store.selectedScheduleID == nil,
+                    "A card opens a brand new chat beside the list while Scheduled stays selected, never an old blank one")
+        let opened = store.conversations.first { $0.id == store.selectedID }
+        let first = opened?.messages.first
+        try require((first?.role == .user && first?.text == sent) || (opened?.messages.isEmpty == true && store.draft == sent),
+                    "The card's full text is sent as the person's message, or waits in the message box if sending is refused")
+        try require(store.draft != "remind me to call the bank", "A draft from another chat never follows the card")
         if case .chat(let opened) = ScheduledMain.shown(store) {
             try require(opened.id == store.selectedID, "The main area shows that new chat")
         } else {
