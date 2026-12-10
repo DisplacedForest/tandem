@@ -126,6 +126,8 @@ enum NativeMCPSavedTokenSelftest {
             + String(describing: first.authority.definitions(scope: "focused").map(\.description))
         try check(!spoken.contains(token), "The token shows up in a description")
 
+        keys.reads = []
+        keys.startupReads = []
         let second = try manager([row()], service, keys)
         try await wait("A reopened service reconnects without asking") { connected(second) }
         try check(second.servers.first?.status == "Connected" && keys.startupReads.count >= 2 && keys.reads.count == keys.startupReads.count,
