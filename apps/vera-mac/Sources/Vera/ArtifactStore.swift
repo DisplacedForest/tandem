@@ -110,6 +110,7 @@ struct ArtifactDraft: Sendable {
     var mime: String
     var fileExtension: String
     var details: ArtifactDetails = ArtifactDetails()
+    var producedAt: Date? = nil
 }
 
 enum ArtifactConversationDeletion: Sendable { case keep, keepAsCompanion, delete }
@@ -220,7 +221,7 @@ extension LocalChatRepository: ArtifactRepository {
 
     static func recordArtifact(_ db: Database, directory: URL, draft: ArtifactDraft, revising artifactID: String?) throws -> ArtifactVersion {
         let contentHash = Self.contentHash(draft.data)
-        let now = Date()
+        let now = draft.producedAt ?? Date()
         var target: String?
         var ordinal = 1
         if let existing = try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) {

@@ -70,6 +70,7 @@ struct WorkDocument: Equatable, Identifiable {
         let title: String
         let text: String
         let sources: [PulseSource]
+        let own: Bool
     }
 
     static func make(_ open: OpenWorkDocument, references: [NativeTaskReference], saved: Saved? = nil) -> WorkDocument? {
@@ -85,8 +86,10 @@ struct WorkDocument: Equatable, Identifiable {
         guard let reference, let shown else { return nil }
         let text = saved?.text ?? reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
         let ended = [.stopped, .failed].contains(shown.card.status)
+        let revised = saved.map { !$0.own } ?? false
         return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: saved?.title ?? shown.card.title, text: text,
-                            sources: saved?.sources ?? [], finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
+                            sources: saved?.sources ?? [], finished: false,
+                            status: !revised && (text.isEmpty || ended) ? shown.card.milestone : "")
     }
 }
 
@@ -108,18 +111,17 @@ extension ChatStore {
     func shownWorkDocument(in window: UUID?) -> WorkDocument? {
         guard let open = openWorkDocument, open.conversationID == selectedID, open.belongs(to: window) else { return nil }
         let reference = WorkDocument.reference(open, in: nativeTaskReferences)
-        let record = (reference?.remoteTaskID ?? open.artifact?.id)
-            .flatMap { taskPieceIDs[Self.taskArtifactSourceKey($0)] }
-            .flatMap { id in artifactRecords.first { $0.id == id } }
+        let key = (reference?.remoteTaskID ?? open.artifact?.id).map(Self.taskArtifactSourceKey)
+        let record = key.flatMap { taskPieceIDs[$0] }.flatMap { id in artifactRecords.first { $0.id == id } }
         if let cached = workDocumentCache, cached.open == open, cached.reference == reference, cached.saved == record { return cached.document }
-        let document = WorkDocument.make(open, reference: reference, saved: record.flatMap(savedWorkDocument))
+        let document = WorkDocument.make(open, reference: reference, saved: record.flatMap { savedWorkDocument($0, key: key) })
         workDocumentCache = WorkDocumentCache(open: open, reference: reference, saved: record, document: document)
         return document
     }
 
-    func savedWorkDocument(_ record: ArtifactRecord) -> WorkDocument.Saved? {
+    func savedWorkDocument(_ record: ArtifactRecord, key: String?) -> WorkDocument.Saved? {
         guard let current = artifactVersions(record.id).last, let text = artifactText(current) else { return nil }
-        return WorkDocument.Saved(title: record.title, text: text, sources: current.details.sources)
+        return WorkDocument.Saved(title: record.title, text: text, sources: current.details.sources, own: current.sourceKey == key)
     }
 
     func openWorkDocument(card value: String, in window: UUID? = nil) {

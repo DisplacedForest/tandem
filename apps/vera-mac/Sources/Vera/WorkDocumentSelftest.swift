@@ -426,6 +426,8 @@ enum WorkDocumentSelftest {
         let revised = store.shownWorkDocument
         try check(revised?.text == "# Planting plan\n\nBeds, revised." && revised?.title == "Planting plan, revised",
                   "after a person revises it the pane shows the current version: \(revised?.text ?? "none")")
+        try check(before?.status.isEmpty == false && revised?.status.isEmpty == true,
+                  "the stopped line goes once the pane shows a version a person wrote, was: \(revised?.status ?? "none")")
 
         let finished = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Winter reading plan",
                                                            conversationID: work.conversationID)
