@@ -73,7 +73,7 @@ enum ReplyStatus {
 
     static func failed(_ error: Error) -> String {
         guard error is NativeChatClient.ClientError else { return NativeTransientFailure.describe(error) }
-        Logger(subsystem: "Vera", category: "replies").error("reply_failed \(NativeTransientFailure.describe(error), privacy: .public)")
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "replies").error("reply_failed \(NativeTransientFailure.describe(error), privacy: .public)")
         return NativeTaskWorkerFailures.noAnswerTryLater
     }
 
