@@ -1750,6 +1750,10 @@ enum NativeToolEval {
             print("tool-eval: this run can only reach the address in \(baseSetting), and it could not be set up that way.")
             return 2
         }
+        if let refused = NativeToolEvalHome.refusal(arguments, environment: environment) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         if let refused = NativeToolEvalQuestions.refusal(arguments) ?? NativeToolEvalLampHouse.refusal(arguments) ?? NativeToolEvalCases.caseRefusal(arguments) {
             print("tool-eval: " + refused)
             return 2

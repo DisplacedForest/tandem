@@ -240,7 +240,7 @@ extension ChatStore {
 
     func scheduledResultWorked(_ message: Message) -> TimeInterval? {
         guard let start = scheduledResultStart(message), let referenceID = message.delivery?.referenceID else { return nil }
-        let end = scheduleRunEnds[referenceID.lowercased()] ?? message.createdAt
+        guard let end = scheduleRunEnds[referenceID.lowercased()] else { return nil }
         return end >= start ? end.timeIntervalSince(start) : nil
     }
 

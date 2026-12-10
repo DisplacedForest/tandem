@@ -4,7 +4,7 @@ import SwiftUI
 struct ScheduledRunPrompt: View {
     let message: Message
     @State private var expanded = false
-    @State private var rowWidth: CGFloat?
+    @State private var measured: (width: CGFloat, folds: Bool)?
     @State private var now = Date()
 
     static let label = "Sent by scheduled task"
@@ -43,17 +43,11 @@ struct ScheduledRunPrompt: View {
         return lines
     }
 
-    @MainActor private static var measured: [String: Bool] = [:]
-
     @MainActor static func folds(_ text: String, rowWidth: CGFloat) -> Bool {
-        let key = "\(Int(rowWidth.rounded()))|\(text)"
-        if let known = measured[key] { return known }
-        let folded = lineCount(text, width: textWidth(row: rowWidth)) > foldedLines
-        measured[key] = folded
-        return folded
+        lineCount(text, width: textWidth(row: rowWidth)) > foldedLines
     }
 
-    private var folds: Bool { Self.folds(message.text, rowWidth: rowWidth ?? Self.defaultRowWidth) }
+    private var folds: Bool { measured?.folds ?? Self.folds(message.text, rowWidth: Self.defaultRowWidth) }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -107,7 +101,10 @@ struct ScheduledRunPrompt: View {
                     }
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                guard measured?.width != width else { return }
+                measured = (width, Self.folds(message.text, rowWidth: width))
+            }
         }
         .padding(.top, 8)
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in now = Date() }
@@ -115,7 +112,7 @@ struct ScheduledRunPrompt: View {
     }
 
     private var time: String {
-        NativeScheduleClock.divider(message.createdAt, now: now, calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
+        NativeScheduleClock.time(message.createdAt, calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
     }
 }
 

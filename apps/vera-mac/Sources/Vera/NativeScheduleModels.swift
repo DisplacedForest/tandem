@@ -180,30 +180,48 @@ enum NativeScheduleClock {
         return "\(day.string(from: date)) at \(at)"
     }
 
+    nonisolated(unsafe) private static var formatters: [String: DateFormatter] = [:]
+    private static let formattersLock = NSLock()
+
+    static func formatter(_ template: String?, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = [template ?? "", locale.identifier, "\(calendar.identifier)", calendar.timeZone.identifier].joined(separator: "|")
+        return formattersLock.withLock {
+            if let known = formatters[key] { return known }
+            let made = DateFormatter()
+            made.locale = locale
+            made.calendar = calendar
+            made.timeZone = calendar.timeZone
+            if let template {
+                made.setLocalizedDateFormatFromTemplate(template)
+            } else {
+                made.dateStyle = .none
+                made.timeStyle = .short
+            }
+            formatters[key] = made
+            return made
+        }
+    }
+
+    static func time(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        let made = formatter(nil, calendar: calendar, locale: locale)
+        return formattersLock.withLock { made.string(from: date) }
+    }
+
     static func divider(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
-        let time = DateFormatter()
-        time.locale = locale
-        time.calendar = calendar
-        time.timeZone = calendar.timeZone
-        time.dateStyle = .none
-        time.timeStyle = .short
-        let at = time.string(from: date)
+        let at = time(date, calendar: calendar, locale: locale)
         if calendar.isDate(date, inSameDayAs: now) { return "Today \(at)" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday \(at)"
         }
-        let day = DateFormatter()
-        day.locale = locale
-        day.calendar = calendar
-        day.timeZone = calendar.timeZone
         let startOfToday = calendar.startOfDay(for: now)
+        let template: String
         if let weekAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday), date >= weekAgo, date < startOfToday {
-            day.setLocalizedDateFormatFromTemplate("EEEE")
+            template = "EEEE"
         } else {
-            let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-            day.setLocalizedDateFormatFromTemplate(sameYear ? "MMMd" : "yMMMd")
+            template = calendar.component(.year, from: date) == calendar.component(.year, from: now) ? "MMMd" : "yMMMd"
         }
-        return "\(day.string(from: date)) \(at)"
+        let day = formatter(template, calendar: calendar, locale: locale)
+        return "\(formattersLock.withLock { day.string(from: date) }) \(at)"
     }
 
     static func divider(_ date: Date) -> String {

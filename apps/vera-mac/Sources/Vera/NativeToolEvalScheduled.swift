@@ -111,6 +111,7 @@ enum NativeToolEvalScheduled {
         guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService,
               let engine = built ?? store.nativeTaskLocalEngine else {
             observation.setupError = "the work could not be set up"
+            await NativeToolEvalHome.disconnect(mcp)
             return observation
         }
         if built != nil {
@@ -121,6 +122,7 @@ enum NativeToolEvalScheduled {
         do { try await engine.start() } catch {
             store.stopNativeTaskRecovery()
             observation.setupError = "the handed-off work could not start"
+            await NativeToolEvalHome.disconnect(mcp)
             return observation
         }
         store.startNativeScheduler()
@@ -176,7 +178,9 @@ enum NativeToolEvalScheduled {
             let work = NativeToolEvalRunner.work(repository, conversationID: conversationID)
             observation.work = work
             seen.delivered = work.map(\.delivered).min() ?? 0
-            seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).map(store.scheduledResultSteps).map(\.count).reduce(0, +)
+            let read = mcp?.servers.first.map { $0.configuration.toolID(NativeToolEvalHome.readTool) }
+            seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).flatMap(store.scheduledResultSteps)
+                .filter { home ? $0.tool == read : true }.count
         }
         await close()
 
@@ -193,6 +197,18 @@ enum NativeToolEvalHome {
     static let tokenSetting = "VERA_TOOL_EVAL_HOME_TOKEN_FILE"
     static let entryID = "home-assistant"
     static let readTool = "homeassistant__GetLiveContext"
+
+    static let alone = [NativeToolEvalSavedProfile.flag, NativeToolEvalForced.flag, "--reread", "--questions", "--chat-wait"]
+
+    @MainActor
+    static func refusal(_ arguments: [String], environment: [String: String]) -> String? {
+        guard let raw = environment[addressSetting], !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let groups = NativeToolEval.values("--group", in: arguments)
+        guard groups == [NativeToolEvalGroup.scheduledHome.rawValue], !alone.contains(where: arguments.contains) else {
+            return "\(addressSetting) is only for a run of the \(NativeToolEvalGroup.scheduledHome.rawValue) group on its own. Unset it and run again."
+        }
+        return nil
+    }
 
     @MainActor
     static func server(address: String) -> NativeMCPServerConfiguration? {

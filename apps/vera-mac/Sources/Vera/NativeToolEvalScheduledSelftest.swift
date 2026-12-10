@@ -19,6 +19,20 @@ extension NativeToolEval {
         let entries = await MainActor.run { (try? IntegrationsCatalogue.loaded.get())?.entries ?? [] }
         try require(home.map { server in entries.first { $0.matches(server) }?.icon } == "home_assistant.png",
                     "scheduled home: the steps carry the catalog's own icon")
+        let homeSet = [H.addressSetting: "http://homeassistant.local:8123/api/mcp"]
+        let refusals = await MainActor.run {
+            [H.refusal(["--group", "scheduled-home"], environment: homeSet) == nil,
+             H.refusal(["--group", "scheduled"], environment: [:]) == nil,
+             H.refusal([], environment: homeSet) != nil,
+             H.refusal(["--group", "scheduled-home", "--group", "files"], environment: homeSet) != nil,
+             H.refusal(["--group", "scheduled-home", NativeToolEvalSavedProfile.flag], environment: homeSet) != nil,
+             H.refusal(["--group", "scheduled-home", "--questions"], environment: homeSet) != nil]
+        }
+        try require(refusals.allSatisfy { $0 },
+                    "scheduled home: the home address is refused for any run but the home group on its own")
+        try require(OutboundGuard.evaluationHosts([OutboundGuard.evaluationSetting: "http://model.example/v1",
+                                                   H.addressSetting: "http://house.example/api/mcp?x=1"]) == ["model.example"],
+                    "scheduled home: a home address with a query opens nothing")
         let unset = await H.connect(environment: [:])
         try require(unset == nil && S.draft(home: true).instruction == S.homeInstruction,
                     "scheduled home: without an address and a token file nothing connects")

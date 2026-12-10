@@ -684,7 +684,9 @@ struct NativeRunStep: Codable, Equatable, Hashable, Sendable {
     static func made(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> NativeRunStep {
         if definition.id == NativeCommandTools.toolID, case .string(let command)? = arguments["command"] {
             let line = command.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            return NativeRunStep(tool: definition.id, line: line)
+            let limit = NativeResourcePolicy.companionLabelScalars
+            let shown = line.unicodeScalars.count > limit ? NativeCompanionWorker.cut(line, scalars: limit - 3) + "..." : line
+            return NativeRunStep(tool: definition.id, line: shown)
         }
         var base = definition.title
         if let service = definition.serviceName, let split = definition.title.range(of: ": ") {

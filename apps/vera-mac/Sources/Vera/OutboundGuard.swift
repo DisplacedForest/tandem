@@ -50,7 +50,7 @@ enum OutboundGuard {
         guard let model = evaluationHost(environment) else { return [] }
         guard let raw = environment[evaluationHomeSetting]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
               let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return [model] }
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return [model] }
         return [model, normalized(host)]
     }
 

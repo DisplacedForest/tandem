@@ -94,14 +94,14 @@ enum NativeCompanionPromiseFixture {
         try harness.store.events(taskID: record.id, limit: 1000).filter { ["completed", "failed"].contains($0.kind) }.count
     }
 
-    static func shown(_ record: NativeTaskRecord) throws -> (card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?, message: String?, phase: CompanionTalkPhase, finished: Bool) {
+    static func shown(_ record: NativeTaskRecord, scheduleChat: Bool = false) throws -> (card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?, message: String?, phase: CompanionTalkPhase, finished: Bool) {
         let result: [String: Any] = try NativeTaskStore.object(record.result ?? Data())
         let checkpoint: [String: Any] = try NativeTaskStore.object(record.checkpoint)
         let reference = try OngoingWorkFixture.reference(conversationID: "promise", title: result["query"] as? String ?? assignment, workerType: "companion",
                                                          state: record.state.rawValue, result: result, checkpoint: checkpoint)
         guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The work has a snapshot") }
         let (card, artifact) = try NativeTaskProjection.display(reference: reference, snapshot: snapshot)
-        let message: Message? = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)
+        let message: Message? = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: scheduleChat, scheduleChat: scheduleChat)
         return (card, artifact, message?.text, ChatStore.companionTalkPhase(card.status, snapshot: snapshot), message?.delivery?.finished == true)
     }
 
@@ -113,7 +113,9 @@ enum NativeCompanionPromiseFixture {
                     "\(label): nothing done ends as not finished with the model's own words as its report: \(record.state) \(text)")
         try require(try delivered(harness, record) == 1, "\(label): one result is delivered")
         let shown = try shown(record)
-        try require(shown.message == promise, "\(label): the conversation gets exactly those words: \(shown.message ?? "-")")
+        try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the companion thread gets the plain sentence, never the promise: \(shown.message ?? "-")")
+        let own = try Self.shown(record, scheduleChat: true)
+        try require(own.message == promise, "\(label): the schedule's own chat gets exactly the model's words: \(own.message ?? "-")")
         try require(shown.card.statusTitle == "Couldn't finish" && shown.card.milestone == "I couldn't finish this.",
                     "\(label): the card reads as not finished: \(shown.card.statusTitle) / \(shown.card.milestone)")
     }

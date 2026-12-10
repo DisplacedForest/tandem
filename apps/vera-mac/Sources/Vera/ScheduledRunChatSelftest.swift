@@ -147,7 +147,7 @@ enum ScheduledRunChatSelftest {
         result.delivery = NativeDeliveredMessage(referenceID: reference, kind: NativeDeliveredMessage.result, title: "", finished: true)
         try require(store.scheduledResultWorked(result) == nil, "A reply that isn't from a scheduled run has no duration")
         store.scheduleRunStarts = [reference.lowercased(): start]
-        try require(store.scheduledResultWorked(result) == 600, "Without a saved finish the reply's own time ends the run")
+        try require(store.scheduledResultWorked(result) == nil, "Without a saved finish no duration is made up")
         store.scheduleRunEnds = [reference.lowercased(): start.addingTimeInterval(116)]
         try require(store.scheduledResultWorked(result) == 116, "The run's own start and finish give the duration")
         store.scheduleRunEnds = [reference.lowercased(): start.addingTimeInterval(-5)]
@@ -187,6 +187,8 @@ enum ScheduledRunChatSelftest {
             (ScheduledRunTimeSelftest.at(2026, 12, 2, 23, 29), "Dec 2 11:29 PM"),
             (ScheduledRunTimeSelftest.at(2025, 12, 2, 23, 29), "Dec 2, 2025 11:29 PM"),
         ]
+        try require(ScheduledRunTimeSelftest.plain(NativeScheduleClock.time(ScheduledRunTimeSelftest.at(2026, 12, 8, 23, 37), calendar: calendar, locale: us)) == "11:37 PM",
+                    "Under the bubble only the time shows, since the divider already carries the day")
         for (date, line) in cases {
             let shown = ScheduledRunTimeSelftest.plain(NativeScheduleClock.divider(date, now: now, calendar: calendar, locale: us))
             try require(shown == line, "\(line) is shown as \(shown)")
