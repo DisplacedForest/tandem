@@ -52,6 +52,10 @@ enum ScheduledListSelftest {
                     && ScheduledSection.allCases.filter(\.startsFolded) == [.paused],
                     "Sections read Active, Paused, Completed, with Paused folded")
         try require(ScheduledSidebar.newTitle.hasPrefix("New ") && ScheduledSidebar.newTitle.split(separator: " ").count == 2, "The button above the list reads its two-word label")
+        try require(ScheduledSidebar.deleteTitle("Garden") == "Delete Garden?"
+                    && ScheduledSidebar.deleteLine.hasPrefix("This will permanently delete the scheduled ")
+                    && ScheduledSidebar.deleteLine.hasSuffix(" and stop future runs") && ScheduledSidebar.deleteButton.hasPrefix("Delete scheduled "),
+                    "Delete asks first, in the reference's words")
     }
 
     static func repeats() throws {

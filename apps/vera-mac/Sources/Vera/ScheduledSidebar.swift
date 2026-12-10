@@ -47,6 +47,10 @@ struct ScheduledSidebar: View {
 
     private typealias Look = ScheduledSidebarLook
     static let newTitle = "New task"
+    static let deleteLine = "This will permanently delete the scheduled task and stop future runs"
+    static let deleteButton = "Delete scheduled task"
+
+    static func deleteTitle(_ name: String) -> String { "Delete \(name)?" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -74,14 +78,16 @@ struct ScheduledSidebar: View {
             }
             .environmentObject(store)
         }
-        .confirmationDialog("Delete this schedule?", isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } }),
-                            presenting: confirmingDelete) { schedule in
-            Button("Delete \(schedule.title)", role: .destructive) {
+        .alert(confirmingDelete.map { Self.deleteTitle($0.title) } ?? "",
+               isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } }),
+               presenting: confirmingDelete) { schedule in
+            Button("Cancel", role: .cancel) {}
+            Button(Self.deleteButton, role: .destructive) {
                 store.deleteSchedule(schedule.id)
                 if store.selectedScheduleID == schedule.id { store.selectedScheduleID = nil }
             }
         } message: { _ in
-            Text("Its run history goes with it. Chats that hold past results stay.")
+            Text(Self.deleteLine)
         }
         .onAppear { store.reloadSchedules() }
     }
