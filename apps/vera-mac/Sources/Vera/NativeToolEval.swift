@@ -605,7 +605,11 @@ enum NativeToolEvalJudge {
         return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
     }
 
-    static func classify(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
+    static func classify(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
+        var observation = seen
+        if evalCase.followUps.contains(where: \.revisesLibrary), let opening = seen.earlier.first {
+            observation.calls = opening.calls + seen.calls
+        }
         let expected = evalCase.expectation
         let named = expected.toolName
         if let error = observation.transportError { return (.configuration, "the endpoint failed: " + error) }

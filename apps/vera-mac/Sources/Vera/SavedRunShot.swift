@@ -258,7 +258,7 @@ enum SavedRunShot {
         return folder
     }
 
-    static func copy(_ path: String, into folder: URL, files: URL? = nil) throws -> URL {
+    static func copy(_ path: String, into folder: URL) throws -> URL {
         guard let settled = resolved(path) else { throw Refused(description: sentence(.notAFile, path: path)) }
         let source = URL(fileURLWithPath: settled)
         let target = folder.appendingPathComponent(copyName)
@@ -267,43 +267,55 @@ enum SavedRunShot {
             guard suffix.isEmpty || AppLocations.fileType(sibling.path) == S_IFREG else { continue }
             try FileManager.default.copyItem(at: sibling, to: URL(fileURLWithPath: target.path + suffix))
         }
-        let kept = NativeToolEvalKeptStore.filesFolder(source)
-        if AppLocations.fileType(kept.path) == S_IFDIR, !touchesRealData(kept.path, home: AppLocations.accountHome) {
-            let destination = files ?? folder.appendingPathComponent("artifacts", isDirectory: true)
-            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-            for name in try FileManager.default.contentsOfDirectory(atPath: kept.path).sorted() {
-                let file = kept.appendingPathComponent(name)
-                guard AppLocations.fileType(file.path) == S_IFREG else { continue }
-                try FileManager.default.copyItem(at: file, to: destination.appendingPathComponent(name))
-            }
-        }
         return target
+    }
+
+    static func copyLibraryFiles(_ path: String, listedIn repository: LocalChatRepository, into destination: URL) {
+        guard let settled = resolved(path) else { return }
+        let kept = NativeToolEvalKeptStore.filesFolder(URL(fileURLWithPath: settled))
+        guard AppLocations.fileType(kept.path) == S_IFDIR, !touchesRealData(kept.path, home: AppLocations.accountHome) else { return }
+        let names = (try? repository.database.read { db in
+            try String.fetchAll(db, sql: "SELECT DISTINCT file_name FROM artifact_versions ORDER BY file_name")
+        }) ?? []
+        try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
+            let file = kept.appendingPathComponent(name)
+            let target = destination.appendingPathComponent(name)
+            guard AppLocations.fileType(file.path) == S_IFREG, AppLocations.fileType(target.path) == nil else { continue }
+            try? FileManager.default.copyItem(at: file, to: target)
+        }
     }
 
     static func loadLibrary(_ path: String, into store: ChatStore, scratch: URL) throws {
         guard let target = store.repository as? LocalChatRepository else { return }
         let place = scratch.appendingPathComponent("library-copy", isDirectory: true)
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let unreadable = Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
         let source: LocalChatRepository
         do {
-            let copied = try copy(path, into: place, files: scratch.appendingPathComponent("attachments", isDirectory: true))
+            let copied = try copy(path, into: place)
             source = try LocalChatRepository(url: copied, artifactDirectory: place.appendingPathComponent("artifacts", isDirectory: true),
                                              projectsDirectory: place.appendingPathComponent("projects", isDirectory: true))
         } catch {
-            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+            throw unreadable
         }
         defer { try? source.database.close() }
+        copyLibraryFiles(path, listedIn: source, into: scratch.appendingPathComponent("attachments", isDirectory: true))
         let tables = ["artifacts", "artifact_versions"]
-        let rows = try source.database.read { db in try tables.map { try Row.fetchAll(db, sql: "SELECT * FROM \($0)") } }
-        try target.database.write { db in
-            for (table, found) in zip(tables, rows) {
-                for row in found {
-                    let columns = Array(row.columnNames)
-                    let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
-                    try db.execute(sql: "INSERT OR IGNORE INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(marks))",
-                                   arguments: StatementArguments(columns.map { row[$0] as DatabaseValue }))
+        do {
+            let rows = try source.database.read { db in try tables.map { try Row.fetchAll(db, sql: "SELECT * FROM \($0)") } }
+            try target.database.write { db in
+                for (table, found) in zip(tables, rows) {
+                    for row in found {
+                        let columns = Array(row.columnNames)
+                        let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
+                        try db.execute(sql: "INSERT OR IGNORE INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(marks))",
+                                       arguments: StatementArguments(columns.map { row[$0] as DatabaseValue }))
+                    }
                 }
             }
+        } catch {
+            throw unreadable
         }
         store.reloadArtifacts()
     }
@@ -397,6 +409,7 @@ enum SavedRunShot {
         } catch {
             throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
         }
+        copyLibraryFiles(path, listedIn: repository, into: artifacts)
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
                               attachmentStore: NativeAttachmentStore(directory: artifacts),
                               nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)

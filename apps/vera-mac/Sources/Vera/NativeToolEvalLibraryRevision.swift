@@ -11,6 +11,13 @@ enum NativeToolEvalLibraryRevision {
         case nothingSaved
         case notSaved
         case notSent
+        case unreadable
+    }
+
+    nonisolated static let stoppingRefusal = "--stop-after-sections can't be used with \(caseID): that case needs its first document finished before it revises it from the Library. Run it on its own without --stop-after-sections."
+
+    nonisolated static func refusal(_ cases: [NativeToolEvalCase], stopping: Int?) -> String? {
+        stopping != nil && cases.contains(where: { $0.followUps.contains(where: \.revisesLibrary) }) ? stoppingRefusal : nil
     }
 
     nonisolated static func evalCase() -> NativeToolEvalCase {
@@ -34,9 +41,11 @@ enum NativeToolEvalLibraryRevision {
             let documents = ((try? repository.taskReferences(conversationID: conversationID)) ?? [])
                 .filter { $0.createRequest.workerType == "document" }
             guard !documents.isEmpty else { return .nothingSaved }
+            let ended = documents.allSatisfy { NativeToolEvalRunner.state($0, repository)?.isTerminal == true }
             store.deliverNativeTasks(conversationID: conversationID)
             store.reloadArtifacts()
             if let record = saved(store, references: documents) {
+                guard store.artifactVersions(record.id).last.flatMap(store.artifactText) != nil else { return .unreadable }
                 let before = store.conversations.first { $0.id == conversationID }?.messages.last?.id
                 store.reviseArtifact(record, change: change)
                 guard let reply = store.conversations.first(where: { $0.id == conversationID })?.messages.last,
@@ -44,7 +53,7 @@ enum NativeToolEvalLibraryRevision {
                       let turn = store.conversationTurns.first(where: { $0.assistantMessageID == reply.id }) else { return .notSent }
                 return .sent(reply: reply.id, turn: turn.id)
             }
-            if documents.allSatisfy({ NativeToolEvalRunner.state($0, repository)?.isTerminal == true }) { return .nothingSaved }
+            if ended { return .nothingSaved }
             guard ContinuousClock.now < end else { return .notSaved }
             try? await Task.sleep(for: .milliseconds(500))
         }

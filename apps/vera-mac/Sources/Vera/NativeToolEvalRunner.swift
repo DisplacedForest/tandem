@@ -1103,7 +1103,7 @@ struct NativeToolEvalSandbox {
     let root: URL
 
     var database: URL { root.appendingPathComponent("eval.sqlite") }
-    var artifacts: URL { root.appendingPathComponent("artifacts", isDirectory: true) }
+    var artifacts: URL { attachments }
     var projects: URL { root.appendingPathComponent("projects", isDirectory: true) }
     var attachments: URL { root.appendingPathComponent("attachments", isDirectory: true) }
     var shared: URL { root.appendingPathComponent("shared", isDirectory: true) }
@@ -1388,6 +1388,7 @@ enum NativeToolEvalRunner {
         }
         var (settled, answered) = await settle(sent.turn, sent.reply, answer: evalCase.answer)
 
+        var revisionUnsent = false
         followUps: for followUp in evalCase.followUps {
             if followUp.revisesLibrary && !driver.waitsForDelivery { continue }
             var earlier = NativeToolEvalObservation()
@@ -1413,10 +1414,13 @@ enum NativeToolEvalRunner {
                 case .nothingSaved:
                     break followUps
                 case .notSaved:
-                    observation.workSettled = false
+                    revisionUnsent = true
                     break followUps
                 case .notSent:
                     observation.setupError = "the follow-up message could not be sent"
+                    return observation
+                case .unreadable:
+                    observation.setupError = "the saved document could not be read, so it was not revised"
                     return observation
                 }
             } else {
@@ -1449,6 +1453,7 @@ enum NativeToolEvalRunner {
                 if !outcome.stopped { judgedTo = NativeToolEvalJudge.delivery }
             }
         }
+        if revisionUnsent { observation.workSettled = false }
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
@@ -1900,6 +1905,10 @@ enum NativeToolEval {
         let only = NativeToolEvalCases.onlyLine(picks)
         if let only { print("tool-eval: " + only) }
         let cases = picking.cases.map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
+        if let refused = NativeToolEvalLibraryRevision.refusal(cases, stopping: NativeToolEvalStopPartway.sections) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder) : driver
         if forced {
             print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")

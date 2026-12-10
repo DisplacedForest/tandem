@@ -96,9 +96,12 @@ enum SavedRunShotSelftest {
         let saved = Set((try? FileManager.default.contentsOfDirectory(atPath: files.path)) ?? [])
         try check(files.lastPathComponent == "library-revise-run-1" && saved == [delivered.fileName, revision.fileName],
                   "a kept run keeps its Library files beside it, under the same name: \(saved.sorted())")
+        try Data("not part of the run".utf8).write(to: files.appendingPathComponent("stray.md"))
         let before = bytes(kept)
         let chat = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.chat, stores: [kept.path], conversation: nil, pane: true))
         defer { try? FileManager.default.removeItem(at: chat.scratch) }
+        let copied = Set((try? FileManager.default.contentsOfDirectory(atPath: chat.scratch.appendingPathComponent("attachments").path)) ?? [])
+        try check(copied == [delivered.fileName, revision.fileName], "only the files the saved Library lists are copied: \(copied.sorted())")
         try check(chat.store.openWorkDocument?.referenceID == work.reference.id && chat.store.shownWorkDocument?.text == revisedText,
                   "the pane opened from the chat card shows the Library's current version: \(chat.store.shownWorkDocument?.text ?? "none")")
         let shelf = try SavedRunShot.prepare(SavedRunShot.Request(view: SavedRunShot.library, stores: [kept.path], conversation: nil, pane: false))

@@ -287,6 +287,11 @@ extension NativeToolEval {
         revised.libraryVersions = 2
         revised.newestDocument = true
         try expect("a document revised from the Library, one entry with two versions", revising, revised, .pass)
+        var inline = revised
+        inline.calls = []
+        inline.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [started], settled: true)]
+        inline.followed = [NativeToolEvalLibraryRevision.change]
+        try expect("a Library revision written in the reply, with the document started in the opening turn", revising, inline, .pass)
         var unrevised = revised
         unrevised.libraryVersions = 1
         unrevised.newestDocument = false
@@ -1340,6 +1345,25 @@ extension NativeToolEval {
                     && defined.followUps.first?.revisesLibrary == true && defined.followUps.first?.said == NativeToolEvalLibraryRevision.change
                     && NativeToolEvalCases.script(defined.id, shared: nil) != nil,
                     "library revision: the case is held out, starts a document and then revises it from the Library with the scripted change")
+        try require(NativeToolEvalLibraryRevision.refusal([defined], stopping: 2) == NativeToolEvalLibraryRevision.stoppingRefusal
+                    && NativeToolEvalLibraryRevision.refusal([defined], stopping: nil) == nil
+                    && NativeToolEvalLibraryRevision.refusal(NativeToolEvalCases.documentCases.filter { $0.id == "doc-keep-planting-calendar" }, stopping: 2) == nil,
+                    "library revision: stopping after some sections is refused for the revise case and allowed for the others")
+        let sandbox = NativeToolEvalSandbox(root: URL(fileURLWithPath: "/eval/sandbox", isDirectory: true))
+        try require(sandbox.artifacts == sandbox.attachments, "library revision: the evaluation saves and reads Library files in one folder, as the app does")
+        let apart = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-apart-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: apart.appendingPathComponent("saved"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: apart.appendingPathComponent("read"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: apart) }
+        let split = try LocalChatRepository(inMemory: true, artifactDirectory: apart.appendingPathComponent("saved"))
+        let splitWork = try NativeTaskDeliverySelftest.work(split, workerType: "document", title: "Planting calendar")
+        _ = try NativeTaskDeliverySelftest.save(split, splitWork, try NativeTaskDeliverySelftest.snapshot(
+            splitWork.reference, remote: splitWork.remote, state: "completed",
+            result: ["kind": "document_report", "query": splitWork.reference.request.objective, "report": "# Planting calendar\n\nSow peas.", "sources": []]))
+        let splitStore = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: split,
+                                   attachmentStore: NativeAttachmentStore(directory: apart.appendingPathComponent("read")), artifactPersistenceEnabled: false)
+        let unread = await NativeToolEvalLibraryRevision.revise(splitStore, repository: split, conversationID: splitWork.conversationID, deadline: .seconds(1))
+        try require(unread == .unreadable, "library revision: a saved document whose text can't be read is not revised with empty content")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-revision-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
