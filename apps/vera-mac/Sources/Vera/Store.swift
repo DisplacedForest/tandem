@@ -275,6 +275,7 @@ final class ChatStore: ObservableObject {
     var grantsRevision: Int { nativeGrantSource.revision }
     @Published var schedules: [NativeSchedule] = []
     @Published var selectedScheduleID: String?
+    @Published var pendingScrollMessageID: UUID?
     @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
     @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleRunEnds: [String: Date] = [:]
@@ -947,6 +948,24 @@ final class ChatStore: ObservableObject {
         draft = drafts[conversationID] ?? ""
         loadMessagesIfNeeded(conversationID)
         reconcileTaskArtifacts(conversationID: conversationID)
+    }
+
+    func openCompanionSchedule(_ id: String) {
+        ensureVeraThread()
+        guard let thread = veraThreadID else { return }
+        select(thread)
+        pendingScrollMessageID = latestScheduleMessage(id, in: thread)
+    }
+
+    func latestScheduleMessage(_ scheduleID: String, in conversationID: String) -> UUID? {
+        let runs = scheduleRuns[scheduleID] ?? []
+        let references = Set(runs.compactMap { $0.taskReferenceID?.lowercased() })
+        let replies = Set(runs.compactMap { $0.messageID?.lowercased() })
+        guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return nil }
+        return conversation.messages.last { message in
+            let triggered = message.delivery.map { references.contains($0.referenceID.lowercased()) } ?? false
+            return (triggered || replies.contains(message.id.uuidString.lowercased())) && TranscriptVisibility.shows(message, in: conversation)
+        }?.id
     }
 
     func openChats() {

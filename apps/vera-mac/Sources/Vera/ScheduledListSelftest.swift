@@ -10,6 +10,8 @@ enum ScheduledListSelftest {
         try lines()
         try menu()
         try opening()
+        try companionRow()
+        try stopping()
     }
 
     static func schedule(_ title: String, _ cadence: NativeScheduleCadence, enabled: Bool = true, next: Date? = nil, last: Date? = nil,
@@ -111,5 +113,62 @@ enum ScheduledListSelftest {
                     "A schedule that never ran has no chat to open yet")
         store.openSchedule(companion.id)
         try require(store.selectedScheduleChat == nil && store.section == .scheduled, "A schedule whose results go to the companion opens no chat here")
+    }
+
+    static func delivered(_ reference: String, _ text: String) -> Message {
+        var message = Message(role: .assistant, text: text, state: .complete)
+        message.contentType = .deliveredResult
+        message.delivery = NativeDeliveredMessage(referenceID: reference, kind: NativeDeliveredMessage.result, title: "", finished: true)
+        return message
+    }
+
+    static func companionRow() throws {
+        let require = NativeTaskFixture.require
+        let store = ChatStore()
+        let watch = try schedule("Reef watch", .daily(minuteOfDay: 60), owner: .dot)
+        let quiet = try schedule("Never ran", .daily(minuteOfDay: 60), owner: .dot)
+        let first = delivered("ref-one", "First reef note.")
+        let other = delivered("ref-other", "Something else.")
+        let latest = delivered("ref-two", "Second reef note.")
+        let thread = Conversation(id: "companion-thread", title: "", messages: [first, latest, other], updatedAt: Date())
+        store.conversations.insert(thread, at: 0)
+        store.schedules = [watch, quiet]
+        store.scheduleRuns = [watch.id: [
+            NativeScheduleRun(scheduleID: watch.id, scheduledFor: Date(), outcome: .completed, taskReferenceID: "REF-ONE"),
+            NativeScheduleRun(scheduleID: watch.id, scheduledFor: Date(), outcome: .completed, taskReferenceID: "ref-two"),
+        ]]
+        try require(store.latestScheduleMessage(watch.id, in: thread.id) == latest.id,
+                    "The thread opens at the newest message that schedule triggered, not a later one from elsewhere")
+        try require(store.latestScheduleMessage(quiet.id, in: thread.id) == nil, "A schedule that never ran gives no place to scroll, so the thread opens as usual")
+        store.ensureVeraThread()
+        if let id = store.veraThreadID {
+            store.openCompanionSchedule(quiet.id)
+            try require(store.section == .vera && store.selectedID == id && store.pendingScrollMessageID == nil,
+                        "Clicking a companion schedule that never ran opens the companion the normal way")
+        }
+    }
+
+    static func stopping() throws {
+        let require = NativeTaskFixture.require
+        let store = ChatStore()
+        let own = try schedule("Garden", .daily(minuteOfDay: 60), conversation: "garden-chat")
+        let companion = try schedule("Companion", .daily(minuteOfDay: 60), owner: .dot, conversation: "garden-chat")
+        var reply = Message(role: .assistant, text: "", state: .complete)
+        reply.contentType = .runOrigin
+        store.schedules = [own, companion]
+        var running = NativeScheduleRun(scheduleID: own.id, scheduledFor: Date(), startedAt: Date(), outcome: .running,
+                                        conversationID: "garden-chat", messageID: reply.id.uuidString, taskReferenceID: UUID().uuidString)
+        store.scheduleRuns = [own.id: [running]]
+        try require(store.openScheduleRun(in: "garden-chat")?.id == running.id && store.scheduleRunWorking(reply),
+                    "A run that is working shows as in progress in its chat, and the message box can stop it")
+        try require(store.openScheduleRun(in: "another-chat") == nil, "Stop belongs to the chat the run is in")
+        running.outcome = .completed
+        store.scheduleRuns = [own.id: [running]]
+        try require(store.openScheduleRun(in: "garden-chat") == nil && !store.scheduleRunWorking(reply),
+                    "Once the run settles there is nothing to stop and nothing in progress")
+        let theirs = NativeScheduleRun(scheduleID: companion.id, scheduledFor: Date(), startedAt: Date(), outcome: .running,
+                                       conversationID: "garden-chat", taskReferenceID: UUID().uuidString)
+        store.scheduleRuns = [companion.id: [theirs]]
+        try require(store.openScheduleRun(in: "garden-chat") == nil, "A companion schedule keeps the companion's own stop")
     }
 }

@@ -349,6 +349,19 @@ extension ChatStore {
         cancelNativeTask(reference)
     }
 
+    func openScheduleRun(in conversationID: String) -> NativeScheduleRun? {
+        let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
+        return scheduleRuns.values.flatMap { $0 }
+            .filter { $0.conversationID == conversationID && own.contains($0.scheduleID) && $0.outcome.isOpen && $0.taskReferenceID != nil }
+            .max { ($0.startedAt ?? $0.scheduledFor) < ($1.startedAt ?? $1.scheduledFor) }
+    }
+
+    func scheduleRunWorking(_ message: Message) -> Bool {
+        guard message.contentType == .runOrigin, message.role == .assistant else { return false }
+        let id = message.id.uuidString.lowercased()
+        return scheduleRuns.values.flatMap { $0 }.contains { $0.messageID?.lowercased() == id && $0.outcome == .running }
+    }
+
     var selectedSchedule: NativeSchedule? {
         schedules.first { $0.id == selectedScheduleID }
     }

@@ -449,7 +449,7 @@ struct ChatPane: View {
     private func transcriptRows(_ convo: Conversation) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(convo.messages.filter { TranscriptVisibility.shows($0, in: convo) }) { msg in
+                ForEach(convo.messages.filter { TranscriptVisibility.shows($0, in: convo) || store.scheduleRunWorking($0) }) { msg in
                     let confirmation = store.turnConfirmations[msg.id]
                     let confirmationToken = store.turnConfirmationTokens[msg.id]
                     MessageRow(message: msg, nativeActions: true,
@@ -672,12 +672,16 @@ struct ChatPane: View {
                         let companion = store.isVeraThread(convo.id)
                         let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: convo.messages.map(\.id)) : nil
                         follow(convo.id) {
-                            if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil { $0.hold() }
+                            if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil
+                                || store.pendingScrollMessageID != nil { $0.hold() }
                         }
                         noteReplies(convo.id, answeredReplies(convo))
                         await Task.yield()
                         guard !Task.isCancelled else { return }
-                        if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                        let target = store.pendingScrollMessageID.flatMap { id in convo.messages.contains { $0.id == id } ? id : nil }
+                        store.pendingScrollMessageID = nil
+                        if let target { proxy.scrollTo(target, anchor: .top) }
+                        else if let anchor { proxy.scrollTo(anchor, anchor: .top) }
                         else if follow(convo.id).following { proxy.scrollTo("bottom", anchor: .bottom) }
                         try? await Task.sleep(for: .milliseconds(100))
                         guard !Task.isCancelled else { return }
@@ -990,6 +994,13 @@ struct MessageRow: View {
     var onRuleOffer: ((String, RuleOfferAnswer, ServiceAllowConfirmed?) -> Void)? = nil
     var companionThread = false
 
+    private var drawn: Message {
+        guard store.scheduleRunWorking(message) else { return message }
+        var working = message
+        working.state = .streaming
+        return working
+    }
+
     private var resultRanAt: Date? { store.scheduledResultStart(message) }
 
     private func cardRanAt(_ id: String) -> Date? {
@@ -1016,7 +1027,7 @@ struct MessageRow: View {
                                                startsOpen: shownSteps > 0, listStartsOpen: shownSteps > 1)
                     case .none: EmptyView()
                     }
-                    AssistantBody(message: message, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    AssistantBody(message: drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
                         switch NativeToolActivityPresentation.forActivity(activity) {
@@ -1062,7 +1073,7 @@ struct MessageRow: View {
                             .clipShape(RoundedRectangle(cornerRadius: ConversationMetrics.bubbleRadius, style: .continuous))
                         }
                     }
-                    AssistantBody(message: message, section: .extras, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    AssistantBody(message: drawn, section: .extras, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                     NativeWeatherAttributionView(activities: message.toolActivities)
                     ForEach(message.attachments.filter(\.isImage)) { attachment in
                         GeneratedImageView(attachment: attachment, store: attachmentStore)
@@ -1106,7 +1117,7 @@ struct MessageRow: View {
                         Button("Retry answer") { store.retryAnswer(message.id) }
                             .buttonStyle(ConversationButtonStyle(kind: .secondary))
                     }
-                    AssistantBody(message: message, section: .actions, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    AssistantBody(message: drawn, section: .actions, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                 }
                 Spacer(minLength: 0)
             } else {
@@ -1843,6 +1854,13 @@ struct ComposerField: View {
                     }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {
                     Button { store.stopAnswer(stoppable) } label: {
+                        ComposerControlGlyph(kind: .stop(enabled: true))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop answer")
+                    .accessibilityLabel("Stop answer")
+                } else if let run = store.selected.flatMap({ store.openScheduleRun(in: $0.id) }) {
+                    Button { store.stopScheduleRun(run) } label: {
                         ComposerControlGlyph(kind: .stop(enabled: true))
                     }
                     .buttonStyle(.plain)

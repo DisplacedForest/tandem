@@ -175,7 +175,7 @@ struct ScheduledSidebar: View {
     private func row(_ schedule: NativeSchedule) -> some View {
         ScheduledSidebarRow(schedule: schedule, line: ScheduledList.line(schedule, now: now),
                             selected: store.selectedScheduleID == schedule.id,
-                            open: { store.openSchedule(schedule.id) },
+                            open: { schedule.owner == .dot ? store.openCompanionSchedule(schedule.id) : store.openSchedule(schedule.id) },
                             menu: { actions(schedule) })
             .padding(.leading, Look.boxInset).padding(.trailing, Look.boxTrailing)
     }
