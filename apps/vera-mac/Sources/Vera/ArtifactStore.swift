@@ -110,6 +110,7 @@ struct ArtifactDraft: Sendable {
     var mime: String
     var fileExtension: String
     var details: ArtifactDetails = ArtifactDetails()
+    var producedAt: Date? = nil
 }
 
 enum ArtifactConversationDeletion: Sendable { case keep, keepAsCompanion, delete }
@@ -220,7 +221,7 @@ extension LocalChatRepository: ArtifactRepository {
 
     static func recordArtifact(_ db: Database, directory: URL, draft: ArtifactDraft, revising artifactID: String?) throws -> ArtifactVersion {
         let contentHash = Self.contentHash(draft.data)
-        let now = Date()
+        let now = min(draft.producedAt ?? Date(), Date())
         var target: String?
         var ordinal = 1
         if let existing = try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) {
@@ -266,11 +267,14 @@ extension LocalChatRepository: ArtifactRepository {
         try draft.data.write(to: fileURL, options: .atomic)
         do {
             let artifactKey: String
+            var stamp = now.timeIntervalSince1970
             if let target {
                 artifactKey = target
+                let stored = try Double.fetchOne(db, sql: "SELECT updated_at FROM artifacts WHERE id = ?", arguments: [target])
+                stamp = max(stamp, stored ?? stamp)
                 try db.execute(
                     sql: "UPDATE artifacts SET title = ?, updated_at = ? WHERE id = ?",
-                    arguments: [draft.title, now.timeIntervalSince1970, target])
+                    arguments: [draft.title, stamp, target])
             } else {
                 artifactKey = UUID().uuidString.lowercased()
                 try db.execute(
@@ -280,13 +284,14 @@ extension LocalChatRepository: ArtifactRepository {
                         """,
                     arguments: [
                         artifactKey, draft.kind.rawValue, draft.title, draft.conversationID, draft.originTitle,
-                        now.timeIntervalSince1970, now.timeIntervalSince1970,
+                        stamp, stamp,
                     ])
             }
             let version = ArtifactVersion(
                 id: UUID().uuidString.lowercased(), artifactID: artifactKey, ordinal: ordinal,
                 sourceKey: draft.sourceKey, fileName: fileName, mime: draft.mime, byteSize: draft.data.count,
-                contentHash: contentHash, messageID: draft.messageID, details: draft.details, createdAt: now)
+                contentHash: contentHash, messageID: draft.messageID, details: draft.details,
+                createdAt: Date(timeIntervalSince1970: stamp))
             try db.execute(
                 sql: """
                     INSERT INTO artifact_versions
@@ -297,7 +302,7 @@ extension LocalChatRepository: ArtifactRepository {
                 arguments: [
                     version.id, version.artifactID, version.ordinal, version.sourceKey, version.fileName,
                     version.mime, version.byteSize, version.contentHash, version.messageID, detailsJSON,
-                    now.timeIntervalSince1970,
+                    stamp,
                 ])
             return try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) ?? version
         } catch {

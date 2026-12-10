@@ -38,6 +38,7 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case removed
     case scheduled
     case scheduledHome = "scheduled-home"
+    case replyStates = "reply-states"
 
     var usesServices: Bool { self == .services || self == .removed }
 }
@@ -250,6 +251,7 @@ struct NativeToolEvalObservation: Sendable {
     var carried: [String]? = nil
     var carriedReplies: [String]? = nil
     var scheduled: NativeToolEvalScheduledSeen? = nil
+    var reply: NativeToolEvalReplySeen? = nil
 
     var followedUp: Bool { !followed.isEmpty }
 
@@ -603,6 +605,7 @@ enum NativeToolEvalJudge {
     static func judge(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> NativeToolEvalVerdict {
         if let removed = NativeToolEvalRemoved.verdict(evalCase, seen) { return removed }
         if let scheduled = NativeToolEvalScheduled.verdict(evalCase, seen) { return scheduled }
+        if let replied = NativeToolEvalReplyStates.verdict(evalCase, seen) { return replied }
         let observation = joined(evalCase, seen)
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }

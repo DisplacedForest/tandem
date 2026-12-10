@@ -232,5 +232,27 @@ enum ArtifactStoreSelftest {
         let attached = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("attached"), "# Seed order\n\nPeas.", order: finishedOrder, unfinished: false),
                                                      revising: target.artifactID)
         try check(attached.artifactID == target.artifactID && attached.ordinal == 2, "Work started from a revision attaches as the next version")
+
+        let revisedLater = try repository.recordArtifact(ArtifactDraft(
+            kind: .document, title: "Seed order", conversationID: "conversation-p", originTitle: "Garden", messageID: nil,
+            sourceKey: "canvas:seed:1:order", data: Data("# Seed order\n\nPeas, revised.".utf8), mime: "text/markdown", fileExtension: "md"),
+            revising: target.artifactID)
+        let held = try repository.artifact(target.artifactID)?.updatedAt
+        var late = produced(ChatStore.taskArtifactSourceKey("late"), "# Seed order\n\nPeas and beans.", order: finishedOrder, unfinished: false)
+        late.producedAt = Date(timeIntervalSince1970: 1)
+        let appended = try repository.recordArtifact(late, revising: target.artifactID)
+        try check(appended.ordinal == 4 && held != nil && (try repository.artifact(target.artifactID))?.updatedAt == held
+                  && appended.createdAt == held && appended.createdAt >= revisedLater.createdAt,
+                  "Writing that ended earlier and is saved late never moves a document or its newest version back in time")
+        var ahead = produced(ChatStore.taskArtifactSourceKey("ahead"), "# Rota", order: finishedOrder, unfinished: false)
+        ahead.producedAt = Date().addingTimeInterval(86_400)
+        let capped = try repository.recordArtifact(ahead, revising: nil)
+        var old = produced(ChatStore.taskArtifactSourceKey("old"), "# Tools", order: finishedOrder, unfinished: false)
+        old.producedAt = Date(timeIntervalSince1970: 1)
+        let dated = try repository.recordArtifact(old, revising: nil)
+        let oldEntry = try repository.artifact(dated.artifactID)
+        try check(capped.createdAt <= Date() && dated.createdAt == Date(timeIntervalSince1970: 1)
+                  && oldEntry?.createdAt == dated.createdAt && oldEntry?.updatedAt == dated.createdAt,
+                  "A new document is dated when its writing ended, and never later than now")
     }
 }

@@ -1868,6 +1868,10 @@ extension NativeTaskDeliverySelftest {
                     && (try libraryVersions(upgraded, lookup)).isEmpty && (try upgraded.listArtifacts()).count == 3,
                     "Old stopped and failed documents with written sections gain an entry; other work gains none")
         try require(try all.allSatisfy { try libraryClaimed(upgraded, $0) }, "Every old piece of work is settled for the Library")
+        let ended = Date(timeIntervalSince1970: 1)
+        let dated = try upgraded.listArtifacts().filter { $0.title != "Winter reading plan" }
+        try require(dated.count == 2 && dated.allSatisfy { $0.createdAt == ended && $0.updatedAt == ended },
+                    "An old stopped or unfinished document is dated when its writing ended, not when it was saved: \(dated.map(\.createdAt))")
     }
 
     static func upgradeLeavesRevisionsAlone() throws {

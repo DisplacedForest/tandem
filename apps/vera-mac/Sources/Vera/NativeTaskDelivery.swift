@@ -538,7 +538,8 @@ enum NativeTaskDelivery {
             sourceKey: ChatStore.taskArtifactSourceKey(snapshot.id), data: Data(text.utf8), mime: "text/markdown", fileExtension: "md",
             details: ArtifactDetails(sources: sources,
                                      producerOrder: ArtifactProducerOrder(terminal: true, generation: snapshot.generation, event: event),
-                                     unfinished: snapshot.state != .completed))
+                                     unfinished: snapshot.state != .completed),
+            producedAt: Date(timeIntervalSince1970: snapshot.updatedAt))
     }
 
     static func saveToLibrary(_ db: Database, directory: URL, reference: NativeTaskReference, snapshot: NativeTaskSnapshot,
