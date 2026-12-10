@@ -58,6 +58,20 @@ enum StoppedReplyStatusSelftest {
         let failure = ReplyStatus.failed(NativeChatClient.ClientError.http(503, "Service Unavailable"))
         try require(failure == NativeTaskWorkerFailures.noAnswerTryLater && !failure.contains("503") && !failure.lowercased().contains("endpoint"),
                     "A transport failure shows the same plain line in every chat, with no status code: \(failure)")
+        let lines = [
+            ReplyStatus.failed(URLError(.networkConnectionLost)), ReplyStatus.failed(NativeChatClient.ClientError.interrupted),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(401, "bad key")), ReplyStatus.failed(NativeChatClient.ClientError.http(402, "")),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(400, "too long")), ReplyStatus.failed(NativeChatClient.ClientError.noUsableModels),
+        ]
+        try require(lines == [NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater, ReplyStatus.keyNotAccepted,
+                              ReplyStatus.noUsageLeft, ReplyStatus.turnedDown, ReplyStatus.turnedDown]
+                    && lines.allSatisfy { !$0.contains("40") && !$0.lowercased().contains("endpoint") },
+                    "A lost connection reads as such, and a refused key, an empty account or a refused request each say what's wrong, with no code: \(lines)")
+        try require(ReplyStatus.chosenStop(ReplyStatus.stoppedAfterAction) && !ReplyStatus.stoppedByPerson(ReplyStatus.stoppedAfterAction),
+                    "A stop after an action is still the person's choice, but keeps its warning and Retry")
+        var sourced = Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.stopped)
+        sourced.sources = [PulseSource(n: 1, title: "Fixture source", url: "https://example.test/a")]
+        try require(ReplyStatus.offersRetry(sourced) && !ReplyStatus.statusOnly(sourced), "A reply that had shown its sources counts as started")
     }
 
     static func retry() throws {

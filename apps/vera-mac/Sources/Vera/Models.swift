@@ -71,15 +71,50 @@ enum ReplyStatus {
         return note == stopped || note == canceled
     }
 
+    static let keyNotAccepted = "The saved model credential was not accepted. Check it in Settings."
+    static let noUsageLeft = "The model provider has no usage left."
+    static let turnedDown = "The model couldn't take this request."
+
     static func failed(_ error: Error) -> String {
-        guard error is NativeChatClient.ClientError else { return NativeTransientFailure.describe(error) }
-        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "replies").error("reply_failed \(NativeTransientFailure.describe(error), privacy: .public)")
-        return NativeTaskWorkerFailures.noAnswerTryLater
+        let line: String
+        let kind: String
+        if let client = error as? NativeChatClient.ClientError {
+            switch client {
+            case .http(let status, _) where status == 401 || status == 403:
+                line = keyNotAccepted
+                kind = "http \(status)"
+            case .http(402, _):
+                line = noUsageLeft
+                kind = "http 402"
+            case .http(let status, _) where !NativeTransientFailure.isTransient(client):
+                line = turnedDown
+                kind = "http \(status)"
+            case .noUsableModels:
+                line = turnedDown
+                kind = "no usable models"
+            default:
+                line = NativeTaskWorkerFailures.noAnswerTryLater
+                kind = "connection"
+            }
+        } else if let lost = error as? URLError {
+            line = NativeTaskWorkerFailures.noAnswerTryLater
+            kind = "network \(lost.code.rawValue)"
+        } else {
+            return NativeTransientFailure.describe(error)
+        }
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "replies")
+            .error("reply_failed \(kind, privacy: .public) \(NativeTransientFailure.describe(error), privacy: .private)")
+        return line
+    }
+
+    static func chosenStop(_ saved: String?) -> Bool {
+        stoppedByPerson(saved) || saved.map(shown) == stoppedAfterAction
     }
 
     static func started(_ message: Message) -> Bool {
         !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.displayBlocks.isEmpty
             || !message.toolActivities.isEmpty || !message.artifacts.isEmpty || !message.attachments.isEmpty
+            || !message.sources.isEmpty || message.ask != nil
     }
 
     static func statusOnly(_ message: Message) -> Bool {

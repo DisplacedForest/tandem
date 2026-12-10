@@ -451,7 +451,7 @@ private struct CompanionMessageRow: View {
             }
         } else if failed {
             VStack(alignment: .leading, spacing: 4) {
-                if !ReplyStatus.stoppedByPerson(message.failure) {
+                if !ReplyStatus.chosenStop(message.failure) {
                     Text("Couldn't reply.")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Theme.textPrimary)
@@ -468,7 +468,7 @@ private struct CompanionMessageRow: View {
                         .foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Open in Tandem to see the failed reply")
+                .accessibilityLabel(ReplyStatus.chosenStop(message.failure) ? "Open in Tandem to see the stopped reply" : "Open in Tandem to see the failed reply")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if message.state == .streaming && message.text.isEmpty {
