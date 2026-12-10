@@ -9,6 +9,16 @@ extension NativeToolEval {
         try require(NativeToolEvalLampHouse.refusal([NativeToolEvalLampHouse.savedConditionFlag, "--group", "scheduled"]) != nil
                     && NativeToolEvalForced.groups(["scheduled"]) != .groups([.ruledOut]),
                     "scheduled: the services saved condition and forced attempts refuse the group")
+        if let ownCase = NativeToolEvalCases.ready([.scheduled], live: true).first {
+            var observation = NativeToolEvalObservation()
+            var seen = NativeToolEvalScheduledSeen(conversationID: "chat", fired: true, delivered: 1, started: true, finished: true, outcome: .completed)
+            observation.scheduled = seen
+            try require(S.verdict(ownCase, observation)?.category == .pass, "scheduled: a run without a Run now follow-up still passes")
+            seen.manualLanded = false
+            observation.scheduled = seen
+            try require(S.verdict(ownCase, observation)?.category == .delivery && !seen.complete,
+                        "scheduled: a Run now follow-up that didn't land fails the case")
+        }
         typealias H = NativeToolEvalHome
         try require(!liveGroups.contains(.scheduledHome) && NativeToolEvalCases.ready([.scheduledHome], live: true).map(\.id) == [S.homeID],
                     "scheduled home: the group runs only when named, with its one case")

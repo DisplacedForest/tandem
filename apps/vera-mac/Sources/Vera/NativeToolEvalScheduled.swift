@@ -62,6 +62,7 @@ enum NativeToolEvalScheduled {
         if seen.outcome != .completed { return verdict(.execution, "the run ended " + (seen.outcome?.rawValue ?? "without an outcome")) }
         if evalCase.group == .scheduledHome && seen.steps == 0 { return verdict(.execution, "the run never read from the home service") }
         if !seen.started || !seen.finished { return verdict(.execution, "the run has no start or finish time") }
+        if seen.manualLanded == false { return verdict(.delivery, "Run now did not add its reply under the last one without a prompt") }
         return verdict(.pass, "the reply was delivered into the schedule's own chat and the run has a start and finish")
     }
 
