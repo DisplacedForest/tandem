@@ -13,7 +13,7 @@ enum ScheduleEditorTarget: Identifiable {
 }
 
 enum ScheduleSheetMenu: String, Equatable {
-    case kind, time, day, results, ends
+    case kind, time, day, results
 }
 
 struct ScheduleSheetMenuAnchor: PreferenceKey {
@@ -30,7 +30,9 @@ struct ScheduleSheetLook {
     static let boxWidth: CGFloat = 632
     static let boxRadius: CGFloat = 14
     static let row: CGFloat = 48
+    static let cardRow: CGFloat = 47
     static let promptHeight: CGFloat = 174
+    static let newPromptHeight: CGFloat = 122
     static let gap: CGFloat = 16
     static let textSize: CGFloat = 14
     static let menuWidth: CGFloat = 181
@@ -52,7 +54,7 @@ struct ScheduleSheetLook {
 
 struct ScheduleEditor: View {
     enum Repeat: String, CaseIterable, Identifiable {
-        case hours, daily, weekdays, weekly, once
+        case hours, daily, weekdays, weekly
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -60,13 +62,13 @@ struct ScheduleEditor: View {
             case .daily: return "Daily"
             case .weekdays: return "Weekdays"
             case .weekly: return "Weekly"
-            case .once: return "Once"
             }
         }
     }
 
     struct Rule: Equatable {
         var mode: Repeat = .daily
+        var repeats = true
         var minute = 9 * 60
         var weekday = 2
         var hours = 1
@@ -81,7 +83,7 @@ struct ScheduleEditor: View {
             case .weekly(let day, let minute): mode = .weekly; weekday = day; self.minute = minute
             case .everyHours(let count): mode = .hours; hours = count
             case .once(let at):
-                mode = .once
+                repeats = false
                 onceAt = at
                 let parts = calendar.dateComponents([.hour, .minute], from: at)
                 minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
@@ -89,12 +91,12 @@ struct ScheduleEditor: View {
         }
 
         func cadence(calendar: Calendar) -> NativeScheduleCadence {
+            guard repeats else { return .once(onceAt) }
             switch mode {
             case .daily: return .daily(minuteOfDay: minute)
             case .weekdays: return .weekdays(minuteOfDay: minute)
             case .weekly: return .weekly(weekday: weekday, minuteOfDay: minute)
             case .hours: return .everyHours(hours)
-            case .once: return .once(onceAt)
             }
         }
 
@@ -118,25 +120,21 @@ struct ScheduleEditor: View {
     let target: ScheduleEditorTarget
     let onSave: (NativeScheduleDraft) -> Void
     var opens: ScheduleSheetMenu?
-    var showsRule = false
     @EnvironmentObject var store: ChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.renderSafe) private var renderSafe
     @State private var draft: NativeScheduleDraft
     @State private var loaded: NativeScheduleDraft
     @State private var rule: Rule
-    @State private var ruleOpen = false
     @State private var menu: ScheduleSheetMenu?
     @State private var pickingDay = false
-    @State private var pickingEnd = false
     @State private var problem: String?
 
-    init(target: ScheduleEditorTarget, draft: NativeScheduleDraft = NativeScheduleDraft(), opens: ScheduleSheetMenu? = nil, showsRule: Bool = false,
+    init(target: ScheduleEditorTarget, draft: NativeScheduleDraft = NativeScheduleDraft(), opens: ScheduleSheetMenu? = nil,
          onSave: @escaping (NativeScheduleDraft) -> Void) {
         self.target = target
         self.onSave = onSave
         self.opens = opens
-        self.showsRule = showsRule
         var first = draft
         if case .existing(let schedule) = target { first = NativeScheduleDraft(schedule) }
         _draft = State(initialValue: first)
@@ -153,22 +151,31 @@ struct ScheduleEditor: View {
         return calendar
     }
 
-    static func title(new: Bool) -> String { new ? "New schedule" : "Edit task" }
+    static func title(new: Bool) -> String { new ? "Schedule a task" : "Edit task" }
+    static let promptPlaceholder = "Instructions..."
+
+    static func promptHeight(_ text: String) -> CGFloat {
+        let width = ScheduleSheetLook.boxWidth - 43
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        let bounds = NSAttributedString(string: text.isEmpty ? " " : text, attributes: [.font: NSFont.systemFont(ofSize: ScheduleSheetLook.textSize), .paragraphStyle: style])
+            .boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return min(max(ceil(bounds.height) + 36, ScheduleSheetLook.newPromptHeight), ScheduleSheetLook.promptHeight)
+    }
+
+    static func name(from instruction: String) -> String {
+        let first = instruction.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        return String(first.unicodeScalars.prefix(120).map(Character.init))
+    }
 
     static func changed(_ draft: NativeScheduleDraft, from loaded: NativeScheduleDraft) -> Bool { draft != loaded }
-
-    static func ruleLine(_ cadence: NativeScheduleCadence, now: Date, calendar: Calendar, locale: Locale) -> String {
-        if let line = ScheduledList.repeats(cadence) { return line }
-        guard case .once(let at) = cadence else { return "" }
-        return ScheduledList.when(at, once: true, now: now, calendar: calendar, locale: locale)
-    }
 
     static func times(including minute: Int) -> [Int] {
         Array(Set(stride(from: 0, to: 24 * 60, by: 15)).union([minute])).sorted()
     }
 
-    static func timeText(_ minute: Int, zone: TimeZone) -> String {
-        let short = zone.localizedName(for: .shortGeneric, locale: Locale(identifier: "en_US")) ?? ""
+    static func timeText(_ minute: Int, zone: TimeZone, on day: Date?) -> String {
+        let short = day.flatMap { zone.abbreviation(for: $0) } ?? zone.localizedName(for: .shortGeneric, locale: Locale(identifier: "en_US")) ?? ""
         return short.isEmpty ? NativeScheduleCadence.clock(minute) : NativeScheduleCadence.clock(minute) + " " + short
     }
 
@@ -187,19 +194,20 @@ struct ScheduleEditor: View {
     private var current: NativeScheduleDraft {
         var value = draft
         value.cadence = rule.cadence(calendar: calendar)
-        if rule.mode == .once { value.endsAt = nil }
+        if isNew { value.title = Self.name(from: draft.instruction) }
         return value
     }
 
-    private var canSave: Bool { isNew || Self.changed(current, from: loaded) }
+    private var canSave: Bool {
+        isNew ? !draft.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : Self.changed(current, from: loaded)
+    }
     private var openMenu: ScheduleSheetMenu? { renderSafe ? opens : menu }
-    private var rowsOpen: Bool { renderSafe ? showsRule : ruleOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             VStack(alignment: .leading, spacing: ScheduleSheetLook.gap) {
-                nameBox
+                if !isNew { nameBox }
                 promptBox
                 ruleBox
                 resultsBox
@@ -274,24 +282,33 @@ struct ScheduleEditor: View {
     }
 
     private var promptBox: some View {
-        box {
+        let height = Self.promptHeight(draft.instruction)
+        return box {
             Group {
                 if renderSafe {
-                    Text(draft.instruction).lineSpacing(3).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .topLeading)
+                    Text(draft.instruction.isEmpty && isNew ? Self.promptPlaceholder : draft.instruction).lineSpacing(3)
+                        .foregroundStyle(draft.instruction.isEmpty ? ScheduleSheetLook.quiet : ScheduleSheetLook.primary)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.leading, 19).padding(.trailing, 24)
                 } else {
                     TextEditor(text: $draft.instruction).lineSpacing(3).scrollContentBackground(.hidden)
+                        .foregroundStyle(ScheduleSheetLook.primary)
                         .padding(.leading, 14).padding(.trailing, 19).accessibilityLabel(Self.instructionLabel)
+                        .overlay(alignment: .topLeading) {
+                            if draft.instruction.isEmpty && isNew {
+                                Text(Self.promptPlaceholder).foregroundStyle(ScheduleSheetLook.quiet).padding(.leading, 19).allowsHitTesting(false)
+                            }
+                        }
                 }
             }
             .font(.system(size: ScheduleSheetLook.textSize))
-            .foregroundStyle(ScheduleSheetLook.primary)
             .padding(.top, 18)
-            .frame(height: ScheduleSheetLook.promptHeight - 14, alignment: .top)
+            .frame(height: height - 14, alignment: .top)
             .clipped()
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86), .init(color: .black.opacity(0.35), location: 1)],
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86),
+                                         .init(color: .black.opacity(height < ScheduleSheetLook.promptHeight ? 1 : 0.35), location: 1)],
                                  startPoint: .top, endPoint: .bottom))
-            .frame(height: ScheduleSheetLook.promptHeight, alignment: .top)
+            .frame(height: height, alignment: .top)
         }
     }
 
@@ -299,7 +316,7 @@ struct ScheduleEditor: View {
         Rectangle().fill(ScheduleSheetLook.stroke).frame(height: 1).padding(.horizontal, 17)
     }
 
-    private func value(_ text: String, color: Color = ScheduleSheetLook.primary, opens choice: ScheduleSheetMenu) -> some View {
+    private func value(_ text: String, color: Color = ScheduleSheetLook.secondary, opens choice: ScheduleSheetMenu) -> some View {
         Button { menu = menu == choice ? nil : choice } label: {
             HStack(spacing: 13) {
                 Text(text).font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(color)
@@ -318,7 +335,7 @@ struct ScheduleEditor: View {
         }
         .padding(.leading, 21)
         .padding(.trailing, 25.5)
-        .frame(height: ScheduleSheetLook.row)
+        .frame(height: ScheduleSheetLook.cardRow)
     }
 
     private var timeChoices: [Int] { Self.times(including: rule.minute) }
@@ -329,57 +346,43 @@ struct ScheduleEditor: View {
         case .time: return timeChoices.map { (NativeScheduleCadence.clock($0), $0 == rule.minute) }
         case .day: return (1...7).map { (NativeScheduleCadence.weekdayName($0), $0 == rule.weekday) }
         case .results: return [(store.companion.leading, draft.owner == .dot), ("Its own chat", draft.owner == .conversation)]
-        case .ends: return [("Never", draft.endsAt == nil), ("On date", draft.endsAt != nil)]
         }
-    }
-
-    static func firstEnd(from now: Date, calendar: Calendar) -> Date {
-        calendar.startOfDay(for: calendar.date(byAdding: .month, value: 1, to: now) ?? now)
     }
 
     private func pick(_ open: ScheduleSheetMenu, _ index: Int) {
         switch open {
         case .kind:
-            let picked = Repeat.allCases[index]
-            if picked != rule.mode {
-                rule.mode = picked
-                ruleOpen = true
-            }
+            rule.mode = Repeat.allCases[index]
         case .time: rule.setStart(timeChoices[index], calendar: calendar)
         case .day: rule.weekday = index + 1
         case .results: draft.owner = index == 0 ? .dot : .conversation
-        case .ends:
-            if index == 0 { draft.endsAt = nil } else if draft.endsAt == nil { draft.endsAt = Self.firstEnd(from: Date(), calendar: calendar) }
         }
+    }
+
+    private var showsSwitch: Bool {
+        if case .once = loaded.cadence, !isNew { return true }
+        return false
     }
 
     private var ruleBox: some View {
         box {
             VStack(spacing: 0) {
-                row("Repeat") { value(rule.mode.title, color: ScheduleSheetLook.secondary, opens: .kind) }
-                    .padding(.top, 1.5)
-                    .frame(height: ScheduleSheetLook.row)
-                    .anchorPreference(key: ScheduleSheetMenuAnchor.self, value: .bounds) { [.kind: $0] }
-                line()
-                if rowsOpen { ruleRows } else { summaryRow }
+                if showsSwitch {
+                    row("Repeat task") { ScheduleSheetSwitch(isOn: $rule.repeats) }
+                    line()
+                }
+                if rule.repeats {
+                    row("Repeat") { value(rule.mode.title, opens: .kind) }
+                        .anchorPreference(key: ScheduleSheetMenuAnchor.self, value: .bounds) { [.kind: $0] }
+                    line()
+                    kindRows
+                } else {
+                    onceRows
+                }
             }
-            .padding(.bottom, 1)
+            .padding(.top, 1)
+            .padding(.bottom, 2)
         }
-    }
-
-    private var summaryRow: some View {
-        HStack(spacing: 0) {
-            Text(Self.ruleLine(rule.cadence(calendar: calendar), now: Date(), calendar: calendar, locale: .current))
-                .font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(ScheduleSheetLook.primary)
-            Spacer(minLength: 8)
-            Button { ruleOpen = true } label: {
-                Text("Edit rule").font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(ScheduleSheetLook.quiet).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 21)
-        .padding(.trailing, 28)
-        .frame(height: ScheduleSheetLook.row)
     }
 
     private func dayButton(_ day: Date, picking: Binding<Bool>, label: String, set: @escaping (Date) -> Void) -> some View {
@@ -388,7 +391,7 @@ struct ScheduleEditor: View {
                 Text(NativeScheduleClock.formatter("yMMMd", calendar: calendar, locale: .current).string(from: day))
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
             }
-            .font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(ScheduleSheetLook.primary).contentShape(Rectangle())
+            .font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(ScheduleSheetLook.secondary).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: picking, arrowEdge: .bottom) {
@@ -397,19 +400,10 @@ struct ScheduleEditor: View {
         }
     }
 
-    @ViewBuilder private var endRows: some View {
+    @ViewBuilder private var onceRows: some View {
+        row("Date") { dayButton(rule.onceAt, picking: $pickingDay, label: "Date") { rule.setDay($0, calendar: calendar) } }
         line()
-        row("End repeat") { value(draft.endsAt == nil ? "Never" : "On date", opens: .ends) }
-            .anchorPreference(key: ScheduleSheetMenuAnchor.self, value: .bounds) { [.ends: $0] }
-        if let end = draft.endsAt {
-            line()
-            row("Date") { dayButton(end, picking: $pickingEnd, label: "Date") { draft.endsAt = calendar.startOfDay(for: $0) } }
-        }
-    }
-
-    @ViewBuilder private var ruleRows: some View {
-        kindRows
-        if rule.mode != .once { endRows }
+        timeRow("Start time", on: rule.onceAt)
     }
 
     @ViewBuilder private var kindRows: some View {
@@ -423,7 +417,7 @@ struct ScheduleEditor: View {
                         TextField("", value: Binding(get: { rule.hours }, set: { rule.hours = min(max($0, 1), NativeScheduleCadence.maximumHours) }), format: .number)
                             .textFieldStyle(.plain).multilineTextAlignment(.trailing).frame(width: 34).accessibilityLabel("Every")
                     }
-                    Text("hours")
+                    Text("hours").foregroundStyle(ScheduleSheetLook.secondary)
                 }
                 .font(.system(size: ScheduleSheetLook.textSize)).foregroundStyle(ScheduleSheetLook.primary)
             }
@@ -434,15 +428,11 @@ struct ScheduleEditor: View {
                 .anchorPreference(key: ScheduleSheetMenuAnchor.self, value: .bounds) { [.day: $0] }
             line()
             timeRow("Time")
-        case .once:
-            row("Date") { dayButton(rule.onceAt, picking: $pickingDay, label: "Date") { rule.setDay($0, calendar: calendar) } }
-            line()
-            timeRow("Start time")
         }
     }
 
-    private func timeRow(_ label: String) -> some View {
-        row(label) { value(Self.timeText(rule.minute, zone: calendar.timeZone), opens: .time) }
+    private func timeRow(_ label: String, on day: Date? = nil) -> some View {
+        row(label) { value(Self.timeText(rule.minute, zone: calendar.timeZone, on: day), opens: .time) }
             .anchorPreference(key: ScheduleSheetMenuAnchor.self, value: .bounds) { [.time: $0] }
     }
 
@@ -492,7 +482,7 @@ struct ScheduleEditor: View {
             problem = error.localizedDescription
             return
         }
-        if case .once(let at) = saving.cadence, at <= Date(), isNew || saving.cadence != loaded.cadence {
+        if case .once(let at) = saving.cadence, at <= Date(), saving.cadence != loaded.cadence {
             problem = "Pick a time that is still ahead."
             return
         }
@@ -501,10 +491,27 @@ struct ScheduleEditor: View {
     }
 }
 
+struct ScheduleSheetSwitch: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Capsule().fill(isOn ? Color(light: "#3C8248", dark: "#4A8A4F") : Color(light: "#C8C8C8", dark: "#4A4A4A"))
+                .frame(width: 33, height: 22)
+                .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(Color.white).frame(width: 18, height: 18).padding(2) }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
 struct ScheduleSheetDropdown: View {
     let items: [(String, Bool)]
     let pick: (Int) -> Void
     @Environment(\.renderSafe) private var renderSafe
+    @State private var hovered: Int?
     static let most = 9
 
     static func height(_ count: Int) -> CGFloat { CGFloat(min(count, most)) * ScheduleSheetLook.menuItem + 9 }
@@ -530,11 +537,12 @@ struct ScheduleSheetDropdown: View {
                     .padding(.leading, 8.5)
                     .padding(.trailing, 8)
                     .frame(height: ScheduleSheetLook.menuItem)
-                    .background(items[index].1 ? ScheduleSheetLook.menuPicked : Color.clear)
+                    .background(hovered == index ? ScheduleSheetLook.menuPicked : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in hovered = inside ? index : (hovered == index ? nil : hovered) }
             }
         }
         .padding(.horizontal, 5)

@@ -57,14 +57,7 @@ final class NativeScheduleStore: Sendable {
             nextRunAt: (row["next_run_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
             lastRunAt: (row["last_run_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
             lastOutcome: (row["last_outcome"] as String?).flatMap(NativeScheduleOutcome.init(rawValue:)),
-            createdAt: Date(timeIntervalSince1970: row["created_at"]), projectID: row["project_id"],
-            endsAt: (row["ends_at"] as Double?).map(Date.init(timeIntervalSince1970:)))
-    }
-
-    static let endsMigration = "nativeScheduleEndsV51"
-
-    static func migrateEnds(_ db: Database) throws {
-        try db.execute(sql: "ALTER TABLE native_schedules ADD COLUMN ends_at DOUBLE")
+            createdAt: Date(timeIntervalSince1970: row["created_at"]), projectID: row["project_id"])
     }
 
     static let projectMigration = "nativeScheduleProjectV49"
@@ -118,18 +111,17 @@ final class NativeScheduleStore: Sendable {
         try database.write { db in
             try db.execute(sql: """
                 INSERT INTO native_schedules(id, owner, conversation_id, worker_type, title, instruction, cadence_json, time_zone,
-                    enabled, next_run_at, last_run_at, last_outcome, created_at, project_id, ends_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    enabled, next_run_at, last_run_at, last_outcome, created_at, project_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, conversation_id = excluded.conversation_id,
                     worker_type = excluded.worker_type, title = excluded.title, instruction = excluded.instruction,
                     cadence_json = excluded.cadence_json, time_zone = excluded.time_zone, enabled = excluded.enabled,
                     next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_outcome = excluded.last_outcome,
-                    project_id = excluded.project_id, ends_at = excluded.ends_at
+                    project_id = excluded.project_id
                 """, arguments: [schedule.id, schedule.owner.rawValue, schedule.conversationID, schedule.workerType, schedule.title,
                                  schedule.instruction, cadence, schedule.timeZoneID, schedule.enabled ? 1 : 0,
                                  schedule.nextRunAt?.timeIntervalSince1970, schedule.lastRunAt?.timeIntervalSince1970,
-                                 schedule.lastOutcome?.rawValue, schedule.createdAt.timeIntervalSince1970, schedule.projectID,
-                                 schedule.endsAt?.timeIntervalSince1970])
+                                 schedule.lastOutcome?.rawValue, schedule.createdAt.timeIntervalSince1970, schedule.projectID])
         }
     }
 

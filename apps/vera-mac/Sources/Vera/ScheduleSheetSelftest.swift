@@ -11,10 +11,10 @@ enum ScheduleSheetSelftest {
         try lines()
         try saving()
         try times()
+        try names()
         try nextRuns()
-        try ending()
         try await store()
-        print("  schedule sheet OK (title and repeat names, every stored rule opens as its kind and comes back unchanged, the rule line, Save waits for a change, the time list, next runs for each kind, the end date, Pause, an unedited save)")
+        print("  schedule sheet OK (title and repeat names, every stored rule opens as its kind and comes back unchanged, the time text, Save waits for a change, the time list, next runs for each kind, the name a new one starts with, Pause, an unedited save)")
     }
 
     static var calendar: Calendar {
@@ -25,8 +25,10 @@ enum ScheduleSheetSelftest {
 
     static func words() throws {
         let require = NativeTaskFixture.require
-        try require(Sheet.title(new: false).hasPrefix("Edit ") && Sheet.title(new: false) != "Edit schedule" && Sheet.title(new: true) == "New schedule", "The sheet is titled for editing and for a new one")
-        try require(Sheet.Repeat.allCases.map(\.title) == ["Interval", "Daily", "Weekdays", "Weekly", "Once"], "The repeat names are in the reference's order, with one-time kept")
+        try require(Sheet.title(new: false).hasPrefix("Edit ") && Sheet.title(new: true).hasPrefix("Schedule a ") && Sheet.title(new: false) != Sheet.title(new: true),
+                    "The sheet is titled for editing and for a new one")
+        try require(Sheet.Repeat.allCases.map(\.title) == ["Interval", "Daily", "Weekdays", "Weekly"], "The repeat names are in the reference's order")
+        try require(Sheet.promptPlaceholder == "Instructions...", "An empty prompt box says what goes in it")
     }
 
     static func rules() throws {
@@ -34,14 +36,15 @@ enum ScheduleSheetSelftest {
         let once = T.at(2026, 12, 12, 16, 7).addingTimeInterval(13)
         let stored: [(NativeScheduleCadence, Sheet.Repeat)] = [
             (.everyHours(1), .hours), (.everyHours(6), .hours), (.daily(minuteOfDay: 1410), .daily), (.weekdays(minuteOfDay: 475), .weekdays),
-            (.weekly(weekday: 6, minuteOfDay: 553), .weekly), (.once(once), .once),
+            (.weekly(weekday: 6, minuteOfDay: 553), .weekly),
         ]
         for (cadence, kind) in stored {
             let rule = Sheet.Rule(cadence, calendar: calendar)
-            try require(rule.mode == kind, "\(cadence) opens as \(kind.title)")
+            try require(rule.repeats && rule.mode == kind, "\(cadence) opens as \(kind.title)")
             try require(rule.cadence(calendar: calendar) == cadence, "\(cadence) comes back unchanged when nothing was edited")
         }
         var moved = Sheet.Rule(.once(once), calendar: calendar)
+        try require(!moved.repeats && moved.cadence(calendar: calendar) == .once(once), "A one-time schedule opens as not repeating and comes back unchanged")
         try require(moved.minute == 16 * 60 + 7, "A one-time rule opens with its own start time")
         moved.setStart(9 * 60 + 15, calendar: calendar)
         try require(moved.cadence(calendar: calendar) == .once(T.at(2026, 12, 12, 9, 15)), "A new start time keeps the day")
@@ -56,15 +59,8 @@ enum ScheduleSheetSelftest {
 
     static func lines() throws {
         let require = NativeTaskFixture.require
-        let now = T.at(2026, 12, 9, 10, 0)
-        let locale = Locale(identifier: "en_US")
-        try require(T.plain(Sheet.ruleLine(.daily(minuteOfDay: 1410), now: now, calendar: calendar, locale: locale)) == "Daily at 11:30 PM", "A daily rule reads as one line")
-        try require(Sheet.ruleLine(.everyHours(1), now: now, calendar: calendar, locale: locale) == "Hourly"
-                    && Sheet.ruleLine(.everyHours(3), now: now, calendar: calendar, locale: locale) == "Every 3 hours", "An interval reads as one line")
-        let once = T.at(2027, 2, 8, 10, 0)
-        try require(Sheet.ruleLine(.once(once), now: now, calendar: calendar, locale: locale) == ScheduledList.when(once, once: true, now: now, calendar: calendar, locale: locale),
-                    "A one-time rule reads the way the list shows it")
-        try require(T.plain(Sheet.timeText(540, zone: T.chicago)) == "9:00 AM CT", "A time carries its zone the short way")
+        try require(T.plain(Sheet.timeText(540, zone: T.chicago, on: nil)) == "9:00 AM CT", "A new schedule's time carries its zone the short way")
+        try require(T.plain(Sheet.timeText(900, zone: T.chicago, on: T.at(2026, 12, 10, 15, 0))) == "3:00 PM CST", "A one-time schedule's time carries the zone as it is on that day")
     }
 
     static func saving() throws {
@@ -90,6 +86,16 @@ enum ScheduleSheetSelftest {
         try require(Sheet.changed(edited, from: loaded), "A new place for results is a change")
     }
 
+    static func names() throws {
+        let require = NativeTaskFixture.require
+        try require(Sheet.name(from: "Throwaway test, safe to delete. Reply with the single word hello.") == "Throwaway test, safe to delete. Reply with the single word hello.",
+                    "A new schedule starts out named by its instructions")
+        try require(Sheet.name(from: "\n  Check the reef.  \nThen the sump.") == "Check the reef.", "Only the first line names it")
+        try require(Sheet.name(from: String(repeating: "a", count: 300)).count == 120, "A long first line is cut to what a name can hold")
+        try require(Sheet.promptHeight("Short.") == 122 && Sheet.promptHeight(String(repeating: "Check the reef and the sump. ", count: 60)) == 174,
+                    "The prompt box is as tall as the reference for short text and stops growing at the reference's tall one")
+    }
+
     static func times() throws {
         let require = NativeTaskFixture.require
         let grid = Sheet.times(including: 540)
@@ -106,33 +112,6 @@ enum ScheduleSheetSelftest {
         try require(NativeScheduleCadence.weekdays(minuteOfDay: 540).nextRun(after: friday, previous: nil, timeZone: T.chicago) == T.at(2026, 12, 14, 9, 0), "Weekdays skips the weekend")
         try require(NativeScheduleCadence.weekly(weekday: 2, minuteOfDay: 540).nextRun(after: friday, previous: nil, timeZone: T.chicago) == T.at(2026, 12, 14, 9, 0), "Weekly runs on its day")
         try require(NativeScheduleCadence.everyHours(3).nextRun(after: friday, previous: T.at(2026, 12, 11, 8, 30), timeZone: T.chicago) == T.at(2026, 12, 11, 11, 30), "Interval counts hours from the last run")
-    }
-
-    static func ending() throws {
-        let require = NativeTaskFixture.require
-        var daily = try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "Reef watch", instruction: "Check it.",
-                                       cadence: .daily(minuteOfDay: 540), timeZone: T.chicago, endsAt: T.at(2026, 12, 12, 0, 0))
-        try require(daily.nextRun(after: T.at(2026, 12, 11, 10, 0), previous: nil) == T.at(2026, 12, 12, 9, 0), "A schedule still runs on its last day")
-        try require(daily.nextRun(after: T.at(2026, 12, 12, 10, 0), previous: nil) == nil, "A schedule has no run after its last day")
-        daily.advance(after: T.at(2026, 12, 12, 10, 0), from: T.at(2026, 12, 12, 9, 0))
-        try require(!daily.enabled && daily.nextRunAt == nil, "After its last run a schedule with an end date stops")
-        let hourly = try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "Inbox", instruction: "Check it.",
-                                        cadence: .everyHours(3), timeZone: T.chicago, endsAt: T.at(2026, 12, 12, 0, 0))
-        try require(hourly.nextRun(after: T.at(2026, 12, 12, 20, 0), previous: T.at(2026, 12, 12, 20, 0)) == T.at(2026, 12, 12, 23, 0)
-                    && hourly.nextRun(after: T.at(2026, 12, 12, 23, 0), previous: T.at(2026, 12, 12, 23, 0)) == nil, "An interval runs through the end of its last day")
-        let never = try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "Reef watch", instruction: "Check it.",
-                                       cadence: .daily(minuteOfDay: 540), timeZone: T.chicago)
-        try require(never.nextRun(after: T.at(2030, 1, 1, 10, 0), previous: nil) != nil, "With no end date a schedule keeps running")
-        let once = try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "Once", instruction: "Check it.",
-                                      cadence: .once(T.at(2026, 12, 20, 9, 0)), timeZone: T.chicago, endsAt: T.at(2026, 12, 12, 0, 0))
-        try require(once.endsAt == nil, "A one-time schedule keeps no end date")
-        try require(Sheet.firstEnd(from: T.at(2026, 12, 9, 15, 0), calendar: calendar) == T.at(2027, 1, 9, 0, 0), "Choosing an end date starts one month out")
-        var loaded = NativeScheduleDraft()
-        loaded.title = "Reef watch"
-        loaded.instruction = "Check it."
-        var edited = loaded
-        edited.endsAt = T.at(2027, 1, 9, 0, 0)
-        try require(Sheet.changed(edited, from: loaded), "A new end date is a change")
     }
 
     static func store() async throws {
@@ -157,17 +136,6 @@ enum ScheduleSheetSelftest {
         unedited.cadence = Sheet.Rule(saved.cadence, calendar: calendar).cadence(calendar: calendar)
         store.updateSchedule(saved.id, with: unedited)
         try require(store.schedules.first { $0.id == saved.id } == saved, "Saving with nothing edited leaves the schedule as it was")
-        var ending = NativeScheduleDraft(saved)
-        let last = calendar.startOfDay(for: Date().addingTimeInterval(40 * 86_400))
-        ending.endsAt = last
-        store.updateSchedule(saved.id, with: ending)
-        let kept = store.schedules.first { $0.id == saved.id }
-        try require(kept?.endsAt == last && kept?.nextRunAt == saved.nextRunAt && kept?.enabled == true, "An end date is saved and the next run stays")
-        let reopened = try NativeScheduleStore(database: repository.database).get(saved.id)
-        try require(reopened?.endsAt == last, "The end date is still there when the store is read again")
-        ending.endsAt = nil
-        store.updateSchedule(saved.id, with: ending)
-        try require(store.schedules.first { $0.id == saved.id }?.endsAt == nil, "Never clears the end date")
         store.setSchedule(saved.id, enabled: false)
         let paused = store.schedules.first { $0.id == saved.id }
         try require(paused?.enabled == false && paused?.nextRunAt == nil, "Pause stops the schedule and clears its next run")

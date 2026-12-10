@@ -291,7 +291,6 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         migrator.registerMigration(NativePreferenceStore.wordsMigration) { db in try NativePreferenceStore.migrateWords(db) }
         migrator.registerMigration(NativeRuleRecordStore.toolNamesMigration) { db in try NativeRuleRecordStore.migrateToolNames(db) }
         migrator.registerMigration(NativeScheduleStore.projectMigration) { db in try NativeScheduleStore.migrateProject(db) }
-        migrator.registerMigration(NativeScheduleStore.endsMigration) { db in try NativeScheduleStore.migrateEnds(db) }
         return migrator
     }
 

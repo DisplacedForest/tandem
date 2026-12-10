@@ -90,7 +90,7 @@ actor NativeScheduler {
                 let offlineSince: Date? = moment.timeIntervalSince(baseline) > downtime ? baseline : nil
                 var occurrences = [scheduledFor]
                 var cursor = scheduledFor
-                while let following = schedule.nextRun(after: cursor, previous: cursor), following <= moment {
+                while let following = schedule.cadence.nextRun(after: cursor, previous: cursor, timeZone: schedule.timeZone), following <= moment {
                     occurrences.append(following)
                     cursor = following
                 }

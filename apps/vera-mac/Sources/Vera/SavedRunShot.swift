@@ -20,7 +20,7 @@ enum SavedRunShot {
     static let heightFlag = "--height"
     static let scheduleFlag = "--schedule"
     static let opensFlag = "--opens"
-    static let ruleFlag = "--rule"
+    static let newFlag = "--new"
     static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
@@ -43,7 +43,7 @@ enum SavedRunShot {
         var height: CGFloat? = nil
         var schedule: String? = nil
         var opens: ScheduleSheetMenu? = nil
-        var rule = false
+        var new = false
     }
 
     struct Saved {
@@ -196,12 +196,12 @@ enum SavedRunShot {
         var opens: ScheduleSheetMenu?
         if arguments.contains(opensFlag) {
             guard let raw = NativeToolEval.value(opensFlag, in: arguments), let menu = ScheduleSheetMenu(rawValue: raw) else {
-                throw Refused(description: "\(opensFlag) takes kind, time, day, results or ends.")
+                throw Refused(description: "\(opensFlag) takes kind, time, day or results.")
             }
             opens = menu
         }
         return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
-                       schedule: NativeToolEval.value(scheduleFlag, in: arguments), opens: opens, rule: arguments.contains(ruleFlag))
+                       schedule: NativeToolEval.value(scheduleFlag, in: arguments), opens: opens, new: arguments.contains(newFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -346,10 +346,11 @@ enum SavedRunShot {
             let schedules = try request.stores.flatMap { try SavedRunShot.read($0, conversation: nil, needsConversation: false).schedules }
             let wanted = request.schedule?.lowercased() ?? ""
             let named = schedules.filter { wanted.isEmpty || $0.title.lowercased().contains(wanted) }
-            guard let schedule = named.first(where: \.enabled) ?? named.first else {
+            let schedule = named.first(where: \.enabled) ?? named.first
+            guard request.new || schedule != nil else {
                 throw Refused(description: "The saved store holds no schedule with that name, so no picture was drawn.")
             }
-            let editor = ScheduleEditor(target: .existing(schedule), opens: request.opens, showsRule: request.rule || request.opens == .time || request.opens == .day || request.opens == .ends) { _ in }
+            let editor = ScheduleEditor(target: request.new ? .new : schedule.map { .existing($0) } ?? .new, opens: request.opens) { _ in }
                 .environment(\.renderSafe, true)
                 .environmentObject(store)
                 .environmentObject(config)
