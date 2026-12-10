@@ -447,6 +447,31 @@ extension NativeCredentialStore {
     func value(for profileID: String) -> String? { try? read(for: profileID) }
 }
 
+@MainActor
+final class NativeCredentialAsking {
+    private var depth = 0
+    var allowed: Bool { depth > 0 }
+
+    func during<T>(_ body: () throws -> T) rethrows -> T {
+        depth += 1
+        defer { depth -= 1 }
+        return try body()
+    }
+}
+
+struct NativeAskingCredentialStore: NativeCredentialStore {
+    let base: any NativeCredentialStore
+    let asking: NativeCredentialAsking
+
+    func read(for profileID: String) throws -> String? { try base.read(for: profileID) }
+    @MainActor func readForStartup(for profileID: String) throws -> String? {
+        asking.allowed ? try base.read(for: profileID) : try base.readForStartup(for: profileID)
+    }
+    func value(for profileID: String) -> String? { base.value(for: profileID) }
+    func set(_ value: String?, for profileID: String) throws { try base.set(value, for: profileID) }
+    func addIfAbsent(_ value: String, for profileID: String) throws { try base.addIfAbsent(value, for: profileID) }
+}
+
 struct KeychainNativeCredentialStore: NativeCredentialStore {
     var allowsInteraction = true
     var operations: NativeKeychainOperations
