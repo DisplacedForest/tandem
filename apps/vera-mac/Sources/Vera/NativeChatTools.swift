@@ -208,7 +208,7 @@ struct NativeToolDefinition: Sendable {
     let parameters: NativeJSONValue
     let confirmation: NativeToolConfirmation
     var timeout: Duration? = nil
-    var settledAfterTimeout: (@Sendable ([String: NativeJSONValue], Bool) async throws -> NativeJSONValue)? = nil
+    var settledAfterTimeout: (@Sendable ([String: NativeJSONValue], Result<NativeJSONValue, Error>?) async throws -> NativeJSONValue)? = nil
     var resultByteBudget: Int? = nil
     var confirmationFor: (@Sendable ([String: NativeJSONValue]) -> Bool)? = nil
     var effect: NativeToolEffect = .write
@@ -1578,7 +1578,7 @@ struct NativeToolLoop: Sendable {
             let outcome = try? await NativeInferenceDeadline.run(seconds: seconds) { await work.result }
             if case .success(let value)? = outcome { return value }
             try Task.checkCancellation()
-            return try await settled(arguments, outcome != nil)
+            return try await settled(arguments, outcome)
         }
     }
 

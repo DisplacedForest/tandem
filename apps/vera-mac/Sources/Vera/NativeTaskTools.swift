@@ -41,6 +41,16 @@ enum NativeTaskTools {
                            refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let ledger = NativeTaskCallLedger()
+        let budget = Duration.seconds(10)
+        @Sendable func lookup(_ position: Int?) async -> NativeTaskReference?? {
+            let seconds = Double(budget.components.seconds) + Double(budget.components.attoseconds) / 1e18
+            return try? await NativeInferenceDeadline.run(seconds: seconds) { try service.recorded(placed(position)) }
+        }
+        @Sendable func reused(_ reference: NativeTaskReference) -> NativeJSONValue {
+            guard case .object(var fields) = answer(reference) else { return answer(reference) }
+            fields["reused"] = .bool(true)
+            return .object(fields)
+        }
         @Sendable func placed(_ position: Int?) -> NativeTaskOrigin {
             var placed = origin
             if general != nil, let position, position > 0 { placed.index = position }
@@ -83,13 +93,14 @@ enum NativeTaskTools {
                         "description": .string("For research, the things the report must cover; for a document, the facts, notes or requirements to include. Any number of items of any length, or none. The objective and all items together can be about \(NativeTaskInputSize.grouped(NativeResearchTaskRequest.inputBytes)) characters. Long material is condensed in steps so the work fits the model."),
                         "items": .object(["type": .string("string")])]),
                 ]),
-            ]), confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { arguments in
+            ]), confirmation: .none, timeout: budget, effect: .read, isAvailable: { true }, execute: { arguments in
                 let position = NativeToolCallContext.sameToolOrdinal
                 if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
                 if let earlier = ledger.entry(arguments) {
-                    if let existing = try? service.recorded(placed(earlier.position)) {
+                    guard let found = await lookup(earlier.position) else { throw NativeTaskUnconfirmed() }
+                    if let existing = found {
                         await didSave(existing)
-                        return answer(existing)
+                        return reused(existing)
                     }
                     if earlier.unconfirmed { throw NativeTaskUnconfirmed() }
                 }
@@ -158,8 +169,7 @@ enum NativeTaskTools {
         built.settledAfterTimeout = { arguments, settled in
             let position = NativeToolCallContext.sameToolOrdinal
             if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
-            let recorded: NativeTaskReference?
-            do { recorded = try service.recorded(placed(position)) } catch {
+            guard let recorded = await lookup(position) else {
                 ledger.record(arguments, position: position, unconfirmed: true)
                 throw NativeTaskUnconfirmed()
             }
@@ -168,10 +178,11 @@ enum NativeTaskTools {
                 await didSave(recorded)
                 return answer(recorded)
             }
-            guard settled else {
+            guard let settled else {
                 ledger.record(arguments, position: position, unconfirmed: true)
                 throw NativeTaskUnconfirmed()
             }
+            if case .failure(let error) = settled, !(error is CancellationError) { throw error }
             return .object(["message": .string(notStartedInTime), "started": .bool(false)])
         }
         built.summary = summary
@@ -222,17 +233,33 @@ final class NativeTaskCallLedger: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var entries: [[String: NativeJSONValue]: Entry] = [:]
+    struct Key: Hashable, Sendable {
+        let workerType: NativeJSONValue?
+        let objective: String?
+        let deliverables: [String]
+    }
 
-    func entry(_ arguments: [String: NativeJSONValue]) -> Entry? { lock.withLock { entries[arguments] } }
+    private var entries: [Key: Entry] = [:]
+
+    static func key(_ arguments: [String: NativeJSONValue]) -> Key {
+        func trimmed(_ value: NativeJSONValue?) -> String? {
+            guard case .string(let text)? = value else { return nil }
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var deliverables: [String] = []
+        if case .array(let items)? = arguments["deliverables"] { deliverables = items.compactMap { trimmed($0) } }
+        return Key(workerType: arguments["worker_type"], objective: trimmed(arguments["objective"]), deliverables: deliverables)
+    }
+
+    func entry(_ arguments: [String: NativeJSONValue]) -> Entry? { lock.withLock { entries[Self.key(arguments)] } }
 
     func record(_ arguments: [String: NativeJSONValue], position: Int?, unconfirmed: Bool) {
-        lock.withLock { entries[arguments] = Entry(position: position, unconfirmed: unconfirmed) }
+        lock.withLock { entries[Self.key(arguments)] = Entry(position: position, unconfirmed: unconfirmed) }
     }
 }
 
 struct NativeTaskUnconfirmed: LocalizedError, Sendable {
     var errorDescription: String? {
-        "This may have been saved and may already be running, so nothing was started again. Don't start it again."
+        "This may have been saved and may already be running. Don't start it again."
     }
 }

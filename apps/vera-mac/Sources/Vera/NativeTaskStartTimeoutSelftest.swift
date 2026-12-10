@@ -5,6 +5,9 @@ final class NativeTaskHeldOutbox: NativeTaskRepository, @unchecked Sendable {
     let base: LocalChatRepository
     private let lock = NSLock()
     private var hold: TimeInterval = 0
+    private var failing = false
+
+    func failReads(_ on: Bool) { lock.withLock { failing = on } }
 
     init(_ base: LocalChatRepository) { self.base = base }
 
@@ -19,7 +22,10 @@ final class NativeTaskHeldOutbox: NativeTaskRepository, @unchecked Sendable {
         if wait > 0 { Thread.sleep(forTimeInterval: wait) }
         return try base.prepareTaskReference(origin: origin, engine: engine, request: request, profile: profile, options: options)
     }
-    func taskReferences(conversationID: String?) throws -> [NativeTaskReference] { try base.taskReferences(conversationID: conversationID) }
+    func taskReferences(conversationID: String?) throws -> [NativeTaskReference] {
+        if lock.withLock({ failing }) { throw NativeTaskError.persistenceUnavailable }
+        return try base.taskReferences(conversationID: conversationID)
+    }
     func taskReference(id: UUID) throws -> NativeTaskReference? { try base.taskReference(id: id) }
     func acknowledgeTaskReference(id: UUID, snapshot: NativeTaskSnapshot) throws -> NativeTaskReference { try base.acknowledgeTaskReference(id: id, snapshot: snapshot) }
     func failTaskDelivery(id: UUID, permanent: Bool, message: String) throws -> NativeTaskReference {
@@ -42,6 +48,11 @@ final class NativeTaskStartPacing: @unchecked Sendable {
     private var handOff: TimeInterval = 0
     private var saving: TimeInterval = 0
     private var failures = 0
+    private var refusal: String?
+
+    func refuseLate(_ message: String?) { lock.withLock { refusal = message } }
+
+    var lateRefusal: String? { lock.withLock { refusal } }
 
     func set(handOff: TimeInterval = 0, saving: TimeInterval = 0, failures: Int = 0) {
         lock.withLock {
@@ -99,6 +110,10 @@ enum NativeTaskStartTimeoutSelftest {
             allowedWorkerTypes: { ["general"] },
             general: { assignment in
                 let wait = pacing.handOffDelay
+                if let refusal = pacing.lateRefusal {
+                    await Task.detached { try? await Task.sleep(for: .seconds(wait)) }.value
+                    throw NativeToolError.failed(refusal)
+                }
                 if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
                 return try NativeResearchTaskRequest(objective: assignment, deliverables: [], workerType: "document", title: "Seed list")
             },
@@ -109,8 +124,9 @@ enum NativeTaskStartTimeoutSelftest {
         return Harness(repository: repository, held: held, service: service, tool: tool, origin: origin, pacing: pacing)
     }
 
-    static func call(_ harness: Harness, _ objective: String, position: Int) async throws -> NativeJSONValue {
-        let arguments: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
+    static func call(_ harness: Harness, _ objective: String, position: Int, title: String? = nil) async throws -> NativeJSONValue {
+        var arguments: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
+        if let title { arguments["title"] = .string(title) }
         return try await NativeToolCallContext.$otherToolRan.withValue(false) {
             try await NativeToolCallContext.$sameToolOrdinal.withValue(position) {
                 try await NativeToolLoop.timed(harness.tool, arguments: arguments, timeout: budget) {
@@ -151,6 +167,9 @@ enum NativeTaskStartTimeoutSelftest {
         try await savedWhileUnresolved()
         try await repeatsAndDifferentWork()
         try await transientFailureAndRelaunch()
+        try await repeatsThatDifferOnlyInForm()
+        try await unreadableRecordsNeverResubmit()
+        try await aRealRefusalKeepsItsReason()
         try await ordinaryToolsKeepTheirTimeout()
     }
 
@@ -246,6 +265,43 @@ enum NativeTaskStartTimeoutSelftest {
         try require(after.rows == 1 && after.tasks == 1 && after.keyed && (try reopened.taskReferences().first?.deliveryState) == .accepted,
                     "After a relaunch, recovery starts exactly one piece of work under the row's key: \(after)")
         try reopened.database.close()
+    }
+
+    static func repeatsThatDifferOnlyInForm() async throws {
+        let h = try harness(LocalChatRepository(inMemory: true))
+        let first = try await call(h, "Order more seed trays.", position: 0)
+        let again = try await call(h, "  Order more seed trays.\n", position: 1, title: "Seed trays")
+        let after = try await counts(h)
+        guard case .object(let fields) = again else { throw NativeTaskFixture.Failure.assertion("A repeat answers with an object") }
+        try require(after.rows == 1 && after.tasks == 1 && fields["reused"] == .bool(true),
+                    "A repeat that differs only in spacing or an added title reuses the first start: \(after) \(again)")
+        let definition = h.tool
+        try require(NativeToolTurnRecord.madeChange(definition, first) && !NativeToolTurnRecord.madeChange(definition, again),
+                    "A reused start isn't counted as a second change")
+    }
+
+    static func unreadableRecordsNeverResubmit() async throws {
+        let h = try harness(LocalChatRepository(inMemory: true))
+        _ = try await call(h, "Book a soil test.", position: 0)
+        h.held.failReads(true)
+        let repeated = await failure { try await call(h, "Book a soil test.", position: 1) }
+        h.held.failReads(false)
+        let after = try await counts(h)
+        try require(repeated is NativeTaskUnconfirmed && after.rows == 1 && after.tasks == 1,
+                    "When the saved record can't be read, a repeat is unconfirmed and starts nothing new: \(after)")
+    }
+
+    static func aRealRefusalKeepsItsReason() async throws {
+        let h = try harness(LocalChatRepository(inMemory: true))
+        let reason = "Nothing was started, because the brief couldn't be prepared."
+        h.pacing.set(handOff: 0.3)
+        h.pacing.refuseLate(reason)
+        let refused = await failure { try await call(h, "Plant the garlic.", position: 0) }
+        let after = try await counts(h)
+        guard case .failed(let detail)? = refused as? NativeToolError else {
+            throw NativeTaskFixture.Failure.assertion("A late refusal is reported as itself: \(String(describing: refused))")
+        }
+        try require(detail == reason && after.rows == 0, "A refusal that lands after the deadline keeps its own reason: \(detail)")
     }
 
     static func ordinaryToolsKeepTheirTimeout() async throws {
