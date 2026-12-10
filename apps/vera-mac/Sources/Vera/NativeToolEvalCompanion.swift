@@ -607,7 +607,7 @@ enum NativeToolEvalCompanion {
         }
 
         var answered: [String: NativeToolEvalCards] = [:]
-        let settled = await NativeToolEvalRunner.wait(driver.turnDeadline) {
+        let settled = await NativeToolEvalRunner.wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
             for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                 let approve = plan != nil && request.name == NativeTaskTools.toolName
                 answered[request.id] = approve ? .allow : .decline

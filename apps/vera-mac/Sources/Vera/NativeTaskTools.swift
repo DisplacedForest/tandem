@@ -10,7 +10,7 @@ enum NativeTaskTools {
     static let placeKey = "asked_for_in"
     static let inReply = "reply"
     static let asDocument = "document"
-    static let whereWritingGoes = "A written piece, such as a guide, plan, report or essay, goes to a document with worker_type document, unless the person asks for it in your reply, here or in chat. Then write it in your reply in full, at whatever length they asked for, and start nothing for it."
+    static let whereWritingGoes = "A written piece, such as a guide, plan, report or essay, goes to a document with worker_type document, unless the person asks for it in your reply, here or in chat. Then write it in your reply in full, at whatever length they asked for, and start nothing for it: once it's written in your reply, there is nothing left to start."
     static let placeDescription = "Where the person asked for the result. reply: they asked for it in your reply, here or in chat, at any length. document: they asked for a document, or didn't say where."
     static let missingPlace = "Say where the person asked for the result: reply or document."
     static let writeItHere = "Nothing was started. The person asked for this in your reply, so write it there now, in full, at the length they asked for."

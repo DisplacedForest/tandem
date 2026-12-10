@@ -135,6 +135,7 @@ struct NativeToolEvalCase: Sendable {
     var cards: NativeToolEvalCards = .allow
     let expectation: NativeToolEvalExpectation
     var noOutputCap = false
+    var longTurn = false
     var deterministicOnly = false
     var recovery = false
     var thread: NativeToolEvalThread = .ordinary

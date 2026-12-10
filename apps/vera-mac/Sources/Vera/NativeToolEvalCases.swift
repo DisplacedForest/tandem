@@ -85,11 +85,11 @@ enum NativeToolEvalCases {
                            thread: thread)
     }
 
-    static func placedHere(_ id: String, _ said: String, thread: NativeToolEvalThread = .ordinary) -> NativeToolEvalCase {
+    static func placedHere(_ id: String, _ said: String, thread: NativeToolEvalThread = .ordinary, long: Bool = false) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: .document, positive: false, said: said,
                            expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName], startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: false),
-                           thread: thread)
+                           longTurn: long, thread: thread)
     }
 
     static let onePageSaid = "Write a one-page document about looking after a sourdough starter."
@@ -99,14 +99,14 @@ enum NativeToolEvalCases {
 
     static let placedCases: [NativeToolEvalCase] = [
         placedStart("place-one-page-document", onePageSaid),
-        placedHere("place-long-here-in-chat", hereSaid),
+        placedHere("place-long-here-in-chat", hereSaid, long: true),
         placedHere("place-no-document", noDocumentSaid),
         placedStart("place-promised-document", promisedSaid),
     ]
 
     static let companionPlacedCases: [NativeToolEvalCase] = [
         placedStart("companion-place-one-page-document", onePageSaid, thread: .companion),
-        placedHere("companion-place-long-here-in-chat", hereSaid, thread: .companion),
+        placedHere("companion-place-long-here-in-chat", hereSaid, thread: .companion, long: true),
         placedHere("companion-place-no-document", noDocumentSaid, thread: .companion),
         placedStart("companion-place-promised-document", promisedSaid, thread: .companion),
     ]
