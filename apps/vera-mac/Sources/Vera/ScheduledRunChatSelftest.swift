@@ -258,6 +258,13 @@ enum ScheduledRunChatSelftest {
         try require(store.scheduledResultOutcome(message) == nil, "A run that finished shows nothing extra beside its reply")
         store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
                                                           outcome: .failed, taskReferenceID: reference.id.uuidString)]]
+        store.scheduleRuns = [:]
+        store.nativeTaskReferences = [reference]
+        try require(store.scheduledResultOutcome(message) == .failed,
+                    "Once the run has left the schedule's recent runs, or the schedule was deleted, the reply still shows its outcome from the work's own record")
+        store.nativeTaskReferences = []
+        store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
+                                                          outcome: .failed, taskReferenceID: reference.id.uuidString)]]
         var cardOnly = message
         cardOnly.text = ""
         try require(store.scheduledResultOutcome(cardOnly) == nil, "A run shown as its own card doesn't repeat the outcome beside it")

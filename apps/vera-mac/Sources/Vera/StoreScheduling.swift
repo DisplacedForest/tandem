@@ -224,6 +224,10 @@ extension ChatStore {
         guard let delivery = message.delivery, delivery.kind == NativeDeliveredMessage.result,
               !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let id = delivery.referenceID.lowercased()
+        if let reference = nativeTaskReferences.first(where: { $0.id.uuidString.lowercased() == id }),
+           reference.snapshot?.state == .failed {
+            return .failed
+        }
         guard let run = scheduleRuns.values.flatMap({ $0 }).first(where: { $0.taskReferenceID?.lowercased() == id }),
               run.outcome.isSettled, run.outcome != .completed else { return nil }
         return run.outcome
