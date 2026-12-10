@@ -131,7 +131,6 @@ enum IdleMeasure {
             exit(1)
         }
         if arguments.contains(windowFlag) {
-            UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO", "ApplePersistenceIgnoreState": true, "NSQuitAlwaysKeepsWindows": false])
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                 MainActor.assumeIsolated {
                     guard watching == nil else { return }
