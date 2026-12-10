@@ -30,6 +30,20 @@ enum ScheduledStatus: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var section: ScheduledSection? {
+        switch self {
+        case .all: return nil
+        case .active: return .active
+        case .paused: return .paused
+        case .completed: return .completed
+        }
+    }
+
+    func unfolding(_ folded: Set<ScheduledSection>) -> Set<ScheduledSection> {
+        guard let section else { return folded }
+        return folded.subtracting([section])
+    }
+
     func shows(_ section: ScheduledSection) -> Bool {
         switch self {
         case .all: return true

@@ -99,6 +99,7 @@ struct ScheduledSidebar: View {
             Text(Self.deleteLine)
         }
         .onAppear { store.reloadSchedules() }
+        .onChange(of: status) { _, chosen in folded = chosen.unfolding(folded) }
     }
 
     private var header: some View {

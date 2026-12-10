@@ -271,6 +271,10 @@ enum ScheduledListSelftest {
         try require(ScheduledStatus.all.shows(.paused) && ScheduledStatus.active.shows(.active) && !ScheduledStatus.active.shows(.paused)
                     && ScheduledStatus.completed.shows(.completed) && !ScheduledStatus.paused.shows(.completed),
                     "Each status shows only its own section, and All shows every one")
+        let startsFolded = Set(ScheduledSection.allCases.filter(\.startsFolded))
+        try require(ScheduledStatus.paused.unfolding(startsFolded) == [] && ScheduledStatus.all.unfolding(startsFolded) == startsFolded
+                    && ScheduledStatus.active.unfolding(startsFolded) == startsFolded,
+                    "Choosing Paused opens the folded Paused section, so the filtered list never looks empty; All leaves folding as it was")
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         var zebra = try schedule("Zebra check", .daily(minuteOfDay: 60), next: base.addingTimeInterval(300), created: base)
         var apple = try schedule("apple tally", .daily(minuteOfDay: 60), next: base.addingTimeInterval(600), created: base.addingTimeInterval(10))
