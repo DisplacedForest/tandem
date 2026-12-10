@@ -136,6 +136,7 @@ struct NativeToolEvalCase: Sendable {
     var cards: NativeToolEvalCards = .allow
     let expectation: NativeToolEvalExpectation
     var noOutputCap = false
+    var longTurn = false
     var deterministicOnly = false
     var recovery = false
     var thread: NativeToolEvalThread = .ordinary
@@ -1475,6 +1476,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var handedProposals: [String]? = nil
     var refusedCalls: [String]? = nil
     var sharedRoots: [String]? = nil
+    var documentsKept: Int? = nil
     var preferenceFirstCheck: String? = nil
     var preferenceDecidedBy: String? = nil
     var followUps: [String]? = nil
@@ -1511,6 +1513,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
                 refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
+            transcript.documentsKept = observation.documents
             if !evalCase.followUps.isEmpty {
                 transcript.followUps = observation.followed.map(clean)
                 transcript.earlierReplies = observation.earlier.map { clean($0.reply) }

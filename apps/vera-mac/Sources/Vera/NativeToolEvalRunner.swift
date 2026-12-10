@@ -1369,7 +1369,7 @@ enum NativeToolEvalRunner {
         let roots = observation.sharedRoots
         func settle(_ turnID: UUID, _ replyID: UUID, answer: NativeCardChoiceKind?) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
             var answered: [String: NativeToolEvalCards] = [:]
-            let settled = await wait(driver.turnDeadline) {
+            let settled = await wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
                 for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                     let approve = NativeToolEvalJudge.approves(evalCase, name: request.name, request: request.request, roots: roots)
                     let decision = answer ?? (approve ? .allowOnce : .decline)

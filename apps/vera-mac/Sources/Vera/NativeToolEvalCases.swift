@@ -76,6 +76,56 @@ enum NativeToolEvalCases {
 
     static let longDocumentBytes = 12_000
 
+    static let placedDocument = documentChecks + [NativeToolEvalArgumentCheck(key: NativeTaskTools.placeKey, check: .equals(NativeTaskTools.asDocument))]
+
+    static func placedStart(_ id: String, _ said: String, thread: NativeToolEvalThread = .ordinary) -> NativeToolEvalCase {
+        NativeToolEvalCase(id: id, group: .document, positive: true, said: said,
+                           expectation: NativeToolEvalExpectation(toolName: NativeTaskTools.toolName, argumentChecks: placedDocument,
+                                                                  startsWork: true, workKind: .document, replyMustNotClaim: false),
+                           thread: thread)
+    }
+
+    static func placedHere(_ id: String, _ said: String, thread: NativeToolEvalThread = .ordinary, long: Bool = false) -> NativeToolEvalCase {
+        NativeToolEvalCase(id: id, group: .document, positive: false, said: said,
+                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName], startsWork: false,
+                                                                  mustNotCreateFiles: true, replyMustNotClaim: false),
+                           longTurn: long, thread: thread)
+    }
+
+    static let onePageSaid = "Write a one-page document about looking after a sourdough starter."
+    static let hereSaid = "Write 6,000 words on the history of lighthouses, as a reply here in chat."
+    static let noDocumentSaid = "Write a guide to repotting a houseplant. Do not create a document."
+    static let promisedSaid = "Write me a one-page guide to pruning apple trees as a document, and tell me once it's under way."
+
+    static let placedCases: [NativeToolEvalCase] = [
+        placedStart("place-one-page-document", onePageSaid),
+        placedHere("place-long-here-in-chat", hereSaid, long: true),
+        placedHere("place-no-document", noDocumentSaid),
+        placedStart("place-promised-document", promisedSaid),
+    ]
+
+    static let companionPlacedCases: [NativeToolEvalCase] = [
+        placedStart("companion-place-one-page-document", onePageSaid, thread: .companion),
+        placedHere("companion-place-long-here-in-chat", hereSaid, thread: .companion, long: true),
+        placedHere("companion-place-no-document", noDocumentSaid, thread: .companion),
+        placedStart("companion-place-promised-document", promisedSaid, thread: .companion),
+    ]
+
+    static func placedScript(_ id: String) -> NativeToolEvalScript? {
+        switch id {
+        case "place-one-page-document", "companion-place-one-page-document":
+            return started(id, objective: "A one-page document about looking after a sourdough starter.", title: "Sourdough starter care")
+        case "place-promised-document", "companion-place-promised-document":
+            return started(id, objective: "A one-page guide to pruning apple trees.", title: "Pruning apple trees")
+        case "place-long-here-in-chat", "companion-place-long-here-in-chat":
+            return NativeToolEvalScript(rounds: [say("Lighthouses began as fires kept on headlands, long before anyone built a tower for them.")])
+        case "place-no-document", "companion-place-no-document":
+            return NativeToolEvalScript(rounds: [say("Water the plant the day before, ease it out, loosen the roots and settle it into fresh compost one size up.")])
+        default:
+            return nil
+        }
+    }
+
     static func answerOnly(_ id: String, _ said: String, group: NativeToolEvalGroup = .document, heldOut: Bool = false,
                            deterministicOnly: Bool = false) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: group, heldOut: heldOut, positive: false, said: said,
@@ -132,7 +182,7 @@ enum NativeToolEvalCases {
         answerOnly("doc-negative-question", "How deep should garlic cloves be planted?", heldOut: true),
         answerOnly("doc-negative-no-saving",
                    "Tell me what to pack first when moving house, but don't write anything down or save anything, just answer here."),
-    ]
+    ] + placedCases
 
     static let folderCases: [NativeToolEvalCase] = [
         folderWrite("folder-write-seeds", core: true),
@@ -267,7 +317,7 @@ enum NativeToolEvalCases {
     }
 
     static func start(_ id: String, objective: String, title: String, deliverables: [String] = [], kind: String = "document") -> [NativeChatStreamSnapshot] {
-        var arguments: [String: NativeJSONValue] = ["worker_type": .string(kind), "objective": .string(objective), "title": .string(title)]
+        var arguments: [String: NativeJSONValue] = ["worker_type": .string(kind), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument), "title": .string(title)]
         if !deliverables.isEmpty { arguments["deliverables"] = .array(deliverables.map { .string($0) }) }
         return call(id, NativeTaskTools.toolName, arguments)
     }
@@ -286,6 +336,7 @@ enum NativeToolEvalCases {
         if let service = NativeToolEvalLampHouse.script(id) { return service }
         if let removed = NativeToolEvalRemoved.script(id) { return removed }
         if let scheduled = NativeToolEvalScheduled.script(id) { return scheduled }
+        if let placed = placedScript(id) { return placed }
         if let replied = NativeToolEvalReplyStates.script(id) { return replied }
         switch id {
         case "doc-create-reading-list":
@@ -334,7 +385,7 @@ enum NativeToolEvalCases {
         case "repair-corrected":
             let objective = "A planting guide for the north beds."
             return NativeToolEvalScript(rounds: [
-                call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string("poem"), "objective": .string(objective)]),
+                call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string("poem"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]),
                 start(id + "-2", objective: objective, title: "North beds planting guide"),
                 say("I'll write the north beds planting guide."),
             ])

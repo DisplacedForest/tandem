@@ -267,7 +267,7 @@ enum NativeAskedRequestSelftest {
         typealias Talk = CompanionAskedWorkTransport
         for fromBox in [true, false] {
             let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
-                Talk.answered(messages) ? Talk.say("I've started on it.") : Talk.hand([Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string(objective)])])
+                Talk.answered(messages) ? Talk.say("I've started on it.") : Talk.hand([Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])])
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
             harness.transport.answerRestrictions { _ in NativeRequestAuthorizer.refusalsReply([refused]) }
@@ -306,6 +306,10 @@ enum NativeAskedRequestSelftest {
         guard let changed = ChatStore.fittedChange("Plan the seed swap for Sunday", said: change, carried: NativeCompanionCarried(request: typed), refusals: list)?.request.dot else {
             throw NativeTaskFixture.Failure.assertion("The change fits")
         }
+        let placed = ChatStore.fittedChange("Plan the seed swap for Sunday", said: change, carried: NativeCompanionCarried(request: typed),
+                                            refusals: list, inReply: true)?.request.dot
+        try require(changed.inReply == false && placed?.inReply == true && placed?.assignment == changed.assignment && placed?.said == changed.said,
+                    "A change keeps where the first one was asked for, and nothing else about it moves")
         let after = try await assignment(changed)
         try require(after.contains(change) && after.contains(last) && after.contains(refused) && after.components(separatedBy: NativeAskedRequest.wordsLead).count == 2,
                     "changed work reads the message that changed it, with the first request carried as before: \(after)")

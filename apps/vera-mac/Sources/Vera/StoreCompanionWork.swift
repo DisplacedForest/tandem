@@ -126,13 +126,16 @@ extension ChatStore {
 
     nonisolated static func fittedChange(_ work: String, said: String, carried: NativeCompanionCarried,
                                          refusals: NativeCarriedRefusals?, spare: Int = 0, profile: NativeTaskProfileBinding? = nil,
-                                         engine: NativeTaskEngineIdentity = NativeTaskLocalEngine.identity) -> (request: NativeResearchTaskRequest, said: String)? {
+                                         engine: NativeTaskEngineIdentity = NativeTaskLocalEngine.identity,
+                                         inReply: Bool = false) -> (request: NativeResearchTaskRequest, said: String)? {
         var said = said
         var carried = carried
         while true {
-            guard let request = try? companionRequest(work, said: said, carried: carried, refusals: refusals, readsMessage: true) else {
+            guard let built = try? companionRequest(work, said: said, carried: carried, refusals: refusals, readsMessage: true) else {
                 return nil
             }
+            let request = inReply ? built.answeredInReply() : built
+            guard request.dot?.inReply == inReply else { return nil }
             let bytes = savedBytes(request, profile: profile, engine: engine)
             guard bytes != .max else { return nil }
             let over = bytes + spare - NativeTaskStore.maximumJSONBytes
