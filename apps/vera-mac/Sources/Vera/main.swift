@@ -125,6 +125,8 @@ if launchMode == .run(LaunchPlan.weatherLiveMode) {
     NativeApplicationEntry.runAsync { exit(await NativeToolEval.selftest()) }
 } else if arguments.contains("--tool-eval-live") {
     NativeApplicationEntry.runAsync { exit(await NativeToolEval.live(arguments: Array(arguments.dropFirst()))) }
+} else if arguments.contains(IdleMeasure.mode) {
+    IdleMeasure.main(arguments)
 } else if arguments.contains("--companion-live") {
     NativeApplicationEntry.runAsync { exit(await NativeCompanionLive.run(arguments: arguments)) }
 } else if arguments.contains("--memory-gate-live") {

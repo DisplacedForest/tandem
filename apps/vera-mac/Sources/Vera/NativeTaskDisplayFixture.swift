@@ -204,7 +204,48 @@ enum NativeTaskDisplayFixture {
         try require(await calls.count == 0, "Disconnected history must make zero network requests")
         try require(try repository.messages(conversationID: origin.conversationID).last?.displayBlocks == stored.displayBlocks,
                     "Disconnected history remains readable without network")
+        let quiet = NativeTaskTracker(repository: repository, client: noNetwork, service: service, configuredBase: { nil })
+        for _ in 0..<8 { await quiet.tick() }
+        let settledAt = await quiet.fullPasses
+        try require(settledAt <= 2, "With nothing changed, saved work is read through at the start and not again on every pass")
         try repository.deleteConversation(nextOrigin.conversationID)
+        await quiet.tick()
+        let wokeAt = await quiet.fullPasses
+        try require(wokeAt == settledAt + 1, "A change in the store makes the very next pass read saved work through again")
+        var waited = 0
+        while await quiet.fullPasses <= wokeAt, waited < NativeTaskTracker.quietLimit * 3 {
+            await quiet.tick()
+            waited += 1
+        }
+        try require(waited >= NativeTaskTracker.quietLimit - 1 && waited <= NativeTaskTracker.quietLimit + 2,
+                    "With nothing changed it stays quiet, and still reads through again every so often: \(waited)")
+        await quiet.stop()
+        let landed = NativeTaskDisplayFixtureCalls()
+        let racing = NativeTaskTracker(repository: repository, client: noNetwork, service: service, configuredBase: { nil }, onUpdate: { _ in
+            await landed.record()
+            if await landed.count == 1 {
+                try? repository.saveConversation(Conversation(id: UUID().uuidString, title: "Landed during a pass", messages: [], updatedAt: Date()))
+            }
+        })
+        await racing.tick()
+        let landedOnce = await landed.count
+        let firstPass = await racing.fullPasses
+        try require(landedOnce == 1 && firstPass == 1, "The first pass reads saved work through")
+        await racing.tick()
+        try require(await racing.fullPasses == 2, "A change that lands while a pass is running is read on the very next pass, not folded into what was already seen")
+        await racing.tick()
+        await racing.tick()
+        try require(await racing.fullPasses <= 3, "Then it settles")
+        await racing.stop()
+        let rested = NativeTaskTracker(repository: repository, client: noNetwork,
+            service: NativeTaskHandoffService(repository: repository, client: noNetwork, configuredBase: { engine.base }), configuredBase: { engine.base })
+        for _ in 0..<4 { await rested.tick() }
+        let restedPasses = await rested.fullPasses
+        try require(await rested.isResting, "With somewhere to send work and nothing in flight, the tracker rests between changes")
+        try repository.saveConversation(Conversation(id: UUID().uuidString, title: "Woke the tracker", messages: [], updatedAt: Date()))
+        await rested.tick()
+        try require(await rested.fullPasses == restedPasses + 1, "A resting tracker reads saved work through again on the first pass after a change")
+        await rested.stop()
         try require(try repository.pendingTaskRetries().isEmpty, "Deleting the original conversation removes retry UI content")
         try await restoredControls()
         try WorkCardWordsSelftest.run()
