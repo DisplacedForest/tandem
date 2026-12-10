@@ -537,7 +537,7 @@ enum SelfTest {
         do { try await runNativeScheduleTools() } catch { print("SELFTEST ERROR: native schedule tool \(error)"); exit(1) }
         do { try await runScheduleWithoutKinds() } catch { print("SELFTEST ERROR: schedule without kinds \(error)"); exit(1) }
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
-        do { try ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
+        do { try await ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
         do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
         do { try await ScheduleSheetSelftest.run() } catch { print("SELFTEST ERROR: schedule sheet \(error)"); exit(1) }
         do { try await runNativeFolderTools() } catch { print("SELFTEST ERROR: native folder tools \(error)"); exit(1) }

@@ -269,6 +269,22 @@ extension ChatStore {
         }
     }
 
+    func createAndStart(_ draft: NativeScheduleDraft) -> NativeSchedule? {
+        guard let created = createSchedule(draft) else { return nil }
+        if let scheduler = nativeScheduler {
+            Task { [weak self] in
+                _ = await scheduler.runNow(created.id, opening: true)
+                self?.reloadSchedules()
+            }
+        }
+        return created
+    }
+
+    static func openingText(_ schedule: NativeSchedule) -> String {
+        let repeats = ScheduledList.repeats(schedule.cadence) ?? schedule.cadence.summary(timeZone: schedule.timeZone)
+        return schedule.instruction + "\n\nSchedule: " + repeats
+    }
+
     func scheduleFromChat(_ draft: NativeScheduleDraft) throws -> NativeSchedule {
         if let created = createSchedule(draft) { return created }
         throw NativeScheduleError.invalid(scheduleError ?? "The schedule couldn't be saved.")
@@ -453,16 +469,20 @@ extension ChatStore {
         if schedule.owner == .dot && !isVeraThread(conversationID) {
             return .skipped("\(CompanionSavedText.marker) started over before this ran.")
         }
+        let opening: [Message] = run.opening && schedule.owner != .dot && !isVeraThread(conversationID)
+            ? [Message(role: .user, text: Self.openingText(schedule))] : []
         do {
-            let ordinal = try repository.messages(conversationID: conversationID).count
-            try repository.saveMessage(user, conversationID: conversationID, ordinal: ordinal)
-            try repository.saveMessage(reply, conversationID: conversationID, ordinal: ordinal + 1)
+            var ordinal = try repository.messages(conversationID: conversationID).count
+            for message in opening + [user, reply] {
+                try repository.saveMessage(message, conversationID: conversationID, ordinal: ordinal)
+                ordinal += 1
+            }
         } catch {
             return .failed("The run couldn't be saved: \(error.localizedDescription)")
         }
         if let index = conversations.firstIndex(where: { $0.id == conversationID }) {
             if !conversations[index].messages.isEmpty || selectedID == conversationID {
-                conversations[index].messages.append(contentsOf: [user, reply])
+                conversations[index].messages.append(contentsOf: opening + [user, reply])
             }
             conversations[index].updatedAt = Date()
             conversations[index].isPersisted = true

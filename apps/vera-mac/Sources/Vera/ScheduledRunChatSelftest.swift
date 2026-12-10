@@ -2,12 +2,14 @@ import Foundation
 
 @MainActor
 enum ScheduledRunChatSelftest {
-    static func run() throws {
+    static func run() async throws {
         try promptShows()
         try order()
         try folding()
         try worked()
         try manualRun()
+        try openingRun()
+        try await openingScheduler()
         try ownChat()
         try header()
         try divider()
@@ -208,6 +210,62 @@ enum ScheduledRunChatSelftest {
         try require(store.scheduledResultWorked(firedResult) == 116, "A run the schedule fired keeps Worked for")
         try require(store.scheduledResultWorked(manualResult) == nil, "A Run now reply has no Worked for")
         try require(store.scheduledResultStart(manualResult) != nil, "A Run now reply is still found as the run's result")
+    }
+
+    static func openingRun() throws {
+        let require = NativeTaskFixture.require
+        let zone = TimeZone(identifier: "UTC")!
+        let schedule = try NativeSchedule(owner: .conversation, workerType: "research", title: "Reply with hello",
+                                          instruction: "Throwaway test, safe to delete. Reply with the single word hello.",
+                                          cadence: .daily(minuteOfDay: 9 * 60), timeZone: zone)
+        let line = ChatStore.openingText(schedule)
+        try require(line == "Throwaway test, safe to delete. Reply with the single word hello.\n\nSchedule: Daily at " + NativeScheduleCadence.clock(9 * 60),
+                    "The opening bubble is the instructions with the schedule under them: \(line)")
+        let once = try NativeSchedule(owner: .conversation, workerType: "research", title: "One time", instruction: "Check once.",
+                                      cadence: .once(Date(timeIntervalSince1970: 1_900_000_000)), timeZone: zone)
+        try require(ChatStore.openingText(once).hasPrefix("Check once.\n\nSchedule: Once on "), "A one-time schedule says when it runs")
+        let asked = Message(role: .user, text: line)
+        let anchor = prompt("")
+        let work = try OngoingWorkFixture.reference(conversationID: scheduleChat([]).id, title: "Reply with hello", state: nil, userMessageID: anchor.id)
+        let reply = result(work, text: "hello")
+        let chat = scheduleChat([asked, anchor, placeholder(), reply])
+        let shown = chat.messages.filter { TranscriptVisibility.shows($0, in: chat) }
+        try require(shown.map(\.id) == [asked.id, reply.id] && !ScheduledRunPrompt.draws(asked, companionThread: false),
+                    "Create shows the instructions as the person's own bubble, then the reply, with no scheduled-run label: \(shown.count)")
+        let store = ChatStore()
+        store.conversations = [chat]
+        store.nativeTaskReferences = [work]
+        let key = work.id.uuidString.lowercased()
+        store.scheduleRunStarts = [key: Date(timeIntervalSince1970: 1_800_000_000)]
+        store.scheduleRunEnds = [key: Date(timeIntervalSince1970: 1_800_000_007)]
+        try require(store.scheduledResultWorked(reply) == nil, "The first run's reply has no Worked for")
+    }
+
+    static func openingScheduler() async throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = NativeScheduleStore(database: repository.database)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = NativeSchedulerClock(start)
+        let log = NativeSchedulerFireLog()
+        let scheduler = NativeScheduler(store: store, now: { clock.now }, grace: 300, downtime: 60, catchUp: 0,
+                                        lookup: { run in log.link(run) },
+                                        fire: { schedule, run, bind in
+                                            await bind("conversation", "message")
+                                            return log.record(schedule, run)
+                                        })
+        var schedule = try NativeSchedule(owner: .conversation, workerType: "research", title: "Reply with hello",
+                                          instruction: "Reply with hello.", cadence: .daily(minuteOfDay: 9 * 60),
+                                          timeZone: TimeZone(identifier: "UTC")!, createdAt: start)
+        schedule.advance(after: start, from: nil)
+        try store.save(schedule)
+        let next = schedule.nextRunAt
+        let first = await scheduler.runNow(schedule.id, opening: true)
+        try require(first != nil && log.count == 1 && log.opening == [true] && log.manual == [true],
+                    "Create's first run fires once, as the opening run")
+        try require(await scheduler.runNow(schedule.id, opening: true) == nil && log.count == 1,
+                    "A second start while the first is still going is refused, so it never runs twice")
+        try require(try store.get(schedule.id)?.nextRunAt == next, "The regular schedule keeps its next time")
     }
 
     static func ownChat() throws {

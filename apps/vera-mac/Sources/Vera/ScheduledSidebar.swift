@@ -80,7 +80,7 @@ struct ScheduledSidebar: View {
             ScheduleEditor(target: target) { draft in
                 switch target {
                 case .new:
-                    if let created = store.createSchedule(draft), created.owner != .dot { store.openSchedule(created.id) }
+                    if let created = store.createAndStart(draft), created.owner != .dot { store.openSchedule(created.id) }
                 case .existing(let schedule):
                     store.updateSchedule(schedule.id, with: draft)
                 }
