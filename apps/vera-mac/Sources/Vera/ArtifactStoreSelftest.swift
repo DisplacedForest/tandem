@@ -197,22 +197,22 @@ enum ArtifactStoreSelftest {
         try check(legacy.producerOrder == nil && !legacy.unfinished, "Details saved before producer order read as finished with no order")
 
         let text = "# Planting plan\n\n## Beds\n\nLettuce.\n"
-        let unfinished = try repository.recordArtifact(produced("task:same", text, order: partialOrder, unfinished: true), revising: nil)
+        let unfinished = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("same"), text, order: partialOrder, unfinished: true), revising: nil)
         let filesBefore = try files().count
-        let finished = try repository.recordArtifact(produced("task:same", text, order: finishedOrder, unfinished: false), revising: nil)
+        let finished = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("same"), text, order: finishedOrder, unfinished: false), revising: nil)
         try check(finished.id == unfinished.id && finished.details.unfinished == false && finished.details.producerOrder == finishedOrder
                   && (try repository.artifactVersions(unfinished.artifactID)).count == 1 && (try files().count) == filesBefore,
                   "The same text arriving finished updates the one version in place, with no new version or file")
 
-        let partial = try repository.recordArtifact(produced("task:replay", "# Plan\n\nBeds.", order: partialOrder, unfinished: true), revising: nil)
-        let complete = try repository.recordArtifact(produced("task:replay", "# Plan\n\nBeds and harvest.", order: finishedOrder, unfinished: false), revising: nil)
-        let replayed = try repository.recordArtifact(produced("task:replay", "# Plan\n\nBeds.", order: partialOrder, unfinished: true), revising: nil)
+        let partial = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("replay"), "# Plan\n\nBeds.", order: partialOrder, unfinished: true), revising: nil)
+        let complete = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("replay"), "# Plan\n\nBeds and harvest.", order: finishedOrder, unfinished: false), revising: nil)
+        let replayed = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("replay"), "# Plan\n\nBeds.", order: partialOrder, unfinished: true), revising: nil)
         let replayVersions = try repository.artifactVersions(partial.artifactID)
         try check(complete.artifactID == partial.artifactID && replayed.id == complete.id && replayVersions.count == 2
                   && replayVersions.last?.id == complete.id && replayVersions.last?.details.unfinished == false,
                   "An old partial replayed after completion changes nothing and the finished version stays current")
 
-        let delivered = try repository.recordArtifact(produced("task:revised", "# Plan\n\nBeds and harvest.", order: finishedOrder, unfinished: false),
+        let delivered = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("revised"), "# Plan\n\nBeds and harvest.", order: finishedOrder, unfinished: false),
                                                       revising: nil)
         let person = try repository.recordArtifact(ArtifactDraft(
             kind: .document, title: "Planting plan, revised", conversationID: "conversation-p", originTitle: "Garden", messageID: nil,
@@ -220,17 +220,17 @@ enum ArtifactStoreSelftest {
             revising: delivered.artifactID)
         for (stale, order) in [("# Plan\n\nBeds.", partialOrder), ("# Plan\n\nBeds and harvest.", finishedOrder),
                                ("# Plan\n\nSomething later.", ArtifactProducerOrder(terminal: true, generation: 3, event: 12))] {
-            _ = try repository.recordArtifact(produced("task:revised", stale, order: order, unfinished: false), revising: nil)
+            _ = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("revised"), stale, order: order, unfinished: false), revising: nil)
         }
         let revisedVersions = try repository.artifactVersions(delivered.artifactID)
         try check(revisedVersions.map(\.id) == [delivered.id, person.id] && (try repository.artifact(delivered.artifactID))?.title == "Planting plan, revised",
-                  "After a person revises, stale or late task output adds nothing above the revision: \(revisedVersions.map(\.sourceKey))")
+                  "After a person revises, stale or late writes from the same work add nothing above the revision: \(revisedVersions.map(\.sourceKey))")
 
         let target = try repository.recordArtifact(ArtifactDraft(
             kind: .document, title: "Seed order", conversationID: "conversation-p", originTitle: "Garden", messageID: nil,
             sourceKey: "canvas:seed:0:order", data: Data("# Seed order".utf8), mime: "text/markdown", fileExtension: "md"), revising: nil)
-        let attached = try repository.recordArtifact(produced("task:attached", "# Seed order\n\nPeas.", order: finishedOrder, unfinished: false),
+        let attached = try repository.recordArtifact(produced(ChatStore.taskArtifactSourceKey("attached"), "# Seed order\n\nPeas.", order: finishedOrder, unfinished: false),
                                                      revising: target.artifactID)
-        try check(attached.artifactID == target.artifactID && attached.ordinal == 2, "Task output started from a revision attaches as the next version")
+        try check(attached.artifactID == target.artifactID && attached.ordinal == 2, "Work started from a revision attaches as the next version")
     }
 }

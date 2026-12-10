@@ -93,7 +93,7 @@ enum ArtifactProducerSelftest {
     @MainActor
     static func finishedDocument(_ repository: LocalChatRepository, origin: NativeTaskOrigin, title: String,
                                  report: String) throws -> NativeTaskMessageUpdate {
-        let engine = try NativeTaskEngineIdentity(URL(string: "https://engine.test/api")!)
+        let engine = try NativeTaskEngineIdentity(CardShot.engineURL)
         let request = try NativeResearchTaskRequest(objective: "Write " + title, deliverables: ["A guide"], workerType: "document", title: title)
         let reference = try repository.prepareTaskReference(origin: origin, engine: engine, request: request, profile: nil)
         let remote = UUID().uuidString
@@ -175,7 +175,7 @@ enum ArtifactProducerSelftest {
         store.applyNativeTaskUpdates([guide, guide])
         store.applyNativeTaskUpdates([guide])
         let documents = store.artifactRecords.filter { $0.kind == .document }
-        try check(documents.count == 1 && documents[0].versionCount == 1, "A finished document task records one document version")
+        try check(documents.count == 1 && documents[0].versionCount == 1, "A finished document records one document version")
         guard let document = documents.first else { throw Failure(description: "The document is missing") }
         let documentVersion = store.artifactVersions(document.id).first
         try check(documentVersion?.mime == "text/markdown" && documentVersion.flatMap { store.artifactText($0) } == "# Lisbon",
@@ -278,7 +278,7 @@ enum ArtifactProducerSelftest {
         store.applyNativeTaskUpdates([sintra])
         try check(store.artifactRecords.first { $0.id == document.id }?.versionCount == 3
                   && store.artifactRecords.filter { $0.kind == .document }.count == 1,
-                  "A task started from a Library revision becomes the next version of that document")
+                  "Work started from a Library revision becomes the next version of that document")
 
         let braga = try finishedDocument(repository, origin: NativeTaskOrigin(conversationID: conversationID, userMessageID: turn.userMessageID,
                                                                               assistantMessageID: turn.assistantMessageID, index: 2),
@@ -290,7 +290,7 @@ enum ArtifactProducerSelftest {
         relaunched.select(conversationID)
         relaunched.applyNativeTaskUpdates([braga])
         try check(relaunched.artifactRecords.contains { $0.kind == .document && $0.title == "Braga guide" },
-                  "A document task that finished before a relaunch records when it is delivered")
+                  "A document that finished before a relaunch records when it is delivered")
         store.reloadArtifacts()
 
         store.renameConversation(conversationID, title: "Lisbon trip")

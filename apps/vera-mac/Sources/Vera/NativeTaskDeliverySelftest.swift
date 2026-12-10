@@ -1868,7 +1868,7 @@ extension NativeTaskDeliverySelftest {
             await tracker.stop()
             try require(try repository.taskProjection(id: work.reference.id)?.snapshot?.state == .running
                         && (try repository.listArtifacts()).isEmpty,
-                        "Retry resumes the same task and still records nothing")
+                        "Retry resumes the same work and still records nothing")
             let final: NativeTaskSnapshot
             if ending == "completed" {
                 final = try snapshot(work.reference, remote: work.remote, state: "completed",
