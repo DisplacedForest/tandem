@@ -431,11 +431,6 @@ extension SelfTest {
             title: "Schedule work", round: 1, request: "{\"title\":\"x\",\"worker_type\":\"research\",\"instruction\":\"y\",\"repeat\":\"daily\",\"time\":\"07:00\"}",
             result: nil, state: .pending, confirmationRequired: true))
         try require(NativeToolConfirmationBar.literal(for: kinded, companionThread: true) == nil, "A request the app can't read shows no raw fields")
-        try require(CompanionLine.named(ScheduledView.emptyMessage).plain(name: nil)
-                        == "Set up something for your companion to do every day, on weekdays, weekly, every few hours, or once."
-                    && CompanionLine.named(ScheduledView.emptyMessage).plain(name: "Ada")
-                        == "Set up something for Ada to do every day, on weekdays, weekly, every few hours, or once.",
-                    "The empty state names the companion")
         try require(ScheduleEditor.instructionLabel == "What to do", "The editor asks what to do")
     }
 
@@ -449,7 +444,7 @@ extension SelfTest {
             try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "Morning summary",
                                instruction: "Check my calendar.", cadence: .weekdays(minuteOfDay: 420), timeZone: zone),
         ]
-        var shown = [CompanionLine.named(ScheduledView.emptyMessage).plain(name: nil), ScheduleEditor.instructionLabel]
+        var shown = [ScheduleEditor.instructionLabel]
         for schedule in schedules {
             shown.append(NativeScheduleControls.resultsLine("\(schedule.cadenceSummary). ", toCompanion: schedule.owner == .dot).plain(name: nil))
             shown.append(NativeScheduleControls.resultsLine(schedule.detailLead, toCompanion: schedule.owner == .dot, end: ".").plain(name: nil))
@@ -468,7 +463,7 @@ extension SelfTest {
                 "results_to": .string(owner == .dot ? "assistant" : "own_chat")])
             if case .object(let fields) = result, case .string(let message)? = fields["message"] { shown.append(message) }
         }
-        try require(shown.count == 2 + 9 + 4, "Every line was gathered")
+        try require(shown.count == 1 + 9 + 4, "Every line was gathered")
         let banned = Set(CompanionTalkControlFixture.banned + CompanionTalkControlFixture.pronouns + ["research", "document", "writing"])
         for text in shown {
             let words = text.lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }

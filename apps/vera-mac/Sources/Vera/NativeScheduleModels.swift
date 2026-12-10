@@ -204,7 +204,11 @@ enum NativeScheduleClock {
 
     static func time(_ date: Date, calendar: Calendar, locale: Locale) -> String {
         let made = formatter(nil, calendar: calendar, locale: locale)
-        return formattersLock.withLock { made.string(from: date) }
+        return guarded { made.string(from: date) }
+    }
+
+    static func guarded(_ work: () -> String) -> String {
+        formattersLock.withLock(work)
     }
 
     static func divider(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {

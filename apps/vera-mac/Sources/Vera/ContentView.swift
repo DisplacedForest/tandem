@@ -59,14 +59,14 @@ struct ContentView: View {
                     case .pulse: PulseView()
                     case .memory: MemoryView()
                     case .agentic: AgenticView(workflowEditor: workflowEditor)
-                    case .scheduled: ScheduledView()
+                    case .scheduled: ScheduledMain()
                     case .artifacts: ArtifactsView()
                     case .projects: ProjectsView()
                     case .integrations: IntegrationsView()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(WindowStripPane(conversation: chatSection))
+                .modifier(WindowStripPane(conversation: chatSection || store.section == .scheduled))
                 .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: !sidebarWide, fullScreen: fullScreen) { sidebarCollapsed.toggle() })
                 .disabled(documentFills)
                 .accessibilityHidden(documentFills)

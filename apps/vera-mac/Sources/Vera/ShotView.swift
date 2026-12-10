@@ -67,7 +67,15 @@ struct ShotView: View {
                 case .pulse: pulse
                 case .memory: memory
                 case .agentic: agenticBoard
-                case .scheduled: ScheduledView(renderSafe: true)
+                case .scheduled:
+                    if let chat = store.selectedScheduleChat {
+                        VStack(spacing: 0) {
+                            ConversationTopBar(conversation: chat)
+                            conversationColumn
+                        }
+                    } else {
+                        ScheduledMain()
+                    }
                 case .artifacts:
                     ArtifactsView(initialSelection: artifactSelection, initialFilter: artifactFilter,
                                   initialSearch: artifactSearch, initialExportNotice: artifactNotice)
@@ -108,7 +116,7 @@ struct ShotView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
-            .modifier(WindowStripPane(conversation: section == .vera || section == .chat))
+            .modifier(WindowStripPane(conversation: section == .vera || section == .chat || section == .scheduled))
             .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: collapsedSidebar, fullScreen: fullScreenShot) {})
         }
         .modifier(WindowStripChrome(sidebarWide: !collapsedSidebar, collapsed: collapsedSidebar, fullScreen: fullScreenShot, standIns: true,

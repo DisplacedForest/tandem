@@ -274,6 +274,7 @@ final class ChatStore: ObservableObject {
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }
     @Published var schedules: [NativeSchedule] = []
+    @Published var selectedScheduleID: String?
     @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
     @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleRunEnds: [String: Date] = [:]
@@ -930,6 +931,22 @@ final class ChatStore: ObservableObject {
         loadMessagesIfNeeded(id)
         reconcileTaskArtifacts(conversationID: id)
         if isVeraThread(id) { revealWaitingCompanionWorkOnce() }
+    }
+
+    func openSchedule(_ id: String) {
+        selectedScheduleID = id
+        guard let schedule = schedules.first(where: { $0.id == id }), schedule.owner != .dot, let conversationID = schedule.conversationID else { return }
+        if !conversations.contains(where: { $0.id == conversationID }), let repository,
+           let stored = try? repository.listConversations().first(where: { $0.id == conversationID }) {
+            conversations.insert(stored, at: 0)
+        }
+        guard conversations.contains(where: { $0.id == conversationID }) else { return }
+        stashDraft()
+        if selectedID != conversationID { pendingDocumentMessageID = nil }
+        selectedID = conversationID
+        draft = drafts[conversationID] ?? ""
+        loadMessagesIfNeeded(conversationID)
+        reconcileTaskArtifacts(conversationID: conversationID)
     }
 
     func openChats() {

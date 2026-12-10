@@ -1,0 +1,115 @@
+import Foundation
+
+@MainActor
+enum ScheduledListSelftest {
+    typealias T = ScheduledRunTimeSelftest
+
+    static func run() throws {
+        try sections()
+        try repeats()
+        try lines()
+        try menu()
+        try opening()
+    }
+
+    static func schedule(_ title: String, _ cadence: NativeScheduleCadence, enabled: Bool = true, next: Date? = nil, last: Date? = nil,
+                         owner: NativeScheduleOwner = .conversation, conversation: String? = nil, created: Date = Date(timeIntervalSince1970: 0)) throws -> NativeSchedule {
+        var made = try NativeSchedule(owner: owner, workerType: NativeSchedule.companionWorkerType, title: title, instruction: "Check it.",
+                                      cadence: cadence, timeZone: T.chicago)
+        made.enabled = enabled
+        made.nextRunAt = next
+        made.lastRunAt = last
+        made.conversationID = conversation
+        made.createdAt = created
+        return made
+    }
+
+    static func sections() throws {
+        let require = NativeTaskFixture.require
+        let now = T.at(2026, 12, 9, 10, 0)
+        let on = try schedule("Household inbox health", .everyHours(1), next: T.at(2026, 12, 9, 11, 4))
+        let earlier = try schedule("Aurum nightly", .daily(minuteOfDay: 1410), next: T.at(2026, 12, 9, 10, 30))
+        let unscheduled = try schedule("Waiting", .daily(minuteOfDay: 60), next: nil)
+        let paused = try schedule("Weekly shortlist", .weekly(weekday: 6, minuteOfDay: 540), enabled: false)
+        let done = try schedule("Check Crumbl", .once(now), enabled: false, last: now)
+        let notYet = try schedule("One day", .once(now.addingTimeInterval(86_400)), enabled: false)
+        let all = [on, paused, done, notYet, unscheduled, earlier]
+        try require(ScheduledList.section(on) == .active && ScheduledList.section(paused) == .paused
+                    && ScheduledList.section(done) == .completed && ScheduledList.section(notYet) == .paused,
+                    "On is Active, a one-time schedule that ran and is off is Completed, anything else that is off is Paused")
+        try require(ScheduledList.rows(all, in: .active).map(\.title) == ["Aurum nightly", "Household inbox health", "Waiting"],
+                    "Active rows run in order of their next run, with no next run last: \(ScheduledList.rows(all, in: .active).map(\.title))")
+        try require(ScheduledList.rows(all, in: .completed).map(\.title) == ["Check Crumbl"] && ScheduledList.rows(all, in: .paused).count == 2,
+                    "Each schedule is in exactly one section")
+        try require(ScheduledList.rows(all, in: .active, search: "INBOX").map(\.title) == ["Household inbox health"],
+                    "Search keeps the schedules whose name matches")
+        try require(ScheduledSection.allCases.map(\.title) == ["Active", "Paused", "Completed"]
+                    && ScheduledSection.allCases.filter(\.startsFolded) == [.paused],
+                    "Sections read Active, Paused, Completed, with Paused folded")
+        try require(ScheduledSidebar.newTitle.hasPrefix("New ") && ScheduledSidebar.newTitle.split(separator: " ").count == 2, "The button above the list reads its two-word label")
+    }
+
+    static func repeats() throws {
+        let require = NativeTaskFixture.require
+        let cases: [(NativeScheduleCadence, String?)] = [
+            (.everyHours(1), "Hourly"), (.everyHours(3), "Every 3 hours"), (.daily(minuteOfDay: 1410), "Daily at 11:30 PM"),
+            (.weekly(weekday: 6, minuteOfDay: 540), "Fridays at 9:00 AM"), (.weekdays(minuteOfDay: 480), "Weekdays at 8:00 AM"),
+            (.once(Date()), nil),
+        ]
+        for (cadence, expected) in cases {
+            let shown = ScheduledList.repeats(cadence).map(T.plain)
+            try require(shown == expected, "\(cadence) repeats as \(expected ?? "nothing"): \(shown ?? "nothing")")
+        }
+    }
+
+    static func lines() throws {
+        let require = NativeTaskFixture.require
+        let now = T.at(2026, 12, 9, 10, 0)
+        let base = T.calendar(T.chicago)
+        let cases: [(NativeSchedule, String)] = [
+            (try schedule("a", .everyHours(1), next: T.at(2026, 12, 9, 11, 4)), "Today 11:04 AM · Hourly"),
+            (try schedule("b", .daily(minuteOfDay: 1410), next: T.at(2026, 12, 9, 23, 30)), "Today 11:30 PM · Daily at 11:30 PM"),
+            (try schedule("c", .daily(minuteOfDay: 480), next: T.at(2026, 12, 10, 8, 0)), "Tomorrow 8 AM · Daily at 8:00 AM"),
+            (try schedule("d", .weekly(weekday: 6, minuteOfDay: 540), next: T.at(2026, 12, 11, 9, 0)), "Dec 11 · Fridays at 9:00 AM"),
+            (try schedule("e", .once(T.at(2027, 2, 8, 10, 0)), next: T.at(2027, 2, 8, 10, 0)), "Feb 8, 2027, 10:00 AM"),
+            (try schedule("f", .once(T.at(2026, 12, 20, 10, 0)), next: T.at(2026, 12, 20, 10, 0)), "Dec 20, 10:00 AM"),
+            (try schedule("g", .daily(minuteOfDay: 1410), enabled: false), "Daily at 11:30 PM"),
+        ]
+        for (made, expected) in cases {
+            let shown = T.plain(ScheduledList.line(made, now: now, locale: T.us, base: base))
+            try require(shown == expected, "\(made.title) reads \(expected): \(shown)")
+        }
+    }
+
+    static func menu() throws {
+        let require = NativeTaskFixture.require
+        let on = try schedule("On", .daily(minuteOfDay: 60))
+        let off = try schedule("Off", .daily(minuteOfDay: 60), enabled: false)
+        try require(NativeScheduleControls.controls(for: on, assistantPaused: false) == [.pause, .runNow, .edit]
+                    && NativeScheduleControls.controls(for: off, assistantPaused: false) == [.resume, .runNow, .edit],
+                    "The menu reads Pause or Resume, Run now, Edit, with Delete after them")
+        let symbols = [NativeScheduleControl.pause, .resume, .runNow, .edit].map(ScheduledSidebarLook.symbol)
+        try require(Set(symbols).count == 4 && !symbols.contains { $0.contains("checkmark") }, "Each menu item has its own icon: \(symbols)")
+    }
+
+    static func opening() throws {
+        let require = NativeTaskFixture.require
+        let store = ChatStore()
+        let chat = Conversation(id: "schedule-chat", title: "Garden", messages: [], updatedAt: Date(),
+                                originType: ChatStore.scheduleOriginType, originID: "own")
+        store.conversations.insert(chat, at: 0)
+        let own = try schedule("Garden", .daily(minuteOfDay: 60), conversation: chat.id)
+        let fresh = try schedule("Never ran", .daily(minuteOfDay: 60))
+        let companion = try schedule("Companion", .daily(minuteOfDay: 60), owner: .dot)
+        store.schedules = [own, fresh, companion]
+        store.section = .scheduled
+        store.openSchedule(own.id)
+        try require(store.section == .scheduled && store.selectedID == chat.id && store.selectedScheduleChat?.id == chat.id,
+                    "Clicking a row opens its chat and stays in Scheduled")
+        store.openSchedule(fresh.id)
+        try require(store.selectedSchedule?.id == fresh.id && store.selectedScheduleChat == nil && store.section == .scheduled,
+                    "A schedule that never ran has no chat to open yet")
+        store.openSchedule(companion.id)
+        try require(store.selectedScheduleChat == nil && store.section == .scheduled, "A schedule whose results go to the companion opens no chat here")
+    }
+}

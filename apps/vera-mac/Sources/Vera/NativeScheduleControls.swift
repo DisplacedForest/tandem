@@ -19,7 +19,7 @@ enum NativeScheduleControls {
 
     static func controls(for schedule: NativeSchedule, assistantPaused: Bool) -> [NativeScheduleControl] {
         if waitsOnPausedAssistant(schedule, assistantPaused: assistantPaused) { return [.resumeAssistant, .edit] }
-        return [.runNow, schedule.enabled ? .pause : .resume, .edit]
+        return [schedule.enabled ? .pause : .resume, .runNow, .edit]
     }
 
     static func title(_ control: NativeScheduleControl) -> String {

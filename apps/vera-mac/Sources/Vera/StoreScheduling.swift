@@ -349,6 +349,15 @@ extension ChatStore {
         cancelNativeTask(reference)
     }
 
+    var selectedSchedule: NativeSchedule? {
+        schedules.first { $0.id == selectedScheduleID }
+    }
+
+    var selectedScheduleChat: Conversation? {
+        guard let schedule = selectedSchedule, schedule.owner != .dot, let id = schedule.conversationID else { return nil }
+        return conversations.first { $0.id == id }
+    }
+
     func openScheduleRun(_ run: NativeScheduleRun) {
         guard let conversationID = run.conversationID else { return }
         if !conversations.contains(where: { $0.id == conversationID }), let repository,
