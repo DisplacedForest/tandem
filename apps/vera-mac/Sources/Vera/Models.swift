@@ -114,7 +114,7 @@ enum ReplyStatus {
     static func forStatus(_ status: Int) -> String {
         if status == 401 { return keyNotAccepted }
         if status == 402 { return noUsageLeft }
-        if status == 408 || NativeTransientFailure.transientStatuses.contains(status) { return NativeTaskWorkerFailures.noAnswerTryLater }
+        if status == 408 || status == 429 || (500...599).contains(status) { return NativeTaskWorkerFailures.noAnswerTryLater }
         return turnedDown
     }
 

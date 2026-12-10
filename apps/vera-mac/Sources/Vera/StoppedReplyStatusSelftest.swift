@@ -74,9 +74,11 @@ enum StoppedReplyStatusSelftest {
             ReplyStatus.failed(NativeChatClient.ClientError.http(403, "flagged")),
             ReplyStatus.failed(NativeChatClient.ClientError.http(408, "")),
             ReplyStatus.failed(NativeChatClient.ClientError.http(429, "")),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(529, "overloaded")),
         ]
         try require(more == [rulesTooLong, ReplyStatus.noUsageLeft, ReplyStatus.turnedDown,
-                             NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater],
+                             NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater,
+                             NativeTaskWorkerFailures.noAnswerTryLater],
                     "The app's own lines keep their words, a code in the reply body is read like a status, a 403 is a refused request and a timeout is a connection problem: \(more)")
         try require(ReplyStatus.chosenStop(ReplyStatus.stoppedAfterAction) && !ReplyStatus.stoppedByPerson(ReplyStatus.stoppedAfterAction),
                     "A stop after an action is still the person's choice, but keeps its warning and Retry")
