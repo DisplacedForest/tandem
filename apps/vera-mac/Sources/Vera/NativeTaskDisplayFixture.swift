@@ -241,7 +241,7 @@ enum NativeTaskDisplayFixture {
             service: NativeTaskHandoffService(repository: repository, client: noNetwork, configuredBase: { engine.base }), configuredBase: { engine.base })
         for _ in 0..<4 { await rested.tick() }
         let restedPasses = await rested.fullPasses
-        try require(await rested.isResting, "With an engine set and nothing in flight, the tracker rests between changes")
+        try require(await rested.isResting, "With somewhere to send work and nothing in flight, the tracker rests between changes")
         try repository.saveConversation(Conversation(id: UUID().uuidString, title: "Woke the tracker", messages: [], updatedAt: Date()))
         await rested.tick()
         try require(await rested.fullPasses == restedPasses + 1, "A resting tracker reads saved work through again on the first pass after a change")
