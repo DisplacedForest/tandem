@@ -279,7 +279,7 @@ final class ConfigStore: ObservableObject {
         guard NSDictionary(dictionary: readConfiguration()).isEqual(to: nativeMCPAddresses.stripped(raw)) else { return false }
         guard next != server.permissions else { return true }
         rows[index] = next.applying(to: rows[index])
-        do { try nativeMCPAsking.during { try commitNativeMCPServers(rows, pruning: []) }; return true } catch { return false }
+        do { try commitNativeMCPServers(rows, pruning: []); return true } catch { return false }
     }
 
     func setNativeMCPTool(_ record: NativeMCPToolRecord, enabled: Bool) throws {

@@ -145,6 +145,10 @@ enum NativeMCPKeychainApprovalSelftest {
         try check(saved["url"] as? String == "http://house.local" && saved["address_saved"] as? Bool == true && disk.contents["other"] as? String == "kept",
                   "After approval the service is installed")
         try check(config.nativeMCP.servers.first?.configuration.endpoint.absoluteString == address && keychain.interaction, "The installed service keeps its whole address")
+        keychain.asked = []
+        let tag = config.nativeMCP.servers.first?.configuration.ruleTag ?? ""
+        try check(config.setNativeMCPPermission(NativeServiceSetting(tag: tag, toolID: nil, allowed: true)) && keychain.asked.isEmpty,
+                  "Saving a permission, which also happens without a click, is saved and never asks")
     }
 
     static func declines() async throws {
