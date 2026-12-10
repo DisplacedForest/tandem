@@ -311,6 +311,7 @@ enum NativeToolEvalReplyStates {
                 }
             }
             settled = await NativeToolEvalRunner.wait(NativeToolEvalRunner.drainLimit) { ended() }
+            if !settled { await NativeToolEvalRunner.stop(store, turnID: turnID, replyID: replyID) }
         } else {
             var answered: Set<String> = []
             settled = await NativeToolEvalRunner.wait(driver.turnDeadline) {
