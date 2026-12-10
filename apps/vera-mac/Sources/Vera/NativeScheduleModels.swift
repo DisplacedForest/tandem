@@ -327,11 +327,12 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
     var lastOutcome: NativeScheduleOutcome?
     var createdAt: Date
     var projectID: String?
+    var endsAt: Date?
 
     init(id: String = UUID().uuidString.lowercased(), owner: NativeScheduleOwner, conversationID: String? = nil,
          workerType: String, title: String, instruction: String, cadence: NativeScheduleCadence,
          timeZone: TimeZone, enabled: Bool = true, nextRunAt: Date? = nil, lastRunAt: Date? = nil,
-         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), projectID: String? = nil) throws {
+         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), projectID: String? = nil, endsAt: Date? = nil) throws {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120,
               !cleanTitle.contains("\n"), !cleanTitle.contains("\r") else {
@@ -359,6 +360,7 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
         self.lastOutcome = lastOutcome
         self.createdAt = createdAt
         self.projectID = projectID
+        self.endsAt = cadence.repeats ? endsAt : nil
     }
 
     var timeZone: TimeZone { TimeZone(identifier: timeZoneID) ?? .current }
@@ -376,8 +378,23 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
         isDocument ? ["Write the document the brief asks for"] : ["A cited summary of what was found"]
     }
 
+    func runsOn(_ date: Date) -> Bool {
+        guard let endsAt else { return true }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let after = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: endsAt)) else { return true }
+        return date < after
+    }
+
+    func nextRun(after now: Date, previous: Date?) -> Date? {
+        guard let next = cadence.nextRun(after: now, previous: previous, timeZone: timeZone), runsOn(next) else { return nil }
+        return next
+    }
+
+    var hasEnded: Bool { cadence.repeats && endsAt != nil && !enabled && nextRunAt == nil && nextRun(after: Date(), previous: lastRunAt) == nil }
+
     mutating func advance(after now: Date, from scheduled: Date?) {
-        nextRunAt = cadence.nextRun(after: now, previous: scheduled, timeZone: timeZone)
+        nextRunAt = nextRun(after: now, previous: scheduled)
         if nextRunAt == nil { enabled = false }
     }
 

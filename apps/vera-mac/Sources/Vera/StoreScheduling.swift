@@ -7,6 +7,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
     var owner: NativeScheduleOwner = .conversation
     var cadence: NativeScheduleCadence = .daily(minuteOfDay: 9 * 60)
     var projectID: String?
+    var endsAt: Date?
 
     init() {}
 
@@ -17,6 +18,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
         owner = schedule.owner
         cadence = schedule.cadence
         projectID = schedule.projectID
+        endsAt = schedule.endsAt
     }
 }
 
@@ -243,7 +245,7 @@ extension ChatStore {
         do {
             var schedule = try NativeSchedule(owner: draft.owner, workerType: draft.workerType, title: draft.title,
                                               instruction: draft.instruction, cadence: draft.cadence, timeZone: .current,
-                                              projectID: draft.projectID.flatMap { project($0)?.id })
+                                              projectID: draft.projectID.flatMap { project($0)?.id }, endsAt: draft.endsAt)
             schedule.advance(after: Date(), from: nil)
             guard schedule.nextRunAt != nil else {
                 scheduleError = "Pick a time that is still ahead."
@@ -282,9 +284,10 @@ extension ChatStore {
                                               workerType: draft.workerType, title: draft.title, instruction: draft.instruction,
                                               cadence: draft.cadence, timeZone: draft.cadence == existing.cadence ? existing.timeZone : .current,
                                               enabled: existing.enabled, lastRunAt: existing.lastRunAt,
-                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, projectID: existing.projectID)
+                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, projectID: existing.projectID,
+                                              endsAt: draft.endsAt)
             if existing.enabled {
-                if draft.cadence == existing.cadence, let kept = existing.nextRunAt {
+                if draft.cadence == existing.cadence, let kept = existing.nextRunAt, schedule.runsOn(kept) {
                     schedule.nextRunAt = kept
                 } else {
                     schedule.advance(after: Date(), from: nil)
@@ -308,7 +311,8 @@ extension ChatStore {
         if enabled {
             schedule.advance(after: Date(), from: nil)
             if schedule.nextRunAt == nil {
-                scheduleError = "This one-time schedule has already passed. Edit it to pick a new time."
+                scheduleError = schedule.cadence.repeats ? "This schedule's end date has passed. Edit it to pick a new one."
+                    : "This one-time schedule has already passed. Edit it to pick a new time."
                 return
             }
         } else {
