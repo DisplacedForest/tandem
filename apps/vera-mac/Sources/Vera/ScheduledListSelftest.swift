@@ -102,6 +102,9 @@ enum ScheduledListSelftest {
                     "The menu reads Pause or Resume, Run now, Edit, with Delete after them")
         let symbols = [NativeScheduleControl.pause, .resume, .runNow, .edit].map(ScheduledSidebarLook.symbol)
         try require(Set(symbols).count == 4 && !symbols.contains { $0.contains("checkmark") }, "Each menu item has its own icon: \(symbols)")
+        let past = try schedule("Past", .once(Date(timeIntervalSince1970: 0)), enabled: false, last: Date(timeIntervalSince1970: 0))
+        try require(NativeScheduleControls.controls(for: past, assistantPaused: false) == [.runNow, .edit],
+                    "A one-time schedule whose date has passed offers no Resume that could only fail")
     }
 
     static func opening() throws {
@@ -218,20 +221,27 @@ enum ScheduledListSelftest {
                     "When its first run makes the chat, the open chat doesn't match yet")
         store.openSchedule(fresh.id)
         try require(store.shownScheduleChat?.id == garden.id && store.selectedID == garden.id, "Opening it again shows its new chat")
-        store.scheduleError = nil
+        store.scheduleError = "Schedules couldn't be saved."
         store.openSchedule(gone.id)
-        try require(store.scheduleError == "The chat that held this run is gone." && store.shownScheduleChat == nil,
+        try require(store.scheduleNotice == "The chat that held this run is gone." && store.shownScheduleChat == nil,
                     "A schedule whose chat was deleted says so instead of looking like it never ran")
         store.openSchedule(own.id)
-        try require(store.scheduleError == nil && store.shownScheduleChat?.id == garden.id, "Opening a healthy schedule clears that line")
+        try require(store.scheduleNotice == nil && store.scheduleError == "Schedules couldn't be saved." && store.shownScheduleChat?.id == garden.id,
+                    "Opening a healthy schedule clears that line and leaves a real save error alone")
         store.newConversation()
         try require(store.selectedScheduleID == nil, "Starting a new chat lets go of the schedule")
         store.section = .scheduled
         store.openSchedule(own.id)
         store.ensureVeraThread()
-        if let thread = store.veraThreadID {
-            store.selectedID = thread
-            try require(store.selectedScheduleID == nil, "Opening the companion lets go of the schedule")
-        }
+        guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
+        store.selectedID = thread
+        try require(store.selectedScheduleID == nil, "Opening the companion lets go of the schedule")
+        let stop = WindowHistory.Stop(section: .scheduled, conversationID: garden.id)
+        try require(stop.conversationID == garden.id && WindowHistory.Stop(section: .pulse, conversationID: garden.id).conversationID == nil,
+                    "A Scheduled stop in the window's history remembers the schedule's chat, so Back can return to it")
+        var history = WindowHistory()
+        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: garden.id))
+        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: "other-schedule-chat"))
+        try require(history.step(forward: false, exists: { _ in true })?.conversationID == garden.id, "Back from one schedule lands on the one before")
     }
 }

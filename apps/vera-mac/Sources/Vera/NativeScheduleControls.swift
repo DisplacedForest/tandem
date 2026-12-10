@@ -17,8 +17,9 @@ enum NativeScheduleControls {
         toCompanion ? .named("\(lead)Results go to {name}\(end)") : .literal("\(lead)Results go to its own chat\(end)")
     }
 
-    static func controls(for schedule: NativeSchedule, assistantPaused: Bool) -> [NativeScheduleControl] {
+    static func controls(for schedule: NativeSchedule, assistantPaused: Bool, now: Date = Date()) -> [NativeScheduleControl] {
         if waitsOnPausedAssistant(schedule, assistantPaused: assistantPaused) { return [.resumeAssistant, .edit] }
+        if !schedule.enabled, case .once(let at) = schedule.cadence, at <= now { return [.runNow, .edit] }
         return [schedule.enabled ? .pause : .resume, .runNow, .edit]
     }
 

@@ -708,6 +708,15 @@ extension SelfTest {
                                     taskReferenceID: reference.id.uuidString)
         try scheduleStore.saveRun(run)
         let before = try repository.messages(conversationID: conversationID).count
+        guard var own = try repository.messages(conversationID: conversationID).first(where: { $0.id == reference.origin.assistantMessageID }) else {
+            throw NativeTaskFixture.Failure.assertion("The run's own reply is in its chat")
+        }
+        try require(own.displayBlocks.contains { if case .taskCard = $0 { return true }; return false },
+                    "While the run waits, its own reply in its chat carries the card with the question")
+        own.contentType = .runOrigin
+        let scheduleChat = Conversation(id: conversationID, title: "Moon check", messages: [own], updatedAt: Date(),
+                                        originType: ChatStore.scheduleOriginType, originID: "schedule")
+        try require(TranscriptVisibility.shows(own, in: scheduleChat), "As a scheduled run's reply, that card shows in the schedule's chat")
 
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeAssistantName: "Sol",
                               attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)

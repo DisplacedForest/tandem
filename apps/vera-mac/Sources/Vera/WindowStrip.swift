@@ -51,7 +51,7 @@ struct WindowHistory: Equatable {
 
         init(section: AppSection, conversationID: String?, pane: AgenticPane? = nil) {
             self.section = section
-            self.conversationID = section == .chat ? conversationID : nil
+            self.conversationID = section == .chat || section == .scheduled ? conversationID : nil
             self.pane = section == .agentic ? pane : nil
         }
     }

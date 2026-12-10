@@ -153,8 +153,8 @@ struct ScheduledSidebar: View {
                     .padding(.top, Look.sectionToRows)
                 }
             }
-            if let error = store.scheduleError {
-                Text(error).font(.system(size: Look.lineSize)).foregroundStyle(Look.muted)
+            ForEach([store.scheduleError, store.scheduleNotice].compactMap { $0 }, id: \.self) { line in
+                Text(line).font(.system(size: Look.lineSize)).foregroundStyle(Look.muted)
                     .padding(.horizontal, Look.textInset).padding(.top, Look.rowGap)
             }
         }

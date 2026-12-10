@@ -340,20 +340,21 @@ extension ChatStore {
         cancelNativeTask(reference)
     }
 
-    func openScheduleRun(in conversationID: String) -> NativeScheduleRun? {
+    func refreshRunningScheduleRuns() {
         let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
-        return scheduleRuns.values.flatMap { $0 }
-            .filter { $0.conversationID == conversationID && own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil }
+        runningScheduleRuns = scheduleRuns.values.flatMap { $0 }
+            .filter { own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil }
+    }
+
+    func openScheduleRun(in conversationID: String) -> NativeScheduleRun? {
+        runningScheduleRuns.filter { $0.conversationID == conversationID }
             .max { ($0.startedAt ?? $0.scheduledFor) < ($1.startedAt ?? $1.scheduledFor) }
     }
 
     func scheduleRunWorking(_ message: Message) -> Bool {
-        guard message.contentType == .runOrigin, message.role == .assistant else { return false }
+        guard message.contentType == .runOrigin, message.role == .assistant, !runningScheduleRuns.isEmpty else { return false }
         let id = message.id.uuidString.lowercased()
-        let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
-        return scheduleRuns.values.flatMap { $0 }.contains {
-            $0.messageID?.lowercased() == id && own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil
-        }
+        return runningScheduleRuns.contains { $0.messageID?.lowercased() == id }
     }
 
     var selectedSchedule: NativeSchedule? {

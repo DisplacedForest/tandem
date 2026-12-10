@@ -277,10 +277,16 @@ final class ChatStore: ObservableObject {
     let nativeGrantSource = NativeFolderGrantSource()
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }
-    @Published var schedules: [NativeSchedule] = []
+    @Published var schedules: [NativeSchedule] = [] {
+        didSet { refreshRunningScheduleRuns() }
+    }
     @Published var selectedScheduleID: String?
     @Published var pendingScrollMessageID: UUID?
-    @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
+    @Published var scheduleNotice: String?
+    @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:] {
+        didSet { refreshRunningScheduleRuns() }
+    }
+    var runningScheduleRuns: [NativeScheduleRun] = []
     @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleRunEnds: [String: Date] = [:]
     @Published var scheduleError: String?
@@ -926,6 +932,7 @@ final class ChatStore: ObservableObject {
 
     func select(_ id: String) {
         selectedScheduleID = nil
+        pendingScrollMessageID = nil
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
@@ -940,7 +947,7 @@ final class ChatStore: ObservableObject {
     }
 
     func openSchedule(_ id: String) {
-        scheduleError = nil
+        scheduleNotice = nil
         selectedScheduleID = id
         guard let schedule = schedules.first(where: { $0.id == id }), schedule.owner != .dot, let conversationID = schedule.conversationID else { return }
         if !conversations.contains(where: { $0.id == conversationID }), let repository,
@@ -948,7 +955,7 @@ final class ChatStore: ObservableObject {
             conversations.insert(stored, at: 0)
         }
         guard conversations.contains(where: { $0.id == conversationID }) else {
-            scheduleError = "The chat that held this run is gone."
+            scheduleNotice = "The chat that held this run is gone."
             return
         }
         stashDraft()
@@ -960,6 +967,7 @@ final class ChatStore: ObservableObject {
     }
 
     func openCompanionSchedule(_ id: String) {
+        scheduleNotice = nil
         ensureVeraThread()
         guard let thread = veraThreadID else { return }
         select(thread)

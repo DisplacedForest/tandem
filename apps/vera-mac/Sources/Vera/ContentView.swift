@@ -25,7 +25,8 @@ struct ContentView: View {
     }
 
     private var currentStop: WindowHistory.Stop {
-        WindowHistory.Stop(section: store.section, conversationID: store.selectedID, pane: store.agenticPane)
+        WindowHistory.Stop(section: store.section, conversationID: store.section == .scheduled ? store.shownScheduleChat?.id : store.selectedID,
+                           pane: store.agenticPane)
     }
 
     private func step(forward: Bool) {
@@ -680,10 +681,10 @@ struct ChatPane: View {
                                 || store.pendingScrollMessageID != nil { $0.hold() }
                         }
                         noteReplies(convo.id, answeredReplies(convo))
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
                         let target = store.pendingScrollMessageID.flatMap { id in convo.messages.contains { $0.id == id } ? id : nil }
                         store.pendingScrollMessageID = nil
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
                         if let target { proxy.scrollTo(target, anchor: .top) }
                         else if let anchor { proxy.scrollTo(anchor, anchor: .top) }
                         else if follow(convo.id).following { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -1689,6 +1690,7 @@ struct ComposerField: View {
         Binding(get: { route.draft }, set: { route.draft = $0 })
     }
     private func submit() {
+        if store.selected.flatMap({ store.openScheduleRun(in: $0.id) }) != nil { return }
         route.send()
     }
     private var canSend: Bool { route.canSend }
