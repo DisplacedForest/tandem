@@ -282,7 +282,8 @@ extension ChatStore {
                                               workerType: draft.workerType, title: draft.title, instruction: draft.instruction,
                                               cadence: draft.cadence, timeZone: draft.cadence == existing.cadence ? existing.timeZone : .current,
                                               enabled: existing.enabled, lastRunAt: existing.lastRunAt,
-                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, projectID: existing.projectID)
+                                              lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, updatedAt: Date(),
+                                              projectID: existing.projectID)
             if existing.enabled {
                 if draft.cadence == existing.cadence, let kept = existing.nextRunAt {
                     schedule.nextRunAt = kept
@@ -305,6 +306,7 @@ extension ChatStore {
     func setSchedule(_ id: String, enabled: Bool) {
         guard let store = nativeScheduleStore, var schedule = try? store.get(id) else { return }
         schedule.enabled = enabled
+        schedule.updatedAt = Date()
         if enabled {
             schedule.advance(after: Date(), from: nil)
             if schedule.nextRunAt == nil {

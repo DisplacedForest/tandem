@@ -20,6 +20,10 @@ enum ScheduledSidebarLook {
     static let plusLead: CGFloat = 16
     static let newTextLead: CGFloat = 39
     static let radius: CGFloat = 5
+    static let filterGap: CGFloat = 13
+    static let filterLines: [CGFloat] = [13, 9, 5]
+    static let filterLineGap: CGFloat = 4
+    static let filterStroke: CGFloat = 1.25
     static let name = Color(light: "#494949", dark: "#C3C3C3")
     static let muted = Color(light: "#878787", dark: "#868686")
     static let selection = Color(light: "#DEDEDE", dark: "#303030")
@@ -42,11 +46,16 @@ struct ScheduledSidebar: View {
     @State private var folded: Set<ScheduledSection> = Set(ScheduledSection.allCases.filter(\.startsFolded))
     @State private var searching = false
     @State private var search = ""
+    @State private var status: ScheduledStatus = .all
+    @State private var sort: ScheduledSort = .standard
     @FocusState private var searchFocused: Bool
     var now = Date()
 
     private typealias Look = ScheduledSidebarLook
     static let newTitle = "New task"
+    static let filterHeading = "Filter by"
+    static let statusTitle = "Status"
+    static let sortTitle = "Sort by"
     static let deleteLine = "This will permanently delete the scheduled task and stop future runs"
     static let deleteButton = "Delete scheduled task"
 
@@ -96,8 +105,9 @@ struct ScheduledSidebar: View {
         HStack(spacing: 0) {
             Text("Scheduled").font(.system(size: Look.titleSize, weight: .medium)).foregroundStyle(Theme.textPrimary)
             Spacer(minLength: 8)
+            filter
             Button { toggleSearch() } label: {
-                InterfaceIconView(icon: .search, size: InterfaceIconSize.small)
+                InterfaceIconView(icon: .search, size: InterfaceIconSize.regular)
                     .foregroundStyle(Look.muted)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -107,6 +117,30 @@ struct ScheduledSidebar: View {
         }
         .padding(.leading, Look.textInset).padding(.trailing, Look.textInset - 6)
         .padding(.top, Look.titleTop)
+    }
+
+    @ViewBuilder private var filter: some View {
+        let glyph = ScheduledFilterGlyph().offset(y: 0.5).frame(width: 24, height: 24).contentShape(Rectangle())
+        if renderSafe {
+            glyph.padding(.trailing, Look.filterGap)
+        } else {
+            Menu {
+                Section(Self.filterHeading) {
+                    Picker(Self.statusTitle, selection: $status) {
+                        ForEach(ScheduledStatus.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                }
+                Divider()
+                Picker(Self.sortTitle, selection: $sort) {
+                    ForEach(ScheduledSort.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
+            } label: { glyph }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24, height: 24)
+            .padding(.trailing, Look.filterGap)
+            .help(Self.filterHeading).accessibilityLabel(Self.filterHeading)
+        }
     }
 
     private var searchField: some View {
@@ -140,9 +174,9 @@ struct ScheduledSidebar: View {
 
     private func sections(_ now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            let shown = ScheduledSection.allCases.filter { !ScheduledList.rows(store.schedules, in: $0, search: search, now: now).isEmpty }
+            let shown = ScheduledSection.allCases.filter { status.shows($0) && !ScheduledList.rows(store.schedules, in: $0, search: search, now: now).isEmpty }
             ForEach(Array(shown.enumerated()), id: \.element) { index, section in
-                let rows = ScheduledList.rows(store.schedules, in: section, search: search, now: now)
+                let rows = ScheduledList.rows(store.schedules, in: section, search: search, now: now, sort: sort)
                 let previousFolded = index > 0 && folded.contains(shown[index - 1])
                 sectionHeader(section)
                     .padding(.top, index == 0 ? Look.newToSection : (previousFolded ? Look.foldedToSection : Look.rowsToSection))
@@ -322,5 +356,18 @@ struct ScheduledTitleBar: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.conversationBackground)
+    }
+}
+
+struct ScheduledFilterGlyph: View {
+    private typealias Look = ScheduledSidebarLook
+
+    var body: some View {
+        VStack(spacing: Look.filterLineGap - Look.filterStroke) {
+            ForEach(Array(Look.filterLines.enumerated()), id: \.offset) { _, width in
+                Capsule().fill(Look.muted).frame(width: width, height: Look.filterStroke)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

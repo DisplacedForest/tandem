@@ -326,12 +326,13 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
     var lastRunAt: Date?
     var lastOutcome: NativeScheduleOutcome?
     var createdAt: Date
+    var updatedAt: Date
     var projectID: String?
 
     init(id: String = UUID().uuidString.lowercased(), owner: NativeScheduleOwner, conversationID: String? = nil,
          workerType: String, title: String, instruction: String, cadence: NativeScheduleCadence,
          timeZone: TimeZone, enabled: Bool = true, nextRunAt: Date? = nil, lastRunAt: Date? = nil,
-         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), projectID: String? = nil) throws {
+         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), updatedAt: Date? = nil, projectID: String? = nil) throws {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120,
               !cleanTitle.contains("\n"), !cleanTitle.contains("\r") else {
@@ -358,6 +359,7 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
         self.lastRunAt = lastRunAt
         self.lastOutcome = lastOutcome
         self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
         self.projectID = projectID
     }
 

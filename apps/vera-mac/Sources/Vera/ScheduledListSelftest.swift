@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 @MainActor
 enum ScheduledListSelftest {
@@ -13,6 +14,8 @@ enum ScheduledListSelftest {
         try companionRow()
         try stopping()
         try staying()
+        try filtering()
+        try updatedMigration()
     }
 
     static func schedule(_ title: String, _ cadence: NativeScheduleCadence, enabled: Bool = true, next: Date? = nil, last: Date? = nil,
@@ -257,5 +260,56 @@ enum ScheduledListSelftest {
         try require(history.step(forward: false, exists: { _ in true })?.scheduleID == own.id
                     && history.step(forward: true, exists: { _ in true })?.scheduleID == fresh.id,
                     "Back and Forward move between schedules, including one that never ran")
+    }
+
+    static func filtering() throws {
+        let require = NativeTaskFixture.require
+        try require(ScheduledSidebar.filterHeading == "Filter by" && ScheduledSidebar.statusTitle == "Status" && ScheduledSidebar.sortTitle == "Sort by"
+                    && ScheduledStatus.allCases.map(\.title) == ["All", "Active", "Paused", "Completed"]
+                    && ScheduledSort.allCases.map(\.title) == ["Default", "Next run", "Recently updated", "Name"],
+                    "The filter menu reads Filter by, Status (All, Active, Paused, Completed), then Sort by (Default, Next run, Recently updated, Name)")
+        try require(ScheduledStatus.all.shows(.paused) && ScheduledStatus.active.shows(.active) && !ScheduledStatus.active.shows(.paused)
+                    && ScheduledStatus.completed.shows(.completed) && !ScheduledStatus.paused.shows(.completed),
+                    "Each status shows only its own section, and All shows every one")
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        var zebra = try schedule("Zebra check", .daily(minuteOfDay: 60), next: base.addingTimeInterval(300), created: base)
+        var apple = try schedule("apple tally", .daily(minuteOfDay: 60), next: base.addingTimeInterval(600), created: base.addingTimeInterval(10))
+        var mango = try schedule("Mango watch", .daily(minuteOfDay: 60), next: base.addingTimeInterval(100), created: base.addingTimeInterval(20))
+        zebra.updatedAt = base.addingTimeInterval(900)
+        apple.updatedAt = base.addingTimeInterval(10)
+        mango.updatedAt = base.addingTimeInterval(500)
+        let all = [zebra, apple, mango]
+        let order = { (sort: ScheduledSort) in ScheduledList.rows(all, in: .active, now: base, sort: sort).map(\.title) }
+        try require(order(.standard) == ["Mango watch", "Zebra check", "apple tally"] && order(.nextRun) == order(.standard),
+                    "Default and Next run both order by next run: \(order(.standard))")
+        try require(order(.recentlyUpdated) == ["Zebra check", "Mango watch", "apple tally"], "Recently updated puts the latest change first: \(order(.recentlyUpdated))")
+        try require(order(.name) == ["apple tally", "Mango watch", "Zebra check"], "Name orders by name, ignoring case: \(order(.name))")
+        let fresh = try NativeSchedule(owner: .conversation, workerType: NativeSchedule.companionWorkerType, title: "New", instruction: "Check it.",
+                                       cadence: .daily(minuteOfDay: 60), timeZone: T.chicago, createdAt: base)
+        try require(fresh.updatedAt == base, "A new schedule starts with its updated time at its created time")
+    }
+
+    static func updatedMigration() throws {
+        let require = NativeTaskFixture.require
+        let queue = try DatabaseQueue()
+        try LocalChatRepository.migrator().migrate(queue, upTo: NativeScheduleStore.projectMigration)
+        let created = 1_800_000_000.0
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO native_schedules(id, owner, worker_type, title, instruction, cadence_json, time_zone, enabled, next_run_at, created_at)
+                VALUES('before-updated', 'conversation', 'companion', 'Before', 'Check it.', '{"kind":"daily","minute":60}', 'UTC', 1, ?, ?)
+                """, arguments: [created + 3600, created])
+        }
+        try LocalChatRepository.migrator().migrate(queue)
+        guard let kept = try NativeScheduleStore(database: queue).all().first else {
+            throw NativeTaskFixture.Failure.assertion("The schedule from before survives the migration")
+        }
+        try require(kept.updatedAt.timeIntervalSince1970 == created && kept.createdAt.timeIntervalSince1970 == created
+                    && kept.title == "Before" && kept.enabled && kept.nextRunAt?.timeIntervalSince1970 == created + 3600,
+                    "An existing schedule gets its created time as its updated time and nothing else changes")
+        var edited = kept
+        edited.updatedAt = Date(timeIntervalSince1970: created + 60)
+        try NativeScheduleStore(database: queue).save(edited)
+        try require(try NativeScheduleStore(database: queue).all().first?.updatedAt.timeIntervalSince1970 == created + 60, "The updated time is saved")
     }
 }
