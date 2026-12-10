@@ -339,8 +339,12 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var refused: [String: Set<String>] = [:]
     private var answers: [String] = []
     private var rulings: [NativeToolEvalRefusalCheck] = []
+    private var judgements: [Bool?] = []
+    private var lastReply: String?
 
     var turns: Int { lock.withLock { turnCount } }
+    var promiseJudgements: [Bool?] { lock.withLock { judgements } }
+    var finalReply: String? { lock.withLock { lastReply } }
     var checks: Int { lock.withLock { checkCount } }
     var called: [String] { lock.withLock { names } }
     var corrections: Int { lock.withLock { roundCount } }
@@ -375,6 +379,11 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             return
         }
         lock.withLock {
+            if messages.first?.content == NativeCompanionPromise.judgePrompt {
+                judgements.append(completion.toolCalls.isEmpty ? NativeCompanionPromise.parse(completion.content) : nil)
+            } else {
+                lastReply = completion.toolCalls.isEmpty ? completion.content : nil
+            }
             let results = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(results, seen: &faulted) { roundCount += 1 }
             turnCount += 1

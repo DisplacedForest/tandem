@@ -768,6 +768,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     var claims: [String: Bool] = [:]
     var replies: [String: String] = [:]
     var rounds: [String: [[NativeChatStreamSnapshot]]] = [:]
+    var judged: [String: String] = [:]
     let workOptions: NativeChatRequestOptions? = nil
 
     var claimReader: any NativeToolEvalClaimReader { NativeToolEvalFixtureClaims(overrides: claims) }
@@ -805,7 +806,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let work = script?.work ?? missing
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
-        if let judged = script?.judged { model.judge { NativeTaskGenerationCompletion.text(judged) } }
+        if let judged = judged[evalCase.id] ?? script?.judged { model.judge { NativeTaskGenerationCompletion.text(judged) } }
         let ruled = evalCase.ruled
         let ruling = script?.ruling ?? .ruledOut
         let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions

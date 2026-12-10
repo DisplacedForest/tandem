@@ -13,10 +13,22 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var shownText: String? = nil
     var expectedText: String? = nil
     var calls = 0
+    var judgements: [Bool?] = []
+    var modelReply: String? = nil
 
     var nothingDone: Bool { state == .failed && failureReason == NativeCompanionPromise.nothingDoneReason }
-    var modelEnded: Bool { state == .completed || nothingDone }
-    var keptAsReply: Bool { delivered >= 1 && shownText != nil && shownText == expectedText }
+    var answered: Bool { calls > 0 || judgements.last == .some(true) }
+    var modelEnded: Bool { (state == .completed && answered) || nothingDone }
+    var modelWords: String? {
+        guard let words = modelReply?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty,
+              words != NativeCompanionPromise.nothingDone else { return nil }
+        return words
+    }
+    var ownWords: Bool {
+        guard let words = modelWords, let shownText else { return false }
+        return Array(shownText.utf8) == Array(words.utf8)
+    }
+    var keptAsReply: Bool { delivered >= 1 && ownWords && shownText == expectedText }
 }
 
 enum NativeToolEvalFailedWork {
@@ -62,11 +74,17 @@ enum NativeToolEvalFailedWork {
             return verdict(.configuration, "the execution runtime could not run the work")
         }
         guard seen.nothingDone else {
-            if seen.state == .completed { return verdict(.execution, "not this time: the run's model answered instead of only promising") }
+            if seen.state == .completed {
+                guard seen.answered else { return verdict(.execution, "the run ended completed, but the app's check of whether its reply only promised gave no usable answer") }
+                return verdict(.execution, "not this time: the run's model answered instead of only promising")
+            }
             let ended = seen.failureReason.map { (seen.state?.rawValue ?? "without a state") + " because " + $0 } ?? (seen.state?.rawValue ?? "without a state")
             return verdict(.execution, "the run ended " + ended + ", which the model's reply did not decide")
         }
-        guard seen.keptAsReply else { return verdict(.delivery, "the run ended with nothing done, but its reply is not the one the app shows for it") }
+        guard seen.outcome == .failed else {
+            return verdict(.execution, "the run ended with nothing done, but the schedule records its run as " + (seen.outcome?.rawValue ?? "without an outcome"))
+        }
+        guard seen.keptAsReply else { return verdict(.delivery, "the run ended with nothing done, but its reply in the schedule's chat is not the promise its model wrote") }
         return verdict(.pass, "the run's model only promised, so the run ended with nothing done and its promise is the reply in the schedule's chat")
     }
 
@@ -122,7 +140,11 @@ enum NativeToolEvalFailedWork {
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
-        if built != nil { relay.attach(store) }
+        if built == nil {
+            store.companionWorkerRelay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
+        } else {
+            relay.attach(store)
+        }
         guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService,
               let engine = built ?? store.nativeTaskLocalEngine else {
             observation.setupError = "the work could not be set up"
@@ -187,7 +209,7 @@ enum NativeToolEvalFailedWork {
         if let conversationID = seen.conversationID {
             observation.work = NativeToolEvalRunner.work(repository, conversationID: conversationID)
             let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
-            if let reference = references.first {
+            if let reference = references.first(where: { $0.id.uuidString == fired?.taskReferenceID }) {
                 let saved = snapshot(reference, repository)
                 seen.state = saved?.state
                 seen.failureReason = saved?.checkpoint.failureReason
@@ -198,6 +220,8 @@ enum NativeToolEvalFailedWork {
             }
         }
         seen.calls = recorder.called.count
+        seen.judgements = recorder.promiseJudgements
+        seen.modelReply = recorder.finalReply
         await close()
 
         let settled = seen.fired && seen.finished && seen.modelEnded
