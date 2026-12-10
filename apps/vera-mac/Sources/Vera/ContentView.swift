@@ -25,19 +25,21 @@ struct ContentView: View {
     }
 
     private var currentStop: WindowHistory.Stop {
-        WindowHistory.Stop(section: store.section, conversationID: store.section == .scheduled ? store.shownScheduleChat?.id : store.selectedID,
-                           pane: store.agenticPane)
+        WindowHistory.Stop(section: store.section, conversationID: store.selectedID, pane: store.agenticPane,
+                           scheduleID: store.selectedScheduleID)
     }
 
     private func step(forward: Bool) {
         let conversations = Set(store.conversations.map(\.id))
-        guard let stop = history.step(forward: forward, exists: { $0.conversationID.map(conversations.contains) ?? true }) else { return }
+        let schedules = Set(store.schedules.map(\.id))
+        guard let stop = history.step(forward: forward, exists: {
+            ($0.conversationID.map(conversations.contains) ?? true) && ($0.scheduleID.map(schedules.contains) ?? true)
+        }) else { return }
         if stop.section == .chat, let id = stop.conversationID {
             store.select(id)
-        } else if stop.section == .scheduled,
-                  let schedule = store.schedules.first(where: { $0.conversationID != nil && $0.conversationID == stop.conversationID }) {
+        } else if stop.section == .scheduled {
             select(.scheduled)
-            store.openSchedule(schedule.id)
+            if let id = stop.scheduleID { store.openSchedule(id) } else { store.selectedScheduleID = nil }
         } else {
             if let pane = stop.pane { store.agenticPane = pane }
             select(stop.section)

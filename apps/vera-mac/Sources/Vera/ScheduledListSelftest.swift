@@ -16,7 +16,8 @@ enum ScheduledListSelftest {
     }
 
     static func schedule(_ title: String, _ cadence: NativeScheduleCadence, enabled: Bool = true, next: Date? = nil, last: Date? = nil,
-                         owner: NativeScheduleOwner = .conversation, conversation: String? = nil, created: Date = Date(timeIntervalSince1970: 0)) throws -> NativeSchedule {
+                         owner: NativeScheduleOwner = .conversation, conversation: String? = nil, created: Date = Date(timeIntervalSince1970: 0),
+                         outcome: NativeScheduleOutcome? = nil) throws -> NativeSchedule {
         var made = try NativeSchedule(owner: owner, workerType: NativeSchedule.companionWorkerType, title: title, instruction: "Check it.",
                                       cadence: cadence, timeZone: T.chicago)
         made.enabled = enabled
@@ -24,6 +25,7 @@ enum ScheduledListSelftest {
         made.lastRunAt = last
         made.conversationID = conversation
         made.createdAt = created
+        made.lastOutcome = outcome
         return made
     }
 
@@ -34,7 +36,7 @@ enum ScheduledListSelftest {
         let earlier = try schedule("Aurum nightly", .daily(minuteOfDay: 1410), next: T.at(2026, 12, 9, 10, 30))
         let unscheduled = try schedule("Waiting", .daily(minuteOfDay: 60), next: nil)
         let paused = try schedule("Weekly shortlist", .weekly(weekday: 6, minuteOfDay: 540), enabled: false)
-        let done = try schedule("Check Crumbl", .once(now), enabled: false, last: now)
+        let done = try schedule("Check Crumbl", .once(now), enabled: false, last: now, outcome: .completed)
         let notYet = try schedule("One day", .once(now.addingTimeInterval(86_400)), enabled: false)
         let all = [on, paused, done, notYet, unscheduled, earlier]
         try require(ScheduledList.section(on, now: now) == .active && ScheduledList.section(paused, now: now) == .paused
@@ -44,8 +46,10 @@ enum ScheduledListSelftest {
                     "Active rows run in order of their next run, with no next run last: \(ScheduledList.rows(all, in: .active).map(\.title))")
         try require(ScheduledList.rows(all, in: .completed, now: now).map(\.title) == ["Check Crumbl"] && ScheduledList.rows(all, in: .paused, now: now).count == 2,
                     "Each schedule is in exactly one section")
-        let early = try schedule("Run early", .once(now.addingTimeInterval(7 * 86_400)), enabled: false, last: now)
+        let early = try schedule("Run early", .once(now.addingTimeInterval(7 * 86_400)), enabled: false, last: now, outcome: .completed)
         try require(ScheduledList.section(early, now: now) == .paused, "A one-time schedule that ran early and is off waits under Paused until its date")
+        let missed = try schedule("Missed", .once(now.addingTimeInterval(-86_400)), enabled: false, last: now.addingTimeInterval(-86_400), outcome: .missed)
+        try require(ScheduledList.section(missed, now: now) == .paused, "A one-time schedule that was missed never ran, so it isn't Completed")
         try require(ScheduledList.rows(all, in: .active, search: "INBOX").map(\.title) == ["Household inbox health"],
                     "Search keeps the schedules whose name matches")
         try require(ScheduledSection.allCases.map(\.title) == ["Active", "Paused", "Completed"]
@@ -180,6 +184,14 @@ enum ScheduledListSelftest {
         try require(store.openScheduleRun(in: "garden-chat")?.id == running.id && store.scheduleRunWorking(reply),
                     "A run that is working shows as in progress in its chat, and the message box can stop it")
         try require(store.openScheduleRun(in: "another-chat") == nil, "Stop belongs to the chat the run is in")
+        let finished = try OngoingWorkFixture.reference(conversationID: "garden-chat", title: "Garden", workerType: "companion", state: "completed")
+        var settling = running
+        settling.taskReferenceID = finished.id.uuidString
+        store.scheduleRuns = [own.id: [settling]]
+        store.nativeTaskReferences = [finished]
+        try require(store.openScheduleRun(in: "garden-chat") == nil && !store.scheduleRunWorking(reply),
+                    "Stop and the dots go as soon as the work itself has finished, before the run record catches up")
+        store.nativeTaskReferences = []
         running.outcome = .completed
         store.scheduleRuns = [own.id: [running]]
         try require(store.openScheduleRun(in: "garden-chat") == nil && !store.scheduleRunWorking(reply),
@@ -236,12 +248,14 @@ enum ScheduledListSelftest {
         guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
         store.selectedID = thread
         try require(store.selectedScheduleID == nil, "Opening the companion lets go of the schedule")
-        let stop = WindowHistory.Stop(section: .scheduled, conversationID: garden.id)
-        try require(stop.conversationID == garden.id && WindowHistory.Stop(section: .pulse, conversationID: garden.id).conversationID == nil,
-                    "A Scheduled stop in the window's history remembers the schedule's chat, so Back can return to it")
+        let stop = WindowHistory.Stop(section: .scheduled, conversationID: garden.id, scheduleID: fresh.id)
+        try require(stop.scheduleID == fresh.id && WindowHistory.Stop(section: .pulse, conversationID: nil, scheduleID: fresh.id).scheduleID == nil,
+                    "A Scheduled stop remembers its schedule, even one with no chat yet")
         var history = WindowHistory()
-        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: garden.id))
-        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: "other-schedule-chat"))
-        try require(history.step(forward: false, exists: { _ in true })?.conversationID == garden.id, "Back from one schedule lands on the one before")
+        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: nil, scheduleID: own.id))
+        history.visit(WindowHistory.Stop(section: .scheduled, conversationID: nil, scheduleID: fresh.id))
+        try require(history.step(forward: false, exists: { _ in true })?.scheduleID == own.id
+                    && history.step(forward: true, exists: { _ in true })?.scheduleID == fresh.id,
+                    "Back and Forward move between schedules, including one that never ran")
     }
 }

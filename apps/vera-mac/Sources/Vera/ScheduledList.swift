@@ -19,7 +19,8 @@ enum ScheduledSection: String, CaseIterable, Identifiable, Sendable {
 enum ScheduledList {
     static func section(_ schedule: NativeSchedule, now: Date = Date()) -> ScheduledSection {
         if schedule.enabled { return .active }
-        if case .once(let at) = schedule.cadence, schedule.lastRunAt != nil, at <= now { return .completed }
+        if case .once(let at) = schedule.cadence, at <= now, let outcome = schedule.lastOutcome,
+           [NativeScheduleOutcome.completed, .failed, .stopped].contains(outcome) { return .completed }
         return .paused
     }
 
