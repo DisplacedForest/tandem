@@ -124,17 +124,18 @@ enum NativeTaskStartTimeoutSelftest {
         return Harness(repository: repository, held: held, service: service, tool: tool, origin: origin, pacing: pacing)
     }
 
-    static func call(_ harness: Harness, _ objective: String, position: Int, title: String? = nil) async throws -> NativeJSONValue {
+    static func call(_ harness: Harness, _ objective: String, position: Int, title: String? = nil,
+                     repeats: NativeToolRepeatSink = NativeToolRepeatSink()) async throws -> NativeJSONValue {
         var given: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
         if let title { given["title"] = .string(title) }
         let arguments = given
-        return try await NativeToolCallContext.$otherToolRan.withValue(false) {
+        return try await NativeToolCallContext.$repeats.withValue(repeats) { try await NativeToolCallContext.$activityID.withValue("call-\(position)") { try await NativeToolCallContext.$otherToolRan.withValue(false) {
             try await NativeToolCallContext.$sameToolOrdinal.withValue(position) {
                 try await NativeToolLoop.timed(harness.tool, arguments: arguments, timeout: budget) {
                     try await harness.tool.execute(arguments)
                 }
             }
-        }
+        } } }
     }
 
     static func counts(_ harness: Harness) async throws -> (rows: Int, tasks: Int, keyed: Bool) {
@@ -223,7 +224,10 @@ enum NativeTaskStartTimeoutSelftest {
         try require(retry is NativeTaskUnconfirmed && during.rows == 0 && during.tasks == 0,
                     "Asking for the same start again while it's unresolved doesn't submit it again: \(during)")
         try await Task.sleep(for: .seconds(1.2))
-        let settled = try await call(h, "Water the seedlings.", position: 2)
+        let confirming = NativeToolRepeatSink()
+        let settled = try await call(h, "Water the seedlings.", position: 2, repeats: confirming)
+        try require(confirming.reused && confirming.confirmed == ["call-0"],
+                    "When a repeat finds the start that was unconfirmed, that earlier start is the one recorded as made: \(confirming.confirmed)")
         let after = try await counts(h)
         try require(message(settled).text == NativeTaskTools.startTheRest && after.rows == 1 && after.tasks == 1 && after.keyed,
                     "Once the held start lands, the same start is reported as saved and there's one piece of work: \(after)")
@@ -270,15 +274,15 @@ enum NativeTaskStartTimeoutSelftest {
 
     static func repeatsThatDifferOnlyInForm() async throws {
         let h = try harness(LocalChatRepository(inMemory: true))
-        let first = try await call(h, "Order more seed trays.", position: 0)
-        let again = try await call(h, "  Order more seed trays.\n", position: 1, title: "Seed trays")
+        let firstRepeats = NativeToolRepeatSink()
+        _ = try await call(h, "Order more seed trays.", position: 0, repeats: firstRepeats)
+        let repeats = NativeToolRepeatSink()
+        let again = try await call(h, "  Order more seed trays.\n", position: 1, title: "Seed trays", repeats: repeats)
         let after = try await counts(h)
         guard case .object(let fields) = again else { throw NativeTaskFixture.Failure.assertion("A repeat answers with an object") }
-        try require(after.rows == 1 && after.tasks == 1 && fields["reused"] == .bool(true),
-                    "A repeat that differs only in spacing or an added title reuses the first start: \(after) \(again)")
-        let definition = h.tool
-        try require(NativeToolTurnRecord.madeChange(definition, first) && !NativeToolTurnRecord.madeChange(definition, again),
-                    "A reused start isn't counted as a second change")
+        try require(after.rows == 1 && after.tasks == 1 && repeats.reused && repeats.confirmed.isEmpty && !firstRepeats.reused,
+                    "A repeat that differs only in spacing or an added title reuses the first start and isn't a second change: \(after)")
+        try require(Set(fields.keys) == ["message", "started"], "Nothing internal is added to what the model and the action row see: \(again)")
     }
 
     static func unreadableRecordsNeverResubmit() async throws {

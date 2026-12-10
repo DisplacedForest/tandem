@@ -1135,6 +1135,7 @@ struct NativeToolLoop: Sendable {
                                 let cacheKey = isSearch && definition.confirmation == .none
                                     ? try Self.serializedResult(.object(arguments)) : nil
                                 var value: NativeJSONValue
+                                let repeats = NativeToolRepeatSink()
                                 if let cacheKey, let cached = searchResults[cacheKey] {
                                     try await checkAuthorization()
                                     callCount -= 1
@@ -1308,7 +1309,7 @@ struct NativeToolLoop: Sendable {
                                                                                 try await Self.execute(
                                                                                     definition, arguments: arguments, activity: activity,
                                                                                     timeout: definition.timeout ?? executionTimeout, authorize: authorize, willExecute: willExecute,
-                                                                                    expected: evaluated)
+                                                                                    expected: evaluated, repeats: repeats)
                                                                             }
                                                                         }
                                                                     }
@@ -1354,6 +1355,10 @@ struct NativeToolLoop: Sendable {
                                 state = Self.resultFailed(value, toolName: call.name) ? .failed : .succeeded
                                 if let askedKey, unconfirmedWrites.contains(askedKey) {
                                     turnRecord.unsure(call.id, NativeToolTurnRecord.shown(definition, arguments))
+                                } else if state == .succeeded, repeats.reused {
+                                    for earlier in repeats.confirmed {
+                                        turnRecord.ran(earlier, NativeToolTurnRecord.shown(definition, arguments), change: true)
+                                    }
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))
                                 }
@@ -1440,9 +1445,10 @@ struct NativeToolLoop: Sendable {
         _ definition: NativeToolDefinition,
         arguments: [String: NativeJSONValue], activity: NativeToolActivity,
         timeout: Duration, authorize: @escaping @Sendable () async -> Bool,
-        willExecute: @escaping @Sendable (NativeToolActivity) async -> Bool, expected: String? = nil
+        willExecute: @escaping @Sendable (NativeToolActivity) async -> Bool, expected: String? = nil,
+        repeats: NativeToolRepeatSink? = nil
     ) async throws -> NativeJSONValue {
-        try await timed(definition, arguments: arguments, timeout: timeout) {
+        try await NativeToolCallContext.$repeats.withValue(repeats) { try await NativeToolCallContext.$activityID.withValue(activity.id) { try await timed(definition, arguments: arguments, timeout: timeout) {
             try Task.checkCancellation()
             guard await authorize() else { throw CancellationError() }
             try Task.checkCancellation()
@@ -1460,7 +1466,7 @@ struct NativeToolLoop: Sendable {
                     }
                 }
             }
-        }
+        } } }
     }
 
     private func validateModelRequest() async throws {

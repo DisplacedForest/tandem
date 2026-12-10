@@ -51,11 +51,6 @@ enum NativeTaskTools {
                 return nil
             }
         }
-        @Sendable func reused(_ reference: NativeTaskReference) -> NativeJSONValue {
-            guard case .object(var fields) = answer(reference) else { return answer(reference) }
-            fields["reused"] = .bool(true)
-            return .object(fields)
-        }
         @Sendable func placed(_ position: Int?) -> NativeTaskOrigin {
             var placed = origin
             if general != nil, let position, position > 0 { placed.index = position }
@@ -104,8 +99,10 @@ enum NativeTaskTools {
                 if let earlier = ledger.entry(arguments) {
                     guard let found = await lookup(earlier.position) else { throw NativeTaskUnconfirmed() }
                     if let existing = found {
+                        NativeToolCallContext.repeats?.reuse(confirming: earlier.unconfirmed ? earlier.activity : nil)
+                        ledger.record(arguments, position: earlier.position, unconfirmed: false, activity: earlier.activity)
                         await didSave(existing)
-                        return reused(existing)
+                        return answer(existing)
                     }
                     if earlier.unconfirmed { throw NativeTaskUnconfirmed() }
                 }
@@ -167,7 +164,7 @@ enum NativeTaskTools {
                 try Task.checkCancellation()
                 let sized = await NativeModelContext.reported(profile)
                 let reference = try await service.submit(origin: placed(position), request: request, profile: sized)
-                ledger.record(arguments, position: position, unconfirmed: false)
+                ledger.recordIfAbsent(arguments, position: position, activity: NativeToolCallContext.activityID)
                 await didSave(reference)
                 return answer(reference)
             })
@@ -175,16 +172,16 @@ enum NativeTaskTools {
             let position = NativeToolCallContext.sameToolOrdinal
             if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
             guard let recorded = await lookup(position) else {
-                ledger.record(arguments, position: position, unconfirmed: true)
+                ledger.record(arguments, position: position, unconfirmed: true, activity: NativeToolCallContext.activityID)
                 throw NativeTaskUnconfirmed()
             }
             if let recorded {
-                ledger.record(arguments, position: position, unconfirmed: false)
+                ledger.record(arguments, position: position, unconfirmed: false, activity: NativeToolCallContext.activityID)
                 await didSave(recorded)
                 return answer(recorded)
             }
             guard let settled else {
-                ledger.record(arguments, position: position, unconfirmed: true)
+                ledger.record(arguments, position: position, unconfirmed: true, activity: NativeToolCallContext.activityID)
                 throw NativeTaskUnconfirmed()
             }
             if case .failure(let error) = settled, !(error is CancellationError) { throw error }
@@ -235,6 +232,7 @@ final class NativeTaskCallLedger: @unchecked Sendable {
     struct Entry: Sendable {
         let position: Int?
         let unconfirmed: Bool
+        let activity: String?
     }
 
     private let lock = NSLock()
@@ -258,8 +256,15 @@ final class NativeTaskCallLedger: @unchecked Sendable {
 
     func entry(_ arguments: [String: NativeJSONValue]) -> Entry? { lock.withLock { entries[Self.key(arguments)] } }
 
-    func record(_ arguments: [String: NativeJSONValue], position: Int?, unconfirmed: Bool) {
-        lock.withLock { entries[Self.key(arguments)] = Entry(position: position, unconfirmed: unconfirmed) }
+    func recordIfAbsent(_ arguments: [String: NativeJSONValue], position: Int?, activity: String?) {
+        lock.withLock {
+            let key = Self.key(arguments)
+            if entries[key] == nil { entries[key] = Entry(position: position, unconfirmed: false, activity: activity) }
+        }
+    }
+
+    func record(_ arguments: [String: NativeJSONValue], position: Int?, unconfirmed: Bool, activity: String?) {
+        lock.withLock { entries[Self.key(arguments)] = Entry(position: position, unconfirmed: unconfirmed, activity: activity) }
     }
 }
 
