@@ -539,6 +539,7 @@ enum SelfTest {
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
         do { try ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
         do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
+        do { try await ScheduleSheetSelftest.run() } catch { print("SELFTEST ERROR: schedule sheet \(error)"); exit(1) }
         do { try await runNativeFolderTools() } catch { print("SELFTEST ERROR: native folder tools \(error)"); exit(1) }
         do { try await runNativeRules() } catch { print("SELFTEST ERROR: native rules \(error)"); exit(1) }
         do { try runNativeCardChoices() } catch { print("SELFTEST ERROR: native card choices \(error)"); exit(1) }
@@ -647,6 +648,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: artifact library selection \(error)"); exit(1) }
         do { try ArtifactExportSelftest.run() }
         catch { print("SELFTEST ERROR: artifact export \(error)"); exit(1) }
+        do { try await DocumentDownloadSelftest.run() }
+        catch { print("SELFTEST ERROR: document downloads \(error)"); exit(1) }
         do { try CitationResolverSelftest.run() }
         catch { print("SELFTEST ERROR: citation resolver \(error)"); exit(1) }
         do { try await ArtifactProducerSelftest.run() }

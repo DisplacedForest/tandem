@@ -686,13 +686,8 @@ private struct ArtifactDetail: View {
             let name = URL(fileURLWithPath: path).lastPathComponent
             if !name.isEmpty { return name }
         }
-        let ext = URL(fileURLWithPath: version.fileName).pathExtension
-        let disallowed = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines)
-        let cleaned = record.title.components(separatedBy: disallowed).joined(separator: " ")
-            .split(separator: " ").joined(separator: " ")
-        let base = String(cleaned.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let stem = base.isEmpty ? record.kind.label : base
-        return ext.isEmpty ? stem : "\(stem).\(ext)"
+        return ArtifactExporter.fileName(title: record.title, fallback: record.kind.label,
+                                         extension: URL(fileURLWithPath: version.fileName).pathExtension)
     }
 
     private func copy(_ version: ArtifactVersion) {

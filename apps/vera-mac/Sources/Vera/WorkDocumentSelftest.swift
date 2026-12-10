@@ -477,10 +477,10 @@ enum WorkDocumentSelftest {
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { disk.contents },
                                  nativeMCP: NativeMCPManager(servers: []), writeConfiguration: { disk.contents = $0 })
         let document = WorkDocument(id: "d", title: "Planting plan", text: "# Planting plan\n\nText.", sources: [], finished: false, status: "")
-        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, onClose: {}), store: store, config: config) == 1,
-                  "the pane has one control, Close, and no Stop")
-        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, fills: true, onClose: {}), store: store, config: config) == 1,
-                  "the narrow pane has one control, Back to chat")
+        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, onClose: {}), store: store, config: config) == 2,
+                  "the pane has Download and Close, and no Stop")
+        try check(MenuAccessSelftest.buttons(WorkDocumentPane(document: document, fills: true, onClose: {}), store: store, config: config) == 2,
+                  "the narrow pane has Back to chat and Download")
 
         let running = try OngoingWorkFixture.reference(conversationID: "c", title: "Planting plan", workerType: "document", state: "running",
                                                        checkpoint: ["phase": "draft", "outline": outline, "drafts": ["A."]])
