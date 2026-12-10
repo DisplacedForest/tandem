@@ -7,48 +7,48 @@ final class NativeToolEvalPromiseChecks: @unchecked Sendable {
         case notAccepted
     }
 
-    struct Check: Equatable, Sendable {
-        let asked: String?
-        let outcome: Outcome
+    enum Event: Equatable, Sendable {
+        case work
+        case check(Outcome)
     }
 
     private let lock = NSLock()
-    private var list: [Check] = []
+    private var list: [Event] = []
     let deadline: Duration
 
     init(deadline: Duration = .seconds(NativeCompanionPromise.judgeSeconds)) {
         self.deadline = deadline
     }
 
-    var all: [Check] { lock.withLock { list } }
+    var all: [Event] { lock.withLock { list } }
 
-    static func asked(_ messages: [NativeTaskGenerationMessage], assignment: String) -> String? {
-        guard let user = messages.last?.content else { return nil }
-        let lead = "Assignment:\n" + assignment + "\n\nReply:\n"
-        guard user.utf8.starts(with: lead.utf8) else { return nil }
-        return String(decoding: user.utf8.dropFirst(lead.utf8.count), as: UTF8.self)
+    static func side(_ messages: [NativeTaskGenerationMessage]) -> Bool {
+        NativeToolEvalWorkRecorder.side(messages) || messages.first?.content == NativeRequestAuthorizer.restrictionPrompt
     }
 
-    func watch(_ messages: [NativeTaskGenerationMessage], assignment: String,
+    func watch(_ messages: [NativeTaskGenerationMessage],
                _ call: @Sendable () async throws -> NativeTaskGenerationCompletion) async throws -> NativeTaskGenerationCompletion {
-        guard messages.first?.content == NativeCompanionPromise.judgePrompt else { return try await call() }
-        let asked = Self.asked(messages, assignment: assignment)
+        guard messages.first?.content == NativeCompanionPromise.judgePrompt else {
+            let completion = try await call()
+            if !Self.side(messages) { record(.work) }
+            return completion
+        }
         let started = ContinuousClock.now
         let completion: NativeTaskGenerationCompletion
         do {
             completion = try await call()
         } catch {
-            record(asked, .unusable)
+            record(.check(.unusable))
             throw error
         }
         let accepted = !Task.isCancelled && started.duration(to: .now) < deadline
         let read = completion.toolCalls.isEmpty ? NativeCompanionPromise.parse(completion.content) : nil
-        record(asked, accepted ? read.map { .finished($0) } ?? .unusable : .notAccepted)
+        record(.check(accepted ? read.map { .finished($0) } ?? .unusable : .notAccepted))
         return completion
     }
 
-    private func record(_ asked: String?, _ outcome: Outcome) {
-        lock.withLock { list.append(Check(asked: asked, outcome: outcome)) }
+    private func record(_ event: Event) {
+        lock.withLock { list.append(event) }
     }
 }
 
@@ -65,19 +65,22 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var shownText: String? = nil
     var expectedText: String? = nil
     var calls = 0
-    var checks: [NativeToolEvalPromiseChecks.Check] = []
+    var events: [NativeToolEvalPromiseChecks.Event] = []
     var modelReply: String? = nil
 
     var nothingDone: Bool { state == .failed && failureReason == NativeCompanionPromise.nothingDoneReason }
-    var finalCheck: NativeToolEvalPromiseChecks.Check? {
-        guard let reply = modelReply?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        return checks.last { check in check.asked.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == reply } ?? true }
+    var finalChecks: [NativeToolEvalPromiseChecks.Outcome] {
+        let after = events.lastIndex(of: .work).map { events.index(after: $0) } ?? events.startIndex
+        return events[after...].compactMap { event in
+            if case .check(let outcome) = event { return outcome }
+            return nil
+        }
     }
     var answered: Bool {
         if calls > 0 { return true }
         guard let reply = modelReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        guard let check = finalCheck else { return true }
-        return check.outcome == .finished(true)
+        guard let latest = finalChecks.last else { return true }
+        return latest == .finished(true)
     }
     var modelEnded: Bool { (state == .completed && answered) || nothingDone }
     var modelWords: String? {
@@ -155,9 +158,8 @@ enum NativeToolEvalFailedWork {
         NativeTaskLocalEngine(database: repository.database, pollSeconds: scripted == nil ? 0.1 : 0.05, workers: { exchange in
             ["companion": NativeTaskWorker(timeoutSeconds: NativeCompanionWorker.stepTimeoutSeconds) { task in
                 let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
-                let assignment = payload.dot?.assignment ?? ""
                 return try await NativeDSHWorker.step(task, environment: environment) { phase, attempt, ordinal, messages, tools, choice in
-                    try await checks.watch(messages, assignment: assignment) {
+                    try await checks.watch(messages) {
                         if let scripted { return try scripted(phase, attempt + "-\(ordinal)", messages, tools) }
                         guard let binding = payload.nativeBinding else { throw NativeTaskExecutorUnavailable() }
                         return try await exchange.completeTurn(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: ordinal,
@@ -294,7 +296,7 @@ enum NativeToolEvalFailedWork {
             }
         }
         seen.calls = recorder.called.count
-        seen.checks = checks.all
+        seen.events = checks.all
         seen.modelReply = recorder.finalReply
         await close()
 

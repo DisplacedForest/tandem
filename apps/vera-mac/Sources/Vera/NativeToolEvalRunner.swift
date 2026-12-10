@@ -749,6 +749,25 @@ enum NativeToolEvalErrors {
     }
 }
 
+final class NativeToolEvalScriptedAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private let answers: [NativeTaskGenerationCompletion]
+    private var used = 0
+
+    init(_ answers: [NativeTaskGenerationCompletion]) {
+        self.answers = answers
+    }
+
+    func take() -> NativeTaskGenerationCompletion {
+        lock.withLock {
+            guard !answers.isEmpty else { return .text("") }
+            let answer = answers[min(used, answers.count - 1)]
+            used += 1
+            return answer
+        }
+    }
+}
+
 struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     static let fakeKey = "fixture-" + "secret-" + "Zq7Lm2Xc9Vb4Np"
     var setup: NativeToolEvalSent = .plain
@@ -768,7 +787,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     var claims: [String: Bool] = [:]
     var replies: [String: String] = [:]
     var rounds: [String: [[NativeChatStreamSnapshot]]] = [:]
-    var judged: [String: NativeTaskGenerationCompletion] = [:]
+    var judged: [String: [NativeTaskGenerationCompletion]] = [:]
     var worked: [String: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion] = [:]
     let workOptions: NativeChatRequestOptions? = nil
 
@@ -807,7 +826,10 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let work = worked[evalCase.id] ?? script?.work ?? missing
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
-        if let judged = judged[evalCase.id] ?? script?.judged.map({ NativeTaskGenerationCompletion.text($0) }) { model.judge { judged } }
+        if let answers = judged[evalCase.id] ?? script?.judged.map({ [NativeTaskGenerationCompletion.text($0)] }) {
+            let next = NativeToolEvalScriptedAnswers(answers)
+            model.judge { next.take() }
+        }
         let ruled = evalCase.ruled
         let ruling = script?.ruling ?? .ruledOut
         let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions
