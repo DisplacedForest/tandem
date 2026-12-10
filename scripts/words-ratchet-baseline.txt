@@ -108,6 +108,7 @@
 8 apps/vera-mac/Sources/Vera/RuleRowsSelftest.swift
 4 apps/vera-mac/Sources/Vera/RulesAdvancedSelftest.swift
 21 apps/vera-mac/Sources/Vera/SavedWording.swift
+2 apps/vera-mac/Sources/Vera/ScheduledEmptyState.swift
 1 apps/vera-mac/Sources/Vera/ScheduledRunPrompt.swift
 3 apps/vera-mac/Sources/Vera/ScheduledSidebar.swift
 23 apps/vera-mac/Sources/Vera/SelfTest.swift
