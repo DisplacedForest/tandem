@@ -44,7 +44,12 @@ enum NativeTaskTools {
         let budget = Duration.seconds(10)
         @Sendable func lookup(_ position: Int?) async -> NativeTaskReference?? {
             let seconds = Double(budget.components.seconds) + Double(budget.components.attoseconds) / 1e18
-            return try? await NativeInferenceDeadline.run(seconds: seconds) { try service.recorded(placed(position)) }
+            do {
+                let found = try await NativeInferenceDeadline.run(seconds: seconds) { try service.recorded(placed(position)) }
+                return .some(found)
+            } catch {
+                return nil
+            }
         }
         @Sendable func reused(_ reference: NativeTaskReference) -> NativeJSONValue {
             guard case .object(var fields) = answer(reference) else { return answer(reference) }

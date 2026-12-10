@@ -125,8 +125,9 @@ enum NativeTaskStartTimeoutSelftest {
     }
 
     static func call(_ harness: Harness, _ objective: String, position: Int, title: String? = nil) async throws -> NativeJSONValue {
-        var arguments: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
-        if let title { arguments["title"] = .string(title) }
+        var given: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
+        if let title { given["title"] = .string(title) }
+        let arguments = given
         return try await NativeToolCallContext.$otherToolRan.withValue(false) {
             try await NativeToolCallContext.$sameToolOrdinal.withValue(position) {
                 try await NativeToolLoop.timed(harness.tool, arguments: arguments, timeout: budget) {
