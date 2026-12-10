@@ -204,7 +204,17 @@ enum NativeTaskDisplayFixture {
         try require(await calls.count == 0, "Disconnected history must make zero network requests")
         try require(try repository.messages(conversationID: origin.conversationID).last?.displayBlocks == stored.displayBlocks,
                     "Disconnected history remains readable without network")
+        let resting = NativeTaskTracker(repository: repository, client: noNetwork, service: service, configuredBase: { nil })
+        for _ in 0..<8 { await resting.tick() }
+        try require(await resting.fullPasses == 1, "With nothing changed, saved work is read through once and not again on every pass")
         try repository.deleteConversation(nextOrigin.conversationID)
+        await resting.tick()
+        try require(await resting.fullPasses == 2, "A change in the store makes the very next pass read saved work through again")
+        for _ in 0..<NativeTaskTracker.quietLimit { await resting.tick() }
+        try require(await resting.fullPasses == 2, "It stays quiet while nothing changes")
+        await resting.tick()
+        try require(await resting.fullPasses == 3, "Even with nothing changed it reads through again every so often")
+        await resting.stop()
         try require(try repository.pendingTaskRetries().isEmpty, "Deleting the original conversation removes retry UI content")
         try await restoredControls()
         try WorkCardWordsSelftest.run()
