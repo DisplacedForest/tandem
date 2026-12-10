@@ -28,6 +28,7 @@ actor NativeTaskTracker {
     private var knownReferences: [NativeTaskReference]?
     private var knownProjections: [UUID: NativeTaskSavedProjection?] = [:]
     private(set) var fullPasses = 0
+    var isResting: Bool { resting }
     static let quietLimit = 20
 
     init(repository: any NativeTaskProjectionRepository, client: NativeTaskClient,
@@ -85,10 +86,11 @@ actor NativeTaskTracker {
         do {
             if let lease, try !repository.taskStreamIsCurrent(lease) { stop() }
             let token = try repository.taskChangeToken()
-            if token == nil || token != settled { forgetSaved() }
+            let full = token == nil || token != settled || quietPasses >= Self.quietLimit
+            if full { forgetSaved() }
             let all = try knownReferences ?? repository.taskReferences(conversationID: nil)
             knownReferences = all
-            if token == nil || token != settled || quietPasses >= Self.quietLimit {
+            if full {
                 quietPasses = 0
                 fullPasses += 1
                 var updates: [NativeTaskMessageUpdate] = []
@@ -108,7 +110,7 @@ actor NativeTaskTracker {
             defer {
                 let after = (try? repository.taskChangeToken()) ?? nil
                 if after != token { forgetSaved() }
-                settled = after
+                settled = after == token ? after : nil
             }
             guard let engine = configuredEngine() else { stop(); return }
             if lease?.engine != engine {
