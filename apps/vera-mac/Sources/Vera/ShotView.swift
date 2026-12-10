@@ -67,7 +67,15 @@ struct ShotView: View {
                 case .pulse: pulse
                 case .memory: memory
                 case .agentic: agenticBoard
-                case .scheduled: ScheduledView(renderSafe: true)
+                case .scheduled:
+                    if let chat = store.shownScheduleChat {
+                        VStack(spacing: 0) {
+                            ConversationTopBar(conversation: chat)
+                            conversationColumn
+                        }
+                    } else {
+                        ScheduledMain()
+                    }
                 case .artifacts:
                     ArtifactsView(initialSelection: artifactSelection, initialFilter: artifactFilter,
                                   initialSearch: artifactSearch, initialExportNotice: artifactNotice)
@@ -108,7 +116,7 @@ struct ShotView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
-            .modifier(WindowStripPane(conversation: section == .vera || section == .chat))
+            .modifier(WindowStripPane(conversation: section == .vera || section == .chat || section == .scheduled))
             .environment(\.conversationSidebar, ConversationSidebarControl(collapsed: collapsedSidebar, fullScreen: fullScreenShot) {})
         }
         .modifier(WindowStripChrome(sidebarWide: !collapsedSidebar, collapsed: collapsedSidebar, fullScreen: fullScreenShot, standIns: true,
@@ -349,7 +357,7 @@ struct ShotView: View {
     // Demo messages for the chat screenshot — includes a Vera structured-question card.
     var shotMessages: [Message] {
         if let cardChat { return cardChat.messages }
-        if let transcript { return transcript.filter(TranscriptVisibility.shows) }
+        if let transcript { return transcript.filter { TranscriptVisibility.shows($0, in: store.selected) } }
         if dotHeader || companionPanel != nil || store.openWorkDocument != nil { return store.selected?.messages ?? [] }
         if schedule { return scheduleMessages }
         if command { return commandMessages }

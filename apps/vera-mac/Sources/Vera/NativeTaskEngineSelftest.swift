@@ -122,6 +122,21 @@ struct NativeTaskEngineHarness {
         return try await service.submit(origin: origin, request: request, profile: profile)
     }
 
+    func submitScheduled(_ objective: String) async throws -> NativeTaskReference {
+        let conversation = Conversation(id: UUID().uuidString, title: "Moon check", messages: [], updatedAt: Date(),
+                                        originType: ChatStore.scheduleOriginType, originID: UUID().uuidString)
+        var user = Message(role: .user, text: objective)
+        user.contentType = .runOrigin
+        var reply = Message(role: .assistant, text: "", state: .complete)
+        reply.contentType = .runOrigin
+        try repository.saveConversation(conversation)
+        try repository.saveMessage(user, conversationID: conversation.id, ordinal: 0)
+        try repository.saveMessage(reply, conversationID: conversation.id, ordinal: 1)
+        let origin = NativeTaskOrigin(conversationID: conversation.id, userMessageID: user.id, assistantMessageID: reply.id)
+        let request = try NativeResearchTaskRequest(objective: objective, deliverables: ["A cited answer"])
+        return try await service.submit(origin: origin, request: request, profile: profile)
+    }
+
     func submitDocument(title: String?, brief: String, inputs: [String]) async throws -> NativeTaskReference {
         let origin = try NativeTaskFixture.origin(repository)
         let request = try NativeResearchTaskRequest(objective: brief, deliverables: inputs, workerType: "document", title: title)
@@ -692,7 +707,7 @@ extension SelfTest {
             return job.phase == "plan" ? "{\"subquestions\": [\"Q\"]}" : "Blue [1].\n\nSources\n[1] guide"
         }
         try await harness.start()
-        let reference = try await harness.submit("Scheduled quota research")
+        let reference = try await harness.submitScheduled("Scheduled quota research")
         try require(try await harness.wait { try harness.state(reference) == .needsDecision }, "The scheduled task pauses for a decision")
         await harness.stop()
         let decision = try repository.taskProjection(id: reference.id)!.snapshot!.decision!
@@ -708,6 +723,15 @@ extension SelfTest {
                                     taskReferenceID: reference.id.uuidString)
         try scheduleStore.saveRun(run)
         let before = try repository.messages(conversationID: conversationID).count
+        guard let own = try repository.messages(conversationID: conversationID).first(where: { $0.id == reference.origin.assistantMessageID }),
+              let scheduleChat = try repository.listConversations().first(where: { $0.id == conversationID }) else {
+            throw NativeTaskFixture.Failure.assertion("The run's own reply and its schedule chat are stored")
+        }
+        try require(own.contentType == .runOrigin && scheduleChat.originType == ChatStore.scheduleOriginType,
+                    "The reply is saved the way a scheduled run saves it, in a schedule's own chat")
+        try require(own.displayBlocks.contains { if case .taskCard = $0 { return true }; return false },
+                    "While the run waits, its own reply in its chat carries the card with the question")
+        try require(TranscriptVisibility.shows(own, in: scheduleChat), "That card shows in the schedule's chat")
 
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeAssistantName: "Sol",
                               attachmentStore: NativeAttachmentStore(directory: artifacts), artifactPersistenceEnabled: false)

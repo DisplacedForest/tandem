@@ -36,6 +36,7 @@ final class ConfigStore: ObservableObject {
     }
     let nativeMCP: NativeMCPManager
     private let nativeMCPAddresses: NativeMCPAddressBook
+    private let nativeMCPAsking: NativeCredentialAsking
     @Published var nativeMCPConfigurationError: String?
     @Published var companionShortcutProblem: String?
     @Published var companionActiveShortcut: CompanionShortcut?
@@ -110,7 +111,9 @@ final class ConfigStore: ObservableObject {
          nativeMCP injectedMCP: NativeMCPManager? = nil,
          cleansRetiredKeys: Bool = ConfigStore.cleansRetiredKeysInThisRun,
          writeConfiguration: @escaping ([String: Any]) throws -> Void = { try ConfigFile.write($0) }) {
-        let book = NativeMCPAddressBook(store: credentialStore)
+        let asking = injectedMCP?.asking ?? NativeCredentialAsking()
+        nativeMCPAsking = asking
+        let book = NativeMCPAddressBook(store: NativeAskingCredentialStore(base: credentialStore, asking: asking))
         nativeMCPAddresses = book
         self.readConfiguration = readConfiguration
         let loaded = readConfiguration()
@@ -144,7 +147,7 @@ final class ConfigStore: ObservableObject {
         raw = cleaned
         nativeMCPListRead = loaded["native_mcp_servers"] is [[String: Any]]
         nativeMCPListAbsent = !loaded.isEmpty && loaded["native_mcp_servers"] == nil
-        nativeMCP = injectedMCP ?? NativeMCPManager(raw: cleaned, enabled: settings.enabledToolIDs, tokens: credentialStore)
+        nativeMCP = injectedMCP ?? NativeMCPManager(raw: cleaned, enabled: settings.enabledToolIDs, tokens: credentialStore, asking: asking)
         nativeSettings = settings
         nativeAPIKeys = keys
         savedCredentials = keys
@@ -214,12 +217,12 @@ final class ConfigStore: ObservableObject {
     }
 
     func replaceNativeMCPServers(_ rows: [[String: Any]]) throws {
-        try commitNativeMCPServers(rows, pruning: [])
+        try nativeMCPAsking.during { try commitNativeMCPServers(rows, pruning: []) }
     }
 
     func addNativeMCPServer(_ row: [String: Any]) throws {
         let rows = nativeMCPServerRows
-        try commitNativeMCPServers(rows + [row], pruning: [])
+        try nativeMCPAsking.during { try commitNativeMCPServers(rows + [row], pruning: []) }
     }
 
     func updateNativeMCPServer(_ row: [String: Any]) throws {
@@ -236,7 +239,7 @@ final class ConfigStore: ObservableObject {
         }
         if row["url"] as? String != rows[index]["url"] as? String { row.removeValue(forKey: "permissions") }
         rows[index] = row
-        try commitNativeMCPServers(rows, pruning: before.subtracting(after))
+        try nativeMCPAsking.during { try commitNativeMCPServers(rows, pruning: before.subtracting(after)) }
     }
 
     func rememberNativeMCPConnection(_ id: String, _ stays: Bool) -> Bool {
@@ -287,7 +290,7 @@ final class ConfigStore: ObservableObject {
         var off = Set(rows[index]["off_tools"] as? [String] ?? [])
         if enabled { off.remove(record.remoteName) } else { off.insert(record.remoteName) }
         if off.isEmpty { rows[index].removeValue(forKey: "off_tools") } else { rows[index]["off_tools"] = off.sorted() }
-        try commitNativeMCPServers(rows, pruning: [])
+        try nativeMCPAsking.during { try commitNativeMCPServers(rows, pruning: []) }
     }
 
     func removeNativeMCPServer(id: String) throws {
@@ -295,7 +298,7 @@ final class ConfigStore: ObservableObject {
         let rows = nativeMCPServerRows
         let remaining = rows.filter { ($0["id"] as? String)?.lowercased() != id }
         guard remaining.count < rows.count else { throw NativeToolError.failed("That service is no longer connected.") }
-        try commitNativeMCPServers(remaining, pruning: nativeMCPToolIDs(serverID: id))
+        try nativeMCPAsking.during { try commitNativeMCPServers(remaining, pruning: nativeMCPToolIDs(serverID: id)) }
     }
 
     private func commitNativeMCPServers(_ rows: [[String: Any]], pruning stale: Set<String>) throws {

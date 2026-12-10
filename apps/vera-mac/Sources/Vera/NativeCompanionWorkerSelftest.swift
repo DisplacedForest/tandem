@@ -941,6 +941,9 @@ extension SelfTest {
                     && effects[0].modelClaim == nil, "The ledger keeps the destination receipt apart from any model claim")
         let reported = try harness.result(done)["effects"] as? [[String: Any]]
         try require(reported?.first?["outcome"] as? String == "done", "The report lists the effect with its observed outcome")
+        let stepped = try NativeDSHWorker.restored(done.checkpoint).steps ?? []
+        try require(stepped.count == 1 && stepped[0].line.isEmpty == false,
+                    "A change that ran is kept as one of the run's steps: \(stepped)")
 
         let failing = try NativeCompanionHarness(rules: [.networkSends: .act], script: waterThenReport)
         failing.service.failWrites = true

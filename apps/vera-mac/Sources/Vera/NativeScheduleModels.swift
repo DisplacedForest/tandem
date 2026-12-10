@@ -180,6 +180,68 @@ enum NativeScheduleClock {
         return "\(day.string(from: date)) at \(at)"
     }
 
+    nonisolated(unsafe) private static var formatters: [String: DateFormatter] = [:]
+    private static let formattersLock = NSLock()
+
+    static func formatter(_ template: String?, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = [template ?? "", locale.identifier, "\(calendar.identifier)", calendar.timeZone.identifier].joined(separator: "|")
+        return formattersLock.withLock {
+            if let known = formatters[key] { return known }
+            let made = DateFormatter()
+            made.locale = locale
+            made.calendar = calendar
+            made.timeZone = calendar.timeZone
+            if let template {
+                made.setLocalizedDateFormatFromTemplate(template)
+            } else {
+                made.dateStyle = .none
+                made.timeStyle = .short
+            }
+            formatters[key] = made
+            return made
+        }
+    }
+
+    static func time(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        let made = formatter(nil, calendar: calendar, locale: locale)
+        return guarded { made.string(from: date) }
+    }
+
+    static func guarded(_ work: () -> String) -> String {
+        formattersLock.withLock(work)
+    }
+
+    static func divider(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let at = time(date, calendar: calendar, locale: locale)
+        if calendar.isDate(date, inSameDayAs: now) { return "Today \(at)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday \(at)"
+        }
+        let startOfToday = calendar.startOfDay(for: now)
+        let template: String
+        if let weekAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday), date >= weekAgo, date < startOfToday {
+            template = "EEEE"
+        } else {
+            template = calendar.component(.year, from: date) == calendar.component(.year, from: now) ? "MMMd" : "yMMMd"
+        }
+        let day = formatter(template, calendar: calendar, locale: locale)
+        return "\(formattersLock.withLock { day.string(from: date) }) \(at)"
+    }
+
+    static func divider(_ date: Date) -> String {
+        divider(date, now: Date(), calendar: .autoupdatingCurrent, locale: .autoupdatingCurrent)
+    }
+
+    static func worked(_ seconds: TimeInterval) -> String {
+        let whole = max(0, Int(seconds.rounded(.down)))
+        let hours = whole / 3600
+        let minutes = (whole % 3600) / 60
+        let rest = whole % 60
+        if hours > 0 { return "Worked for \(hours)h \(minutes)m" }
+        if minutes > 0 { return "Worked for \(minutes)m \(rest)s" }
+        return "Worked for \(rest)s"
+    }
+
     static func ranLine(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
         "Ran " + ran(date, now: now, calendar: calendar, locale: locale)
     }
@@ -264,12 +326,13 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
     var lastRunAt: Date?
     var lastOutcome: NativeScheduleOutcome?
     var createdAt: Date
+    var updatedAt: Date
     var projectID: String?
 
     init(id: String = UUID().uuidString.lowercased(), owner: NativeScheduleOwner, conversationID: String? = nil,
          workerType: String, title: String, instruction: String, cadence: NativeScheduleCadence,
          timeZone: TimeZone, enabled: Bool = true, nextRunAt: Date? = nil, lastRunAt: Date? = nil,
-         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), projectID: String? = nil) throws {
+         lastOutcome: NativeScheduleOutcome? = nil, createdAt: Date = Date(), updatedAt: Date? = nil, projectID: String? = nil) throws {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120,
               !cleanTitle.contains("\n"), !cleanTitle.contains("\r") else {
@@ -296,6 +359,7 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
         self.lastRunAt = lastRunAt
         self.lastOutcome = lastOutcome
         self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
         self.projectID = projectID
     }
 

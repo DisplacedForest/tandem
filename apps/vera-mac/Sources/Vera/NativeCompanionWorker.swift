@@ -99,9 +99,14 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var dsh: Bool?
     var dshOpening: String?
     var earlierUndone: Bool?
+    var steps: [NativeRunStep]?
+
+    mutating func stepped(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) {
+        steps = (steps ?? []) + [NativeRunStep.made(definition, arguments)]
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening
+        case transcript, rounds, calls, attempt, pending, effects, keep, sources, aliases, note, finishing, carriedOn, repairs, dshRevision, dsh, dshAttempt, weatherResult, dshOpening, steps
         case earlierUndone = "earlier_undone"
         case failureReason = "failure_reason"
         case refused = "instruction_refused"
@@ -135,6 +140,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     private func withoutTracking() -> NativeCompanionCheckpoint {
         var plain = self
         plain.earlierUndone = nil
+        plain.steps = nil
         for index in plain.effects.indices {
             plain.effects[index].action = nil
             plain.effects[index].settled = nil
@@ -1524,7 +1530,10 @@ struct NativeCompanionRun {
                 var requested: String?
                 if case .string(let address)? = arguments["url"] { requested = address.trimmingCharacters(in: .whitespacesAndNewlines) }
                 let value = checkpoint.numbered(raw, definition: definition, requested: requested)
-                if !NativeToolLoop.resultFailed(raw, toolName: definition.name) { checkpoint.settle(actionIdentity(call)) }
+                if !NativeToolLoop.resultFailed(raw, toolName: definition.name) {
+                    checkpoint.settle(actionIdentity(call))
+                    checkpoint.stepped(definition, arguments)
+                }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return
             } catch {
@@ -1556,6 +1565,7 @@ struct NativeCompanionRun {
             switch existing.state {
             case .completed:
                 checkpoint.note(action: actionIdentity(call, proposal: existing.proposal), kind: kind(call, proposal: existing.proposal), title, NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) ? "failed" : "done")
+                if !NativeCompanionWorker.ranWithFailure(existing.receipt ?? .null) { checkpoint.stepped(definition, arguments) }
                 checkpoint.answer(call, NativeCompanionWorker.bounded(existing.receipt ?? .null,
                                                                       bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
@@ -1703,6 +1713,7 @@ struct NativeCompanionRun {
             }
             try environment.ledger.settle(digest: record.digest, receipt: value, modelClaim: nil)
             checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, NativeCompanionWorker.ranWithFailure(value) ? "failed" : "done")
+            if !NativeCompanionWorker.ranWithFailure(value) { checkpoint.stepped(definition, arguments) }
             checkpoint.answer(call, NativeCompanionWorker.bounded(value, bytes: limit))
             return nil
         } catch {
@@ -1790,6 +1801,7 @@ struct NativeCompanionRun {
             switch observation {
             case .applied(let receipt):
                 checkpoint.note(action: actionIdentity(call, proposal: record.proposal), kind: kind(call, proposal: record.proposal), title, "done")
+                checkpoint.stepped(definition, arguments)
                 checkpoint.answer(call, NativeCompanionWorker.bounded(receipt, bytes: NativeCompanionWorker.resultLimit(checkpoint, definition: definition, budget: environment.budget, room: resultRoom)))
                 return nil
             case .absent:

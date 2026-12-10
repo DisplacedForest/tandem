@@ -57,10 +57,17 @@ final class NativeScheduleStore: Sendable {
             nextRunAt: (row["next_run_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
             lastRunAt: (row["last_run_at"] as Double?).map(Date.init(timeIntervalSince1970:)),
             lastOutcome: (row["last_outcome"] as String?).flatMap(NativeScheduleOutcome.init(rawValue:)),
-            createdAt: Date(timeIntervalSince1970: row["created_at"]), projectID: row["project_id"])
+            createdAt: Date(timeIntervalSince1970: row["created_at"]),
+            updatedAt: (row["updated_at"] as Double?).map(Date.init(timeIntervalSince1970:)), projectID: row["project_id"])
     }
 
     static let projectMigration = "nativeScheduleProjectV49"
+    static let updatedMigration = "nativeScheduleUpdatedV50"
+
+    static func migrateUpdated(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE native_schedules ADD COLUMN updated_at DOUBLE")
+        try db.execute(sql: "UPDATE native_schedules SET updated_at = created_at")
+    }
 
     static func migrateProject(_ db: Database) throws {
         try db.execute(sql: "ALTER TABLE native_schedules ADD COLUMN project_id TEXT")
@@ -111,17 +118,18 @@ final class NativeScheduleStore: Sendable {
         try database.write { db in
             try db.execute(sql: """
                 INSERT INTO native_schedules(id, owner, conversation_id, worker_type, title, instruction, cadence_json, time_zone,
-                    enabled, next_run_at, last_run_at, last_outcome, created_at, project_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    enabled, next_run_at, last_run_at, last_outcome, created_at, project_id, updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, conversation_id = excluded.conversation_id,
                     worker_type = excluded.worker_type, title = excluded.title, instruction = excluded.instruction,
                     cadence_json = excluded.cadence_json, time_zone = excluded.time_zone, enabled = excluded.enabled,
                     next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_outcome = excluded.last_outcome,
-                    project_id = excluded.project_id
+                    project_id = excluded.project_id, updated_at = excluded.updated_at
                 """, arguments: [schedule.id, schedule.owner.rawValue, schedule.conversationID, schedule.workerType, schedule.title,
                                  schedule.instruction, cadence, schedule.timeZoneID, schedule.enabled ? 1 : 0,
                                  schedule.nextRunAt?.timeIntervalSince1970, schedule.lastRunAt?.timeIntervalSince1970,
-                                 schedule.lastOutcome?.rawValue, schedule.createdAt.timeIntervalSince1970, schedule.projectID])
+                                 schedule.lastOutcome?.rawValue, schedule.createdAt.timeIntervalSince1970, schedule.projectID,
+                                 schedule.updatedAt.timeIntervalSince1970])
         }
     }
 
@@ -203,6 +211,22 @@ final class NativeScheduleStore: Sendable {
     func runningRuns() throws -> [NativeScheduleRun] {
         try database.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM native_schedule_runs WHERE outcome = 'running' ORDER BY scheduled_for").map(Self.run)
+        }
+    }
+
+    func runEnds() throws -> [String: Date] {
+        try database.read { db in
+            var ends: [String: Date] = [:]
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT task_reference_id, finished_at FROM native_schedule_runs
+                WHERE task_reference_id IS NOT NULL AND finished_at IS NOT NULL
+                """)
+            for row in rows {
+                let reference: String = row["task_reference_id"]
+                let finished: Double = row["finished_at"]
+                ends[reference.lowercased()] = Date(timeIntervalSince1970: finished)
+            }
+            return ends
         }
     }
 

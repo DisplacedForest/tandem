@@ -231,6 +231,8 @@ struct VeraSidebar: View {
                 VStack(spacing: 0) {
                     if paletteOpen {
                         WorkflowPalette(store: workflowEditor, searchText: $search) { store.agenticFlowID = nil }
+                    } else if store.section == .scheduled {
+                        ScheduledSidebar()
                     } else {
                         contextColumn
                     }

@@ -537,6 +537,8 @@ enum SelfTest {
         do { try await runNativeScheduleTools() } catch { print("SELFTEST ERROR: native schedule tool \(error)"); exit(1) }
         do { try await runScheduleWithoutKinds() } catch { print("SELFTEST ERROR: schedule without kinds \(error)"); exit(1) }
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
+        do { try ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
+        do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
         do { try await runNativeFolderTools() } catch { print("SELFTEST ERROR: native folder tools \(error)"); exit(1) }
         do { try await runNativeRules() } catch { print("SELFTEST ERROR: native rules \(error)"); exit(1) }
         do { try runNativeCardChoices() } catch { print("SELFTEST ERROR: native card choices \(error)"); exit(1) }
@@ -675,6 +677,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: mcp launch \(error)"); exit(1) }
         do { try await NativeMCPAddressBookSelftest.run() }
         catch { print("SELFTEST ERROR: mcp address book \(error)"); exit(1) }
+        do { try await NativeMCPKeychainApprovalSelftest.run() }
+        catch { print("SELFTEST ERROR: mcp keychain approval \(error)"); exit(1) }
         do { try await ServiceAllowSelftest.run() } catch { print("SELFTEST ERROR: service allow \(error)"); exit(1) }
         do { try await ServiceRulesSelftest.run() } catch { print("SELFTEST ERROR: service rules \(error)"); exit(1) }
         do { try await ServiceSettingSelftest.run() } catch { print("SELFTEST ERROR: service settings \(error)"); exit(1) }

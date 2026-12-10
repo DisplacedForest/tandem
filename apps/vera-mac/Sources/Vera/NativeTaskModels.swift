@@ -672,6 +672,44 @@ struct NativeTaskDecision: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+struct NativeRunStep: Codable, Equatable, Hashable, Sendable {
+    var tool: String
+    var line: String
+    var service: String? = nil
+    var subject: String? = nil
+    var call: String? = nil
+
+    var isCommand: Bool { tool == NativeCommandTools.toolID }
+    var shown: String { subject.map { line + " \"" + $0 + "\"" } ?? line }
+
+    static func made(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> NativeRunStep {
+        let call = fingerprint(arguments)
+        if definition.id == NativeCommandTools.toolID, case .string(let command)? = arguments["command"] {
+            let line = command.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let limit = NativeResourcePolicy.companionLabelScalars
+            let shown = line.unicodeScalars.count > limit ? NativeCompanionWorker.cut(line, scalars: limit - 3) + "..." : line
+            return NativeRunStep(tool: definition.id, line: shown, call: call)
+        }
+        var base = definition.title
+        if let service = definition.serviceName, let split = definition.title.range(of: ": ") {
+            base = RuleRows.readableTool(String(definition.title[split.upperBound...]), service: service)
+        }
+        return NativeRunStep(tool: definition.id, line: base, service: definition.serviceName,
+                             subject: NativeCompanionWorker.subject(arguments) ?? soleText(arguments), call: call)
+    }
+
+    static func soleText(_ arguments: [String: NativeJSONValue]) -> String? {
+        guard arguments.count == 1, case .string(let value)? = arguments.values.first else { return nil }
+        return NativeCompanionWorker.subject(["text": .string(value)])
+    }
+
+    static func fingerprint(_ arguments: [String: NativeJSONValue]) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(NativeJSONValue.object(arguments))).map { String(piHash($0).prefix(16)) }
+    }
+}
+
 struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     let phase: String?
     let nextQuery: Int
@@ -685,6 +723,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var pending: NativeCompanionPending? = nil
     var note: NativeTaskNote? = nil
     var shrinkStep: String? = nil
+    var steps: [NativeRunStep] = []
     var reaskReason: String? = nil
     var splitting: Bool? = nil
     var unrevised: [Int] = []
@@ -692,7 +731,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var rewrite: [Int]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite
+        case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite, steps
         case shrinkStep = "shrink_step"
         case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
@@ -719,6 +758,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         shrinkStep = try? container.decodeIfPresent(String.self, forKey: .shrinkStep)
         reaskReason = try? container.decodeIfPresent(String.self, forKey: .reaskReason)
         splitting = try? container.decodeIfPresent(Bool.self, forKey: .splitting)
+        steps = (try? container.decodeIfPresent([NativeRunStep].self, forKey: .steps)) ?? []
     }
 
     var unconfirmedEffects: [String] {

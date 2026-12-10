@@ -1263,6 +1263,9 @@ enum NativeToolEvalRunner {
 
     static func run(case evalCase: NativeToolEvalCase, runIndex: Int, driver: any NativeToolEvalDriver,
                     deliveryDeadline: Duration = .seconds(NativeToolEvalLimits.liveDeliverySeconds)) async -> NativeToolEvalObservation {
+        if NativeToolEvalScheduled.groups.contains(evalCase.group) {
+            return await NativeToolEvalScheduled.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
+        }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
@@ -1739,12 +1742,16 @@ enum NativeToolEval {
         }
         let rawBase = environment[baseSetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let model = environment[modelSetting]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let host = OutboundGuard.evaluationHost(environment), let base = URL(string: rawBase), !model.isEmpty else {
+        guard OutboundGuard.evaluationHost(environment) != nil, let base = URL(string: rawBase), !model.isEmpty else {
             print("tool-eval: set \(baseSetting) to the model's http or https base URL ending in /v1 and \(modelSetting) to the model name, then run again.")
             return 2
         }
-        guard OutboundGuard.policy == .loopbackOnly([host]), let session = NativeToolEvalNetwork.session else {
+        guard OutboundGuard.policy == .loopbackOnly(OutboundGuard.evaluationHosts(environment)), let session = NativeToolEvalNetwork.session else {
             print("tool-eval: this run can only reach the address in \(baseSetting), and it could not be set up that way.")
+            return 2
+        }
+        if let refused = NativeToolEvalHome.refusal(arguments, environment: environment) {
+            print("tool-eval: " + refused)
             return 2
         }
         if let refused = NativeToolEvalQuestions.refusal(arguments) ?? NativeToolEvalLampHouse.refusal(arguments) ?? NativeToolEvalCases.caseRefusal(arguments) {
