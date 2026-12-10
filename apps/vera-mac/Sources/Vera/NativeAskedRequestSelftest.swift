@@ -306,6 +306,10 @@ enum NativeAskedRequestSelftest {
         guard let changed = ChatStore.fittedChange("Plan the seed swap for Sunday", said: change, carried: NativeCompanionCarried(request: typed), refusals: list)?.request.dot else {
             throw NativeTaskFixture.Failure.assertion("The change fits")
         }
+        let placed = ChatStore.fittedChange("Plan the seed swap for Sunday", said: change, carried: NativeCompanionCarried(request: typed),
+                                            refusals: list, inReply: true)?.request.dot
+        try require(changed.inReply == false && placed?.inReply == true && placed?.assignment == changed.assignment && placed?.said == changed.said,
+                    "A change keeps where the first one was asked for, and nothing else about it moves")
         let after = try await assignment(changed)
         try require(after.contains(change) && after.contains(last) && after.contains(refused) && after.components(separatedBy: NativeAskedRequest.wordsLead).count == 2,
                     "changed work reads the message that changed it, with the first request carried as before: \(after)")

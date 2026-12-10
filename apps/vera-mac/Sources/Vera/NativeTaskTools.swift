@@ -7,6 +7,10 @@ enum NativeTaskTools {
     static let onlyTheRequest = "Write only what the person asked for. Don't tell the work to ask, confirm or wait for approval. The app asks the person when the work reaches such a step."
     static let searchUnavailable = "Web search is not set up, so research can't run. Add a search URL in Settings, Search, and ask again. Writing a document still works."
 
+    static func writtenInReply(_ arguments: [String: NativeJSONValue]) -> Bool {
+        arguments["worker_type"] == .string("document") && arguments[placeKey] == .string(inReply)
+    }
+
     static let placeKey = "asked_for_in"
     static let inReply = "reply"
     static let asDocument = "document"
@@ -78,7 +82,7 @@ enum NativeTaskTools {
                 guard case .string(let place) = arguments[placeKey], place == inReply || place == asDocument else {
                     throw NativeToolError.invalidArguments(missingPlace)
                 }
-                if workerType == "document", place == inReply {
+                if writtenInReply(arguments) {
                     return .object(["message": .string(writeItHere), "started": .bool(false)])
                 }
                 var request: NativeResearchTaskRequest

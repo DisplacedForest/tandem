@@ -1155,7 +1155,9 @@ struct NativeToolLoop: Sendable {
                                     }
                                     var refusalCard = false
                                     var evaluated: String?
-                                    if let restrictionCheck {
+                                    let startsNothing = definition.id == NativeTaskTools.toolID && definition.name == NativeTaskTools.toolName
+                                        && NativeTaskTools.writtenInReply(arguments)
+                                    if let restrictionCheck, !startsNothing {
                                         if authorizer?.tooLarge.isSet == true {
                                             refusalCard = true
                                         } else if NativeActionDescription.startsGeneralWork(definition, arguments) {
