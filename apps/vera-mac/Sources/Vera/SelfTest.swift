@@ -647,6 +647,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: artifact library selection \(error)"); exit(1) }
         do { try ArtifactExportSelftest.run() }
         catch { print("SELFTEST ERROR: artifact export \(error)"); exit(1) }
+        do { try await DocumentDownloadSelftest.run() }
+        catch { print("SELFTEST ERROR: document downloads \(error)"); exit(1) }
         do { try CitationResolverSelftest.run() }
         catch { print("SELFTEST ERROR: citation resolver \(error)"); exit(1) }
         do { try await ArtifactProducerSelftest.run() }

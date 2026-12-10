@@ -15,6 +15,7 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let downloadsFlag = "--downloads"
     static let stepsFlag = "--steps"
     static let heightFlag = "--height"
     static let unselectedFlag = "--nothing-selected"
@@ -39,6 +40,7 @@ enum SavedRunShot {
         var steps = 0
         var height: CGFloat? = nil
         var unselected = false
+        var downloads = false
     }
 
     struct Saved {
@@ -189,7 +191,8 @@ enum SavedRunShot {
             height = CGFloat(points)
         }
         return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
-                       unselected: arguments.contains(unselectedFlag))
+                       unselected: arguments.contains(unselectedFlag),
+                       downloads: arguments.contains(downloadsFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -411,6 +414,7 @@ enum SavedRunShot {
             .environment(\.scheduledStepsShown, request.steps)
             .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
             .environment(\.renderSafe, true)
+            .environment(\.documentDownloadsShown, request.downloads)
             .environmentObject(store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)
