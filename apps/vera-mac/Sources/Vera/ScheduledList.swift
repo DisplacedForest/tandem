@@ -16,6 +16,59 @@ enum ScheduledSection: String, CaseIterable, Identifiable, Sendable {
     var startsFolded: Bool { self == .paused }
 }
 
+enum ScheduledStatus: String, CaseIterable, Identifiable, Sendable {
+    case all, active, paused, completed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .active: return "Active"
+        case .paused: return "Paused"
+        case .completed: return "Completed"
+        }
+    }
+
+    var section: ScheduledSection? {
+        switch self {
+        case .all: return nil
+        case .active: return .active
+        case .paused: return .paused
+        case .completed: return .completed
+        }
+    }
+
+    func unfolding(_ folded: Set<ScheduledSection>) -> Set<ScheduledSection> {
+        guard let section else { return folded }
+        return folded.subtracting([section])
+    }
+
+    func shows(_ section: ScheduledSection) -> Bool {
+        switch self {
+        case .all: return true
+        case .active: return section == .active
+        case .paused: return section == .paused
+        case .completed: return section == .completed
+        }
+    }
+}
+
+enum ScheduledSort: String, CaseIterable, Identifiable, Sendable {
+    case standard, nextRun, recentlyUpdated, name
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return "Default"
+        case .nextRun: return "Next run"
+        case .recentlyUpdated: return "Recently updated"
+        case .name: return "Name"
+        }
+    }
+}
+
 enum ScheduledList {
     static func section(_ schedule: NativeSchedule, now: Date = Date()) -> ScheduledSection {
         if schedule.enabled { return .active }
@@ -24,11 +77,26 @@ enum ScheduledList {
         return .paused
     }
 
-    static func rows(_ schedules: [NativeSchedule], in section: ScheduledSection, search: String = "", now: Date = Date()) -> [NativeSchedule] {
+    static func rows(_ schedules: [NativeSchedule], in section: ScheduledSection, search: String = "", now: Date = Date(),
+                     sort: ScheduledSort = .standard) -> [NativeSchedule] {
         let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return schedules
+        let matching = schedules
             .filter { self.section($0, now: now) == section }
             .filter { needle.isEmpty || $0.title.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        switch sort {
+        case .standard, .nextRun: return byNextRun(matching)
+        case .recentlyUpdated:
+            return matching.sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.createdAt > $1.createdAt }
+        case .name:
+            return matching.sorted {
+                let order = $0.title.localizedStandardCompare($1.title)
+                return order == .orderedSame ? $0.createdAt < $1.createdAt : order == .orderedAscending
+            }
+        }
+    }
+
+    static func byNextRun(_ schedules: [NativeSchedule]) -> [NativeSchedule] {
+        schedules
             .sorted { first, second in
                 switch (first.nextRunAt, second.nextRunAt) {
                 case let (one?, two?) where one != two: return one < two
