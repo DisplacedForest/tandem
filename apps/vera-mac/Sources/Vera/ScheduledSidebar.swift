@@ -1,14 +1,14 @@
 import SwiftUI
 
 enum ScheduledSidebarLook {
-    static let titleSize: CGFloat = 18
+    static let titleSize: CGFloat = 17.5
     static let rowSize: CGFloat = 14
     static let lineSize: CGFloat = 12
     static let textInset: CGFloat = 16
     static let boxInset: CGFloat = 7.5
     static let boxTrailing: CGFloat = 8
-    static let titleTop: CGFloat = 9.5
-    static let titleToNew: CGFloat = 15
+    static let titleTop: CGFloat = 8.5
+    static let titleToNew: CGFloat = 16
     static let newToSection: CGFloat = 19
     static let sectionToRows: CGFloat = 15.5
     static let lineGap: CGFloat = 4.8
@@ -54,10 +54,12 @@ struct ScheduledSidebar: View {
             if searching { searchField.padding(.top, 8) }
             newTask.padding(.top, Look.titleToNew)
             if renderSafe {
-                sections
+                sections(now)
                 Spacer(minLength: 0)
             } else {
-                ScrollView { sections }
+                TimelineView(.everyMinute) { context in
+                    ScrollView { sections(context.date) }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -65,7 +67,7 @@ struct ScheduledSidebar: View {
             ScheduleEditor(target: target) { draft in
                 switch target {
                 case .new:
-                    if let created = store.createSchedule(draft) { store.openSchedule(created.id) }
+                    if let created = store.createSchedule(draft), created.owner != .dot { store.openSchedule(created.id) }
                 case .existing(let schedule):
                     store.updateSchedule(schedule.id, with: draft)
                 }
@@ -86,7 +88,7 @@ struct ScheduledSidebar: View {
 
     private var header: some View {
         HStack(spacing: 0) {
-            Text("Scheduled").font(.system(size: Look.titleSize, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            Text("Scheduled").font(.system(size: Look.titleSize, weight: .medium)).foregroundStyle(Theme.textPrimary)
             Spacer(minLength: 8)
             Button { toggleSearch() } label: {
                 InterfaceIconView(icon: .search, size: InterfaceIconSize.small)
@@ -130,7 +132,7 @@ struct ScheduledSidebar: View {
         .keyboardShortcut("n", modifiers: [.command, .shift])
     }
 
-    private var sections: some View {
+    private func sections(_ now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             let shown = ScheduledSection.allCases.filter { !ScheduledList.rows(store.schedules, in: $0, search: search).isEmpty }
             ForEach(Array(shown.enumerated()), id: \.element) { index, section in
@@ -140,7 +142,7 @@ struct ScheduledSidebar: View {
                     .padding(.top, index == 0 ? Look.newToSection : (previousFolded ? Look.foldedToSection : Look.rowsToSection))
                 if !folded.contains(section) {
                     VStack(alignment: .leading, spacing: Look.rowGap) {
-                        ForEach(rows) { schedule in row(schedule) }
+                        ForEach(rows) { schedule in row(schedule, now: now) }
                     }
                     .padding(.top, Look.sectionToRows)
                 }
@@ -172,7 +174,7 @@ struct ScheduledSidebar: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ schedule: NativeSchedule) -> some View {
+    private func row(_ schedule: NativeSchedule, now: Date) -> some View {
         ScheduledSidebarRow(schedule: schedule, line: ScheduledList.line(schedule, now: now),
                             selected: store.selectedScheduleID == schedule.id,
                             open: { schedule.owner == .dot ? store.openCompanionSchedule(schedule.id) : store.openSchedule(schedule.id) },
@@ -261,7 +263,18 @@ struct ScheduledMain: View {
     @EnvironmentObject var store: ChatStore
 
     var body: some View {
-        if let chat = store.selectedScheduleChat {
+        content
+            .onAppear { sync() }
+            .onChange(of: store.selectedScheduleChat?.id) { sync() }
+    }
+
+    private func sync() {
+        guard let id = store.selectedScheduleID, let chat = store.selectedScheduleChat, store.selectedID != chat.id else { return }
+        store.openSchedule(id)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let chat = store.shownScheduleChat {
             VStack(spacing: 0) {
                 ConversationTopBar(conversation: chat)
                 ChatPane(companion: false)

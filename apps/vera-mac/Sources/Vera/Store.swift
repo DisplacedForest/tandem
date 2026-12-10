@@ -921,6 +921,7 @@ final class ChatStore: ObservableObject {
     }
 
     func select(_ id: String) {
+        selectedScheduleID = nil
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
@@ -941,7 +942,10 @@ final class ChatStore: ObservableObject {
            let stored = try? repository.listConversations().first(where: { $0.id == conversationID }) {
             conversations.insert(stored, at: 0)
         }
-        guard conversations.contains(where: { $0.id == conversationID }) else { return }
+        guard conversations.contains(where: { $0.id == conversationID }) else {
+            scheduleError = "The chat that held this run is gone."
+            return
+        }
         stashDraft()
         if selectedID != conversationID { pendingDocumentMessageID = nil }
         selectedID = conversationID

@@ -68,7 +68,7 @@ struct ShotView: View {
                 case .memory: memory
                 case .agentic: agenticBoard
                 case .scheduled:
-                    if let chat = store.selectedScheduleChat {
+                    if let chat = store.shownScheduleChat {
                         VStack(spacing: 0) {
                             ConversationTopBar(conversation: chat)
                             conversationColumn

@@ -98,15 +98,6 @@ extension ChatStore {
                                            || detail.hasPrefix(CompanionSavedText.marker))
     }
 
-    func answerScheduleRun(_ run: NativeScheduleRun, choice: String) {
-        guard let reference = run.taskReferenceID else { return }
-        switch NativeScheduleAnswer.route(choice) {
-        case .retry: retryNativeTask(reference)
-        case .stop: cancelNativeTask(reference)
-        case .answer: answerNativeTask(reference, choice: choice)
-        }
-    }
-
     nonisolated static func checkInQuestion(_ prompt: String, companion: Bool) -> String {
         let asked = SavedWording.question(prompt, scheduled: true)
         return companion ? SavedWording.spoken(asked) : asked
@@ -352,18 +343,25 @@ extension ChatStore {
     func openScheduleRun(in conversationID: String) -> NativeScheduleRun? {
         let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
         return scheduleRuns.values.flatMap { $0 }
-            .filter { $0.conversationID == conversationID && own.contains($0.scheduleID) && $0.outcome.isOpen && $0.taskReferenceID != nil }
+            .filter { $0.conversationID == conversationID && own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil }
             .max { ($0.startedAt ?? $0.scheduledFor) < ($1.startedAt ?? $1.scheduledFor) }
     }
 
     func scheduleRunWorking(_ message: Message) -> Bool {
         guard message.contentType == .runOrigin, message.role == .assistant else { return false }
         let id = message.id.uuidString.lowercased()
-        return scheduleRuns.values.flatMap { $0 }.contains { $0.messageID?.lowercased() == id && $0.outcome == .running }
+        let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
+        return scheduleRuns.values.flatMap { $0 }.contains {
+            $0.messageID?.lowercased() == id && own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil
+        }
     }
 
     var selectedSchedule: NativeSchedule? {
         schedules.first { $0.id == selectedScheduleID }
+    }
+
+    var shownScheduleChat: Conversation? {
+        selectedScheduleChat.flatMap { $0.id == selectedID ? $0 : nil }
     }
 
     var selectedScheduleChat: Conversation? {
