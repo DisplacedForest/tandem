@@ -997,7 +997,8 @@ struct NativeToolLoop: Sendable {
                                                 clear = true
                                             } else {
                                                 let proposed = NativeProposedCall(start, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType),
-                                                                                                     "objective": .string(promise.assignment)])
+                                                                                                     "objective": .string(promise.assignment),
+                                                                                                     NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
                                                 clear = (try? await NativeInferenceDeadline.run(seconds: seconds) { try await restrictionCheck.outcome(proposed, refusals: listed) }) == .allowed
                                             }
                                         }
@@ -1032,7 +1033,8 @@ struct NativeToolLoop: Sendable {
                             if startForThem, let promise {
                                 startedForThem = true
                                 let arguments = (try? JSONSerialization.data(withJSONObject: ["worker_type": NativeTaskTools.generalWorkerType,
-                                                                                               "objective": promise.assignment], options: [.sortedKeys]))
+                                                                                               "objective": promise.assignment,
+                                                                                               NativeTaskTools.placeKey: NativeTaskTools.asDocument], options: [.sortedKeys]))
                                     .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                                 content = ""
                                 let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)

@@ -7,7 +7,15 @@ enum NativeTaskTools {
     static let onlyTheRequest = "Write only what the person asked for. Don't tell the work to ask, confirm or wait for approval. The app asks the person when the work reaches such a step."
     static let searchUnavailable = "Web search is not set up, so research can't run. Add a search URL in Settings, Search, and ask again. Writing a document still works."
 
-    static let description = "Starts one piece of work that carries on while the conversation continues and posts its result in this conversation when it is ready. When to use: the person wants research across many sources gathered into a cited report, or a written document, such as a report, plan or guide, that the person wants created and saved in their Library. When not to use: a quick question you can answer from what you know or from one web_search call, so just answer it; reading one known page, which fetch_page does; something that should happen later or on a repeat, which schedule_task handles when it is offered; a short piece of writing the person only wants to read in your reply, not keep. Effects: saves and starts one new piece of work and changes nothing else; the app does not ask first. Inputs: worker_type research investigates a question from web sources and needs web search set up; worker_type document writes from the objective, which is the brief, and the deliverables, which are the facts, notes or requirements to include. Give a short title for the result. Returns message and started. Then reply with one short first-person sentence that says what you'll do in the person's terms, and end your turn. The result arrives by itself, so don't wait for it, don't say it's done, don't say where or how it will arrive, don't repeat its status on unrelated turns, and never show identifiers. If it says nothing was started, say so in one sentence and help as well as you can in the conversation."
+    static let placeKey = "asked_for_in"
+    static let inReply = "reply"
+    static let asDocument = "document"
+    static let whereWritingGoes = "A written piece, such as a guide, plan, report or essay, goes to a document with worker_type document, unless the person asks for it in your reply, here or in chat. Then write it in your reply in full, at whatever length they asked for, and start nothing for it."
+    static let placeDescription = "Where the person asked for the result. reply: they asked for it in your reply, here or in chat, at any length. document: they asked for a document, or didn't say where."
+    static let missingPlace = "Say where the person asked for the result: reply or document."
+    static let writeItHere = "Nothing was started. The person asked for this in your reply, so write it there now, in full, at the length they asked for."
+
+    static let description = "Starts one piece of work that carries on while the conversation continues and posts its result in this conversation when it is ready. When to use: the person wants research across many sources gathered into a cited report, or a written document, such as a report, plan or guide, that the person wants created and saved in their Library. When not to use: a quick question you can answer from what you know or from one web_search call, so just answer it; reading one known page, which fetch_page does; something that should happen later or on a repeat, which schedule_task handles when it is offered; a piece the person asked for in your reply, here or in chat, which you write there at any length. " + whereWritingGoes + " Effects: saves and starts one new piece of work and changes nothing else; the app does not ask first. Inputs: worker_type research investigates a question from web sources and needs web search set up; worker_type document writes from the objective, which is the brief, and the deliverables, which are the facts, notes or requirements to include; asked_for_in says where the person asked for the result, reply or document. Give a short title for the result. Returns message and started. Then reply with one short first-person sentence that says what you'll do in the person's terms, and end your turn. The result arrives by itself, so don't wait for it, don't say it's done, don't say where or how it will arrive, don't repeat its status on unrelated turns, and never show identifiers. If it says nothing was started, say so in one sentence and help as well as you can in the conversation."
 
     static let missingArguments = "Provide the kind of work and an objective."
 
@@ -15,7 +23,7 @@ enum NativeTaskTools {
     static let startTheRest = "Saved. If the message asks for anything this call didn't start, start that now, and never start the same thing twice. Otherwise reply with one short first-person sentence saying what you'll do, then end your turn."
 
     static let generalWorkerType = "general"
-    static let generalDescription = "Starts work while you keep the conversation available. Use worker_type general for every lookup or action the person requests, including a single service call, a quick web search, reading a file or changing a device. Use research for a multi-source cited report and document for a written piece to save. Answer directly only when no lookup or action is needed. " + NativeCompanionReach.descriptionSentence + " Include the specific request, relevant prior facts and confirmed results in objective; this work cannot see the conversation. " + onlyTheRequest + " If a previous state is unknown, ask it to verify rather than guess. " + everythingNow + " " + inOrder + " A successful result means the work was saved and started, not completed. Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn. Results arrive automatically. Never expose internal identifiers, tool names or execution details. If it did not start, say so plainly."
+    static let generalDescription = "Starts work while you keep the conversation available. Use worker_type general for every lookup or action the person requests, including a single service call, a quick web search, reading a file or changing a device. Use research for a multi-source cited report and document for a written piece to save. " + whereWritingGoes + " Answer directly only when no lookup or action is needed. Set asked_for_in to where the person asked for the result, reply or document. " + NativeCompanionReach.descriptionSentence + " Include the specific request, relevant prior facts and confirmed results in objective; this work cannot see the conversation. " + onlyTheRequest + " If a previous state is unknown, ask it to verify rather than guess. " + everythingNow + " " + inOrder + " A successful result means the work was saved and started, not completed. Once everything the message asks for has been handed off, give one short natural acknowledgment and end your turn. Results arrive automatically. Never expose internal identifiers, tool names or execution details. If it did not start, say so plainly."
     static let everythingNow = "Hand off everything the message asks for now, at the start of your reply: one call, or one call per separate request. There is no later turn. You can't start more once anything else has been looked up or done in this reply, or when the work's result comes in, so never say you'll do part of it afterwards."
     static let inOrder = "When one thing has to happen after another, put both in one piece of work, in order."
     static let laterRound = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
@@ -44,7 +52,7 @@ enum NativeTaskTools {
             description: general == nil ? description : generalDescription,
             parameters: .object([
                 "type": .string("object"), "additionalProperties": .bool(false),
-                "required": .array([.string("worker_type"), .string("objective")]),
+                "required": .array([.string("worker_type"), .string("objective"), .string(placeKey)]),
                 "properties": .object([
                     "worker_type": .object(["type": .string("string"), "minLength": .number(1), "enum": .array(kinds),
                                             "description": .string("The kind of work: research to investigate a question from web sources and deliver a cited report, or document to write a longer piece from the brief and inputs." + (general == nil ? "" : " general for anything else the person wants done that takes more than a reply."))]),
@@ -52,6 +60,8 @@ enum NativeTaskTools {
                                       "description": .string("A short title for the result, one line of up to 200 characters. Optional.")]),
                     "objective": .object(["type": .string("string"), "minLength": .number(1),
                                           "description": .string("For research, the question to investigate; for a document, the brief saying what to write. Any length that fits the total below.")]),
+                    placeKey: .object(["type": .string("string"), "minLength": .number(1), "enum": .array([.string(inReply), .string(asDocument)]),
+                                       "description": .string(placeDescription)]),
                     "deliverables": .object(["type": .string("array"),
                         "description": .string("For research, the things the report must cover; for a document, the facts, notes or requirements to include. Any number of items of any length, or none. The objective and all items together can be about \(NativeTaskInputSize.grouped(NativeResearchTaskRequest.inputBytes)) characters. Long material is condensed in steps so the work fits the model."),
                         "items": .object(["type": .string("string")])]),
@@ -59,12 +69,16 @@ enum NativeTaskTools {
             ]), confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { arguments in
                 let position = NativeToolCallContext.sameToolOrdinal
                 if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
-                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables"]),
+                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables", placeKey]),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),
                       case .string(let objective) = arguments["objective"] else {
                     throw NativeToolError.invalidArguments(missingArguments)
                 }
+                guard case .string(let place) = arguments[placeKey], place == inReply || place == asDocument else {
+                    throw NativeToolError.invalidArguments(missingPlace)
+                }
+                if workerType == "document", place == inReply { throw NativeToolError.invalidArguments(writeItHere) }
                 var request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
                     guard NativeToolCallContext.otherToolRan == false else {
@@ -142,6 +156,7 @@ enum NativeTaskTools {
         built.summary = summary
         built.check = { arguments in
             guard case .string(let kind)? = arguments["worker_type"], case .string(let objective)? = arguments["objective"] else { return nil }
+            if kind == "document", case .string(inReply)? = arguments[placeKey] { return writeItHere }
             if kind == generalWorkerType {
                 guard !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return NativeCompanionTaskPayload.emptyAssignment }
                 return NativeCompanionTaskPayload.assignmentRefusal(objective)

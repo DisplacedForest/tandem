@@ -208,7 +208,7 @@ extension SelfTest {
                 let tool = NativeTaskTools.definition(service: harness.service, origin: origin, profile: harness.profile,
                                                       searchAvailable: { true }, didSave: { _ in })
                 _ = try await tool.execute(["worker_type": .string(workerType), "title": .string("Luma"),
-                                            "objective": .string("Write about the fictional moon Luma"),
+                                            "objective": .string("Write about the fictional moon Luma"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument),
                                             "deliverables": .array([.string("Luma is blue")])])
                 guard let reference = try repository.taskReferences(conversationID: origin.conversationID)
                     .first(where: { $0.origin.userMessageID == origin.userMessageID }) else {

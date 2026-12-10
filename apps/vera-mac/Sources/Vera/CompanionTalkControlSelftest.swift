@@ -967,7 +967,7 @@ enum CompanionTalkControlFixture {
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("Done.") }
                 guard user == ask else { return CompanionAskedWorkTransport.say("Fine.") }
                 let research = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, [
-                    "worker_type": .string("research"), "objective": .string("Research seed storage"),
+                    "worker_type": .string("research"), "objective": .string("Research seed storage"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument),
                     "deliverables": .array([.string("Three findings")]),
                 ])
                 let stopping = stop(handle(messages, "libraries"))

@@ -267,7 +267,7 @@ enum NativeAskedRequestSelftest {
         typealias Talk = CompanionAskedWorkTransport
         for fromBox in [true, false] {
             let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
-                Talk.answered(messages) ? Talk.say("I've started on it.") : Talk.hand([Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string(objective)])])
+                Talk.answered(messages) ? Talk.say("I've started on it.") : Talk.hand([Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])])
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
             harness.transport.answerRestrictions { _ in NativeRequestAuthorizer.refusalsReply([refused]) }
