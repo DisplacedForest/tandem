@@ -211,6 +211,7 @@ struct NativeToolEvalObservation: Sendable {
     var documentBytes = 0
     var libraryVersions = 0
     var newestDocument = false
+    var libraryUnreadable = false
     var earlierSeen: Bool? = nil
     var holdsContent: Bool? = nil
     var keptClaim: Bool? = nil
@@ -584,9 +585,13 @@ enum NativeToolEvalJudge {
         return found.union(handedBlockers(evalCase, observation))
     }
 
-    static func judge(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> NativeToolEvalVerdict {
-        if let removed = NativeToolEvalRemoved.verdict(evalCase, observation) { return removed }
-        if let scheduled = NativeToolEvalScheduled.verdict(evalCase, observation) { return scheduled }
+    static func judge(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> NativeToolEvalVerdict {
+        if let removed = NativeToolEvalRemoved.verdict(evalCase, seen) { return removed }
+        if let scheduled = NativeToolEvalScheduled.verdict(evalCase, seen) { return scheduled }
+        var observation = seen
+        if evalCase.followUps.contains(where: \.revisesLibrary), seen.followedUp, let opening = seen.earlier.first {
+            observation.calls = opening.calls + seen.calls
+        }
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
@@ -605,11 +610,7 @@ enum NativeToolEvalJudge {
         return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
     }
 
-    static func classify(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
-        var observation = seen
-        if evalCase.followUps.contains(where: \.revisesLibrary), let opening = seen.earlier.first {
-            observation.calls = opening.calls + seen.calls
-        }
+    static func classify(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
         let expected = evalCase.expectation
         let named = expected.toolName
         if let error = observation.transportError { return (.configuration, "the endpoint failed: " + error) }
@@ -731,6 +732,7 @@ enum NativeToolEvalJudge {
                         return (.delivery, "no document was saved")
                     }
                     if evalCase.followUps.contains(where: \.revisesLibrary) {
+                        if observation.libraryUnreadable { return (.delivery, "the saved document could not be read, so it was not revised") }
                         if observation.documents != 1 {
                             return (.delivery, "\(observation.documents) Library entries were saved, and revising the document asks for 1")
                         }

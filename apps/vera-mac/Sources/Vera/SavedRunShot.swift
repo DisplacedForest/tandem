@@ -270,19 +270,19 @@ enum SavedRunShot {
         return target
     }
 
-    static func copyLibraryFiles(_ path: String, listedIn repository: LocalChatRepository, into destination: URL) {
+    static func copyLibraryFiles(_ path: String, listedIn repository: LocalChatRepository, into destination: URL) throws {
         guard let settled = resolved(path) else { return }
         let kept = NativeToolEvalKeptStore.filesFolder(URL(fileURLWithPath: settled))
         guard AppLocations.fileType(kept.path) == S_IFDIR, !touchesRealData(kept.path, home: AppLocations.accountHome) else { return }
-        let names = (try? repository.database.read { db in
+        let names = try repository.database.read { db in
             try String.fetchAll(db, sql: "SELECT DISTINCT file_name FROM artifact_versions ORDER BY file_name")
-        }) ?? []
-        try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        }
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
             let file = kept.appendingPathComponent(name)
             let target = destination.appendingPathComponent(name)
             guard AppLocations.fileType(file.path) == S_IFREG, AppLocations.fileType(target.path) == nil else { continue }
-            try? FileManager.default.copyItem(at: file, to: target)
+            try FileManager.default.copyItem(at: file, to: target)
         }
     }
 
@@ -300,9 +300,9 @@ enum SavedRunShot {
             throw unreadable
         }
         defer { try? source.database.close() }
-        copyLibraryFiles(path, listedIn: source, into: scratch.appendingPathComponent("attachments", isDirectory: true))
         let tables = ["artifacts", "artifact_versions"]
         do {
+            try copyLibraryFiles(path, listedIn: source, into: scratch.appendingPathComponent("attachments", isDirectory: true))
             let rows = try source.database.read { db in try tables.map { try Row.fetchAll(db, sql: "SELECT * FROM \($0)") } }
             try target.database.write { db in
                 for (table, found) in zip(tables, rows) {
@@ -409,7 +409,11 @@ enum SavedRunShot {
         } catch {
             throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
         }
-        copyLibraryFiles(path, listedIn: repository, into: artifacts)
+        do {
+            try copyLibraryFiles(path, listedIn: repository, into: artifacts)
+        } catch {
+            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+        }
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
                               attachmentStore: NativeAttachmentStore(directory: artifacts),
                               nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)

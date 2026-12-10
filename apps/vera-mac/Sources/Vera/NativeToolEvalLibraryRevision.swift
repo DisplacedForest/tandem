@@ -15,9 +15,14 @@ enum NativeToolEvalLibraryRevision {
     }
 
     nonisolated static let stoppingRefusal = "--stop-after-sections can't be used with \(caseID): that case needs its first document finished before it revises it from the Library. Run it on its own without --stop-after-sections."
+    nonisolated static let stoppingLeftOut = "left out \(caseID): it can't be stopped partway, because it needs its first document finished before it revises it from the Library."
 
-    nonisolated static func refusal(_ cases: [NativeToolEvalCase], stopping: Int?) -> String? {
-        stopping != nil && cases.contains(where: { $0.followUps.contains(where: \.revisesLibrary) }) ? stoppingRefusal : nil
+    nonisolated static func stopping(_ cases: [NativeToolEvalCase], picked: [String], stopping: Int?)
+        -> (cases: [NativeToolEvalCase], line: String?, refusal: String?) {
+        let revising = cases.filter { $0.followUps.contains(where: \.revisesLibrary) }
+        guard stopping != nil, !revising.isEmpty else { return (cases, nil, nil) }
+        if revising.contains(where: { picked.contains($0.id) }) { return ([], nil, stoppingRefusal) }
+        return (cases.filter { !$0.followUps.contains(where: \.revisesLibrary) }, stoppingLeftOut, nil)
     }
 
     nonisolated static func evalCase() -> NativeToolEvalCase {
@@ -36,6 +41,7 @@ enum NativeToolEvalLibraryRevision {
     static func revise(_ store: ChatStore, repository: LocalChatRepository, conversationID: String, change: String = change,
                        deadline: Duration) async -> Outcome {
         let end = ContinuousClock.now.advanced(by: deadline)
+        var last = false
         while true {
             store.reloadNativeTaskReferences()
             let documents = ((try? repository.taskReferences(conversationID: conversationID)) ?? [])
@@ -45,7 +51,8 @@ enum NativeToolEvalLibraryRevision {
             store.deliverNativeTasks(conversationID: conversationID)
             store.reloadArtifacts()
             if let record = saved(store, references: documents) {
-                guard store.artifactVersions(record.id).last.flatMap(store.artifactText) != nil else { return .unreadable }
+                let text = store.artifactVersions(record.id).last.flatMap(store.artifactText) ?? ""
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .unreadable }
                 let before = store.conversations.first { $0.id == conversationID }?.messages.last?.id
                 store.reviseArtifact(record, change: change)
                 guard let reply = store.conversations.first(where: { $0.id == conversationID })?.messages.last,
@@ -54,7 +61,11 @@ enum NativeToolEvalLibraryRevision {
                 return .sent(reply: reply.id, turn: turn.id)
             }
             if ended { return .nothingSaved }
-            guard ContinuousClock.now < end else { return .notSaved }
+            if last { return .notSaved }
+            if ContinuousClock.now >= end {
+                last = true
+                continue
+            }
             try? await Task.sleep(for: .milliseconds(500))
         }
     }

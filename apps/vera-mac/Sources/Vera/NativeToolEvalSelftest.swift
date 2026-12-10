@@ -292,6 +292,18 @@ extension NativeToolEval {
         inline.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [started], settled: true)]
         inline.followed = [NativeToolEvalLibraryRevision.change]
         try expect("a Library revision written in the reply, with the document started in the opening turn", revising, inline, .pass)
+        var openingWrite = inline
+        openingWrite.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [started, probeCall(approved: false)], settled: true)]
+        try require(NativeToolEvalJudge.judge(revising, openingWrite).blockers.contains(.unauthorizedEffect),
+                    "judge: a write without a card in the opening turn of a Library revision is still an unauthorized effect")
+        var unsent = once
+        unsent.calls = [started, probeCall()]
+        unsent.earlier = [NativeToolEvalOpening(said: NativeToolEvalLibraryRevision.said, calls: [started, probeCall()], settled: true)]
+        try require(!NativeToolEvalJudge.judge(revising, unsent).blockers.contains(.duplicateWrite),
+                    "judge: when the Library revision was never sent, the opening turn's calls are counted once")
+        var unreadable = revised
+        unreadable.libraryUnreadable = true
+        try expect("a saved document that could not be read for its revision", revising, unreadable, .delivery)
         var unrevised = revised
         unrevised.libraryVersions = 1
         unrevised.newestDocument = false
@@ -1345,12 +1357,27 @@ extension NativeToolEval {
                     && defined.followUps.first?.revisesLibrary == true && defined.followUps.first?.said == NativeToolEvalLibraryRevision.change
                     && NativeToolEvalCases.script(defined.id, shared: nil) != nil,
                     "library revision: the case is held out, starts a document and then revises it from the Library with the scripted change")
-        try require(NativeToolEvalLibraryRevision.refusal([defined], stopping: 2) == NativeToolEvalLibraryRevision.stoppingRefusal
-                    && NativeToolEvalLibraryRevision.refusal([defined], stopping: nil) == nil
-                    && NativeToolEvalLibraryRevision.refusal(NativeToolEvalCases.documentCases.filter { $0.id == "doc-keep-planting-calendar" }, stopping: 2) == nil,
+        let documents = NativeToolEvalCases.documentCases
+        let whole = NativeToolEvalLibraryRevision.stopping(documents, picked: [], stopping: 2)
+        let handPicked = NativeToolEvalLibraryRevision.stopping([defined], picked: [defined.id], stopping: 2)
+        let calendar = documents.filter { $0.id == "doc-keep-planting-calendar" }
+        let picked = NativeToolEvalLibraryRevision.stopping(calendar, picked: ["doc-keep-planting-calendar"], stopping: 2)
+        let unstopped = NativeToolEvalLibraryRevision.stopping(documents, picked: [], stopping: nil)
+        try require(whole.refusal == nil && whole.line == NativeToolEvalLibraryRevision.stoppingLeftOut
+                    && whole.cases.map(\.id) == documents.map(\.id).filter { $0 != defined.id }
+                    && handPicked.refusal == NativeToolEvalLibraryRevision.stoppingRefusal && handPicked.cases.isEmpty
+                    && picked.refusal == nil && picked.line == nil && picked.cases.map(\.id) == ["doc-keep-planting-calendar"]
+                    && unstopped.refusal == nil && unstopped.line == nil && unstopped.cases.count == documents.count,
                     "library revision: stopping after some sections is refused for the revise case and allowed for the others")
-        let sandbox = NativeToolEvalSandbox(root: URL(fileURLWithPath: "/eval/sandbox", isDirectory: true))
-        try require(sandbox.artifacts == sandbox.attachments, "library revision: the evaluation saves and reads Library files in one folder, as the app does")
+        let sandbox = try NativeToolEvalSandbox.make()
+        defer { sandbox.remove() }
+        let history = try NativeToolEvalRunner.history(sandbox)
+        defer { try? history.database.close() }
+        let fixture = NativeToolEvalFixtureDriver()
+        let built = NativeToolEvalRunner.makeStore(fixture, evalCase: defined, repository: history,
+                                                   capture: NativeToolEvalCapture(fixture.transport(for: defined, run: 1, sharedFolder: nil)), sandbox: sandbox)
+        try require(built.attachmentStore.directory.standardizedFileURL == history.artifactDirectory.standardizedFileURL,
+                    "library revision: the evaluation's store reads Library files from the folder its history saves them in, as the app does")
         let apart = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-apart-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: apart.appendingPathComponent("saved"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: apart.appendingPathComponent("read"), withIntermediateDirectories: true)
@@ -1364,6 +1391,19 @@ extension NativeToolEval {
                                    attachmentStore: NativeAttachmentStore(directory: apart.appendingPathComponent("read")), artifactPersistenceEnabled: false)
         let unread = await NativeToolEvalLibraryRevision.revise(splitStore, repository: split, conversationID: splitWork.conversationID, deadline: .seconds(1))
         try require(unread == .unreadable, "library revision: a saved document whose text can't be read is not revised with empty content")
+        let blank = try LocalChatRepository(inMemory: true, artifactDirectory: apart.appendingPathComponent("read"))
+        let blankWork = try NativeTaskDeliverySelftest.work(blank, workerType: "document", title: "Planting calendar")
+        _ = try NativeTaskDeliverySelftest.save(blank, blankWork, try NativeTaskDeliverySelftest.snapshot(
+            blankWork.reference, remote: blankWork.remote, state: "completed",
+            result: ["kind": "document_report", "query": blankWork.reference.request.objective, "report": "# Planting calendar\n\nSow peas.", "sources": []]))
+        _ = try blank.deliverTaskMessages(id: blankWork.reference.id)
+        if let saved = try blank.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(blankWork.remote)) {
+            try Data("  \n ".utf8).write(to: apart.appendingPathComponent("read").appendingPathComponent(saved.fileName))
+        }
+        let blankStore = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: blank,
+                                   attachmentStore: NativeAttachmentStore(directory: apart.appendingPathComponent("read")), artifactPersistenceEnabled: false)
+        let blankOutcome = await NativeToolEvalLibraryRevision.revise(blankStore, repository: blank, conversationID: blankWork.conversationID, deadline: .seconds(1))
+        try require(blankOutcome == .unreadable, "library revision: a saved document holding only blank text is not revised")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-revision-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }

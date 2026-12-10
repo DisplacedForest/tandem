@@ -114,6 +114,19 @@ enum SavedRunShotSelftest {
         try check(SavedRunShot.png(chat, scheme: .light)?.isEmpty == false && SavedRunShot.png(shelf, scheme: .light)?.isEmpty == false,
                   "both pictures can be drawn")
         try check(bytes(kept) == before, "drawing a kept run leaves it unchanged")
+        let locked = files.appendingPathComponent(revision.fileName)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path) }
+        for view in [SavedRunShot.chat, SavedRunShot.library] {
+            do {
+                let drawn = try SavedRunShot.prepare(SavedRunShot.Request(view: view, stores: [kept.path], conversation: nil, pane: true))
+                try? FileManager.default.removeItem(at: drawn.scratch)
+                throw Failure(description: "Saved run pictures: \(view) was drawn with a Library file it couldn't read")
+            } catch let refused as SavedRunShot.Refused {
+                try check(refused.description.contains("couldn't be read, so no picture was drawn"), "a Library file that can't be read refuses the picture: \(refused.description)")
+            }
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path)
         let bare = try fixture(in: folder.appendingPathComponent("kept-bare", isDirectory: true), named: "eval.sqlite")
         defer { try? bare.repository.database.close() }
         guard let plain = NativeToolEvalKeptStore.keep(bare.repository, case: "no-library", run: 1, in: keepFolder) else {

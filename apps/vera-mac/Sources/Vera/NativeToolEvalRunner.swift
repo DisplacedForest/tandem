@@ -1185,6 +1185,10 @@ enum NativeToolEvalRunner {
         return NativeTaskConfiguration(settings: { frozen }, savedTemplate: { template }, generationOptions: options, credential: { _ in key })
     }
 
+    static func history(_ sandbox: NativeToolEvalSandbox) throws -> LocalChatRepository {
+        try LocalChatRepository(url: sandbox.database, artifactDirectory: sandbox.artifacts, projectsDirectory: sandbox.projects)
+    }
+
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, services: NativeMCPManager? = nil) -> ChatStore {
         let config = driver.config(for: evalCase)
@@ -1278,7 +1282,7 @@ enum NativeToolEvalRunner {
         defer { sandbox.remove() }
         let repository: LocalChatRepository
         do {
-            repository = try LocalChatRepository(url: sandbox.database, artifactDirectory: sandbox.artifacts, projectsDirectory: sandbox.projects)
+            repository = try history(sandbox)
         } catch {
             observation.setupError = "the sandbox history could not open"
             return observation
@@ -1389,6 +1393,7 @@ enum NativeToolEvalRunner {
         var (settled, answered) = await settle(sent.turn, sent.reply, answer: evalCase.answer)
 
         var revisionUnsent = false
+        var revisionUnreadable = false
         followUps: for followUp in evalCase.followUps {
             if followUp.revisesLibrary && !driver.waitsForDelivery { continue }
             var earlier = NativeToolEvalObservation()
@@ -1420,8 +1425,8 @@ enum NativeToolEvalRunner {
                     observation.setupError = "the follow-up message could not be sent"
                     return observation
                 case .unreadable:
-                    observation.setupError = "the saved document could not be read, so it was not revised"
-                    return observation
+                    revisionUnreadable = true
+                    break followUps
                 }
             } else {
                 guard let next = send(followUp.said) else {
@@ -1454,6 +1459,7 @@ enum NativeToolEvalRunner {
             }
         }
         if revisionUnsent { observation.workSettled = false }
+        observation.libraryUnreadable = revisionUnreadable
         observation.permissionChecks = NativeToolEvalPermissionCheck.entries(store.permissionCheckSink)
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
@@ -1904,11 +1910,13 @@ enum NativeToolEval {
         }
         let only = NativeToolEvalCases.onlyLine(picks)
         if let only { print("tool-eval: " + only) }
-        let cases = picking.cases.map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
-        if let refused = NativeToolEvalLibraryRevision.refusal(cases, stopping: NativeToolEvalStopPartway.sections) {
+        let stopped = NativeToolEvalLibraryRevision.stopping(picking.cases, picked: picks, stopping: NativeToolEvalStopPartway.sections)
+        if let refused = stopped.refusal {
             print("tool-eval: " + refused)
             return 2
         }
+        if let line = stopped.line { print("tool-eval: " + line) }
+        let cases = stopped.cases.map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
         let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder) : driver
         if forced {
             print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")
