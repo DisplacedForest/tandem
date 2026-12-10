@@ -126,7 +126,8 @@ enum NativeTaskStartTimeoutSelftest {
 
     static func call(_ harness: Harness, _ objective: String, position: Int, title: String? = nil,
                      repeats: NativeToolRepeatSink = NativeToolRepeatSink()) async throws -> NativeJSONValue {
-        var given: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective)]
+        var given: [String: NativeJSONValue] = ["worker_type": .string("general"), "objective": .string(objective),
+                                                NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]
         if let title { given["title"] = .string(title) }
         let arguments = given
         return try await NativeToolCallContext.$repeats.withValue(repeats) { try await NativeToolCallContext.$activityID.withValue("call-\(position)") { try await NativeToolCallContext.$otherToolRan.withValue(false) {
