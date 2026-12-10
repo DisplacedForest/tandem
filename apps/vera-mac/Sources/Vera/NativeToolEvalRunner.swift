@@ -1266,6 +1266,9 @@ enum NativeToolEvalRunner {
         if NativeToolEvalScheduled.groups.contains(evalCase.group) {
             return await NativeToolEvalScheduled.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
+        if evalCase.group == .replyStates {
+            return await NativeToolEvalReplyStates.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
@@ -1366,7 +1369,7 @@ enum NativeToolEvalRunner {
         let roots = observation.sharedRoots
         func settle(_ turnID: UUID, _ replyID: UUID, answer: NativeCardChoiceKind?) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
             var answered: [String: NativeToolEvalCards] = [:]
-            let settled = await wait(driver.turnDeadline) {
+            let settled = await wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
                 for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                     let approve = NativeToolEvalJudge.approves(evalCase, name: request.name, request: request.request, roots: roots)
                     let decision = answer ?? (approve ? .allowOnce : .decline)
@@ -1804,6 +1807,10 @@ enum NativeToolEval {
             return 2
         }
         if let refused = NativeToolEvalStopPartway.choose(arguments) {
+            print("tool-eval: " + refused)
+            return 2
+        }
+        if let refused = NativeToolEvalStopReply.choose(arguments) {
             print("tool-eval: " + refused)
             return 2
         }

@@ -257,7 +257,8 @@ extension ChatStore {
         let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
         guard usable, turnOwned(gate.turn),
               ChatStore.fittedChange(work, said: gate.said, carried: trial,
-                                    refusals: refusals, profile: profile, engine: engine) != nil else {
+                                    refusals: refusals, profile: profile, engine: engine,
+                                    inReply: old.request.dot?.inReply == true) != nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
         let change = NativeTaskPendingChange(work: work, said: gate.said, origin: origin, refusals: refusals)
@@ -326,7 +327,8 @@ extension ChatStore {
             guard usable, !dotProfile.isPaused else { continue }
             let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
             guard let request = ChatStore.fittedChange(change.work, said: change.said, carried: carried,
-                                                       refusals: change.refusals, profile: profile, engine: engine)?.request else {
+                                                       refusals: change.refusals, profile: profile, engine: engine,
+                                                       inReply: old.request.dot?.inReply == true)?.request else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart
                 reloadNativeTaskReferences()

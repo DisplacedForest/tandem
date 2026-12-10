@@ -167,7 +167,7 @@ final class NativeTurnAuthorityTransport: NativeChatTransport, @unchecked Sendab
                 } else if messages.last?.role == "user" {
                     let objective = current.contains("Mars") ? "Research Mars ice" : "Research lunar ice from NASA sources"
                     let arguments = try! NativeToolLoop.serializedResult(.object(["worker_type": .string("research"),
-                        "objective": .string(objective), "deliverables": .array([.string("Three findings with links")])]))
+                        "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument), "deliverables": .array([.string("Three findings with links")])]))
                     continuation.yield(.init(content: "", toolCalls: [.init(id: UUID().uuidString, name: NativeTaskTools.toolName,
                         arguments: arguments)], finishReason: "tool_calls"))
                 } else {

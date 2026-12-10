@@ -1897,6 +1897,21 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    func nameSchedule(_ id: String) {
+        guard generatesConversationTitles, let transport = nativeTransport, let model = nativeConfig?.model, !model.isEmpty,
+              let store = nativeScheduleStore, let schedule = try? store.get(id) else { return }
+        let first = schedule.title
+        guard first == ScheduleEditor.name(from: schedule.instruction) else { return }
+        let timeout = titleGenerationTimeout
+        Task {
+            guard let title = await ConversationTitleGenerator.generate(transport: transport, model: model, user: schedule.instruction, assistant: "", timeout: timeout),
+                  var current = try? store.get(id), current.title == first else { return }
+            current.title = title
+            guard (try? store.save(current)) != nil else { return }
+            self.reloadSchedules()
+        }
+    }
+
     func toggleMemoryExclusion(_ id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].memoryExcluded.toggle()
