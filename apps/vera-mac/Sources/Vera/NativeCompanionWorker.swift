@@ -140,6 +140,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     private func withoutTracking() -> NativeCompanionCheckpoint {
         var plain = self
         plain.earlierUndone = nil
+        plain.steps = nil
         for index in plain.effects.indices {
             plain.effects[index].action = nil
             plain.effects[index].settled = nil

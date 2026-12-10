@@ -222,7 +222,8 @@ enum NativeToolEvalHome {
 
     @MainActor
     static func connect(environment: [String: String] = ProcessInfo.processInfo.environment) async -> NativeMCPManager? {
-        guard let address = environment[addressSetting], let file = environment[tokenSetting], let server = server(address: address),
+        guard let address = environment[addressSetting]?.trimmingCharacters(in: .whitespacesAndNewlines), let file = environment[tokenSetting],
+              let server = server(address: address),
               let token = try? String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
         let manager = NativeMCPManager(servers: [server], enabled: [server.toolID(readTool)])
         await manager.connect(server.id, token: token)

@@ -24,7 +24,7 @@ enum ScheduledRunChatSelftest {
     static func steps() throws {
         let require = NativeTaskFixture.require
         let drive = NativeRunStep.made(tool("mcp_drive", "Google Drive: Get document", service: "Google Drive"), ["title": .string("Purchasing workflow")])
-        try require(drive == NativeRunStep(tool: "mcp_drive", line: "Get document", service: "Google Drive", subject: "Purchasing workflow")
+        try require(drive.tool == "mcp_drive" && drive.line == "Get document" && drive.service == "Google Drive" && drive.subject == "Purchasing workflow"
                     && drive.shown == "Get document \"Purchasing workflow\"",
                     "A service step keeps its short line and its service, without the service name in front: \(drive)")
         let search = NativeRunStep.made(tool(NativeWebTools.searchToolID, "Search the web"), ["query": .string("frost dates")])
@@ -41,6 +41,13 @@ enum ScheduledRunChatSelftest {
         let round = try JSONDecoder().decode(NativeTaskCheckpoint.self, from: try JSONEncoder().encode(companion))
         try require(round.steps == [drive], "Steps the work records reach the saved state the app reads")
 
+        let count = { (item: String) in NativeRunStep.made(tool("mcp_shed", "Garden shed: Count stock", service: "Garden shed"), ["item": .string(item)]) }
+        let counted = ScheduledRunSteps.grouped([count("seed-trays"), count("plant-labels"), count("plant-labels")]).map(ScheduledRunSteps.line)
+        try require(counted == ["Count stock \"seed-trays\"", "Count stock \"plant-labels\" \u{00B7} 2 calls"],
+                    "Calls merge only when they are the same call, and a lone value is the subject: \(counted)")
+        let paged = { (page: Double) in NativeRunStep.made(tool("mcp_shop", "Shopify: GraphQL Query", service: "Shopify"), ["page": .number(page), "first": .number(5)]) }
+        try require(ScheduledRunSteps.grouped([paged(1), paged(2)]).count == 2 && ScheduledRunSteps.grouped([paged(1), paged(1)]).count == 1,
+                    "Two calls with different arguments and nothing to quote stay apart")
         let shop = NativeRunStep(tool: "mcp_shop", line: "GraphQL Query", service: "Shopify")
         let rows = ScheduledRunSteps.grouped([drive, shop, shop, drive, command])
         try require(rows.map(ScheduledRunSteps.line) == ["Get document \"Purchasing workflow\"", "GraphQL Query \u{00B7} 2 calls",

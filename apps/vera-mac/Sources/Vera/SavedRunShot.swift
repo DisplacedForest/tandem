@@ -397,6 +397,7 @@ enum SavedRunShot {
                             height: size.height, transcript: saved.messages, width: size.width)
         let content = AnyView(shot
             .environment(\.scheduledStepsShown, request.steps)
+            .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
             .environment(\.renderSafe, true)
             .environmentObject(store)
             .environmentObject(config)

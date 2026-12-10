@@ -479,6 +479,7 @@ struct ChatPane: View {
                 Color.clear.frame(height: 1).id("bottom")
             }
             .scrollTargetLayout()
+            .environment(\.scheduleChat, convo.originType == ChatStore.scheduleOriginType)
             .padding(.horizontal, 28)
             .padding(.top, showsNotice ? 22 : ConversationTopBarMetrics.transcriptTop)
             .padding(.bottom, 26)
@@ -977,6 +978,7 @@ struct MessageRow: View {
     @EnvironmentObject private var store: ChatStore
     @Environment(\.revealPane) private var revealPane
     @Environment(\.scheduledStepsShown) private var shownSteps
+    @Environment(\.scheduleChat) private var scheduleChat
     let message: Message
     var nativeActions = true
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
@@ -1007,7 +1009,7 @@ struct MessageRow: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     switch ScheduledRunHeader.kind(companionThread: companionThread, ranAt: resultRanAt,
-                                                   worked: companionThread || store.selected?.originType != ChatStore.scheduleOriginType ? nil : store.scheduledResultWorked(message)) {
+                                                   worked: companionThread || !scheduleChat ? nil : store.scheduledResultWorked(message)) {
                     case .ran(let date): ScheduledRunTimeLine(date: date)
                     case .worked(let seconds):
                         ScheduledRunWorkedLine(seconds: seconds, steps: store.scheduledResultSteps(message), icon: { store.scheduledStepIcon($0) },

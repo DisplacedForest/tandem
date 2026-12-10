@@ -108,8 +108,8 @@ extension NativeToolEval {
         let steps = references.compactMap { $0.snapshot?.checkpoint.steps }.first { !$0.isEmpty } ?? []
         try require(steps.count == 2 && steps.allSatisfy { $0.service == S.service && $0.line == "Count stock" && $0.tool == NativeToolEvalService.toolID },
                     "scheduled: the run kept both of its reads as steps of its service: \(steps)")
-        try require(ScheduledRunSteps.grouped(steps).map(ScheduledRunSteps.line) == ["Count stock \u{00B7} 2 calls"]
+        try require(ScheduledRunSteps.grouped(steps).map(ScheduledRunSteps.line) == ["Count stock \"seed-trays\"", "Count stock \"plant-labels\""]
                     && ScheduledRunSteps.summary(steps) == "Used \(S.service) integration",
-                    "scheduled: the steps read as one merged line under the service's summary")
+                    "scheduled: two different reads stay two lines, each with what it read, under the service's summary: \(ScheduledRunSteps.grouped(steps).map(ScheduledRunSteps.line))")
     }
 }

@@ -322,3 +322,14 @@ extension EnvironmentValues {
         set { self[ScheduledStepsShownKey.self] = newValue }
     }
 }
+
+private struct ScheduleChatKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var scheduleChat: Bool {
+        get { self[ScheduleChatKey.self] }
+        set { self[ScheduleChatKey.self] = newValue }
+    }
+}

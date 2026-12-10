@@ -120,6 +120,7 @@ enum CompanionPromiseCarryOnFixture {
         try require(saved.count == 1 && saved[0].request.dot?.assignment == research
                     && answer.toolActivities.contains { $0.toolID == NativeTaskTools.toolID },
                     "Two promises with no call: the app starts the work from the person's own message, once: \(saved.count) \(answer.toolActivities.map { ($0.state, $0.result ?? "") }) \(answer.text)")
+        try require(!answer.text.contains(NativeCompanionPromise.nothingDone), "It no longer says nothing started: \(answer.text)")
         try require(turns(harness).count == 3 && judgeCount(harness) == 2,
                     "One extra turn, then the app's start, then the reply about it: \(turns(harness).count) \(judgeCount(harness))")
         let before = turns(harness).count
