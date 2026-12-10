@@ -349,7 +349,7 @@ struct ShotView: View {
     // Demo messages for the chat screenshot — includes a Vera structured-question card.
     var shotMessages: [Message] {
         if let cardChat { return cardChat.messages }
-        if let transcript { return transcript.filter(TranscriptVisibility.shows) }
+        if let transcript { return transcript.filter { TranscriptVisibility.shows($0, in: store.selected) } }
         if dotHeader || companionPanel != nil || store.openWorkDocument != nil { return store.selected?.messages ?? [] }
         if schedule { return scheduleMessages }
         if command { return commandMessages }

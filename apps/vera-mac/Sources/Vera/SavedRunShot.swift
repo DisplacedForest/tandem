@@ -14,6 +14,9 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let stepsFlag = "--steps"
+    static let heightFlag = "--height"
+    static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
     struct Refused: Error, CustomStringConvertible {
@@ -31,11 +34,15 @@ enum SavedRunShot {
         let stores: [String]
         let conversation: String?
         let pane: Bool
+        var steps = 0
+        var height: CGFloat? = nil
     }
 
     struct Saved {
         let conversation: Conversation?
         let references: [NativeTaskReference]
+        var runStarts: [String: Date] = [:]
+        var runEnds: [String: Date] = [:]
     }
 
     struct Prepared {
@@ -163,7 +170,21 @@ enum SavedRunShot {
             sources.append(source)
         }
         let conversation = NativeToolEval.value(conversationFlag, in: arguments).flatMap { $0.isEmpty ? nil : $0 }
-        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag))
+        var steps = 0
+        if arguments.contains(stepsFlag) {
+            guard let raw = NativeToolEval.value(stepsFlag, in: arguments), let shown = stepsShown[raw] else {
+                throw Refused(description: "\(stepsFlag) takes summary or list.")
+            }
+            steps = shown
+        }
+        var height: CGFloat?
+        if arguments.contains(heightFlag) {
+            guard let raw = NativeToolEval.value(heightFlag, in: arguments), let points = Double(raw), points.isFinite, points > 0 else {
+                throw Refused(description: "Pass \(heightFlag) with the picture's height in points.")
+            }
+            height = CGFloat(points)
+        }
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height)
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -252,7 +273,9 @@ enum SavedRunShot {
                 throw Refused(description: "The saved run in \(path) has no conversation \(id), so no picture was drawn.")
             }
             conversation.messages = try repository.messages(conversationID: id)
-            return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id))
+            let schedules = NativeScheduleStore(database: repository.database)
+            return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id),
+                         runStarts: (try? schedules.runStarts()) ?? [:], runEnds: (try? schedules.runEnds()) ?? [:])
         } catch let refused as Refused {
             throw refused
         } catch {
@@ -334,11 +357,13 @@ enum SavedRunShot {
         }
         let references = loaded.references
         store.nativeTaskReferences = references
+        store.scheduleRunStarts = loaded.runStarts
+        store.scheduleRunEnds = loaded.runEnds
         if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
         let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
         if request.view == chat {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
-                                                    updatedAt: saved.updatedAt), at: 0)
+                                                    updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
             store.section = .chat
         } else {
             store.dotProfile = NativeDotProfile(state: .active, setupCompleted: true)
@@ -363,7 +388,7 @@ enum SavedRunShot {
             return Prepared(store: store, content: content, size: size, scratch: scratch)
         }
         let wide = store.openWorkDocument != nil
-        let size = CGSize(width: wide ? 1400 : 1180, height: request.view == chat ? 860 : 1040)
+        let size = CGSize(width: wide ? 1400 : 1180, height: request.height ?? (request.view == chat ? 860 : 1040))
         let panel = request.view == companion && !wide
             ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                            rules: store.companionRulesSummary, activity: [], results: [])
@@ -371,6 +396,8 @@ enum SavedRunShot {
         let shot = ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
                             height: size.height, transcript: saved.messages, width: size.width)
         let content = AnyView(shot
+            .environment(\.scheduledStepsShown, request.steps)
+            .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
             .environment(\.renderSafe, true)
             .environmentObject(store)
             .environmentObject(config)
