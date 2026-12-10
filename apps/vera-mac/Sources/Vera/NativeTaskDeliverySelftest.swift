@@ -222,8 +222,13 @@ enum NativeTaskDeliverySelftest {
                 _ = try repository.deliverTaskMessages(id: work.reference.id)
             }
             let results = try delivered(repository, work.conversationID).filter { $0.contentType == .deliveredResult }
-            try require(!hasCard(try replyMessage(repository, work)) && results.count == 1 && results.first?.delivery?.finished == !failing,
-                        "When work \(failing ? "fails" : "finishes") the card goes and the result message is there once: \(results.count)")
+            let kept = card(try replyMessage(repository, work))
+            try require((failing ? kept?.status == .failed : kept == nil) && results.count == 1 && results.first?.delivery?.finished == !failing,
+                        "When work \(failing ? "fails its card stays where it was, now failed," : "finishes its card goes") and the result message is there once: \(results.count)")
+            if failing {
+                try require(results.first?.text == "" && results.first.map(TranscriptVisibility.shows) == false,
+                            "Failed work in an ordinary chat gets no bubble in place of its card")
+            }
         }
     }
 
@@ -886,26 +891,41 @@ enum NativeTaskDeliverySelftest {
     static func failed() throws {
         let repository = try memoryRepository()
         let work = try work(repository)
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running", checkpoint: ["sources": [sources[0], sources[1]]]))
+        try require(card(try replyMessage(repository, work))?.status == .working, "Running research shows its card on the reply that started it")
         let failure = try snapshot(work.reference, remote: work.remote, state: "failed",
             checkpoint: ["failure_reason": "request_limit", "sources": [sources[0], sources[1]]])
         _ = try save(repository, work, failure)
         let posted = try repository.deliverTaskMessages(id: work.reference.id)
-        let text = posted.first?.message.text ?? ""
-        let honest = text.hasPrefix("I couldn't finish looking into quiet reading spaces. Here's what I'd read so far:") && text.contains("[Boston Public Library](")
-        let noLimit = !text.lowercased().contains("limit") && posted.first?.message.delivery?.finished == false
-        try require(posted.count == 1 && honest && noLimit, "Failed research says it couldn't finish and lists what it read: \(text)")
+        let message = posted.first?.message
+        let unseen = message?.delivery?.unseen ?? ""
+        try require(posted.count == 1 && message?.text == "" && message.map(TranscriptVisibility.shows) == false && message?.delivery?.finished == false,
+                    "Failed research writes no words of its own and leaves no bubble: \(message?.text ?? "none")")
+        try require(unseen == "Research couldn't finish. The gathered sources are saved.\n\n" + NativeTaskDelivery.savedSourcesLabel
+                    + "\n- Boston Public Library: https://www.bpl.org/locations/central/\n- Seattle Public Library: https://www.spl.org/hours-and-locations/central-library"
+                    && !unseen.lowercased().contains("limit"),
+                    "The outcome and the saved sources ride along for the model only: \(unseen)")
+        let heard = message.map { NativeTurnHistoryMessage($0).text } ?? ""
+        try require(heard.hasPrefix(NativeTaskDelivery.modelLead) && heard.hasSuffix(NativeTaskDelivery.modelTail)
+                    && heard.contains("Research couldn't finish. The gathered sources are saved.") && heard.contains(NativeTaskDelivery.savedSourcesLabel)
+                    && heard.contains("Boston Public Library"),
+                    "The hidden message reaches the model through the usual wrapper: \(heard)")
+        let kept = card(try replyMessage(repository, work))
+        try require(kept?.status == .failed && kept?.statusTitle == "Couldn't finish" && kept?.sources.count == 2,
+                    "The card stays where the work started, now failed, with its sources: \(kept?.statusTitle ?? "none")")
         let bare = try memoryRepository()
         let plain = try self.work(bare)
         _ = try save(bare, plain, try snapshot(plain.reference, remote: plain.remote, state: "failed"))
-        try require(try bare.deliverTaskMessages(id: plain.reference.id).first?.message.text == "I couldn't finish looking into quiet reading spaces.",
-                    "Failed research with nothing read says only that it couldn't finish")
+        let bareMessage = try bare.deliverTaskMessages(id: plain.reference.id).first?.message
+        try require(bareMessage?.text == "" && bareMessage?.delivery?.unseen == "Research couldn't finish.",
+                    "Failed research with nothing read tells the model only that it couldn't finish")
         let roomy = try memoryRepository()
         let short = try self.work(roomy)
         let opening = "I ran out of room to keep reading before I finished. Here's what I found so far."
         _ = try save(roomy, short, try research(short, report: opening + "\n\n- Bates Hall is a quiet reading room. [1]"))
-        let kept = try roomy.deliverTaskMessages(id: short.reference.id).first?.message.text ?? ""
-        let occurrences = kept.components(separatedBy: "I ran out of room").count - 1
-        try require(kept.hasPrefix(opening) && occurrences == 1 && !kept.contains("**Quiet reading spaces**"),
+        let arrived = try roomy.deliverTaskMessages(id: short.reference.id).first?.message.text ?? ""
+        let occurrences = arrived.components(separatedBy: "I ran out of room").count - 1
+        try require(arrived.hasPrefix(opening) && occurrences == 1 && !arrived.contains("**Quiet reading spaces**"),
                     "A result that opens with its own ran-out-of-room sentence arrives as it is")
     }
 
@@ -1514,8 +1534,8 @@ enum NativeTaskDeliverySelftest {
         let snapshotText = { (state: String, checkpoint: [String: Any]) -> String in
             let repository = try memoryRepository()
             let work = try work(repository)
-            return NativeTaskDelivery.failureText(snapshot: try snapshot(work.reference, remote: work.remote, state: state, checkpoint: checkpoint),
-                                                  workerType: "research", subject: "Quiet reading spaces")
+            let made = try snapshot(work.reference, remote: work.remote, state: state, checkpoint: checkpoint)
+            return NativeTaskDelivery.resultMessage(reference: work.reference, snapshot: made, scheduled: false)?.delivery?.unseen ?? ""
         }
         var strings = [
             try snapshotText("failed", [:]),

@@ -305,9 +305,8 @@ extension SelfTest {
         _ = try capped.create()
         let limited = try await capped.runUntilSettled(400)
         let limitReport = try capped.result(limited)
-        try require(limited.state == .completed && (limitReport["report"] as? String ?? "").hasPrefix(NativeCompanionWorker.outOfRoomFallback),
-                    "Running out of room writes the name-free report: \(limitReport["report"] as? String ?? "")")
-        reports["limit"] = limitReport
+        try require(limited.state == .failed && (limitReport["report"] as? String) == "",
+                    "Running out of room with nothing written leaves the report empty and the work unfinished: \(limited.state) \(limitReport["report"] as? String ?? "")")
 
         let blindScript: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion = { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty

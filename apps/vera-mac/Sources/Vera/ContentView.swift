@@ -1041,6 +1041,10 @@ struct MessageRow: View {
                     case .none: EmptyView()
                     }
                     AssistantBody(message: drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    if scheduleChat, !companionThread, let outcome = store.scheduledResultOutcome(message) {
+                        Label { Text(outcome.title) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                            .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                    }
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
                         switch NativeToolActivityPresentation.forActivity(activity) {

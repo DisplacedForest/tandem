@@ -220,6 +220,15 @@ extension ChatStore {
         return reference.snapshot?.checkpoint.steps ?? []
     }
 
+    func scheduledResultOutcome(_ message: Message) -> NativeScheduleOutcome? {
+        guard let delivery = message.delivery, delivery.kind == NativeDeliveredMessage.result,
+              !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let id = delivery.referenceID.lowercased()
+        guard let run = scheduleRuns.values.flatMap({ $0 }).first(where: { $0.taskReferenceID?.lowercased() == id }),
+              run.outcome.isSettled, run.outcome != .completed else { return nil }
+        return run.outcome
+    }
+
     func scheduledStepIcon(_ service: String?) -> String? {
         guard let service else { return nil }
         let entries = (try? IntegrationsCatalogue.loaded.get())?.entries ?? []

@@ -2,10 +2,11 @@ import Foundation
 
 @MainActor
 enum NativeTaskDeliveryShot {
-    static let ranViews: Set<String> = ["result-ran-finished", "result-ran-failed", "result-ran-asked"]
+    static let ranViews: Set<String> = ["result-ran-finished", "result-ran-failed", "result-ran-asked", "result-ran-promise"]
     static let cardViews: Set<String> = ["result-chat-running", "result-chat-stopped"]
-    static let views: Set<String> = Set(["result-message", "result-lines", "result-failed", "result-scheduled",
-                                         "result-document", "result-chat", "result-two-at-once"]).union(ranViews).union(cardViews)
+    static let failedViews: Set<String> = ["result-failed", "result-failed-overview", "result-failed-detail", "result-chat-failed"]
+    static let views: Set<String> = Set(["result-message", "result-lines", "result-scheduled",
+                                         "result-document", "result-chat", "result-two-at-once"]).union(ranViews).union(cardViews).union(failedViews)
 
     static let request = "Research how three public libraries provide quiet reading spaces. Use their official websites and produce a short comparison with source links, titled Quiet reading spaces. Do not contact anyone, create schedules, or save preferences."
     static let reply = "I'll compare quiet reading spaces at three public libraries using their official websites."
@@ -51,24 +52,6 @@ enum NativeTaskDeliveryShot {
             let second = NativeTaskDelivery.lineMessage(referenceID: UUID(),
                 text: "Chicago's Winter Garden allows quiet discussion, so I'm noting that it isn't strictly silent.", now: start.addingTimeInterval(200))
             return [ask, answer, first, second] + [delivered(research, at: start.addingTimeInterval(320))].compactMap { $0 }
-        case "result-failed":
-            let failed = try? OngoingWorkFixture.reference(conversationID: conversationID, title: "Quiet reading spaces", state: "failed")
-            let pages = sources.prefix(2).compactMap { source -> NativeTaskSource? in
-                guard let n = source["n"] as? Int, let title = source["title"] as? String, let url = source["url"] as? String else { return nil }
-                return NativeTaskSource(n: n, title: title, url: url)
-            }
-            let text = failed?.snapshot.map { snapshot -> String in
-                let checkpoint = try? JSONDecoder().decode(NativeTaskCheckpoint.self,
-                    from: NativeTaskClient.canonical(["sources": pages.map { ["n": $0.n, "title": $0.title, "url": $0.url] }]))
-                let withPages = checkpoint.map { NativeTaskSnapshot(id: snapshot.id, workerType: snapshot.workerType, payload: snapshot.payload,
-                    state: .failed, checkpoint: $0, result: nil, decision: nil, cancelRequested: false, generation: 1, updatedAt: 1) } ?? snapshot
-                return NativeTaskDelivery.failureText(snapshot: withPages, workerType: "research", subject: "Quiet reading spaces")
-            } ?? "I couldn't finish this."
-            var message = NativeTaskDelivery.lineMessage(referenceID: UUID(), text: text, now: start.addingTimeInterval(300))
-            message.contentType = .deliveredResult
-            message.delivery = NativeDeliveredMessage(referenceID: UUID().uuidString, kind: NativeDeliveredMessage.result,
-                                                      title: "Quiet reading spaces", finished: false)
-            return [ask, answer, message]
         case "result-two-at-once":
             let hoursAsk = Message(role: .user, text: "Which of those libraries stay open late on weeknights? Check their official hours.", createdAt: start.addingTimeInterval(20))
             let hoursReply = Message(role: .assistant, text: "I'll check which of the three libraries stay open late on weeknights.", createdAt: start.addingTimeInterval(24))
@@ -101,7 +84,44 @@ enum NativeTaskDeliveryShot {
         }
     }
 
+    static func failedWork(conversationID: String) -> NativeTaskReference? {
+        try? OngoingWorkFixture.reference(conversationID: conversationID, title: "Quiet reading spaces", workerType: "companion", state: "failed",
+            result: ["kind": "companion_report", "query": "Quiet reading spaces", "title": "Quiet reading spaces", "report": "", "summary": "",
+                     "sources": sources, "shape": NativeCompanionShape.answer],
+            checkpoint: ["failure_reason": NativeDSHWorker.notFinishedReason])
+    }
+
+    static func seedFailed(_ store: ChatStore, view: String) -> AppSection {
+        let chat = view == "result-chat-failed"
+        let id: String
+        if chat {
+            id = "delivery-shot-chat"
+            store.conversations.insert(Conversation(id: id, title: "Quiet reading spaces", messages: [], updatedAt: Date()), at: 0)
+            store.selectedID = id
+        } else {
+            NativeDotShotFixture.populate(store, paused: false, setupCompleted: true)
+            id = store.veraThreadID ?? ""
+        }
+        guard let index = store.conversations.firstIndex(where: { $0.id == id }), let reference = failedWork(conversationID: id),
+              let snapshot = reference.snapshot else { return chat ? .chat : .vera }
+        let start = Date(timeIntervalSince1970: 1_762_950_000)
+        let ask = Message(id: reference.origin.userMessageID, role: .user, text: request, createdAt: start)
+        var answer = Message(id: reference.origin.assistantMessageID, role: .assistant, text: reply, createdAt: start.addingTimeInterval(4))
+        if NativeTaskDelivery.showsCard(reference: reference, snapshot: snapshot, ordinaryChat: chat, shownBefore: chat, startedHere: chat),
+           let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot) {
+            answer.displayBlocks = [.taskCard(display.card)]
+        }
+        let result = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false, now: start.addingTimeInterval(300))
+        store.conversations[index].messages = [ask, answer] + [result].compactMap { $0 }
+        store.nativeTaskEngine.set(OngoingWorkFixture.engineBase)
+        store.nativeTaskReferences = [reference]
+        if let result { store.nativeTaskResultDeliveries[reference.id] = result.id }
+        store.section = chat ? .chat : .vera
+        return store.section
+    }
+
     static func seed(_ store: ChatStore, view: String) -> AppSection {
+        if failedViews.contains(view) { return seedFailed(store, view: view) }
         if ranViews.contains(view) { return NativeScheduledRunShot.seed(store, view: view) }
         if view == "result-chat" || cardViews.contains(view) {
             let id = "delivery-shot-chat"

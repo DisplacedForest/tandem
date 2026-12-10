@@ -72,10 +72,6 @@ enum NativeDSHWorker {
         return try NativeCompanionWorker.fail(&checkpoint, code: "worker_error", message: failureMessages[reason] ?? stoppedMessage)
     }
 
-    static func notFinishedLine(_ effects: [NativeCompanionEffectNote]) -> String {
-        NativeCompanionWorker.notRunLine(effects) ?? NativeCompanionWorker.stoppedShortFallback
-    }
-
     static func unfinished(_ result: NativeTaskStepResult) throws -> NativeTaskStepResult {
         guard result.state == .completed else { return result }
         var checkpoint = try restored(result.checkpoint)
@@ -84,13 +80,13 @@ enum NativeDSHWorker {
         changed.state = .failed
         changed.event = "failed"
         changed.checkpoint = try checkpoint.encoded()
-        changed.data = try NativeTaskStore.canonical(["message": notFinishedLine(checkpoint.effects), "reason": "worker_error"])
+        changed.data = try NativeTaskStore.canonical(["message": NativeTaskProjection.couldNotFinish, "reason": "worker_error"])
         return changed
     }
 
     static func close(_ run: NativeCompanionRun, _ checkpoint: inout NativeCompanionCheckpoint, text: String, correction: String? = nil) async throws -> NativeTaskStepResult {
         do {
-            return try unfinished(try await run.conclude(&checkpoint, text: text, correction: correction))
+            return try unfinished(try await run.conclude(&checkpoint, text: text, correction: correction, notices: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         } catch let failure as NativeDSHFailure {
             return try failed(&checkpoint, failure)
         }
@@ -318,10 +314,10 @@ enum NativeDSHWorker {
                 data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this work."]))
         } catch let failure as NativeTaskGenerationFailure {
             if checkpoint.finishing == true, NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
-                return try await close(run, &checkpoint, text: NativeCompanionWorker.unfinishedReport(checkpoint))
+                return try await close(run, &checkpoint, text: "")
             }
             if checkpoint.finishing == true, NativeTaskWorkerFailures.unusableReplyCodes.contains(failure.code) {
-                return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
+                return try await close(run, &checkpoint, text: "")
             }
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try NativeCompanionWorker.fail(&checkpoint, code: failure.code,
@@ -337,7 +333,7 @@ enum NativeDSHWorker {
             return try NativeCompanionWorker.decide(checkpoint, NativeTaskWorkerFailures.retryPrompt(NativeTaskWorkerFailures.pauseMessage(failure.code)), ["retry"])
         } catch let failure as NativeDSHFailure {
             if checkpoint.finishing == true, !["unavailable", "report_limit", "output_limit"].contains(failure.code) {
-                return try await close(run, &checkpoint, text: NativeCompanionWorker.fallbackReport(checkpoint))
+                return try await close(run, &checkpoint, text: "")
             }
             return try failed(&checkpoint, failure)
         }

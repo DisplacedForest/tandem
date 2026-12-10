@@ -640,17 +640,18 @@ extension SelfTest {
                 for checkpoint in [[:], progress] {
                     let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: try made("failed", checkpoint: checkpoint), scheduled: scheduled)
                     let carded = !scheduled && workerType == "document" && !checkpoint.isEmpty
-                    try require((message?.text.isEmpty == true) == carded && NativeTaskDeliverySelftest.hasCard(message) == carded,
-                                "Only a document from a chat that wrote sections arrives as its card: \(message?.text ?? "none")")
+                    try require(message?.text.isEmpty == true && NativeTaskDeliverySelftest.hasCard(message) == carded,
+                                "No words are written for a failure, and only a document from a chat that wrote sections arrives as its card: \(message?.text ?? "none")")
                     let delivered = message.map { $0.delivery?.modelWords(shown: $0.text) ?? $0.text } ?? ""
                     if scheduled {
                         try require(!delivered.isEmpty && plain(delivered) && !delivered.lowercased().contains("looking into"),
                                     "A scheduled \(workerType) failure is delivered without a kind of work: \(delivered)")
                     } else {
-                        let opening = workerType == "document" ? "I couldn't finish the check the frost forecast." : "I couldn't finish looking into check the frost forecast."
-                        let tail = checkpoint.isEmpty ? "" : workerType == "document" ? " I'd written 2 of 3 sections."
-                            : " Here's what I'd read so far:\n\n- [Frost outlook](https://example.com/frost)"
-                        try require(delivered == opening + tail, "A \(workerType) failure from a chat is delivered as before: \(delivered)")
+                        let expected = workerType == "document"
+                            ? (checkpoint.isEmpty ? "Writing couldn't finish." : "Writing couldn't finish. Saved 2 sections of 3.")
+                            : (checkpoint.isEmpty ? "Research couldn't finish."
+                               : "Research couldn't finish. The gathered sources are saved.\n\n" + NativeTaskDelivery.savedSourcesLabel + "\n- Frost outlook: https://example.com/frost")
+                        try require(delivered == expected, "A \(workerType) failure from a chat reaches the model as its card's words: \(delivered)")
                     }
                 }
                 for prompt in decisionPrompts {

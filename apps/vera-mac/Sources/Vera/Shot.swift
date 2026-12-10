@@ -148,7 +148,7 @@ enum Shot {
             size = CGSize(width: 520, height: 300)
         } else if view == "companion-states" {
             size = CGSize(width: 900, height: 760)
-        } else if view == "companion-activity-detail" || ["companion-saved-detail", "companion-aside-detail", "companion-going-detail", "companion-changed-detail", "companion-newer-detail"].contains(view) {
+        } else if view == "result-failed-detail" || view == "result-failed-overview" || view == "companion-activity-detail" || ["companion-saved-detail", "companion-aside-detail", "companion-going-detail", "companion-changed-detail", "companion-newer-detail"].contains(view) {
             size = CGSize(width: CompanionProfileMetrics.width + 40, height: 700)
         } else if view == "result-two-at-once" {
             size = CGSize(width: 1180, height: 1380)
@@ -590,6 +590,16 @@ enum Shot {
                     .frame(width: size.width, height: size.height)
                     .background(Theme.bg)
             )
+        } else if view == "result-failed-overview" || view == "result-failed-detail" {
+            _ = NativeTaskDeliveryShot.seed(store, view: view)
+            let model = store.companionOverviewModel()
+            let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
+            content = AnyView(
+                CompanionThreadPanel(fixed: model, selectedID: view == "result-failed-detail" ? model.activity.first?.id : nil)
+                    .environment(\.renderSafe, true).environmentObject(store).environmentObject(config)
+                    .padding(20)
+                    .frame(width: size.width, height: size.height, alignment: .top).background(Theme.bg)
+            )
         } else if NativeTaskDeliveryShot.views.contains(view) {
             let section = NativeTaskDeliveryShot.seed(store, view: view)
             let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
@@ -597,6 +607,7 @@ enum Shot {
                 ShotView(store: store, section: section, dotHeader: false, height: size.height,
                          transcript: store.selected?.messages ?? [], width: size.width)
                     .environment(\.renderSafe, true)
+                    .environment(\.scheduleChat, store.selected?.originType == ChatStore.scheduleOriginType)
                     .environmentObject(store)
                     .environmentObject(config)
                     .frame(width: size.width, height: size.height)

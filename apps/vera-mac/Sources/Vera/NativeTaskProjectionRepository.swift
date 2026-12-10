@@ -225,8 +225,9 @@ extension LocalChatRepository: NativeTaskProjectionRepository {
             let copies = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical)
             let block = "task:" + id.uuidString
             let shownBefore = oldBlocks.contains { $0.id == block }
+            let startedHere = try NativeTaskDelivery.startedInOrdinaryChat(db, reference: reference)
             let shows = settledBefore || NativeTaskDelivery.showsCard(reference: reference, snapshot: canonical, ordinaryChat: ordinaryChat,
-                                                                      shownBefore: shownBefore)
+                                                                      shownBefore: shownBefore, startedHere: startedHere)
             let artifact = settledBefore ? display.artifact : nil
             envelope.reconcile(card: display.card, artifact: artifact)
             if !shows { envelope.displayBlocks.removeAll { $0.id == block } }
