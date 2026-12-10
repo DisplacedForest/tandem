@@ -1266,6 +1266,9 @@ enum NativeToolEvalRunner {
         if NativeToolEvalScheduled.groups.contains(evalCase.group) {
             return await NativeToolEvalScheduled.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
+        if evalCase.group == .replyStates {
+            return await NativeToolEvalReplyStates.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
@@ -1804,6 +1807,10 @@ enum NativeToolEval {
             return 2
         }
         if let refused = NativeToolEvalStopPartway.choose(arguments) {
+            print("tool-eval: " + refused)
+            return 2
+        }
+        if let refused = NativeToolEvalStopReply.choose(arguments) {
             print("tool-eval: " + refused)
             return 2
         }
