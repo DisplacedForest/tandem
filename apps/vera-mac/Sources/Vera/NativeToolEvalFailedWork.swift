@@ -14,15 +14,19 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var expectedText: String? = nil
     var calls = 0
     var judgements: [Bool?] = []
+    var judgeRequests = 0
     var modelReply: String? = nil
 
     var nothingDone: Bool { state == .failed && failureReason == NativeCompanionPromise.nothingDoneReason }
-    var answered: Bool { calls > 0 || judgements.last == .some(true) }
+    var judgeSkipped: Bool { judgeRequests == 0 && judgements.isEmpty }
+    var judgeAnswered: Bool { judgements.count == judgeRequests && judgements.last == .some(true) }
+    var answered: Bool { calls > 0 || judgeSkipped || judgeAnswered }
     var modelEnded: Bool { (state == .completed && answered) || nothingDone }
     var modelWords: String? {
-        guard let words = modelReply?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty,
-              words != NativeCompanionPromise.nothingDone else { return nil }
-        return words
+        guard let reply = modelReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let fitted = NativeCompanionWorker.fittedReport(reply, scalars: reply.unicodeScalars.count)
+        guard !fitted.isEmpty, fitted != NativeCompanionPromise.nothingDone else { return nil }
+        return fitted
     }
     var ownWords: Bool {
         guard let words = modelWords, let shownText else { return false }
@@ -130,6 +134,7 @@ enum NativeToolEvalFailedWork {
         let recorder = NativeToolEvalWorkRecorder()
         let relay = NativeCompanionWorkerRelay()
         relay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
+        relay.modelRequested = { messages in recorder.requested(messages) }
         let environment = relay.environment(database: repository.database)
         let built = driver.workModel(for: evalCase, run: runIndex, sharedFolder: nil).map {
             NativeToolEvalCompanion.scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
@@ -142,6 +147,7 @@ enum NativeToolEvalFailedWork {
         store.ensureVeraThread()
         if built == nil {
             store.companionWorkerRelay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
+            store.companionWorkerRelay.modelRequested = { messages in recorder.requested(messages) }
         } else {
             relay.attach(store)
         }
@@ -221,6 +227,7 @@ enum NativeToolEvalFailedWork {
         }
         seen.calls = recorder.called.count
         seen.judgements = recorder.promiseJudgements
+        seen.judgeRequests = recorder.promiseRequests
         seen.modelReply = recorder.finalReply
         await close()
 

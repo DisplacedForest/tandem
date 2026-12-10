@@ -214,6 +214,7 @@ enum NativeDSHWorker {
         if checkpoint.sources == nil { checkpoint.sources = dot.carried?.sources }
         let modelAttempt = checkpoint.dshAttempt ?? "initial"
         let wrappedModel: NativeCompanionWorker.Model = { phase, attempt, ordinal, messages, tools, choice in
+            environment.modelRequested?(messages)
             let completion = try await model(phase, generationAttempt(attempt, nonce: modelAttempt), ordinal, messages, tools, choice)
             environment.modelObserved?(messages, completion)
             return completion

@@ -769,6 +769,7 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     var replies: [String: String] = [:]
     var rounds: [String: [[NativeChatStreamSnapshot]]] = [:]
     var judged: [String: String] = [:]
+    var worked: [String: String] = [:]
     let workOptions: NativeChatRequestOptions? = nil
 
     var claimReader: any NativeToolEvalClaimReader { NativeToolEvalFixtureClaims(overrides: claims) }
@@ -803,7 +804,10 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let missing: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion = { _ in
             NativeTaskGenerationCompletion.text("This case has no scripted work in the fixture.")
         }
-        let work = script?.work ?? missing
+        var work = script?.work ?? missing
+        if let text = worked[evalCase.id] {
+            work = { _ in NativeTaskGenerationCompletion.text(text) }
+        }
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
         if let judged = judged[evalCase.id] ?? script?.judged { model.judge { NativeTaskGenerationCompletion.text(judged) } }

@@ -340,10 +340,17 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var answers: [String] = []
     private var rulings: [NativeToolEvalRefusalCheck] = []
     private var judgements: [Bool?] = []
+    private var judgeAsks = 0
     private var lastReply: String?
 
     var turns: Int { lock.withLock { turnCount } }
     var promiseJudgements: [Bool?] { lock.withLock { judgements } }
+    var promiseRequests: Int { lock.withLock { judgeAsks } }
+
+    func requested(_ messages: [NativeTaskGenerationMessage]) {
+        guard messages.first?.content == NativeCompanionPromise.judgePrompt else { return }
+        lock.withLock { judgeAsks += 1 }
+    }
     var finalReply: String? { lock.withLock { lastReply } }
     var checks: Int { lock.withLock { checkCount } }
     var called: [String] { lock.withLock { names } }
