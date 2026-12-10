@@ -37,9 +37,21 @@ protocol NativeTaskProjectionRepository: NativeTaskRepository {
     func prepareTaskDecision(id: UUID, decisionID: String, choice: String) throws -> NativeTaskDecisionIntent
     func pendingTaskRetries() throws -> [NativeTaskDecisionIntent]
     func resolveTaskRetry(_ intent: NativeTaskDecisionIntent) throws
+    func taskChangeToken() throws -> [Int64]?
+}
+
+extension NativeTaskProjectionRepository {
+    func taskChangeToken() throws -> [Int64]? { nil }
 }
 
 extension LocalChatRepository: NativeTaskProjectionRepository {
+    func taskChangeToken() throws -> [Int64]? {
+        try database.read { db in
+            [try Int64.fetchOne(db, sql: "PRAGMA data_version") ?? 0,
+             try Int64.fetchOne(db, sql: "SELECT total_changes()") ?? 0]
+        }
+    }
+
     static func migrateTaskDecisionChoices(_ db: Database) throws {
         try db.execute(sql: "ALTER TABLE native_task_retries ADD COLUMN choice TEXT NOT NULL DEFAULT 'retry'")
     }

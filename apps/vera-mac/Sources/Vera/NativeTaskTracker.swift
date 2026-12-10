@@ -22,6 +22,14 @@ actor NativeTaskTracker {
     private var nextStream: ContinuousClock.Instant?
     private var refreshAfter: [String: ContinuousClock.Instant] = [:]
     private var carriedOn: Set<String> = []
+    private var settled: [Int64]?
+    private var quietPasses = 0
+    private var resting = false
+    private var knownReferences: [NativeTaskReference]?
+    private var knownProjections: [UUID: NativeTaskSavedProjection?] = [:]
+    private(set) var fullPasses = 0
+    var isResting: Bool { resting }
+    static let quietLimit = 20
 
     init(repository: any NativeTaskProjectionRepository, client: NativeTaskClient,
          service: NativeTaskHandoffService, transport: NativeTaskEventTransport = .live,
@@ -46,6 +54,21 @@ actor NativeTaskTracker {
         references = [:]
         nextStream = nil
         refreshAfter = [:]
+        settled = nil
+        resting = false
+        forgetSaved()
+    }
+
+    private func forgetSaved() {
+        knownReferences = nil
+        knownProjections = [:]
+    }
+
+    private func saved(_ id: UUID) throws -> NativeTaskSavedProjection? {
+        if let known = knownProjections[id] { return known }
+        let value = try repository.taskProjection(id: id)
+        knownProjections[id] = .some(value)
+        return value
     }
 
     private func configuredEngine() -> NativeTaskEngineIdentity? {
@@ -62,12 +85,32 @@ actor NativeTaskTracker {
         defer { busy = false }
         do {
             if let lease, try !repository.taskStreamIsCurrent(lease) { stop() }
-            let all = try repository.taskReferences(conversationID: nil)
-            for reference in all {
-                let update = try? repository.projectTask(id: reference.id, snapshot: nil, cursor: 0,
-                    connectionNote: try repository.taskProjection(id: reference.id)?.connectionNote,
-                    lease: nil, generation: nil)
-                if let update { await onUpdate([update]) }
+            let token = try repository.taskChangeToken()
+            let full = token == nil || token != settled || quietPasses >= Self.quietLimit
+            if full { forgetSaved() }
+            let all = try knownReferences ?? repository.taskReferences(conversationID: nil)
+            knownReferences = all
+            if full {
+                quietPasses = 0
+                fullPasses += 1
+                var updates: [NativeTaskMessageUpdate] = []
+                for reference in all {
+                    let update = try? repository.projectTask(id: reference.id, snapshot: nil, cursor: 0,
+                        connectionNote: try repository.taskProjection(id: reference.id)?.connectionNote,
+                        lease: nil, generation: nil)
+                    if let update { updates.append(update) }
+                }
+                if !updates.isEmpty { await onUpdate(updates) }
+                if try repository.taskChangeToken() != token { forgetSaved() }
+            } else {
+                quietPasses += 1
+                if resting, lease != nil, lease?.engine == configuredEngine() { return }
+            }
+            resting = false
+            defer {
+                let after = (try? repository.taskChangeToken()) ?? nil
+                if after != token { forgetSaved() }
+                settled = after == token ? after : nil
             }
             guard let engine = configuredEngine() else { stop(); return }
             if lease?.engine != engine {
@@ -77,13 +120,13 @@ actor NativeTaskTracker {
             }
             guard let lease else { return }
             let enrolled = all.filter {
-                $0.engine == engine && $0.remoteTaskID != nil && (try? repository.taskProjection(id: $0.id)) != nil
+                $0.engine == engine && $0.remoteTaskID != nil && (try? saved($0.id)) != nil
             }
             references = Dictionary(uniqueKeysWithValues: enrolled.map { ($0.remoteTaskID!, $0.id) })
             states = states.filter { references[$0.key] != nil }
             for reference in enrolled {
                 let id = reference.remoteTaskID!
-                let cached = try repository.taskProjection(id: reference.id)
+                let cached = try saved(reference.id)
                 if states[id] == nil || cached?.snapshot?.state.isTerminal == true {
                     states[id] = NativeTaskReconciliation(taskID: id, cursor: cached?.cursor ?? 0,
                         terminal: cached?.snapshot?.state.isTerminal == true)
@@ -133,10 +176,13 @@ actor NativeTaskTracker {
                 _ = progress.replaceConnection()
                 batch = nil
             }
-            for intent in try repository.pendingTaskRetries() {
+            let retries = try repository.pendingTaskRetries()
+            for intent in retries {
                 guard current(lease) else { return }
                 await deliverRetry(intent, lease: lease)
             }
+            resting = retries.isEmpty && stream == nil && batch == nil && actions.isEmpty && retryActive.isEmpty
+                && states.values.allSatisfy(\.terminal)
         } catch is CancellationError {
             stop()
         } catch {

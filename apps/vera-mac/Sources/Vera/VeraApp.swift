@@ -35,7 +35,9 @@ struct VeraApp: App {
 
     init() {
         let fixture = NativePiNativeContext.candidate
-        let configInstance = fixture?.config ?? ConfigStore()
+        let measured = IdleMeasure.context
+        let live = fixture == nil && measured == nil
+        let configInstance = fixture?.config ?? measured?.config ?? ConfigStore()
         let native = NativeMCPUIFixture.current != nil ? NativeChatConfig(baseURL: URL(string: "https://fixture.invalid/v1")!, apiKey: nil, model: "fixture", chatTemplateKwargs: nil) : fixture == nil ? configInstance.nativeResolved : nil
         let locations = AppLocations.current
         let attachmentStore = NativeAttachmentStore(directory: locations.attachments)
@@ -44,6 +46,8 @@ struct VeraApp: App {
         do {
             if let fixture {
                 repository = try LocalChatRepository(url: fixture.root.url.appendingPathComponent("focused.sqlite"))
+            } else if let measured {
+                repository = try LocalChatRepository(url: measured.database, artifactDirectory: locations.attachments, projectsDirectory: locations.projects)
             } else {
                 repository = try LocalChatRepository(url: locations.database, artifactDirectory: locations.attachments,
                                                      projectsDirectory: locations.projects)
@@ -61,7 +65,7 @@ struct VeraApp: App {
             }
         }
         let storeInstance = ChatStore(
-            veraAPI: fixture == nil ? VeraAPIClient.resolved(model: native?.model ?? "") : nil,
+            veraAPI: live ? VeraAPIClient.resolved(model: native?.model ?? "") : nil,
             nativeConfig: native,
             nativeTransport: NativeMCPUIFixture.current?.chat ?? native.map { NativeChatClient.foreground(config: $0) },
             repository: repository,
@@ -87,8 +91,8 @@ struct VeraApp: App {
         storeInstance.followSavedCompanionName(of: configInstance)
         storeInstance.followServiceRemovals(of: configInstance)
         storeInstance.followServiceSettings(of: configInstance)
-        storeInstance.asksForCompanionName = fixture == nil
-        storeInstance.asksForSystemAccess = fixture == nil
+        storeInstance.asksForCompanionName = live
+        storeInstance.asksForSystemAccess = live
         storeInstance.companionNameResolver = { configInstance.suppliedAssistantName }
         storeInstance.companionNameWriter = { name in
             let previous = configInstance["assistant_name"]
@@ -99,13 +103,13 @@ struct VeraApp: App {
                 throw error
             }
         }
-        storeInstance.generatesConversationTitles = fixture == nil
-        storeInstance.capturesPreferences = fixture == nil
+        storeInstance.generatesConversationTitles = live
+        storeInstance.capturesPreferences = live
         storeInstance.menuBarPreference = configInstance.menuBarKeepRunning
-        if fixture == nil {
+        if live {
             AppDelegate.keepsRunningAfterLastWindowClosed = { [weak storeInstance] in storeInstance?.keepsRunningInMenuBar ?? false }
         }
-        if fixture == nil {
+        if live {
             NativePiNativeContext.presentation = NativePiProduction.presentation(config: configInstance, store: storeInstance)
         }
         _store = StateObject(wrappedValue: storeInstance)
@@ -115,6 +119,8 @@ struct VeraApp: App {
         _presence = StateObject(wrappedValue: TandemLogoPresence(store: storeInstance))
         _companionPresence = StateObject(wrappedValue: companionPresenceInstance)
     }
+
+    static var live: Bool { NativePiNativeContext.candidate == nil && IdleMeasure.context == nil }
 
     var body: some Scene {
         WindowGroup("Tandem", id: "main") {
@@ -130,15 +136,16 @@ struct VeraApp: App {
                 .environmentObject(companion)
                 .frame(minWidth: 920, minHeight: 600)
                 .preferredColorScheme(config.colorSchemeOverride)
-                .task { if NativePiNativeContext.candidate == nil { updates.start() } }
+                .task { if Self.live { updates.start() } }
                 .task { if NativePiNativeContext.candidate == nil { presence.start(); companionPresence.start() } }
-                .task { if NativePiNativeContext.candidate == nil { await engine.reconcileOnLaunch() } }
-                .task { if NativePiNativeContext.candidate == nil { companion.start() } }
-                .task { if NativePiNativeContext.candidate == nil { store.askForCompanionNameAtLaunch(settingUp: config.showOnboarding) } }
+                .task { if Self.live { await engine.reconcileOnLaunch() } }
+                .task { if Self.live { companion.start() } }
+                .task { if Self.live { store.askForCompanionNameAtLaunch(settingUp: config.showOnboarding) } }
+                .task { IdleMeasure.watch(store) }
                 .sheet(item: $store.companionNameAsk) { _ in
                     CompanionNamePrompt().environmentObject(store).environmentObject(config)
                 }
-                .task { if NativePiNativeContext.candidate == nil { store.requestSystemAccess() } }
+                .task { if Self.live { store.requestSystemAccess() } }
         }
         .defaultSize(width: 1180, height: 760)
         .windowStyle(.hiddenTitleBar)
@@ -151,7 +158,7 @@ struct VeraApp: App {
             }
         }
 
-        MenuBarExtra(isInserted: .constant(NativePiNativeContext.candidate == nil && store.keepsRunningInMenuBar)) {
+        MenuBarExtra(isInserted: .constant(Self.live && store.keepsRunningInMenuBar)) {
             MenuBarStatusMenu()
                 .environmentObject(store)
                 .environmentObject(config)
