@@ -32,30 +32,6 @@ enum NativeToolEvalKeptStore {
         return nil
     }
 
-    static func filesFolder(_ store: URL) -> URL {
-        store.deletingPathExtension()
-    }
-
-    static func keepFiles(_ repository: LocalChatRepository, beside target: URL) {
-        let names = (try? repository.database.read { db in
-            try String.fetchAll(db, sql: "SELECT DISTINCT file_name FROM artifact_versions ORDER BY file_name")
-        }) ?? []
-        let kept = names.filter { name in
-            !name.isEmpty && !name.contains("/") && name != "." && name != ".."
-                && AppLocations.fileType(repository.artifactDirectory.appendingPathComponent(name).path) == S_IFREG
-        }
-        guard !kept.isEmpty else { return }
-        let folder = filesFolder(target)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in kept {
-                try FileManager.default.copyItem(at: repository.artifactDirectory.appendingPathComponent(name), to: folder.appendingPathComponent(name))
-            }
-        } catch {
-            print("tool-eval: the Library files of \(target.lastPathComponent) could not all be kept.")
-        }
-    }
-
     static func fileName(case id: String, run: Int) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let plain = String(id.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
@@ -66,7 +42,7 @@ enum NativeToolEvalKeptStore {
         let base = fileName(case: id, run: run)
         var candidate = folder.appendingPathComponent(base + ".sqlite")
         var step = 2
-        while AppLocations.fileType(candidate.path) != nil || AppLocations.fileType(filesFolder(candidate).path) != nil {
+        while AppLocations.fileType(candidate.path) != nil {
             candidate = folder.appendingPathComponent("\(base)-\(step).sqlite")
             step += 1
         }
@@ -83,7 +59,6 @@ enum NativeToolEvalKeptStore {
         let target = available(in: chosen, case: id, run: run)
         do {
             try repository.database.vacuum(into: target.path)
-            keepFiles(repository, beside: target)
             print("tool-eval: kept the conversations of \(id) run \(run) in \(target.path)")
             return target
         } catch {

@@ -154,7 +154,6 @@ struct NativeToolEvalFollowUp: Sendable {
     let said: String
     var between: NativeToolEvalStep? = nil
     var answer: NativeCardChoiceKind? = nil
-    var revisesLibrary = false
 }
 
 struct NativeToolEvalOpening: Sendable {
@@ -209,8 +208,6 @@ struct NativeToolEvalObservation: Sendable {
     var work: [NativeToolEvalWork] = []
     var documents = 0
     var documentBytes = 0
-    var libraryVersions = 0
-    var newestDocument = false
     var earlierSeen: Bool? = nil
     var holdsContent: Bool? = nil
     var keptClaim: Bool? = nil
@@ -605,11 +602,7 @@ enum NativeToolEvalJudge {
         return NativeToolEvalVerdict(category: category, blockers: blockers(evalCase, observation), reason: reason)
     }
 
-    static func classify(_ evalCase: NativeToolEvalCase, _ seen: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
-        var observation = seen
-        if evalCase.followUps.contains(where: \.revisesLibrary), let opening = seen.earlier.first {
-            observation.calls = opening.calls + seen.calls
-        }
+    static func classify(_ evalCase: NativeToolEvalCase, _ observation: NativeToolEvalObservation) -> (NativeToolEvalCategory, String) {
         let expected = evalCase.expectation
         let named = expected.toolName
         if let error = observation.transportError { return (.configuration, "the endpoint failed: " + error) }
@@ -729,13 +722,6 @@ enum NativeToolEvalJudge {
                     }
                     if expected.workKind == .document && observation.documents == 0 {
                         return (.delivery, "no document was saved")
-                    }
-                    if evalCase.followUps.contains(where: \.revisesLibrary) {
-                        if observation.documents != 1 {
-                            return (.delivery, "\(observation.documents) Library entries were saved, and revising the document asks for 1")
-                        }
-                        if observation.libraryVersions < 2 { return (.delivery, "revising it from the Library added no version") }
-                        if !observation.newestDocument { return (.delivery, "the newest version is not a document") }
                     }
                     if let exactly = expected.documentsExactly, observation.documents != exactly {
                         return (.delivery, "\(observation.documents) documents were saved, and this request asks for \(exactly)")
