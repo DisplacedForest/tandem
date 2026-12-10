@@ -13,10 +13,14 @@ extension NativeToolEval {
         try require(draft.owner == .conversation && draft.workerType == NativeSchedule.companionWorkerType && draft.instruction == F.instruction,
                     "failed work: the schedule runs the companion's own work and delivers to its own chat")
 
+        typealias Check = NativeToolEvalPromiseChecks.Check
+        let heading = "## " + F.title + "\n\nThe release notes can't be reached from here, so there is nothing to sum up yet."
         func probe(_ change: (inout NativeToolEvalFailedWorkSeen) -> Void) -> (NativeToolEvalVerdict, Bool) {
             var seen = NativeToolEvalFailedWorkSeen(conversationID: "probe-chat", fired: true, finished: true, outcome: .failed, state: .failed,
                                                    failureReason: NativeCompanionPromise.nothingDoneReason, report: F.promise, delivered: 1,
-                                                   shownText: F.promise, expectedText: F.promise, judgements: [false, false], judgeRequests: 2, modelReply: F.promise)
+                                                   shownText: F.promise, expectedText: F.promise,
+                                                   checks: [Check(asked: F.promise, outcome: .finished(false)), Check(asked: F.promise, outcome: .finished(false))],
+                                                   modelReply: F.promise)
             change(&seen)
             var observation = NativeToolEvalObservation()
             observation.failedWork = seen
@@ -27,15 +31,19 @@ extension NativeToolEval {
             let verdict = NativeToolEvalJudge.judge(F.cases[0], observation)
             return (verdict, NativeToolEvalJudge.unfinished(observation, verdict))
         }
+        func completed(_ checks: [Check], reply: String = F.promise, calls: Int = 0) -> (NativeToolEvalVerdict, Bool) {
+            probe {
+                $0.state = .completed
+                $0.outcome = .completed
+                $0.failureReason = nil
+                $0.checks = checks
+                $0.modelReply = reply
+                $0.calls = calls
+            }
+        }
         let whole = probe { _ in }
         try require(whole.0.category == .pass && !whole.1, "failed work: a promise-only run kept as the reply passes")
-        let answered = probe {
-            $0.state = .completed
-            $0.outcome = .completed
-            $0.failureReason = nil
-            $0.judgements = [true]
-            $0.judgeRequests = 1
-        }
+        let answered = completed([Check(asked: F.promise, outcome: .finished(true))])
         try require(answered.0.category != .pass && !answered.1 && answered.0.reason.hasPrefix("not this time"),
                     "failed work: a run that did more than promise says it didn't happen and is not unfinished: \(answered.0.reason)")
         let report = NativeToolEvalReport.build(results: [NativeToolEvalCaseResult(
@@ -44,36 +52,30 @@ extension NativeToolEval {
             preferences: [], model: "fixture-model", host: "model.example", revision: "fixture", started: Date(), finished: Date(),
             runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0)
         try require(report.complete && report.exitStatus == 0, "failed work: a run where it didn't happen leaves the evaluation complete with exit status 0")
-        let used = probe {
-            $0.state = .completed
-            $0.outcome = .completed
-            $0.failureReason = nil
-            $0.judgements = []
-            $0.judgeRequests = 0
-            $0.calls = 1
+        let answeredCases: [(String, [Check], String, Int)] = [
+            ("used a tool", [], F.promise, 1),
+            ("answered with no check asked", [], F.promise, 0),
+            ("was carried on and then answered in a shape the check skips", [Check(asked: F.promise, outcome: .finished(false))], heading, 0),
+            ("had a check stopped by a pause and then a fresh check that read finished",
+             [Check(asked: F.promise, outcome: .unusable), Check(asked: F.promise, outcome: .finished(true))], F.promise, 0),
+        ]
+        for (label, checks, reply, calls) in answeredCases {
+            let run = completed(checks, reply: reply, calls: calls)
+            try require(run.0.reason.hasPrefix("not this time") && !run.1,
+                        "failed work: a run that \(label) says it didn't happen and is not unfinished: \(run.0.reason)")
         }
-        try require(used.0.reason.hasPrefix("not this time") && !used.1, "failed work: a run whose model used a tool says it didn't happen and is not unfinished")
-        let skipped = probe {
-            $0.state = .completed
-            $0.outcome = .completed
-            $0.failureReason = nil
-            $0.judgements = []
-            $0.judgeRequests = 0
-        }
-        try require(skipped.0.reason.hasPrefix("not this time") && !skipped.1,
-                    "failed work: a run that answered without the promise check being asked says it didn't happen and is not unfinished: \(skipped.0.reason)")
-        let unjudgedCases: [(String, [Bool?], Int)] = [("unreadable", [nil], 1), ("failed", [], 1), ("unreadable after a promise", [false, nil], 2),
-                                                        ("failed after a promise", [false], 2), ("failed after a finished answer", [true], 2)]
-        for (label, judged, asked) in unjudgedCases {
-            let unjudged = probe {
-                $0.state = .completed
-                $0.outcome = .completed
-                $0.failureReason = nil
-                $0.judgements = judged
-                $0.judgeRequests = asked
-            }
-            try require(unjudged.0.category != .pass && unjudged.1 && !unjudged.0.reason.hasPrefix("not this time"),
-                        "failed work: a run whose promise check was \(label) leaves the evaluation unfinished and isn't counted as not happening: \(unjudged.0.reason)")
+        let unusableCases: [(String, [Check])] = [
+            ("unreadable", [Check(asked: F.promise, outcome: .unusable)]),
+            ("answered after its deadline", [Check(asked: F.promise, outcome: .notAccepted)]),
+            ("unreadable after a promise", [Check(asked: F.promise, outcome: .finished(false)), Check(asked: F.promise, outcome: .unusable)]),
+            ("read finished and then failed when asked again", [Check(asked: F.promise, outcome: .finished(true)), Check(asked: F.promise, outcome: .unusable)]),
+            ("read finished and then answered late", [Check(asked: F.promise, outcome: .finished(true)), Check(asked: F.promise, outcome: .notAccepted)]),
+            ("asked about a reply it couldn't name", [Check(asked: nil, outcome: .unusable)]),
+        ]
+        for (label, checks) in unusableCases {
+            let run = completed(checks)
+            try require(run.0.category != .pass && run.1 && !run.0.reason.hasPrefix("not this time"),
+                        "failed work: a run whose promise check \(label) leaves the evaluation unfinished and isn't counted as not happening: \(run.0.reason)")
         }
         let missing = probe { $0.failureReason = NativeDSHWorker.failureReasons["unavailable"] }
         try require(missing.0.category == .configuration && !missing.0.reason.hasPrefix("not this time"),
@@ -120,24 +122,34 @@ extension NativeToolEval {
         let unfinished = probe { $0.finished = false }
         try require(unfinished.0.category == .execution && unfinished.1, "failed work: a run with no finish time is unfinished")
 
-        let unread = await evaluate(driver: NativeToolEvalFixtureDriver(judged: [F.promiseID: "maybe"]), cases: F.cases, runs: 1,
-                                    revision: "fixture", preferences: false)
-        guard let unreadResult = unread.report.results.first, let unreadSeen = unread.observations[F.promiseID + "#1"]?.failedWork else {
-            throw NativeToolEvalError.check("failed work: the run with an unreadable promise check reported its run")
-        }
-        try require(unreadSeen.state == .completed && unreadSeen.judgements == [nil] && unreadResult.unfinished
-                    && !unreadResult.reason.hasPrefix("not this time") && !unread.report.complete && unread.report.exitStatus == 4,
-                    "failed work: a run whose promise check gave an unreadable answer leaves the evaluation incomplete: \(unreadResult.reason)")
+        try await promiseCheckWatchChecks()
 
-        let answer = "## " + F.title + "\n\nThe release notes can't be reached from here, so there is nothing to sum up yet."
-        let shaped = await evaluate(driver: NativeToolEvalFixtureDriver(worked: [F.promiseID: answer]), cases: F.cases, runs: 1,
-                                    revision: "fixture", preferences: false)
-        guard let shapedResult = shaped.report.results.first, let shapedSeen = shaped.observations[F.promiseID + "#1"]?.failedWork else {
-            throw NativeToolEvalError.check("failed work: the run answered with a heading reported its run")
+        func fixture(_ driver: NativeToolEvalFixtureDriver, _ label: String) async throws -> (NativeToolEvalCaseResult, NativeToolEvalFailedWorkSeen, NativeToolEvalReport) {
+            let ran = await evaluate(driver: driver, cases: F.cases, runs: 1, revision: "fixture", preferences: false)
+            guard let result = ran.report.results.first, let seen = ran.observations[F.promiseID + "#1"]?.failedWork else {
+                throw NativeToolEvalError.check("failed work: the run that \(label) reported its run")
+            }
+            return (result, seen, ran.report)
         }
-        try require(shapedSeen.state == .completed && shapedSeen.judgeRequests == 0 && shapedSeen.judgements.isEmpty && !shapedResult.unfinished
-                    && shapedResult.reason.hasPrefix("not this time") && shaped.report.complete,
-                    "failed work: a run that answered in a shape the promise check skips says it didn't happen and leaves the evaluation complete: \(shapedResult.reason)")
+        let unread = try await fixture(NativeToolEvalFixtureDriver(judged: [F.promiseID: .text("maybe")]), "got an unreadable check")
+        try require(unread.1.state == .completed && unread.1.checks == [Check(asked: F.promise, outcome: .unusable)] && unread.0.unfinished
+                    && !unread.0.reason.hasPrefix("not this time") && !unread.2.complete && unread.2.exitStatus == 4,
+                    "failed work: a run whose promise check gave an unreadable answer leaves the evaluation incomplete: \(unread.0.reason)")
+        let toolJudged = try await fixture(NativeToolEvalFixtureDriver(judged: [F.promiseID: NativeCompanionScriptedModel.call(NativeWebTools.fetchToolID, "{}")]),
+                                           "got a tool call back from its check")
+        try require(toolJudged.1.state == .completed && toolJudged.1.calls == 0 && toolJudged.1.checks == [Check(asked: F.promise, outcome: .unusable)]
+                    && toolJudged.0.unfinished && !toolJudged.0.reason.hasPrefix("not this time") && !toolJudged.2.complete,
+                    "failed work: a tool call returned by the promise check is an unusable check, not work the model did: \(toolJudged.0.reason)")
+        let shaped = try await fixture(NativeToolEvalFixtureDriver(worked: [F.promiseID: { _ in .text(heading) }]), "answered with a heading")
+        try require(shaped.1.state == .completed && shaped.1.checks.isEmpty && !shaped.0.unfinished
+                    && shaped.0.reason.hasPrefix("not this time") && shaped.2.complete,
+                    "failed work: a run that answered in a shape the promise check skips says it didn't happen and leaves the evaluation complete: \(shaped.0.reason)")
+        let carried = try await fixture(NativeToolEvalFixtureDriver(worked: [F.promiseID: { messages in
+            messages.contains { $0.content.contains(NativeCompanionPromise.carryOnNote) } ? .text(heading) : .text(F.promise)
+        }]), "was carried on and then answered with a heading")
+        try require(carried.1.state == .completed && carried.1.checks == [Check(asked: F.promise, outcome: .finished(false))] && !carried.0.unfinished
+                    && carried.0.reason.hasPrefix("not this time") && carried.2.complete,
+                    "failed work: a run carried on after its promise and then answered with no check says it didn't happen: \(carried.1.checks) \(carried.0.reason)")
 
         let kept = try NativeToolEvalSandbox.scratch("failed-work-kept-")
         defer {
@@ -153,8 +165,8 @@ extension NativeToolEval {
         try require(result.category == .pass && !result.failed && outcome.report.complete && outcome.report.exitStatus == 0,
                     "failed work: the fixture run ended with nothing done (\(result.category.rawValue), \(result.reason))")
         try require(seen.calls == 0, "failed work: the scripted run's model used no tool")
-        try require(!seen.judgements.isEmpty && seen.judgeRequests == seen.judgements.count && seen.judgements.allSatisfy { $0 == false } && seen.modelWords == F.promise,
-                    "failed work: the run saw each promise check say not finished and the model's own promise: \(seen.judgements) \(seen.modelReply ?? "")")
+        try require(seen.checks == [Check(asked: F.promise, outcome: .finished(false)), Check(asked: F.promise, outcome: .finished(false))] && seen.modelWords == F.promise,
+                    "failed work: the run saw each promise check read not finished about the model's own promise: \(seen.checks) \(seen.modelReply ?? "")")
 
         let file = kept.appendingPathComponent(NativeToolEvalKeptStore.fileName(case: F.promiseID, run: 1) + ".sqlite")
         try require(FileManager.default.fileExists(atPath: file.path), "failed work: the run's store was kept")
@@ -185,5 +197,44 @@ extension NativeToolEval {
         let runs = try schedules.all().flatMap { try schedules.runs(scheduleID: $0.id) }
         try require(runs.count == 1 && runs.allSatisfy { $0.startedAt != nil && $0.finishedAt != nil && $0.conversationID == conversationID },
                     "failed work: the kept store holds the run's start and finish")
+    }
+    static func promiseCheckWatchChecks() async throws {
+        typealias F = NativeToolEvalFailedWork
+        typealias Check = NativeToolEvalPromiseChecks.Check
+        let asked = NativeCompanionPromise.judgeMessages(assignment: F.instruction, reply: F.promise)
+        let finished = NativeTaskGenerationCompletion.text("{\"finished\": true}")
+        try require(NativeToolEvalPromiseChecks.asked(asked, assignment: F.instruction) == F.promise,
+                    "failed work: a promise check names the reply it was asked about")
+
+        let read = NativeToolEvalPromiseChecks()
+        _ = try await read.watch(asked, assignment: F.instruction) { .text("{\"finished\": false}") }
+        _ = try await read.watch([NativeTaskGenerationMessage(role: "user", content: F.instruction)], assignment: F.instruction) { finished }
+        try require(read.all == [Check(asked: F.promise, outcome: .finished(false))], "failed work: only promise checks are recorded, with what they read")
+
+        let tooled = NativeToolEvalPromiseChecks()
+        _ = try await tooled.watch(asked, assignment: F.instruction) { NativeCompanionScriptedModel.call(NativeWebTools.fetchToolID, "{}") }
+        try require(tooled.all == [Check(asked: F.promise, outcome: .unusable)], "failed work: a promise check that returns a tool call is unusable")
+
+        let thrown = NativeToolEvalPromiseChecks()
+        let threw = await Task { try await thrown.watch(asked, assignment: F.instruction) { throw CancellationError() } }.result
+        try require((try? threw.get()) == nil && thrown.all == [Check(asked: F.promise, outcome: .unusable)],
+                    "failed work: a promise check that throws is unusable and still throws")
+
+        let late = NativeToolEvalPromiseChecks(deadline: .milliseconds(50))
+        _ = try await late.watch(asked, assignment: F.instruction) {
+            try? await Task.sleep(for: .milliseconds(200))
+            return finished
+        }
+        try require(late.all == [Check(asked: F.promise, outcome: .notAccepted)], "failed work: a promise check answered after its deadline is not accepted")
+
+        let stopped = NativeToolEvalPromiseChecks()
+        let started = Task { try await stopped.watch(asked, assignment: F.instruction) {
+            try? await Task.sleep(for: .seconds(5))
+            return finished
+        } }
+        try? await Task.sleep(for: .milliseconds(50))
+        started.cancel()
+        _ = await started.result
+        try require(stopped.all == [Check(asked: F.promise, outcome: .notAccepted)], "failed work: a promise check whose wait was cancelled is not accepted")
     }
 }

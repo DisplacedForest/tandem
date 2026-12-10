@@ -339,18 +339,9 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
     private var refused: [String: Set<String>] = [:]
     private var answers: [String] = []
     private var rulings: [NativeToolEvalRefusalCheck] = []
-    private var judgements: [Bool?] = []
-    private var judgeAsks = 0
     private var lastReply: String?
 
     var turns: Int { lock.withLock { turnCount } }
-    var promiseJudgements: [Bool?] { lock.withLock { judgements } }
-    var promiseRequests: Int { lock.withLock { judgeAsks } }
-
-    func requested(_ messages: [NativeTaskGenerationMessage]) {
-        guard messages.first?.content == NativeCompanionPromise.judgePrompt else { return }
-        lock.withLock { judgeAsks += 1 }
-    }
     var finalReply: String? { lock.withLock { lastReply } }
     var checks: Int { lock.withLock { checkCount } }
     var called: [String] { lock.withLock { names } }
@@ -386,11 +377,6 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
             return
         }
         lock.withLock {
-            if messages.first?.content == NativeCompanionPromise.judgePrompt {
-                judgements.append(completion.toolCalls.isEmpty ? NativeCompanionPromise.parse(completion.content) : nil)
-            } else {
-                lastReply = completion.toolCalls.isEmpty ? completion.content : nil
-            }
             let results = messages.filter { $0.role == "tool" }.map { (id: $0.toolCallID, content: $0.content) }
             if NativeToolEvalFaults.fresh(results, seen: &faulted) { roundCount += 1 }
             turnCount += 1
@@ -405,6 +391,8 @@ final class NativeToolEvalWorkRecorder: @unchecked Sendable {
                       fields["fault"] != nil || fields["error"] != nil else { continue }
                 refused[piece, default: []].insert(id)
             }
+            guard messages.first?.content != NativeCompanionPromise.judgePrompt else { return }
+            lastReply = completion.toolCalls.isEmpty ? completion.content : nil
             for call in completion.toolCalls where seenCalls.insert(piece + "\u{0}" + call.id).inserted {
                 names.append(call.name)
                 let parsed = NativeToolEvalJudge.parsedObject(call.arguments)

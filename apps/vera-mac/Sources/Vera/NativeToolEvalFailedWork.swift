@@ -1,5 +1,57 @@
 import Foundation
 
+final class NativeToolEvalPromiseChecks: @unchecked Sendable {
+    enum Outcome: Equatable, Sendable {
+        case finished(Bool)
+        case unusable
+        case notAccepted
+    }
+
+    struct Check: Equatable, Sendable {
+        let asked: String?
+        let outcome: Outcome
+    }
+
+    private let lock = NSLock()
+    private var list: [Check] = []
+    let deadline: Duration
+
+    init(deadline: Duration = .seconds(NativeCompanionPromise.judgeSeconds)) {
+        self.deadline = deadline
+    }
+
+    var all: [Check] { lock.withLock { list } }
+
+    static func asked(_ messages: [NativeTaskGenerationMessage], assignment: String) -> String? {
+        guard let user = messages.last?.content else { return nil }
+        let lead = "Assignment:\n" + assignment + "\n\nReply:\n"
+        guard user.utf8.starts(with: lead.utf8) else { return nil }
+        return String(decoding: user.utf8.dropFirst(lead.utf8.count), as: UTF8.self)
+    }
+
+    func watch(_ messages: [NativeTaskGenerationMessage], assignment: String,
+               _ call: @Sendable () async throws -> NativeTaskGenerationCompletion) async throws -> NativeTaskGenerationCompletion {
+        guard messages.first?.content == NativeCompanionPromise.judgePrompt else { return try await call() }
+        let asked = Self.asked(messages, assignment: assignment)
+        let started = ContinuousClock.now
+        let completion: NativeTaskGenerationCompletion
+        do {
+            completion = try await call()
+        } catch {
+            record(asked, .unusable)
+            throw error
+        }
+        let accepted = !Task.isCancelled && started.duration(to: .now) < deadline
+        let read = completion.toolCalls.isEmpty ? NativeCompanionPromise.parse(completion.content) : nil
+        record(asked, accepted ? read.map { .finished($0) } ?? .unusable : .notAccepted)
+        return completion
+    }
+
+    private func record(_ asked: String?, _ outcome: Outcome) {
+        lock.withLock { list.append(Check(asked: asked, outcome: outcome)) }
+    }
+}
+
 struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var conversationID: String? = nil
     var fired = false
@@ -13,14 +65,20 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var shownText: String? = nil
     var expectedText: String? = nil
     var calls = 0
-    var judgements: [Bool?] = []
-    var judgeRequests = 0
+    var checks: [NativeToolEvalPromiseChecks.Check] = []
     var modelReply: String? = nil
 
     var nothingDone: Bool { state == .failed && failureReason == NativeCompanionPromise.nothingDoneReason }
-    var judgeSkipped: Bool { judgeRequests == 0 && judgements.isEmpty }
-    var judgeAnswered: Bool { judgements.count == judgeRequests && judgements.last == .some(true) }
-    var answered: Bool { calls > 0 || judgeSkipped || judgeAnswered }
+    var finalCheck: NativeToolEvalPromiseChecks.Check? {
+        guard let reply = modelReply?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return checks.last { check in check.asked.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == reply } ?? true }
+    }
+    var answered: Bool {
+        if calls > 0 { return true }
+        guard let reply = modelReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let check = finalCheck else { return true }
+        return check.outcome == .finished(true)
+    }
     var modelEnded: Bool { (state == .completed && answered) || nothingDone }
     var modelWords: String? {
         guard let reply = modelReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -92,6 +150,24 @@ enum NativeToolEvalFailedWork {
         return verdict(.pass, "the run's model only promised, so the run ended with nothing done and its promise is the reply in the schedule's chat")
     }
 
+    static func workEngine(_ repository: LocalChatRepository, environment: NativeCompanionWorkerEnvironment, checks: NativeToolEvalPromiseChecks,
+                       scripted: NativeToolEvalWorkModel?) -> NativeTaskLocalEngine {
+        NativeTaskLocalEngine(database: repository.database, pollSeconds: scripted == nil ? 0.1 : 0.05, workers: { exchange in
+            ["companion": NativeTaskWorker(timeoutSeconds: NativeCompanionWorker.stepTimeoutSeconds) { task in
+                let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload)
+                let assignment = payload.dot?.assignment ?? ""
+                return try await NativeDSHWorker.step(task, environment: environment) { phase, attempt, ordinal, messages, tools, choice in
+                    try await checks.watch(messages, assignment: assignment) {
+                        if let scripted { return try scripted(phase, attempt + "-\(ordinal)", messages, tools) }
+                        guard let binding = payload.nativeBinding else { throw NativeTaskExecutorUnavailable() }
+                        return try await exchange.completeTurn(task: task, binding: binding, phase: phase, attempt: attempt, ordinal: ordinal,
+                                                               messages: messages, tools: tools, toolChoice: tools == nil ? nil : choice)
+                    }
+                }
+            }]
+        })
+    }
+
     @MainActor
     static func snapshot(_ reference: NativeTaskReference, _ repository: LocalChatRepository) -> NativeTaskSnapshot? {
         let projections = repository as any NativeTaskProjectionRepository
@@ -132,34 +208,26 @@ enum NativeToolEvalFailedWork {
         defer { NativeToolEvalKeptStore.keep(repository, case: evalCase.id, run: runIndex) }
 
         let recorder = NativeToolEvalWorkRecorder()
+        let checks = NativeToolEvalPromiseChecks()
         let relay = NativeCompanionWorkerRelay()
         relay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
-        relay.modelRequested = { messages in recorder.requested(messages) }
         let environment = relay.environment(database: repository.database)
-        let built = driver.workModel(for: evalCase, run: runIndex, sharedFolder: nil).map {
-            NativeToolEvalCompanion.scriptedEngine(database: repository, environment: environment, recorder: recorder, scripted: $0)
-        }
+        let built = workEngine(repository, environment: environment, checks: checks,
+                           scripted: driver.workModel(for: evalCase, run: runIndex, sharedFolder: nil))
         let capture = NativeToolEvalCapture(driver.transport(for: evalCase, run: runIndex, sharedFolder: nil))
         let store = NativeToolEvalCompanion.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox,
                                                       engine: built, service: nil, tools: tools)
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
-        if built == nil {
-            store.companionWorkerRelay.modelObserved = { messages, completion in recorder.observed(messages, completion) }
-            store.companionWorkerRelay.modelRequested = { messages in recorder.requested(messages) }
-        } else {
-            relay.attach(store)
-        }
-        guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService,
-              let engine = built ?? store.nativeTaskLocalEngine else {
+        relay.attach(store)
+        guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService else {
             observation.setupError = "the work could not be set up"
             return observation
         }
-        if built != nil {
-            store.nativeTaskTracker = NativeTaskTracker(repository: projection, client: engine.client, service: handoff, transport: engine.transport,
-                configuredBase: { NativeTaskLocalEngine.identity.base }, onUpdate: { [weak store] updates in store?.applyNativeTaskUpdates(updates) })
-        }
+        let engine = built
+        store.nativeTaskTracker = NativeTaskTracker(repository: projection, client: engine.client, service: handoff, transport: engine.transport,
+            configuredBase: { NativeTaskLocalEngine.identity.base }, onUpdate: { [weak store] updates in store?.applyNativeTaskUpdates(updates) })
         store.startNativeTaskRecovery()
         do { try await engine.start() } catch {
             store.stopNativeTaskRecovery()
@@ -226,8 +294,7 @@ enum NativeToolEvalFailedWork {
             }
         }
         seen.calls = recorder.called.count
-        seen.judgements = recorder.promiseJudgements
-        seen.judgeRequests = recorder.promiseRequests
+        seen.checks = checks.all
         seen.modelReply = recorder.finalReply
         await close()
 

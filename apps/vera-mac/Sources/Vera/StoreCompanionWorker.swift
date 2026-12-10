@@ -9,16 +9,10 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
     private var sink: NativePermissionCheckSink?
     private var extra: [NativeToolDefinition] = []
     private var observer: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)?
-    private var requested: (@Sendable ([NativeTaskGenerationMessage]) -> Void)?
 
     var modelObserved: (@Sendable ([NativeTaskGenerationMessage], NativeTaskGenerationCompletion) -> Void)? {
         get { lock.withLock { observer } }
         set { lock.withLock { observer = newValue } }
-    }
-
-    var modelRequested: (@Sendable ([NativeTaskGenerationMessage]) -> Void)? {
-        get { lock.withLock { requested } }
-        set { lock.withLock { requested = newValue } }
     }
 
     var extraTools: [NativeToolDefinition] {
@@ -61,7 +55,6 @@ final class NativeCompanionWorkerRelay: @unchecked Sendable {
             tasks: NativeTaskStore(database: database))
         environment.instructionUses = NativeInstructionUseStore(database: database)
         environment.modelObserved = { [weak self] messages, completion in self?.modelObserved?(messages, completion) }
-        environment.modelRequested = { [weak self] messages in self?.modelRequested?(messages) }
         environment.checkObserved = { [weak self] source in
             guard let store = self?.lock.withLock({ self?.store }) else { return }
             await store.notePermissionCheck(source)
