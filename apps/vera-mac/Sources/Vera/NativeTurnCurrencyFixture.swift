@@ -521,8 +521,8 @@ enum NativeTurnCurrencyFixture {
         store.sendText("replace the attempt while its checkpoint is stale")
         guard let conversationID = store.selectedID else { throw NativeTaskFixture.Failure.assertion("The sent message has a conversation") }
         try require(await repository.checkpointEntered.wait(), "The first attempt's checkpoint is in flight")
-        try await NativeSessionFixture.eventually("The first attempt owns its checkpoint") {
-            store.turnExecutions.values.contains { $0.checkpoint != nil }
+        guard let stale = store.turnExecutions.values.compactMap(\.checkpoint).first else {
+            throw NativeTaskFixture.Failure.assertion("The first attempt owns its checkpoint")
         }
         guard let messageID = store.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("The answer exists") }
         store.stopAnswer(messageID)
@@ -531,9 +531,10 @@ enum NativeTurnCurrencyFixture {
         guard let replacement = store.turnExecutions.values.first, let handle = replacement.checkpoint else {
             throw NativeTaskFixture.Failure.assertion("The replacement attempt owns an active checkpoint")
         }
+        try require(!repository.checkpointReturned.value, "The stale attempt's checkpoint is still held when the replacement's lands")
         staleFailure.signal()
         try require(await repository.checkpointReturned.wait(), "The stale attempt's checkpoint returns late")
-        try await Task.sleep(for: .milliseconds(80))
+        await stale.value
         try require(store.turnExecutions.values.first === replacement && replacement.checkpoint == handle,
                     "A stale attempt's late checkpoint return leaves the replacement's checkpoint handle alone")
         held.signal()
