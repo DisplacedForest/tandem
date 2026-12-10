@@ -8,7 +8,7 @@ enum OngoingWorkFixture {
                           state: String?, result: [String: Any]? = nil, decision: [String: Any]? = nil,
                           cancelRequested: Bool = false, updatedAt: Double = 1.0,
                           checkpoint: [String: Any] = [:],
-                          request custom: NativeResearchTaskRequest? = nil) throws -> NativeTaskReference {
+                          request custom: NativeResearchTaskRequest? = nil, userMessageID: UUID = UUID()) throws -> NativeTaskReference {
         let request = try custom ?? NativeResearchTaskRequest(objective: title, deliverables: ["A short summary"],
                                                               workerType: workerType, title: title)
         let create = NativeTaskCreateRequest(request: request, idempotencyKey: UUID())
@@ -17,7 +17,7 @@ enum OngoingWorkFixture {
         let engine = try NativeTaskEngineIdentity(engineBase)
         var reference = NativeTaskReference(
             id: UUID(),
-            origin: NativeTaskOrigin(conversationID: conversationID, userMessageID: UUID(), assistantMessageID: UUID()),
+            origin: NativeTaskOrigin(conversationID: conversationID, userMessageID: userMessageID, assistantMessageID: UUID()),
             engine: engine, request: request, createRequest: create, body: body, profile: nil,
             remoteTaskID: remote, deliveryState: .accepted, cancelRequested: cancelRequested,
             cancelDelivered: false, lastDeliveryError: nil, snapshot: nil)

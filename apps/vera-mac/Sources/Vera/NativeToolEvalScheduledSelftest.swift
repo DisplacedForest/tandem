@@ -100,10 +100,16 @@ extension NativeToolEval {
                     && messages.contains { $0.role == .user && $0.contentType == .runOrigin && $0.text == S.instruction }
                     && messages.contains { $0.delivery?.isResult == true },
                     "scheduled: the kept chat holds the run's prompt and its delivered reply")
+        let chatView = Conversation(id: conversationID, title: chat?.title ?? "", messages: messages, updatedAt: Date(),
+                                    originType: ChatStore.scheduleOriginType, originID: chat?.originID)
+        let shown = messages.filter { TranscriptVisibility.shows($0, in: chatView) }
+        try require(shown.filter { $0.contentType == .runOrigin && $0.role == .user }.count == 1
+                    && shown.filter { $0.delivery?.isResult == true }.count == 2,
+                    "scheduled: Run now adds its reply under the last one with no second prompt bubble")
         let schedules = NativeScheduleStore(database: reopened.database)
         let runs = try schedules.all().flatMap { try schedules.runs(scheduleID: $0.id) }
-        try require(runs.count == 1 && runs.allSatisfy { $0.startedAt != nil && $0.finishedAt != nil && $0.conversationID == conversationID },
-                    "scheduled: the kept store holds the run's start and finish")
+        try require(runs.count == 2 && runs.allSatisfy { $0.startedAt != nil && $0.finishedAt != nil && $0.conversationID == conversationID },
+                    "scheduled: the kept store holds the scheduled run and the Run now, each with its start and finish")
         let references = try reopened.taskReferences(conversationID: conversationID)
         let steps = references.compactMap { $0.snapshot?.checkpoint.steps }.first { !$0.isEmpty } ?? []
         try require(steps.count == 2 && steps.allSatisfy { $0.service == S.service && $0.line == "Count stock" && $0.tool == NativeToolEvalService.toolID },

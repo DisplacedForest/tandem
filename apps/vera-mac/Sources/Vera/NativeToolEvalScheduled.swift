@@ -9,8 +9,9 @@ struct NativeToolEvalScheduledSeen: Equatable, Sendable {
     var outcome: NativeScheduleOutcome? = nil
     var detail: String? = nil
     var steps = 0
+    var manualLanded: Bool? = nil
 
-    var complete: Bool { fired && delivered >= 1 && outcome == .completed && started && finished }
+    var complete: Bool { fired && delivered >= 1 && outcome == .completed && started && finished && manualLanded != false }
 }
 
 enum NativeToolEvalScheduled {
@@ -143,8 +144,19 @@ enum NativeToolEvalScheduled {
         }
 
         var seen = NativeToolEvalScheduledSeen()
-        let fired = await scheduler.runNow(schedule.id)
+        store.nativeSchedulerLoop?.cancel()
+        await store.nativeSchedulerLoop?.value
+        store.nativeSchedulerLoop = nil
+        var due = schedule
+        due.nextRunAt = Date()
+        guard (try? store.nativeScheduleStore?.save(due)) != nil else {
+            await close()
+            observation.setupError = "the schedule could not be saved"
+            return observation
+        }
+        await scheduler.tick()
         store.reloadSchedules()
+        let fired = store.scheduleRuns[schedule.id]?.first { $0.startedAt != nil }
         let runID = fired?.id
         func current() -> NativeScheduleRun? {
             runID.flatMap { id in store.scheduleRuns[schedule.id]?.first { $0.id == id } }
@@ -156,20 +168,23 @@ enum NativeToolEvalScheduled {
             print("tool-eval: the scheduled run in \(evalCase.id) run \(runIndex) delivers to conversation \(conversationID)")
         }
 
-        var landed = false
-        if seen.fired, let conversationID = seen.conversationID {
-            let deadline = driver.live ? deliveryDeadline : .seconds(NativeToolEvalCompanion.fixtureWorkSeconds)
-            landed = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: deadline)
+        let deadline = driver.live ? deliveryDeadline : .seconds(NativeToolEvalCompanion.fixtureWorkSeconds)
+        func settle(_ id: String?, started: Bool) async {
+            var landed = false
+            if started, let conversationID = seen.conversationID {
+                landed = await NativeToolEvalRunner.awaitDelivery(store, repository: repository, conversationID: conversationID, deadline: deadline)
+            }
+            let grace = Duration.seconds(NativeToolEvalLimits.deliveryGraceSeconds)
+            let end = ContinuousClock.now.advanced(by: landed ? grace : .zero)
+            let pause = min(Duration.seconds(1), grace / 5)
+            while true {
+                await scheduler.tick()
+                store.reloadSchedules()
+                if id.flatMap({ id in store.scheduleRuns[schedule.id]?.first { $0.id == id } })?.finishedAt != nil || ContinuousClock.now >= end { break }
+                try? await Task.sleep(for: pause)
+            }
         }
-        let grace = Duration.seconds(NativeToolEvalLimits.deliveryGraceSeconds)
-        let end = ContinuousClock.now.advanced(by: landed ? grace : .zero)
-        let pause = min(Duration.seconds(1), grace / 5)
-        while true {
-            await scheduler.tick()
-            store.reloadSchedules()
-            if current()?.finishedAt != nil || ContinuousClock.now >= end { break }
-            try? await Task.sleep(for: pause)
-        }
+        await settle(runID, started: seen.fired)
         let run = current()
         seen.started = run?.startedAt != nil
         seen.finished = run?.finishedAt != nil
@@ -181,6 +196,17 @@ enum NativeToolEvalScheduled {
             let read = mcp?.servers.first.map { $0.configuration.toolID(NativeToolEvalHome.readTool) }
             seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).flatMap(store.scheduledResultSteps)
                 .filter { home ? $0.tool == read : true }.count
+        }
+        if !home, seen.complete, let conversationID = seen.conversationID {
+            let manual = await scheduler.runNow(schedule.id)
+            await settle(manual?.id, started: manual?.taskReferenceID != nil)
+            store.reloadSchedules()
+            let finished = manual.flatMap { id in store.scheduleRuns[schedule.id]?.first { $0.id == id.id } }
+            let messages = (try? repository.messages(conversationID: conversationID)) ?? []
+            let prompts = messages.filter { $0.role == .user && $0.contentType == .runOrigin }
+            seen.manualLanded = finished?.outcome == .completed && finished?.conversationID == conversationID
+                && messages.filter { $0.delivery?.isResult == true }.count == 2
+                && prompts.count == 2 && prompts.last?.text.isEmpty == true
         }
         await close()
 
