@@ -204,6 +204,9 @@ enum SavedRunShotSelftest {
         } catch is SavedRunShot.Refused {}
         let accepted = try SavedRunShot.request(view: SavedRunShot.list, arguments: ["--store", saved.file.path + ":" + goodLink.path, "--no-pane"])
         try check(accepted.stores.count == 2 && !accepted.pane && accepted.conversation == nil, "several saved files are read from one argument")
+        try check(!accepted.downloads, "the download list stays closed unless asked for")
+        let listed = try SavedRunShot.request(view: SavedRunShot.chat, arguments: ["--store", saved.file.path, SavedRunShot.downloadsFlag])
+        try check(listed.downloads && listed.pane, "the download list flag is accepted and lands on the request")
     }
 
     static func kept(_ saved: Fixture, folder: URL) throws {
