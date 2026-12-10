@@ -2890,6 +2890,7 @@ final class ChatStore: ObservableObject {
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
+            .inCompanionThread(isVeraThread(turn.conversationID))
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,

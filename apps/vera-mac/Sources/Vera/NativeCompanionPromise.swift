@@ -65,6 +65,10 @@ struct NativeCompanionPromiseCheck: Sendable {
         NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
     }
 
+    func unchangedNote(_ rule: NativeActionClass?) -> String {
+        NativeCompanionClaim.unchangedNote(rule, choice: rule.flatMap { choices[$0] })
+    }
+
     static func holdsDocument(_ reply: String) -> Bool { !Artifact.parse(reply).artifacts.isEmpty }
 
     func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
