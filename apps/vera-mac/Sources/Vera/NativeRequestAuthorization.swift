@@ -362,7 +362,7 @@ struct NativeRefusalList: Equatable, Sendable {
     static let uncheckedReason = "It couldn't be checked against what you asked not to do in your message."
     static let tooLongSentence = "The person's message is too large to be sure all of it was read, so this could not be checked against what they asked not to do and was not run. Carry on another way, or say plainly that this part was not done and why."
     static let tooLongReason = "Your message is too large to be sure all of it was read, so this lookup was skipped."
-    static let tooLongNote = "Your message is too large to be sure all of it was read, so I'll ask before each action."
+    static let tooLongNote = "This message is too long to check fully, so each action will be asked about first."
     static let targetMovedSentence = "The folders changed while this was being checked, so it was not run."
 }
 

@@ -37,8 +37,9 @@ struct Message: Identifiable, Hashable {
     }
 
     var interruptionNote: String? {
-        let note = failure.map(SavedWording.current) ?? "The response was interrupted"
-        return note == NativeToolLoop.unfinishedLead && text.contains(note) ? nil : note
+        guard let failure else { return ReplyStatus.interrupted }
+        let note = ReplyStatus.shown(failure)
+        return note == ReplyStatus.unfinished && text.contains(NativeToolLoop.unfinishedLead) ? nil : note
     }
 
     /// Build an assistant message from raw reply text, splitting out artifacts then any `vera:ask` block.
@@ -46,6 +47,34 @@ struct Message: Identifiable, Hashable {
         let (afterArtifacts, artifacts) = Artifact.parse(raw)
         let (clean, ask) = VeraAsk.parse(afterArtifacts)
         return Message(role: .assistant, text: clean, ask: ask, artifacts: artifacts, sources: sources)
+    }
+}
+
+enum ReplyStatus {
+    static let stopped = "You stopped this reply."
+    static let afterAction = " An action already sent may have completed; check it before trying again."
+    static let stoppedAfterAction = stopped + afterAction
+    static let canceled = "Canceled."
+    static let unfinished = "The reply didn't finish."
+    static let interrupted = "The response was interrupted"
+    static let earlier: [String: String] = ["Stopped.": stopped, "Stopped." + afterAction: stoppedAfterAction, NativeToolLoop.unfinishedLead: unfinished]
+
+    static func shown(_ saved: String) -> String {
+        let current = SavedWording.current(saved)
+        return earlier[current] ?? current
+    }
+
+    static func stoppedByPerson(_ saved: String?) -> Bool {
+        guard let saved else { return false }
+        let note = shown(saved)
+        return note == stopped || note == canceled
+    }
+
+    static func offersRetry(_ message: Message) -> Bool {
+        guard message.state == .interrupted else { return false }
+        let started = !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.displayBlocks.isEmpty
+            || !message.toolActivities.isEmpty || !message.artifacts.isEmpty || !message.attachments.isEmpty
+        return started || !stoppedByPerson(message.failure)
     }
 }
 
