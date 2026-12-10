@@ -80,19 +80,23 @@ enum ReplyStatus {
         let kind: String
         if let client = error as? NativeChatClient.ClientError {
             switch client {
-            case .http(let status, _) where status == 401 || status == 403:
-                line = keyNotAccepted
+            case .server(let detail):
+                return detail
+            case .http(let status, _):
+                line = forStatus(status)
                 kind = "http \(status)"
-            case .http(402, _):
-                line = noUsageLeft
-                kind = "http 402"
-            case .http(let status, _) where !NativeTransientFailure.isTransient(client):
-                line = turnedDown
-                kind = "http \(status)"
+            case .provider(_, let raw):
+                if let status = NativeTransientFailure.providerCode(raw) {
+                    line = forStatus(status)
+                    kind = "provider \(status)"
+                } else {
+                    line = NativeTaskWorkerFailures.noAnswerTryLater
+                    kind = "provider"
+                }
             case .noUsableModels:
                 line = turnedDown
                 kind = "no usable models"
-            default:
+            case .invalidResponse, .malformedEvent, .interrupted:
                 line = NativeTaskWorkerFailures.noAnswerTryLater
                 kind = "connection"
             }
@@ -105,6 +109,13 @@ enum ReplyStatus {
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "app", category: "replies")
             .error("reply_failed \(kind, privacy: .public) \(NativeTransientFailure.describe(error), privacy: .private)")
         return line
+    }
+
+    static func forStatus(_ status: Int) -> String {
+        if status == 401 { return keyNotAccepted }
+        if status == 402 { return noUsageLeft }
+        if status == 408 || NativeTransientFailure.transientStatuses.contains(status) { return NativeTaskWorkerFailures.noAnswerTryLater }
+        return turnedDown
     }
 
     static func chosenStop(_ saved: String?) -> Bool {

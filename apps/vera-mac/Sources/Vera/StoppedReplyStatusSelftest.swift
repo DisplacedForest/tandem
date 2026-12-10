@@ -67,6 +67,17 @@ enum StoppedReplyStatusSelftest {
                               ReplyStatus.noUsageLeft, ReplyStatus.turnedDown, ReplyStatus.turnedDown]
                     && lines.allSatisfy { !$0.contains("40") && !$0.lowercased().contains("endpoint") },
                     "A lost connection reads as such, and a refused key, an empty account or a refused request each say what's wrong, with no code: \(lines)")
+        let rulesTooLong = "Your saved rules and this request don't fit in this model's context, so nothing was sent."
+        let more = [
+            ReplyStatus.failed(NativeChatClient.ClientError.server(rulesTooLong)),
+            ReplyStatus.failed(NativeChatClient.ClientError.provider("Insufficient credits", "{\"error\":{\"code\":402,\"message\":\"Insufficient credits\"}}")),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(403, "flagged")),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(408, "")),
+            ReplyStatus.failed(NativeChatClient.ClientError.http(429, "")),
+        ]
+        try require(more == [rulesTooLong, ReplyStatus.noUsageLeft, ReplyStatus.turnedDown,
+                             NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater],
+                    "The app's own lines keep their words, a code in the reply body is read like a status, a 403 is a refused request and a timeout is a connection problem: \(more)")
         try require(ReplyStatus.chosenStop(ReplyStatus.stoppedAfterAction) && !ReplyStatus.stoppedByPerson(ReplyStatus.stoppedAfterAction),
                     "A stop after an action is still the person's choice, but keeps its warning and Retry")
         var sourced = Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.stopped)
