@@ -134,9 +134,9 @@ struct ScheduledSidebar: View {
 
     private func sections(_ now: Date) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            let shown = ScheduledSection.allCases.filter { !ScheduledList.rows(store.schedules, in: $0, search: search).isEmpty }
+            let shown = ScheduledSection.allCases.filter { !ScheduledList.rows(store.schedules, in: $0, search: search, now: now).isEmpty }
             ForEach(Array(shown.enumerated()), id: \.element) { index, section in
-                let rows = ScheduledList.rows(store.schedules, in: section, search: search)
+                let rows = ScheduledList.rows(store.schedules, in: section, search: search, now: now)
                 let previousFolded = index > 0 && folded.contains(shown[index - 1])
                 sectionHeader(section)
                     .padding(.top, index == 0 ? Look.newToSection : (previousFolded ? Look.foldedToSection : Look.rowsToSection))
@@ -175,7 +175,9 @@ struct ScheduledSidebar: View {
     }
 
     private func row(_ schedule: NativeSchedule, now: Date) -> some View {
-        ScheduledSidebarRow(schedule: schedule, line: ScheduledList.line(schedule, now: now),
+        let held = NativeScheduleControls.pausedNote(schedule, assistantPaused: store.isDotPaused)
+            .map { CompanionLine.named($0).plain(name: store.companionName) }
+        return ScheduledSidebarRow(schedule: schedule, line: ScheduledList.line(schedule, now: now, held: held),
                             selected: store.selectedScheduleID == schedule.id,
                             open: { schedule.owner == .dot ? store.openCompanionSchedule(schedule.id) : store.openSchedule(schedule.id) },
                             menu: { actions(schedule) })
@@ -255,6 +257,7 @@ struct ScheduledSidebarRow<Actions: View>: View {
         .onHover { hovering = $0 }
         .contextMenu { menu() }
         .accessibilityElement(children: .combine)
+        .accessibilityActions { menu() }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

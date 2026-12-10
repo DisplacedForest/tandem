@@ -17,16 +17,16 @@ enum ScheduledSection: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum ScheduledList {
-    static func section(_ schedule: NativeSchedule) -> ScheduledSection {
+    static func section(_ schedule: NativeSchedule, now: Date = Date()) -> ScheduledSection {
         if schedule.enabled { return .active }
-        if case .once = schedule.cadence, schedule.lastRunAt != nil { return .completed }
+        if case .once(let at) = schedule.cadence, schedule.lastRunAt != nil, at <= now { return .completed }
         return .paused
     }
 
-    static func rows(_ schedules: [NativeSchedule], in section: ScheduledSection, search: String = "") -> [NativeSchedule] {
+    static func rows(_ schedules: [NativeSchedule], in section: ScheduledSection, search: String = "", now: Date = Date()) -> [NativeSchedule] {
         let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return schedules
-            .filter { self.section($0) == section }
+            .filter { self.section($0, now: now) == section }
             .filter { needle.isEmpty || $0.title.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             .sorted { first, second in
                 switch (first.nextRunAt, second.nextRunAt) {
@@ -64,12 +64,15 @@ enum ScheduledList {
         return "\(dated), \(NativeScheduleClock.guarded { full.string(from: date) })"
     }
 
-    static func line(_ schedule: NativeSchedule, now: Date, locale: Locale = .autoupdatingCurrent, base: Calendar = .autoupdatingCurrent) -> String {
+    static func line(_ schedule: NativeSchedule, now: Date, locale: Locale = .autoupdatingCurrent, base: Calendar = .autoupdatingCurrent,
+                     held: String? = nil) -> String {
         var calendar = base
         calendar.timeZone = schedule.timeZone
         let once: Date? = { if case .once(let at) = schedule.cadence { return at } else { return nil } }()
         var parts: [String] = []
-        if schedule.enabled, let next = schedule.nextRunAt {
+        if let held {
+            parts.append(held)
+        } else if schedule.enabled, let next = schedule.nextRunAt {
             parts.append(when(next, once: once != nil, now: now, calendar: calendar, locale: locale))
         } else if let once {
             parts.append(when(once, once: true, now: now, calendar: calendar, locale: locale))

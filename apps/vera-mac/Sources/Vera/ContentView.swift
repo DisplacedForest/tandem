@@ -33,6 +33,10 @@ struct ContentView: View {
         guard let stop = history.step(forward: forward, exists: { $0.conversationID.map(conversations.contains) ?? true }) else { return }
         if stop.section == .chat, let id = stop.conversationID {
             store.select(id)
+        } else if stop.section == .scheduled,
+                  let schedule = store.schedules.first(where: { $0.conversationID != nil && $0.conversationID == stop.conversationID }) {
+            select(.scheduled)
+            store.openSchedule(schedule.id)
         } else {
             if let pane = stop.pane { store.agenticPane = pane }
             select(stop.section)

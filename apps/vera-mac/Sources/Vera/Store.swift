@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 final class ChatStore: ObservableObject {
     @Published var conversations: [Conversation] = []
     @Published var selectedID: String? {
-        didSet { if pendingSourceNotice?.conversationID != selectedID { pendingSourceNotice = nil } }
+        didSet {
+            if pendingSourceNotice?.conversationID != selectedID { pendingSourceNotice = nil }
+            if selectedID != oldValue, let id = selectedScheduleID,
+               schedules.first(where: { $0.id == id })?.conversationID != selectedID { selectedScheduleID = nil }
+        }
     }
     @Published var pendingSourceNotice: NativeMemorySourceNotice?
     @Published var memorySettingsNotice: String?
@@ -936,6 +940,7 @@ final class ChatStore: ObservableObject {
     }
 
     func openSchedule(_ id: String) {
+        scheduleError = nil
         selectedScheduleID = id
         guard let schedule = schedules.first(where: { $0.id == id }), schedule.owner != .dot, let conversationID = schedule.conversationID else { return }
         if !conversations.contains(where: { $0.id == conversationID }), let repository,

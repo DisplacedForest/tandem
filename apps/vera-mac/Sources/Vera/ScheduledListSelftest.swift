@@ -37,13 +37,15 @@ enum ScheduledListSelftest {
         let done = try schedule("Check Crumbl", .once(now), enabled: false, last: now)
         let notYet = try schedule("One day", .once(now.addingTimeInterval(86_400)), enabled: false)
         let all = [on, paused, done, notYet, unscheduled, earlier]
-        try require(ScheduledList.section(on) == .active && ScheduledList.section(paused) == .paused
-                    && ScheduledList.section(done) == .completed && ScheduledList.section(notYet) == .paused,
+        try require(ScheduledList.section(on, now: now) == .active && ScheduledList.section(paused, now: now) == .paused
+                    && ScheduledList.section(done, now: now) == .completed && ScheduledList.section(notYet, now: now) == .paused,
                     "On is Active, a one-time schedule that ran and is off is Completed, anything else that is off is Paused")
-        try require(ScheduledList.rows(all, in: .active).map(\.title) == ["Aurum nightly", "Household inbox health", "Waiting"],
+        try require(ScheduledList.rows(all, in: .active, now: now).map(\.title) == ["Aurum nightly", "Household inbox health", "Waiting"],
                     "Active rows run in order of their next run, with no next run last: \(ScheduledList.rows(all, in: .active).map(\.title))")
-        try require(ScheduledList.rows(all, in: .completed).map(\.title) == ["Check Crumbl"] && ScheduledList.rows(all, in: .paused).count == 2,
+        try require(ScheduledList.rows(all, in: .completed, now: now).map(\.title) == ["Check Crumbl"] && ScheduledList.rows(all, in: .paused, now: now).count == 2,
                     "Each schedule is in exactly one section")
+        let early = try schedule("Run early", .once(now.addingTimeInterval(7 * 86_400)), enabled: false, last: now)
+        try require(ScheduledList.section(early, now: now) == .paused, "A one-time schedule that ran early and is off waits under Paused until its date")
         try require(ScheduledList.rows(all, in: .active, search: "INBOX").map(\.title) == ["Household inbox health"],
                     "Search keeps the schedules whose name matches")
         try require(ScheduledSection.allCases.map(\.title) == ["Active", "Paused", "Completed"]
@@ -78,6 +80,9 @@ enum ScheduledListSelftest {
             (try schedule("f", .once(T.at(2026, 12, 20, 10, 0)), next: T.at(2026, 12, 20, 10, 0)), "Dec 20, 10:00 AM"),
             (try schedule("g", .daily(minuteOfDay: 1410), enabled: false), "Daily at 11:30 PM"),
         ]
+        let held = try schedule("h", .daily(minuteOfDay: 420), next: T.at(2026, 12, 10, 7, 0))
+        try require(T.plain(ScheduledList.line(held, now: now, locale: T.us, base: base, held: "Paused with Ada")) == "Paused with Ada · Daily at 7:00 AM",
+                    "A schedule waiting on the paused companion says so in place of its next run")
         for (made, expected) in cases {
             let shown = T.plain(ScheduledList.line(made, now: now, locale: T.us, base: base))
             try require(shown == expected, "\(made.title) reads \(expected): \(shown)")
@@ -213,5 +218,16 @@ enum ScheduledListSelftest {
         store.openSchedule(gone.id)
         try require(store.scheduleError == "The chat that held this run is gone." && store.shownScheduleChat == nil,
                     "A schedule whose chat was deleted says so instead of looking like it never ran")
+        store.openSchedule(own.id)
+        try require(store.scheduleError == nil && store.shownScheduleChat?.id == garden.id, "Opening a healthy schedule clears that line")
+        store.newConversation()
+        try require(store.selectedScheduleID == nil, "Starting a new chat lets go of the schedule")
+        store.section = .scheduled
+        store.openSchedule(own.id)
+        store.ensureVeraThread()
+        if let thread = store.veraThreadID {
+            store.selectedID = thread
+            try require(store.selectedScheduleID == nil, "Opening the companion lets go of the schedule")
+        }
     }
 }
