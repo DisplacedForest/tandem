@@ -57,6 +57,16 @@ struct ScheduledEmptyState: View {
     static let line = "{name} can take care of ongoing tasks so you don’t have to."
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            ShotSafeScroll(renderSafe: renderSafe) {
+                content.frame(maxWidth: .infinity).padding(.vertical, Look.lineToCards)
+            }
+        }
+        .background(Theme.conversationBackground)
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             ScheduledCalendarCheck()
                 .stroke(Look.muted, style: StrokeStyle(lineWidth: Look.iconStroke, lineCap: .round, lineJoin: .round))
@@ -77,8 +87,6 @@ struct ScheduledEmptyState: View {
             }
             .padding(.top, Look.lineToCards)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.conversationBackground)
     }
 
     private func grid(_ columns: [GridItem]) -> some View {
@@ -101,8 +109,9 @@ struct ScheduledEmptyState: View {
         withAnimation {
             starting = suggestion.id
         } completion: {
-            store.startSuggestion(suggestion.sent)
             starting = nil
+            guard store.section == .scheduled, store.selectedScheduleID == nil, store.suggestionChatID == nil else { return }
+            store.startSuggestion(suggestion.sent)
         }
     }
 }

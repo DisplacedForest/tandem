@@ -39,7 +39,10 @@ struct ContentView: View {
             store.select(id)
         } else if stop.section == .scheduled {
             select(.scheduled)
-            if let id = stop.scheduleID { store.openSchedule(id) } else { store.selectedScheduleID = nil }
+            if let id = stop.scheduleID { store.openSchedule(id) } else {
+                store.selectedScheduleID = nil
+                store.suggestionChatID = nil
+            }
         } else {
             if let pane = stop.pane { store.agenticPane = pane }
             select(stop.section)

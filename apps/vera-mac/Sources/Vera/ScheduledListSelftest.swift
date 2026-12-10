@@ -364,6 +364,11 @@ enum ScheduledListSelftest {
         } else {
             throw NativeTaskFixture.Failure.assertion("The main area shows the new chat")
         }
+        store.section = .chat
+        store.section = .scheduled
+        try require(store.suggestionChatID == nil && ScheduledMain.shown(store) == .empty,
+                    "Leaving Scheduled and coming back shows the empty state again, not the card's chat")
+        store.startSuggestion(sent)
         store.openSchedule(own.id)
         try require(store.suggestionChatID == nil && ScheduledMain.shown(store) == .titleOnly("Garden"), "Opening a schedule leaves that chat behind")
     }

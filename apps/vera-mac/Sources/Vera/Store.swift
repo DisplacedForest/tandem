@@ -24,7 +24,10 @@ final class ChatStore: ObservableObject {
     nonisolated static let veraThreadOriginType = "assistant"
     nonisolated static let veraThreadOriginID = "vera"
     @Published var section: AppSection = .chat {
-        didSet { if oldValue == .vera, section != .vera { markCompanionSeen() } }
+        didSet {
+            if oldValue == .vera, section != .vera { markCompanionSeen() }
+            if section != .scheduled { suggestionChatID = nil }
+        }
     }
     @Published var settingsTab: SettingsTab = .connection  // selected Settings tab; deep links set it before opening Settings
     @Published var agenticPane: AgenticPane = .canvas   // which Agentic surface the sidebar shows
@@ -978,7 +981,10 @@ final class ChatStore: ObservableObject {
         suggestionChatID = convo.id
         draft = ""
         lastFocusedConversationID = convo.id
-        if !sendText(prompt, conversationID: convo.id) { draft = prompt }
+        if !sendText(prompt, conversationID: convo.id) {
+            draft = prompt
+            focusTick &+= 1
+        }
     }
 
     func openCompanionSchedule(_ id: String) {
