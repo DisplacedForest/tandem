@@ -449,7 +449,7 @@ struct ChatPane: View {
     private func transcriptRows(_ convo: Conversation) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(convo.messages.filter(TranscriptVisibility.shows)) { msg in
+                ForEach(convo.messages.filter { TranscriptVisibility.shows($0, in: convo) }) { msg in
                     let confirmation = store.turnConfirmations[msg.id]
                     let confirmationToken = store.turnConfirmationTokens[msg.id]
                     MessageRow(message: msg, nativeActions: true,
@@ -479,6 +479,7 @@ struct ChatPane: View {
                 Color.clear.frame(height: 1).id("bottom")
             }
             .scrollTargetLayout()
+            .environment(\.scheduleChat, convo.originType == ChatStore.scheduleOriginType)
             .padding(.horizontal, 28)
             .padding(.top, showsNotice ? 22 : ConversationTopBarMetrics.transcriptTop)
             .padding(.bottom, 26)
@@ -976,6 +977,8 @@ struct ComposerControlGlyph: View {
 struct MessageRow: View {
     @EnvironmentObject private var store: ChatStore
     @Environment(\.revealPane) private var revealPane
+    @Environment(\.scheduledStepsShown) private var shownSteps
+    @Environment(\.scheduleChat) private var scheduleChat
     let message: Message
     var nativeActions = true
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
@@ -994,7 +997,9 @@ struct MessageRow: View {
     }
 
     var body: some View {
-        if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
+        if ScheduledRunPrompt.draws(message, companionThread: companionThread) {
+            ScheduledRunPrompt(message: message)
+        } else if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
                 if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {
@@ -1003,8 +1008,13 @@ struct MessageRow: View {
                         .padding(.top, 4)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    if let resultRanAt {
-                        ScheduledRunTimeLine(date: resultRanAt)
+                    switch ScheduledRunHeader.kind(companionThread: companionThread, ranAt: resultRanAt,
+                                                   worked: companionThread || !scheduleChat ? nil : store.scheduledResultWorked(message)) {
+                    case .ran(let date): ScheduledRunTimeLine(date: date)
+                    case .worked(let seconds):
+                        ScheduledRunWorkedLine(seconds: seconds, steps: store.scheduledResultSteps(message), icon: { store.scheduledStepIcon($0) },
+                                               startsOpen: shownSteps > 0, listStartsOpen: shownSteps > 1)
+                    case .none: EmptyView()
                     }
                     AssistantBody(message: message, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in

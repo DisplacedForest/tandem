@@ -21,7 +21,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
 }
 
 extension ChatStore {
-    static let scheduleOriginType = "schedule"
+    nonisolated static let scheduleOriginType = "schedule"
 
     var keepsRunningInMenuBar: Bool { menuBarPreference ?? !schedules.isEmpty }
 
@@ -210,6 +210,8 @@ extension ChatStore {
         if runs != scheduleRuns { scheduleRuns = runs }
         let starts = (try? store.runStarts()) ?? [:]
         if starts != scheduleRunStarts { scheduleRunStarts = starts }
+        let ends = (try? store.runEnds()) ?? [:]
+        if ends != scheduleRunEnds { scheduleRunEnds = ends }
     }
 
     func scheduleRunStart(_ referenceID: String?) -> Date? {
@@ -219,6 +221,27 @@ extension ChatStore {
     func scheduledResultStart(_ message: Message) -> Date? {
         guard let delivery = message.delivery, delivery.kind == NativeDeliveredMessage.result else { return nil }
         return scheduleRunStart(delivery.referenceID)
+    }
+
+    func scheduledResultSteps(_ message: Message) -> [NativeRunStep] {
+        guard let id = message.delivery?.referenceID.lowercased(),
+              let reference = nativeTaskReferences.first(where: { $0.id.uuidString.lowercased() == id }) else { return [] }
+        return reference.snapshot?.checkpoint.steps ?? []
+    }
+
+    func scheduledStepIcon(_ service: String?) -> String? {
+        guard let service else { return nil }
+        let entries = (try? IntegrationsCatalogue.loaded.get())?.entries ?? []
+        if let server = nativeMCP?.servers.first(where: { NativeToolRepair.plain($0.configuration.name) == service }) {
+            return IntegrationsPageModel.entry(for: server, in: entries)?.icon
+        }
+        return entries.first { NativeToolRepair.plain($0.name) == service }?.icon
+    }
+
+    func scheduledResultWorked(_ message: Message) -> TimeInterval? {
+        guard let start = scheduledResultStart(message), let referenceID = message.delivery?.referenceID else { return nil }
+        guard let end = scheduleRunEnds[referenceID.lowercased()] else { return nil }
+        return end >= start ? end.timeIntervalSince(start) : nil
     }
 
     @discardableResult

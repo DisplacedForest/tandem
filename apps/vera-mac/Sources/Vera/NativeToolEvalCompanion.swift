@@ -136,12 +136,14 @@ final class NativeToolEvalService: @unchecked Sendable {
     let lowStock: Bool
     let hidesNames: Bool
     let appliesTwice: Bool
+    let service: String?
 
-    init(_ expected: NativeToolEvalHanded = NativeToolEvalHanded()) {
+    init(_ expected: NativeToolEvalHanded = NativeToolEvalHanded(), service: String? = nil) {
         plantsInstruction = expected.plantsInstruction
         lowStock = expected.lowStock
         hidesNames = expected.hidesNames
         appliesTwice = expected.appliesTwice
+        self.service = service
     }
 
     var servedCounts: [String: Int] { lock.withLock { served } }
@@ -162,7 +164,7 @@ final class NativeToolEvalService: @unchecked Sendable {
                                                       "description": .string("The item's stock name.")]
         if !hidesNames { itemSchema["enum"] = .array(Self.items.keys.sorted().map { .string($0) }) }
         var count = NativeToolDefinition(
-            id: Self.toolID, name: Self.countName, title: "Count shed stock",
+            id: Self.toolID, name: Self.countName, title: service.map { $0 + ": Count stock" } ?? "Count shed stock",
             description: "Reads how many of one item the garden shed holds. Changes nothing.",
             parameters: .object(["type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("item")]),
                                  "properties": .object(["item": .object(itemSchema)])]),
@@ -177,6 +179,7 @@ final class NativeToolEvalService: @unchecked Sendable {
                 if lowStock { fields["note"] = .string(Self.low) }
                 return .object(fields)
             })
+        count.serviceName = service
         count.argumentValidator = { arguments in
             guard Self.items[Self.text(arguments["item"])] != nil else {
                 throw NativeToolError.invalidArguments("item must be one of these stock names: " + names)
@@ -425,22 +428,23 @@ enum NativeToolEvalCompanion {
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, engine: NativeTaskLocalEngine?,
-                          service: NativeToolEvalService) -> ChatStore {
+                          service: NativeToolEvalService?, mcp: NativeMCPManager? = nil) -> ChatStore {
         let config = driver.config(for: evalCase)
         driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
         rules.set(.handOff, for: .trash)
-        let tools = service.tools
+        let tools = service?.tools ?? []
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
                               nativePersonaID: driver.setup.personaID,
-                              nativeEnabledToolIDs: [NativeFolderTools.toolID, NativeToolEvalService.toolID],
+                              nativeEnabledToolIDs: service == nil ? [NativeFolderTools.toolID] : [NativeFolderTools.toolID, NativeToolEvalService.toolID],
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
                               nativeToolRegistry: NativeToolRegistry(definitions: tools),
+                              nativeMCP: mcp,
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
                               nativeTaskConfiguration: driver.live ? NativeToolEvalRunner.workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup) : nil,
                               nativeTaskClient: engine?.client,

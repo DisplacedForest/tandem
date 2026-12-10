@@ -206,6 +206,22 @@ final class NativeScheduleStore: Sendable {
         }
     }
 
+    func runEnds() throws -> [String: Date] {
+        try database.read { db in
+            var ends: [String: Date] = [:]
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT task_reference_id, finished_at FROM native_schedule_runs
+                WHERE task_reference_id IS NOT NULL AND finished_at IS NOT NULL
+                """)
+            for row in rows {
+                let reference: String = row["task_reference_id"]
+                let finished: Double = row["finished_at"]
+                ends[reference.lowercased()] = Date(timeIntervalSince1970: finished)
+            }
+            return ends
+        }
+    }
+
     func runStarts() throws -> [String: Date] {
         try database.read { db in
             var starts: [String: Date] = [:]
