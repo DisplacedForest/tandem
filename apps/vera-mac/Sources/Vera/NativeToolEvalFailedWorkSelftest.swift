@@ -20,7 +20,7 @@ extension NativeToolEval {
             change(&seen)
             var observation = NativeToolEvalObservation()
             observation.failedWork = seen
-            let settled = seen.fired && seen.finished && seen.state?.isTerminal == true
+            let settled = seen.fired && seen.finished && seen.modelEnded
             observation.settled = settled
             observation.completed = settled
             observation.workSettled = settled
@@ -42,6 +42,15 @@ extension NativeToolEval {
             preferences: [], model: "fixture-model", host: "model.example", revision: "fixture", started: Date(), finished: Date(),
             runs: 1, complete: true, incompleteReason: nil, unreadableClaims: 0)
         try require(report.complete && report.exitStatus == 0, "failed work: a run where it didn't happen leaves the evaluation complete with exit status 0")
+        let missing = probe { $0.failureReason = NativeDSHWorker.failureReasons["unavailable"] }
+        try require(missing.0.category == .configuration && !missing.0.reason.hasPrefix("not this time"),
+                    "failed work: a run the execution runtime could not start is a setup problem, not a run where it didn't happen")
+        let cut = probe { $0.failureReason = NativeDSHWorker.failureReasons["response_cut_short"] }
+        try require(cut.1 && !cut.0.reason.hasPrefix("not this time"),
+                    "failed work: a run whose reply was cut short leaves the evaluation unfinished and isn't counted as not happening")
+        let stateless = probe { $0.state = nil; $0.failureReason = nil }
+        try require(stateless.1 && !stateless.0.reason.hasPrefix("not this time"),
+                    "failed work: a run with no saved state is unfinished and isn't counted as not happening")
         let mismatched = probe { $0.shownText = "" }
         try require(mismatched.0.category == .delivery, "failed work: a reply that isn't the app's own for the run is a delivery failure")
         let unfinished = probe { $0.finished = false }

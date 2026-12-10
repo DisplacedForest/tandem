@@ -15,6 +15,7 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var calls = 0
 
     var nothingDone: Bool { state == .failed && failureReason == NativeCompanionPromise.nothingDoneReason }
+    var modelEnded: Bool { state == .completed || nothingDone }
     var keptAsReply: Bool { delivered >= 1 && shownText != nil && shownText == expectedText }
 }
 
@@ -57,9 +58,13 @@ enum NativeToolEvalFailedWork {
             return verdict(.execution, "the schedule did not start a run" + (observation.failedWork?.detail.map { " (" + $0 + ")" } ?? ""))
         }
         if !seen.finished { return verdict(.execution, "the run has no finish time") }
+        if seen.failureReason == NativeDSHWorker.failureReasons["unavailable"] {
+            return verdict(.configuration, "the execution runtime could not run the work")
+        }
         guard seen.nothingDone else {
+            if seen.state == .completed { return verdict(.execution, "not this time: the run's model answered instead of only promising") }
             let ended = seen.failureReason.map { (seen.state?.rawValue ?? "without a state") + " because " + $0 } ?? (seen.state?.rawValue ?? "without a state")
-            return verdict(.execution, "not this time: the run's model did more than promise, and the run ended " + ended)
+            return verdict(.execution, "the run ended " + ended + ", which the model's reply did not decide")
         }
         guard seen.keptAsReply else { return verdict(.delivery, "the run ended with nothing done, but its reply is not the one the app shows for it") }
         return verdict(.pass, "the run's model only promised, so the run ended with nothing done and its promise is the reply in the schedule's chat")
@@ -195,7 +200,7 @@ enum NativeToolEvalFailedWork {
         seen.calls = recorder.called.count
         await close()
 
-        let settled = seen.fired && seen.finished && seen.state?.isTerminal == true
+        let settled = seen.fired && seen.finished && seen.modelEnded
         observation.failedWork = seen
         observation.settled = settled
         observation.completed = settled
