@@ -1026,7 +1026,7 @@ struct MessageRow: View {
         } else if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
-                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {
+                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion, !ReplyStatus.statusOnly(message) {
                     CompanionAvatar(size: ConversationMetrics.replyAvatarSize)
                         .environment(\.companionLiveState, .ready)
                         .padding(.top, 4)

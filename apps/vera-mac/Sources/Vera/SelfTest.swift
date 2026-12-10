@@ -3858,7 +3858,7 @@ enum SelfTest {
             guard let interrupted = store.selected?.messages.last,
                   interrupted.text == "Partial",
                   interrupted.state == .interrupted,
-                  interrupted.failure == "test interruption",
+                  interrupted.failure == NativeTaskWorkerFailures.noAnswerTryLater,
                   let id = store.selected?.id,
                   try repository.messages(conversationID: id).last?.state == .interrupted else {
                 print("SELFTEST ERROR: native store interrupted persistence"); exit(1)

@@ -3205,7 +3205,7 @@ final class ChatStore: ObservableObject {
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
                         ? "This answer stopped before another step could run. Check its settings before retrying."
-                        : NativeTransientFailure.describe(error)
+                        : ReplyStatus.failed(error)
                     conversations[i].updatedAt = Date()
                     if let userIndex, userIndex >= 0, userIndex < conversations[i].messages.count,
                        conversations[i].messages[userIndex].routeNote?.route == .bridged,

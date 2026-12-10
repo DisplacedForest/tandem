@@ -1,3 +1,4 @@
+import OSLog
 import Foundation
 
 enum MessageContentType: String {
@@ -70,11 +71,24 @@ enum ReplyStatus {
         return note == stopped || note == canceled
     }
 
+    static func failed(_ error: Error) -> String {
+        guard error is NativeChatClient.ClientError else { return NativeTransientFailure.describe(error) }
+        Logger(subsystem: "Vera", category: "replies").error("reply_failed \(NativeTransientFailure.describe(error), privacy: .public)")
+        return NativeTaskWorkerFailures.noAnswerTryLater
+    }
+
+    static func started(_ message: Message) -> Bool {
+        !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.displayBlocks.isEmpty
+            || !message.toolActivities.isEmpty || !message.artifacts.isEmpty || !message.attachments.isEmpty
+    }
+
+    static func statusOnly(_ message: Message) -> Bool {
+        message.role == .assistant && message.state == .interrupted && !started(message)
+    }
+
     static func offersRetry(_ message: Message) -> Bool {
         guard message.state == .interrupted else { return false }
-        let started = !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.displayBlocks.isEmpty
-            || !message.toolActivities.isEmpty || !message.artifacts.isEmpty || !message.attachments.isEmpty
-        return started || !stoppedByPerson(message.failure)
+        return started(message) || !stoppedByPerson(message.failure)
     }
 }
 

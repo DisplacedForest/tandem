@@ -10,6 +10,7 @@ enum StoppedReplyStatusSelftest {
 
     static func run() throws {
         try wording()
+        try statusOnlyAndPlainFailure()
         try retry()
         try request()
     }
@@ -48,6 +49,17 @@ enum StoppedReplyStatusSelftest {
         try require(unknown.interruptionNote == ReplyStatus.interrupted, "A reply with no saved status still says it was interrupted")
     }
 
+    static func statusOnlyAndPlainFailure() throws {
+        let require = NativeTaskFixture.require
+        let stopped = Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.stopped)
+        let partial = Message(role: .assistant, text: "Partial words.", state: .interrupted, failure: ReplyStatus.stopped)
+        try require(ReplyStatus.statusOnly(stopped) && !ReplyStatus.statusOnly(partial),
+                    "A reply with nothing in it is drawn as the app's status alone, with no companion figure beside it")
+        let failure = ReplyStatus.failed(NativeChatClient.ClientError.http(503, "Service Unavailable"))
+        try require(failure == NativeTaskWorkerFailures.noAnswerTryLater && !failure.contains("503") && !failure.lowercased().contains("endpoint"),
+                    "A transport failure shows the same plain line in every chat, with no status code: \(failure)")
+    }
+
     static func retry() throws {
         let require = NativeTaskFixture.require
         let ran = NativeToolActivity(id: "fixture-read", toolID: "mcp_fixture", name: "catalog__find_items", title: "Garden service: catalog__find_items", round: 1,
@@ -62,9 +74,9 @@ enum StoppedReplyStatusSelftest {
         try require(ReplyStatus.offersRetry(Message(role: .assistant, text: "Part of a made-up summary", state: .interrupted, failure: ReplyStatus.stopped)),
                     "A reply stopped after text had started keeps Retry")
         try require(ReplyStatus.offersRetry(Message(role: .assistant, text: "Part of a made-up summary", state: .interrupted,
-                                                    failure: "The model endpoint was unavailable (503).")),
+                                                    failure: NativeTaskWorkerFailures.noAnswerTryLater)),
                     "A reply that failed after text had started keeps Retry")
-        try require(ReplyStatus.offersRetry(Message(role: .assistant, text: "", state: .interrupted, failure: "The model endpoint was unavailable (503).")),
+        try require(ReplyStatus.offersRetry(Message(role: .assistant, text: "", state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater)),
                     "A reply that failed before any text keeps Retry")
         try require(ReplyStatus.offersRetry(Message(role: .assistant, text: "", state: .interrupted,
                                                     failure: "This answer took too long and was stopped. You can ask a follow-up.")),
@@ -89,7 +101,7 @@ enum StoppedReplyStatusSelftest {
             Message(role: .user, text: "Summarize the made-up rainfall table."),
             Message(role: .assistant, text: partial, state: .interrupted, failure: ReplyStatus.unfinished),
             Message(role: .user, text: "Summarize it again."),
-            Message(role: .assistant, text: partial, state: .interrupted, failure: "The model endpoint was unavailable (503)."),
+            Message(role: .assistant, text: partial, state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater),
             Message(role: .user, text: "Try once more."),
             Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.stopped),
             Message(role: .user, text: "Post a made-up note."),

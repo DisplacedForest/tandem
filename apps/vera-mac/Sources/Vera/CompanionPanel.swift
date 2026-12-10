@@ -451,9 +451,11 @@ private struct CompanionMessageRow: View {
             }
         } else if failed {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Couldn't reply.")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.textPrimary)
+                if !ReplyStatus.stoppedByPerson(message.failure) {
+                    Text("Couldn't reply.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                }
                 if let failure = message.failure, !failure.isEmpty {
                     Text(ReplyStatus.shown(failure))
                         .font(.system(size: 12))

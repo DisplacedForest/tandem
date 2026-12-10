@@ -333,7 +333,7 @@ enum WordsShot {
         let partial = "The made-up Larkspur table lists three months of rain, with the wettest"
         let before = Message(role: .assistant, text: "", state: .interrupted, failure: "Stopped.")
         let stoppedPartial = Message(role: .assistant, text: partial, state: .interrupted, failure: "Stopped.")
-        let failedPartial = Message(role: .assistant, text: partial, state: .interrupted, failure: "The model endpoint was unavailable (503).")
+        let failedPartial = Message(role: .assistant, text: partial, state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater)
         let companion = Message(role: .assistant, text: "", state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater)
         return VStack(alignment: .leading, spacing: 18) {
             MessageRow(message: Message(role: .user, text: ask))
