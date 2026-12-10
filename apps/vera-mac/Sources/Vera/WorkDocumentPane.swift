@@ -376,6 +376,9 @@ enum DocumentDownloadListMetrics {
     static let tileInset = 14 * scale
     static let titleGap = 16 * scale
     static let wordIcon = 36 * scale
+    static let wordApp = 70 * scale
+    static let wordIdentifier = "com.microsoft.Word"
+    static let titleFont = Font.system(size: title, weight: .light)
     static let pdfSide = 30 * scale
     static let pdfRadius = 7 * scale
     static let pdfLettering = 17 * scale
@@ -499,16 +502,37 @@ struct DocumentDownloadRow: View {
 
     private typealias Metrics = DocumentDownloadListMetrics
 
+    static func flattened(_ image: NSImage, side: CGFloat) -> NSImage {
+        let pixels = Int((side * 3).rounded())
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB,
+                                            bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return image }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        NSGraphicsContext.restoreGraphicsState()
+        let flat = NSImage(size: NSSize(width: side, height: side))
+        flat.addRepresentation(bitmap)
+        return flat
+    }
+
     private var tile: some View {
         ZStack {
             RoundedRectangle(cornerRadius: Metrics.tileRadius).fill(Theme.surface)
-            RoundedRectangle(cornerRadius: Metrics.tileRadius).strokeBorder(Theme.hairline, lineWidth: Metrics.tileStroke)
             switch format {
             case .word:
-                Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: Metrics.wordIcon, height: Metrics.wordIcon)
+                if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Metrics.wordIdentifier) {
+                    Image(nsImage: Self.flattened(NSWorkspace.shared.icon(forFile: app.path), side: Metrics.wordApp))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: Metrics.wordApp, height: Metrics.wordApp)
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(for: DocumentDownloadPanel.type(format)))
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: Metrics.wordIcon, height: Metrics.wordIcon)
+                }
             case .pdf:
                 PDFMark()
             case .markdown:
@@ -516,8 +540,10 @@ struct DocumentDownloadRow: View {
                     .fill(Theme.textPrimary)
                     .frame(width: Metrics.markdownWidth, height: Metrics.markdownHeight)
             }
+            RoundedRectangle(cornerRadius: Metrics.tileRadius).strokeBorder(Theme.hairline, lineWidth: Metrics.tileStroke)
         }
         .frame(width: Metrics.tile, height: Metrics.tile)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.tileRadius))
         .accessibilityHidden(true)
     }
 
@@ -525,7 +551,7 @@ struct DocumentDownloadRow: View {
         Button(action: action) {
             HStack(spacing: Metrics.titleGap) {
                 tile
-                Text(format.title).font(.system(size: Metrics.title)).foregroundStyle(Theme.textPrimary)
+                Text(format.title).font(Metrics.titleFont).foregroundStyle(Theme.textPrimary)
                 Spacer(minLength: Metrics.titleGap)
                 DownloadGlyph()
                     .foregroundStyle(Theme.textPrimary)
