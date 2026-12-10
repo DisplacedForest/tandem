@@ -43,6 +43,12 @@ actor NativeTaskHandoffService {
         return try await deliver(reference.id)
     }
 
+    nonisolated func recorded(_ origin: NativeTaskOrigin) throws -> NativeTaskReference? {
+        try repository.taskReferences(conversationID: origin.conversationID).first {
+            $0.origin.userMessageID == origin.userMessageID && ($0.origin.index ?? 0) == (origin.index ?? 0)
+        }
+    }
+
     func submitChange(id: UUID, change: NativeTaskPendingChange, request: NativeResearchTaskRequest,
                       profile: NativeTaskProfileBinding? = nil) async throws -> NativeTaskReference? {
         guard let base = configuredBase() else { throw NativeTaskError.invalidEngine }

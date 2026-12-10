@@ -20,6 +20,7 @@ enum NativeTaskTools {
     static let inOrder = "When one thing has to happen after another, put both in one piece of work, in order."
     static let laterRound = "Nothing was started. Work can only be started before anything else has been looked up or done in this reply. Tell the person plainly that this part wasn't started, and don't say you'll do it next."
     static let notStarted = "Nothing was started. Ask again in a moment."
+    static let notStartedInTime = "Nothing was started, because it took too long. Tell the person plainly that it wasn't started."
     static let pausedReply = "I'm paused, so this wasn't started. Resume me and ask again."
 
     struct NotStarted: Error, Sendable {
@@ -39,6 +40,32 @@ enum NativeTaskTools {
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
                            refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
+        let ledger = NativeTaskCallLedger()
+        @Sendable func placed(_ position: Int?) -> NativeTaskOrigin {
+            var placed = origin
+            if general != nil, let position, position > 0 { placed.index = position }
+            return placed
+        }
+        @Sendable func answer(_ reference: NativeTaskReference) -> NativeJSONValue {
+            let message: String
+            switch reference.deliveryState {
+            case .accepted, .pending: message = general != nil ? startTheRest : acknowledged
+            case .rejected: message = reference.lastDeliveryError ?? "This couldn't be started."
+            }
+            if reference.cancelRequested || reference.snapshot?.state == .canceled {
+                return .object(["message": .string("This message's request was stopped earlier. Say so in one short sentence."), "started": .bool(false)])
+            }
+            if reference.snapshot?.state == .completed {
+                return .object(["message": .string("This message's result was already sent in this conversation. Say so in one short sentence."), "started": .bool(false)])
+            }
+            if let state = reference.snapshot?.state, [.blocked, .needsDecision, .failed].contains(state) {
+                return .object(["message": .string("This message's request is waiting on the person. Say so in one short sentence."), "started": .bool(false)])
+            }
+            if reference.deliveryState == .rejected {
+                return .object(["error": .string(message), "started": .bool(false)])
+            }
+            return .object(["message": .string(message), "started": .bool(reference.deliveryState == .accepted)])
+        }
         let kinds: [NativeJSONValue] = [.string("research"), .string("document")] + (general == nil ? [] : [.string(generalWorkerType)])
         var built = NativeToolDefinition(id: toolID, name: toolName, title: title,
             description: general == nil ? description : generalDescription,
@@ -59,6 +86,13 @@ enum NativeTaskTools {
             ]), confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { arguments in
                 let position = NativeToolCallContext.sameToolOrdinal
                 if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
+                if let earlier = ledger.entry(arguments) {
+                    if let existing = try? service.recorded(placed(earlier.position)) {
+                        await didSave(existing)
+                        return answer(existing)
+                    }
+                    if earlier.unconfirmed { throw NativeTaskUnconfirmed() }
+                }
                 guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables"]),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),
@@ -114,31 +148,32 @@ enum NativeTaskTools {
                         request = ChatStore.fitsStore(whole, profile: profile) ? whole : try request.ruling(out: .unread)
                     }
                 }
-                var placed = origin
-                if general != nil, let position, position > 0 { placed.index = position }
                 try Task.checkCancellation()
                 let sized = await NativeModelContext.reported(profile)
-                let reference = try await service.submit(origin: placed, request: request, profile: sized)
+                let reference = try await service.submit(origin: placed(position), request: request, profile: sized)
+                ledger.record(arguments, position: position, unconfirmed: false)
                 await didSave(reference)
-                let message: String
-                switch reference.deliveryState {
-                case .accepted, .pending: message = general != nil ? startTheRest : acknowledged
-                case .rejected: message = reference.lastDeliveryError ?? "This couldn't be started."
-                }
-                if reference.cancelRequested || reference.snapshot?.state == .canceled {
-                    return .object(["message": .string("This message's request was stopped earlier. Say so in one short sentence."), "started": .bool(false)])
-                }
-                if reference.snapshot?.state == .completed {
-                    return .object(["message": .string("This message's result was already sent in this conversation. Say so in one short sentence."), "started": .bool(false)])
-                }
-                if let state = reference.snapshot?.state, [.blocked, .needsDecision, .failed].contains(state) {
-                    return .object(["message": .string("This message's request is waiting on the person. Say so in one short sentence."), "started": .bool(false)])
-                }
-                if reference.deliveryState == .rejected {
-                    return .object(["error": .string(message), "started": .bool(false)])
-                }
-                return .object(["message": .string(message), "started": .bool(reference.deliveryState == .accepted)])
+                return answer(reference)
             })
+        built.settledAfterTimeout = { arguments, settled in
+            let position = NativeToolCallContext.sameToolOrdinal
+            if general != nil, position == nil { throw NativeToolError.failed(notStarted) }
+            let recorded: NativeTaskReference?
+            do { recorded = try service.recorded(placed(position)) } catch {
+                ledger.record(arguments, position: position, unconfirmed: true)
+                throw NativeTaskUnconfirmed()
+            }
+            if let recorded {
+                ledger.record(arguments, position: position, unconfirmed: false)
+                await didSave(recorded)
+                return answer(recorded)
+            }
+            guard settled else {
+                ledger.record(arguments, position: position, unconfirmed: true)
+                throw NativeTaskUnconfirmed()
+            }
+            return .object(["message": .string(notStartedInTime), "started": .bool(false)])
+        }
         built.summary = summary
         built.check = { arguments in
             guard case .string(let kind)? = arguments["worker_type"], case .string(let objective)? = arguments["objective"] else { return nil }
@@ -177,5 +212,27 @@ enum NativeTaskTools {
         default: return nil
         }
         return named.map { lead + " " + $0 } ?? lead
+    }
+}
+
+final class NativeTaskCallLedger: @unchecked Sendable {
+    struct Entry: Sendable {
+        let position: Int?
+        let unconfirmed: Bool
+    }
+
+    private let lock = NSLock()
+    private var entries: [[String: NativeJSONValue]: Entry] = [:]
+
+    func entry(_ arguments: [String: NativeJSONValue]) -> Entry? { lock.withLock { entries[arguments] } }
+
+    func record(_ arguments: [String: NativeJSONValue], position: Int?, unconfirmed: Bool) {
+        lock.withLock { entries[arguments] = Entry(position: position, unconfirmed: unconfirmed) }
+    }
+}
+
+struct NativeTaskUnconfirmed: LocalizedError, Sendable {
+    var errorDescription: String? {
+        "This may have been saved and may already be running, so nothing was started again. Don't start it again."
     }
 }

@@ -493,6 +493,8 @@ enum SelfTest {
         catch { print("NATIVE TASK DISPLAY FIXTURE FAILED: \(error)"); exit(1) }
         do { try await NativeTaskDeliverySelftest.run() }
         catch { print("SELFTEST ERROR: result delivery \(error)"); exit(1) }
+        do { try await NativeTaskStartTimeoutSelftest.run() }
+        catch { print("SELFTEST ERROR: start timeout \(error)"); exit(1) }
         do { try await ConversationLoadSelftest.run() } catch { print("SELFTEST ERROR: conversation load \(error)"); exit(1) }
         do { try MessageActionsSelftest.run() }
         catch { print("SELFTEST ERROR: message actions \(error)"); exit(1) }

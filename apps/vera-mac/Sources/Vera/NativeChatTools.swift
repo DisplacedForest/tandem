@@ -208,6 +208,7 @@ struct NativeToolDefinition: Sendable {
     let parameters: NativeJSONValue
     let confirmation: NativeToolConfirmation
     var timeout: Duration? = nil
+    var settledAfterTimeout: (@Sendable ([String: NativeJSONValue], Bool) async throws -> NativeJSONValue)? = nil
     var resultByteBudget: Int? = nil
     var confirmationFor: (@Sendable ([String: NativeJSONValue]) -> Bool)? = nil
     var effect: NativeToolEffect = .write
@@ -1441,7 +1442,7 @@ struct NativeToolLoop: Sendable {
         timeout: Duration, authorize: @escaping @Sendable () async -> Bool,
         willExecute: @escaping @Sendable (NativeToolActivity) async -> Bool, expected: String? = nil
     ) async throws -> NativeJSONValue {
-        try await bounded(timeout: timeout) {
+        try await timed(definition, arguments: arguments, timeout: timeout) {
             try Task.checkCancellation()
             guard await authorize() else { throw CancellationError() }
             try Task.checkCancellation()
@@ -1560,6 +1561,25 @@ struct NativeToolLoop: Sendable {
             return answer
         }
         throw CancellationError()
+    }
+
+    static func timed(_ definition: NativeToolDefinition, arguments: [String: NativeJSONValue], timeout: Duration,
+                      operation: @escaping @Sendable () async throws -> NativeJSONValue) async throws -> NativeJSONValue {
+        guard let settled = definition.settledAfterTimeout else { return try await bounded(timeout: timeout, operation: operation) }
+        let work = Task { try await operation() }
+        do {
+            return try await bounded(timeout: timeout) {
+                try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            }
+        } catch {
+            work.cancel()
+            guard case .failed(let detail)? = error as? NativeToolError, detail == timedOutMessage else { throw error }
+            let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+            let outcome = try? await NativeInferenceDeadline.run(seconds: seconds) { await work.result }
+            if case .success(let value)? = outcome { return value }
+            try Task.checkCancellation()
+            return try await settled(arguments, outcome != nil)
+        }
     }
 
     private static func bounded<T: Sendable>(
