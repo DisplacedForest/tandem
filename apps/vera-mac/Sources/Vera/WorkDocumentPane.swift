@@ -219,6 +219,7 @@ struct WorkDocumentPane: View {
         .overlay(alignment: .topTrailing) {
             if Self.drawsDownloads(asked: downloadsShown || shotDownloads, renderSafe: renderSafe, text: document.text) {
                 DocumentDownloadList { _ in }
+                    .compositingGroup()
                     .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
                     .padding(.top, 60)
                     .padding(.trailing, 10)
