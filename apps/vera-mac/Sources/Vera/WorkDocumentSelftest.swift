@@ -33,6 +33,7 @@ enum WorkDocumentSelftest {
         try stopping()
         try await stopsOnlyWriting()
         try await unfinished()
+        try await library()
         try widths()
         try covered()
         try await controls()
@@ -333,6 +334,8 @@ enum WorkDocumentSelftest {
             return (try NativeTaskDeliverySelftest.replyMessage(repository, work), told, store)
         }
         let written = try await ended("document", drafts: ["Bed one has lettuce.", "Sow in March."])
+        try check(written.store.artifactRecords.map(\.title) == ["Planting plan"],
+                  "a document that couldn't finish after writing sections is kept in the Library: \(written.store.artifactRecords.map(\.title))")
         let arrived = written.told.first
         let card = NativeTaskDeliverySelftest.card(arrived)
         try check(written.told.count == 1 && !NativeTaskDeliverySelftest.hasCard(written.reply),
@@ -386,7 +389,62 @@ enum WorkDocumentSelftest {
             try check(other.told.count == 1 && !NativeTaskDeliverySelftest.hasCard(other.reply) && !NativeTaskDeliverySelftest.hasCard(only)
                       && only?.text.isEmpty == false && only?.delivery?.unseen == nil,
                       "\(name) is told once in a sentence, with no card, as before: \(other.told.count)")
+            try check(other.store.artifactRecords.isEmpty, "\(name) adds nothing to the Library")
         }
+    }
+
+    static func library() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-pane-library-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let work = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Planting plan")
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                              attachmentStore: NativeAttachmentStore(directory: directory), artifactPersistenceEnabled: false)
+        await store.connect()
+        store.select(work.conversationID)
+        let stopped = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "canceled",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."]], canceled: true)
+        _ = try NativeTaskDeliverySelftest.save(repository, work, stopped)
+        store.reloadNativeTaskReferences()
+        store.openWorkDocument(card: work.reference.id.uuidString)
+        let before = store.shownWorkDocument
+        try check(before?.text.contains("Sow in March.") == true && store.artifactRecords.isEmpty,
+                  "with no Library entry yet the pane shows the written sections")
+        if let update = try repository.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        guard let record = store.artifactRecords.first, store.artifactRecords.count == 1 else {
+            throw Failure(description: "the stopped document reaches the Library")
+        }
+        let saved = store.shownWorkDocument
+        try check(saved?.text == store.artifactVersions(record.id).last.flatMap(store.artifactText) && saved?.title == "Planting plan"
+                  && saved?.status == before?.status,
+                  "once saved the pane shows the Library entry, with the same line above it")
+        _ = store.recordArtifact(ArtifactDraft(
+            kind: .document, title: "Planting plan, revised", conversationID: work.conversationID, originTitle: "Reading rooms",
+            messageID: nil, sourceKey: "canvas:revise:0:plan", data: Data("# Planting plan\n\nBeds, revised.".utf8),
+            mime: "text/markdown", fileExtension: "md"), revising: record.id)
+        let revised = store.shownWorkDocument
+        try check(revised?.text == "# Planting plan\n\nBeds, revised." && revised?.title == "Planting plan, revised",
+                  "after a person revises it the pane shows the current version: \(revised?.text ?? "none")")
+
+        let finished = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Winter reading plan",
+                                                           conversationID: work.conversationID)
+        let done = try NativeTaskDeliverySelftest.snapshot(finished.reference, remote: finished.remote, state: "completed",
+            result: ["kind": "document_report", "query": finished.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []])
+        if let update = try NativeTaskDeliverySelftest.save(repository, finished, done) { store.applyNativeTaskUpdates([update]) }
+        store.reloadNativeTaskReferences()
+        guard let delivered = try NativeTaskDeliverySelftest.delivered(repository, finished.conversationID).compactMap(NativeTaskDelivery.onlyDocument).last,
+              let finishedID = store.taskPieceIDs[ChatStore.taskArtifactSourceKey(finished.remote)] else {
+            throw Failure(description: "the finished document is delivered and saved")
+        }
+        store.openWorkDocument(delivered)
+        try check(store.shownWorkDocument?.text == "# Winter reading plan\n\nWeek one.", "a finished document opens with its text")
+        _ = store.recordArtifact(ArtifactDraft(
+            kind: .document, title: "Winter reading plan", conversationID: work.conversationID, originTitle: "Reading rooms",
+            messageID: nil, sourceKey: "canvas:revise:0:winter", data: Data("# Winter reading plan\n\nWeek one and two.".utf8),
+            mime: "text/markdown", fileExtension: "md"), revising: finishedID)
+        try check(store.shownWorkDocument?.text == "# Winter reading plan\n\nWeek one and two.",
+                  "opened from its chat, a revised document shows the Library's current version")
     }
 
     static func stopsOnlyWriting() async throws {

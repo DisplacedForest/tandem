@@ -62,7 +62,51 @@ enum SavedRunShotSelftest {
         try refusals(saved, folder: folder)
         try kept(saved, folder: folder)
         try check(bytes(saved.file) == before, "the original file's bytes are still unchanged after every check")
-        print("  saved run pictures OK (a saved conversation is drawn from a copy with its messages and its document open beside it, the original file is unchanged, the pane stays closed when asked, the companion and list views read the same file, the app's real settings and data folders are refused by path and through links, a missing file is refused, and a kept run can be drawn)")
+        try library(folder: folder)
+        print("  saved run pictures OK (a saved conversation is drawn from a copy with its messages and its document open beside it, the original file is unchanged, the pane stays closed when asked, the companion and list views read the same file, the Library view records owed documents in its copy and lists them, the app's real settings and data folders are refused by path and through links, a missing file is refused, and a kept run can be drawn)")
+    }
+
+    static func library(folder: URL) throws {
+        let place = folder.appendingPathComponent("library", isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let file = place.appendingPathComponent("library.sqlite")
+        let repository = try LocalChatRepository(url: file, artifactDirectory: place.appendingPathComponent("artifacts", isDirectory: true),
+                                                 projectsDirectory: place.appendingPathComponent("projects", isDirectory: true))
+        let stopped = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Planting plan")
+        _ = try NativeTaskDeliverySelftest.save(repository, stopped, try NativeTaskDeliverySelftest.snapshot(
+            stopped.reference, remote: stopped.remote, state: "canceled",
+            checkpoint: ["phase": "draft", "outline": outline, "drafts": ["Bed one has lettuce.", "Sow in March."]], canceled: true))
+        let finished = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Winter reading plan",
+                                                           conversationID: stopped.conversationID)
+        _ = try NativeTaskDeliverySelftest.save(repository, finished, try NativeTaskDeliverySelftest.snapshot(
+            finished.reference, remote: finished.remote, state: "completed",
+            result: ["kind": "document_report", "query": finished.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []]))
+        try repository.database.close()
+        let before = bytes(file)
+        try check(SavedRunShot.views.contains(SavedRunShot.library), "the Library view is one of the saved views")
+        let request = try SavedRunShot.request(view: SavedRunShot.library, arguments: ["--store", file.path])
+        let prepared = try SavedRunShot.prepare(request)
+        defer { try? FileManager.default.removeItem(at: prepared.scratch) }
+        let store = prepared.store
+        let records = store.artifactRecords
+        try check(store.section == .artifacts && Set(records.map(\.title)) == ["Planting plan", "Winter reading plan"],
+                  "the Library picture lists the stopped and the finished document once each: \(records.map(\.title))")
+        let planting = records.first { $0.title == "Planting plan" }.flatMap { store.artifactVersions($0.id).last }.flatMap(store.artifactText)
+        try check(planting?.contains("Sow in March.") == true && planting?.contains("## Watering") == false,
+                  "the stopped document holds the sections it wrote")
+        let opened = ArtifactLibrarySelection().resolved(in: records, companionName: store.companionName, companionThreadID: store.veraThreadID)
+        try check(opened?.id == records.first?.id, "the newest entry is the one shown open")
+        guard let png = SavedRunShot.png(prepared, scheme: .dark), !png.isEmpty else {
+            throw Failure(description: "Saved run pictures: the Library picture could not be drawn")
+        }
+        try check(bytes(file) == before, "drawing the Library leaves the saved file unchanged")
+        let again = try SavedRunShot.prepare(request)
+        defer { try? FileManager.default.removeItem(at: again.scratch) }
+        try check(again.store.artifactRecords.count == 2, "drawing it again from a fresh copy gives the same list")
+        do {
+            _ = try SavedRunShot.request(view: SavedRunShot.library, arguments: ["--store", place.appendingPathComponent("missing.sqlite").path])
+            throw Failure(description: "Saved run pictures: a missing file was drawn as a Library")
+        } catch is SavedRunShot.Refused {}
     }
 
     static func picture(_ saved: Fixture, folder: URL) throws {

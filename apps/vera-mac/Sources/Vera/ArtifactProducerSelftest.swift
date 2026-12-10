@@ -91,6 +91,25 @@ enum ArtifactProducerSelftest {
     }
 
     @MainActor
+    static func finishedDocument(_ repository: LocalChatRepository, origin: NativeTaskOrigin, title: String,
+                                 report: String) throws -> NativeTaskMessageUpdate {
+        let engine = try NativeTaskEngineIdentity(URL(string: "https://engine.test/api")!)
+        let request = try NativeResearchTaskRequest(objective: "Write " + title, deliverables: ["A guide"], workerType: "document", title: title)
+        let reference = try repository.prepareTaskReference(origin: origin, engine: engine, request: request, profile: nil)
+        let remote = UUID().uuidString
+        let queued = try NativeTaskDeliverySelftest.snapshot(reference, remote: remote, state: "queued")
+        _ = try repository.acknowledgeTaskReference(id: reference.id, snapshot: queued)
+        _ = try repository.projectTask(id: reference.id, snapshot: queued)
+        let finished = try NativeTaskDeliverySelftest.snapshot(reference, remote: remote, state: "completed",
+            result: ["kind": "document_report", "query": request.objective, "report": report, "sources": []])
+        _ = try repository.acknowledgeTaskReference(id: reference.id, snapshot: finished)
+        guard let update = try repository.projectTask(id: reference.id, snapshot: finished) else {
+            throw Failure(description: "The finished document projects")
+        }
+        return update
+    }
+
+    @MainActor
     static func run() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("vera-artifact-producers-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -150,28 +169,17 @@ enum ArtifactProducerSelftest {
         try check(trashed.flatMap { store.artifactVersions($0.id).first }.flatMap { store.artifactText($0) } == "Old notes",
                   "A trashed file records its earlier text")
 
-        let research = NativeResearchArtifact(
-            id: "research-1", title: "Lisbon guide", report: "# Lisbon",
-            sources: [PulseSource(n: 1, title: "Guide", url: "https://example.com/lisbon")])
-        let update = NativeTaskMessageUpdate(
-            conversationID: conversationID, messageID: turn.assistantMessageID, blocks: [.artifact(research)])
-        store.applyNativeTaskUpdates([update])
-        store.applyNativeTaskUpdates([update])
+        let origin = NativeTaskOrigin(conversationID: conversationID, userMessageID: turn.userMessageID,
+                                      assistantMessageID: turn.assistantMessageID, index: 1)
+        let guide = try finishedDocument(repository, origin: origin, title: "Lisbon guide", report: "# Lisbon")
+        store.applyNativeTaskUpdates([guide, guide])
+        store.applyNativeTaskUpdates([guide])
         let documents = store.artifactRecords.filter { $0.kind == .document }
-        try check(documents.count == 1 && documents[0].versionCount == 1, "A research report records one document version")
+        try check(documents.count == 1 && documents[0].versionCount == 1, "A finished document task records one document version")
         guard let document = documents.first else { throw Failure(description: "The document is missing") }
         let documentVersion = store.artifactVersions(document.id).first
-        try check(documentVersion?.details.sources.first?.url == "https://example.com/lisbon"
-                  && documentVersion?.mime == "text/markdown", "The document keeps its sources")
-        let unchanged = NativeResearchArtifact(id: "research-2", title: "Porto guide", report: "# Porto", sources: [])
-        if let ci = store.conversations.firstIndex(where: { $0.id == conversationID }),
-           let mi = store.conversations[ci].messages.firstIndex(where: { $0.id == turn.assistantMessageID }) {
-            store.conversations[ci].messages[mi].displayBlocks = [.artifact(unchanged)]
-        }
-        store.applyNativeTaskUpdates([NativeTaskMessageUpdate(
-            conversationID: conversationID, messageID: turn.assistantMessageID, blocks: [.artifact(unchanged)])])
-        try check(store.artifactRecords.contains { $0.kind == .document && $0.title == "Porto guide" },
-                  "A task artifact records even when the visible blocks did not change")
+        try check(documentVersion?.mime == "text/markdown" && documentVersion.flatMap { store.artifactText($0) } == "# Lisbon",
+                  "The document keeps its text as markdown")
 
         let imageName = "sunset-image.png"
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: directory.appendingPathComponent(imageName))
@@ -264,21 +272,25 @@ enum ArtifactProducerSelftest {
                   "The revision reply keeps its target for late task results")
         try check(store.artifactRecords.first { $0.id == document.id }?.versionCount == 2,
                   "A reply without a revised block adds no version")
-        store.applyNativeTaskUpdates([NativeTaskMessageUpdate(
-            conversationID: conversationID, messageID: revisionTurn.assistantMessageID,
-            blocks: [.artifact(NativeResearchArtifact(id: "research-3", title: "Lisbon guide, with Sintra", report: "# Lisbon v3", sources: []))])])
-        try check(store.artifactRecords.first { $0.id == document.id }?.versionCount == 3,
-                  "A late task result on the revision reply becomes the next version")
+        let sintra = try finishedDocument(repository, origin: NativeTaskOrigin(
+            conversationID: conversationID, userMessageID: revisionTurn.userMessageID, assistantMessageID: revisionTurn.assistantMessageID),
+                                          title: "Lisbon guide, with Sintra", report: "# Lisbon v3")
+        store.applyNativeTaskUpdates([sintra])
+        try check(store.artifactRecords.first { $0.id == document.id }?.versionCount == 3
+                  && store.artifactRecords.filter { $0.kind == .document }.count == 1,
+                  "A task started from a Library revision becomes the next version of that document")
 
-        let pending = NativeResearchArtifact(id: "research-4", title: "Braga guide", report: "# Braga", sources: [])
-        _ = try repository.appendDisplayBlock(.artifact(pending), messageID: turn.assistantMessageID)
+        let braga = try finishedDocument(repository, origin: NativeTaskOrigin(conversationID: conversationID, userMessageID: turn.userMessageID,
+                                                                              assistantMessageID: turn.assistantMessageID, index: 2),
+                                         title: "Braga guide", report: "# Braga")
         let relaunched = ChatStore(
             nativeConfig: nil, nativeTransport: nil, repository: repository,
             attachmentStore: NativeAttachmentStore(directory: directory), artifactPersistenceEnabled: false)
         await relaunched.connect()
         relaunched.select(conversationID)
+        relaunched.applyNativeTaskUpdates([braga])
         try check(relaunched.artifactRecords.contains { $0.kind == .document && $0.title == "Braga guide" },
-                  "A task artifact saved before a relaunch records when its chat loads")
+                  "A document task that finished before a relaunch records when it is delivered")
         store.reloadArtifacts()
 
         store.renameConversation(conversationID, title: "Lisbon trip")
@@ -416,9 +428,9 @@ enum ArtifactProducerSelftest {
         guard let romeChat = store.selectedID else { throw Failure(description: "No Rome chat") }
         try await waitForReply(store, conversationID: romeChat)
         let romeTurn = try lastTurn(romeChat)
-        store.applyNativeTaskUpdates([NativeTaskMessageUpdate(
-            conversationID: romeChat, messageID: romeTurn.assistantMessageID,
-            blocks: [.artifact(NativeResearchArtifact(id: "rome", title: "Rome guide", report: "# Rome", sources: []))])])
+        store.applyNativeTaskUpdates([try finishedDocument(repository, origin: NativeTaskOrigin(
+            conversationID: romeChat, userMessageID: romeTurn.userMessageID, assistantMessageID: romeTurn.assistantMessageID),
+                                                           title: "Rome guide", report: "# Rome")])
         guard let rome = store.artifactRecords.first(where: { $0.title == "Rome guide" }) else {
             throw Failure(description: "The Rome guide is missing")
         }

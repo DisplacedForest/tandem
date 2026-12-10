@@ -9,6 +9,7 @@ struct NativeTaskNote: Codable, Equatable, Hashable, Sendable {
 struct NativeDeliveredMessage: Codable, Equatable, Hashable, Sendable {
     static let result = "result"
     static let line = "line"
+    static let library = "library"
 
     var referenceID: String
     var kind: String
@@ -501,6 +502,69 @@ enum NativeTaskDelivery {
         return text
     }
 
+    static func libraryDraft(_ db: Database, reference: NativeTaskReference, snapshot: NativeTaskSnapshot,
+                             conversationID: String) throws -> ArtifactDraft? {
+        guard snapshot.state.isTerminal else { return nil }
+        let workerType = reference.createRequest.workerType
+        let title: String
+        let text: String
+        let sources: [PulseSource]
+        if snapshot.state == .completed {
+            guard let result = snapshot.result, result.stop?.drawable != true,
+                  workerType == "document" || (workerType == NativeSchedule.companionWorkerType && result.keep == true),
+                  !result.report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot)) != nil else { return nil }
+            title = shownTitle(reference.request.title) ?? workTitle(reference, snapshot: snapshot)
+            text = result.report
+            sources = (try? NativeTaskProjection.displaySources(result.sources)) ?? []
+        } else {
+            guard workerType == "document", WorkDocument.writtenSections(snapshot.checkpoint) > 0,
+                  let card = (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card else { return nil }
+            title = card.title
+            text = WorkDocument.written(title: card.title, checkpoint: snapshot.checkpoint)
+            sources = []
+        }
+        let companion = try workerType == NativeSchedule.companionWorkerType || Bool.fetchOne(db, sql: """
+            SELECT 1 FROM conversations WHERE id = ? AND origin_type = ? AND origin_id = ?
+            """, arguments: [conversationID, ChatStore.veraThreadOriginType, ChatStore.veraThreadOriginID]) == true
+        let origin = try companion ? CompanionSavedText.marker
+            : String.fetchOne(db, sql: "SELECT title FROM conversations WHERE id = ?", arguments: [conversationID]).map(CompanionSavedText.sanitized)
+        let messageID = try String.fetchOne(db, sql: "SELECT message_id FROM native_task_deliveries WHERE reference_id = ? AND kind = ?",
+                                            arguments: [reference.id.uuidString, NativeDeliveredMessage.result])
+        let event = try db.tableExists("native_engine_task_events")
+            ? Int.fetchOne(db, sql: "SELECT MAX(id) FROM native_engine_task_events WHERE task_id = ?", arguments: [snapshot.id]) : nil
+        return ArtifactDraft(
+            kind: .document, title: title, conversationID: conversationID, originTitle: origin, messageID: messageID,
+            sourceKey: ChatStore.taskArtifactSourceKey(snapshot.id), data: Data(text.utf8), mime: "text/markdown", fileExtension: "md",
+            details: ArtifactDetails(sources: sources,
+                                     producerOrder: ArtifactProducerOrder(terminal: true, generation: snapshot.generation, event: event),
+                                     unfinished: snapshot.state != .completed))
+    }
+
+    static func saveToLibrary(_ db: Database, directory: URL, reference: NativeTaskReference, snapshot: NativeTaskSnapshot,
+                              conversationID: String, at: Date) {
+        try? db.inSavepoint {
+            var written: URL?
+            do {
+                if let draft = try libraryDraft(db, reference: reference, snapshot: snapshot, conversationID: conversationID) {
+                    let target = try LocalChatRepository.revisionTarget(db, messageID: reference.origin.assistantMessageID.uuidString)
+                        ?? LocalChatRepository.revisionTarget(db, messageID: reference.origin.userMessageID.uuidString)
+                    let earlier = try LocalChatRepository.artifactVersion(db, sourceKey: draft.sourceKey)?.id
+                    let version = try LocalChatRepository.recordArtifact(db, directory: directory, draft: draft, revising: target)
+                    if version.id != earlier { written = directory.appendingPathComponent(version.fileName) }
+                }
+                try db.execute(sql: """
+                    INSERT INTO native_task_deliveries(reference_id, kind, message_id, conversation_id, delivered_at)
+                    VALUES (?, ?, NULL, ?, ?) ON CONFLICT(reference_id, kind) DO NOTHING
+                    """, arguments: [reference.id.uuidString, NativeDeliveredMessage.library, conversationID, at.timeIntervalSince1970])
+            } catch {
+                if let written { try? FileManager.default.removeItem(at: written) }
+                throw error
+            }
+            return .commit
+        }
+    }
+
     static func claim(_ db: Database, referenceID: UUID, kind: String, messageID: UUID, conversationID: String, at: Date) throws -> Bool {
         try db.execute(sql: """
             INSERT INTO native_task_deliveries(reference_id, kind, message_id, conversation_id, delivered_at)
@@ -521,6 +585,13 @@ extension LocalChatRepository {
                 map[id] = message.flatMap(UUID.init(uuidString:))
             }
             return map
+        }
+    }
+
+    func taskLibrarySaves() throws -> Set<UUID> {
+        try database.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT reference_id FROM native_task_deliveries WHERE kind = ?",
+                                    arguments: [NativeDeliveredMessage.library]).compactMap(UUID.init(uuidString:)))
         }
     }
 
@@ -551,21 +622,6 @@ extension LocalChatRepository {
         }
     }
 
-    func deliveredDocuments() throws -> [NativeTaskDeliveredPost] {
-        try database.read { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT m.* FROM native_task_deliveries d JOIN messages m ON m.id = d.message_id
-                WHERE d.message_id IS NOT NULL AND m.content_type = ? AND m.metadata_json LIKE '%"document":true%'
-                ORDER BY m.created_at
-                """, arguments: [MessageContentType.deliveredResult.rawValue])
-            return rows.compactMap { row in
-                guard let message = Self.decodeMessages([row]).first, message.delivery?.document == true,
-                      message.displayBlocks.contains(where: { if case .artifact = $0 { true } else { false } }) else { return nil }
-                return NativeTaskDeliveredPost(conversationID: row["conversation_id"], message: message)
-            }
-        }
-    }
-
     func recordSettledBeforeDelivery(id: UUID) throws {
         try database.write { db in
             try db.execute(sql: """
@@ -576,10 +632,13 @@ extension LocalChatRepository {
     }
 
     func deliverTaskMessages(id: UUID, now: Date = Date()) throws -> [NativeTaskDeliveredPost] {
-        try database.write { db in
+        let directory = artifactDirectory
+        return try database.write { db in
             let settled = try Bool.fetchOne(db, sql: "SELECT 1 FROM native_task_deliveries WHERE reference_id = ? AND kind = ?",
                                             arguments: [id.uuidString, NativeDeliveredMessage.result]) ?? false
-            guard !settled,
+            let saved = try Bool.fetchOne(db, sql: "SELECT 1 FROM native_task_deliveries WHERE reference_id = ? AND kind = ?",
+                                          arguments: [id.uuidString, NativeDeliveredMessage.library]) ?? false
+            guard !(settled && saved),
                   let row = try Row.fetchOne(db, sql: "SELECT conversation_id, orphaned FROM native_task_outbox WHERE id = ?",
                                              arguments: [id.uuidString]),
                   (row["orphaned"] as Int?) ?? 0 == 0,
@@ -589,50 +648,61 @@ extension LocalChatRepository {
                   try Bool.fetchOne(db, sql: "SELECT 1 FROM conversations WHERE id = ?", arguments: [conversationID]) == true,
                   let snapshot = try Self.readTaskProjection(db, id: id)?.snapshot,
                   snapshot.id == reference.remoteTaskID else { return [] }
-            let message: Message
-            let kind: String
-            if snapshot.state.isTerminal {
-                let scheduled = try String.fetchOne(db, sql: "SELECT content_type FROM messages WHERE id = ?",
-                    arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
-                let scheduleChat = try scheduled && String.fetchOne(db, sql: "SELECT origin_type FROM conversations WHERE id = ?",
-                    arguments: [conversationID]) == ChatStore.scheduleOriginType
-                guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,
-                                                                   scheduled: scheduled, scheduleChat: scheduleChat, now: now) else { return [] }
-                message = built
-                kind = NativeDeliveredMessage.result
-            } else {
-                guard !NativeTaskLineRules.quietStates.contains(snapshot.state), snapshot.checkpoint.note != nil else { return [] }
-                let lines = try Row.fetchAll(db, sql: """
-                    SELECT m.content AS content, m.created_at AS created_at FROM native_task_deliveries d
-                    JOIN messages m ON m.id = d.message_id
-                    WHERE d.reference_id = ? AND d.kind LIKE 'line:%' ORDER BY m.created_at
-                    """, arguments: [id.uuidString])
-                let claimed = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_deliveries WHERE reference_id = ? AND kind LIKE 'line:%'",
-                                               arguments: [id.uuidString]) ?? 0
-                let origin = try Row.fetchOne(db, sql: "SELECT content, created_at FROM messages WHERE id = ?",
-                                              arguments: [reference.origin.assistantMessageID.uuidString])
-                let reply: String = origin?["content"] ?? ""
-                let related = try Double.fetchAll(db, sql: """
-                    SELECT m.created_at FROM native_task_card_mirrors c JOIN messages m ON m.id = c.message_id WHERE c.reference_id = ?
-                    UNION ALL
-                    SELECT m.created_at FROM native_task_deliveries d JOIN messages m ON m.id = d.message_id WHERE d.reference_id = ?
-                    """, arguments: [id.uuidString, id.uuidString])
-                let times = lines.map { $0["created_at"] as Double } + related + [origin?["created_at"] as Double? ?? 0]
-                guard let text = NativeTaskDelivery.acceptedNote(snapshot.checkpoint.note, reply: reply,
-                        earlier: lines.map { $0["content"] as String }, lastMessageAt: times.max() ?? 0,
-                        count: claimed) else { return [] }
-                let rules = NativeOutputRules((try? NativePreferenceStore.active(db)) ?? [])
-                message = NativeTaskDelivery.lineMessage(referenceID: id, text: NativeOutputCheck.corrected(text, rules: rules), now: now)
-                kind = "line:\(claimed + 1)"
+            let posts = settled ? [] : try Self.deliverTaskMessage(db, id: id, reference: reference, snapshot: snapshot,
+                                                                   conversationID: conversationID, now: now)
+            if snapshot.state.isTerminal, !saved {
+                NativeTaskDelivery.saveToLibrary(db, directory: directory, reference: reference, snapshot: snapshot,
+                                                 conversationID: conversationID, at: now)
             }
-            guard try NativeTaskDelivery.claim(db, referenceID: id, kind: kind, messageID: message.id,
-                                               conversationID: conversationID, at: now) else { return [] }
-            let ordinal = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM messages WHERE conversation_id = ?",
-                                           arguments: [conversationID]) ?? 0
-            try Self.saveMessage(message, conversationID: conversationID, ordinal: ordinal, db: db)
-            try db.execute(sql: "UPDATE conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?",
-                           arguments: [now.timeIntervalSince1970, conversationID])
-            return [NativeTaskDeliveredPost(conversationID: conversationID, message: message)]
+            return posts
         }
+    }
+
+    private static func deliverTaskMessage(_ db: Database, id: UUID, reference: NativeTaskReference, snapshot: NativeTaskSnapshot,
+                                           conversationID: String, now: Date) throws -> [NativeTaskDeliveredPost] {
+        let message: Message
+        let kind: String
+        if snapshot.state.isTerminal {
+            let scheduled = try String.fetchOne(db, sql: "SELECT content_type FROM messages WHERE id = ?",
+                arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
+            let scheduleChat = try scheduled && String.fetchOne(db, sql: "SELECT origin_type FROM conversations WHERE id = ?",
+                arguments: [conversationID]) == ChatStore.scheduleOriginType
+            guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,
+                                                               scheduled: scheduled, scheduleChat: scheduleChat, now: now) else { return [] }
+            message = built
+            kind = NativeDeliveredMessage.result
+        } else {
+            guard !NativeTaskLineRules.quietStates.contains(snapshot.state), snapshot.checkpoint.note != nil else { return [] }
+            let lines = try Row.fetchAll(db, sql: """
+                SELECT m.content AS content, m.created_at AS created_at FROM native_task_deliveries d
+                JOIN messages m ON m.id = d.message_id
+                WHERE d.reference_id = ? AND d.kind LIKE 'line:%' ORDER BY m.created_at
+                """, arguments: [id.uuidString])
+            let claimed = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_task_deliveries WHERE reference_id = ? AND kind LIKE 'line:%'",
+                                           arguments: [id.uuidString]) ?? 0
+            let origin = try Row.fetchOne(db, sql: "SELECT content, created_at FROM messages WHERE id = ?",
+                                          arguments: [reference.origin.assistantMessageID.uuidString])
+            let reply: String = origin?["content"] ?? ""
+            let related = try Double.fetchAll(db, sql: """
+                SELECT m.created_at FROM native_task_card_mirrors c JOIN messages m ON m.id = c.message_id WHERE c.reference_id = ?
+                UNION ALL
+                SELECT m.created_at FROM native_task_deliveries d JOIN messages m ON m.id = d.message_id WHERE d.reference_id = ?
+                """, arguments: [id.uuidString, id.uuidString])
+            let times = lines.map { $0["created_at"] as Double } + related + [origin?["created_at"] as Double? ?? 0]
+            guard let text = NativeTaskDelivery.acceptedNote(snapshot.checkpoint.note, reply: reply,
+                    earlier: lines.map { $0["content"] as String }, lastMessageAt: times.max() ?? 0,
+                    count: claimed) else { return [] }
+            let rules = NativeOutputRules((try? NativePreferenceStore.active(db)) ?? [])
+            message = NativeTaskDelivery.lineMessage(referenceID: id, text: NativeOutputCheck.corrected(text, rules: rules), now: now)
+            kind = "line:\(claimed + 1)"
+        }
+        guard try NativeTaskDelivery.claim(db, referenceID: id, kind: kind, messageID: message.id,
+                                           conversationID: conversationID, at: now) else { return [] }
+        let ordinal = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM messages WHERE conversation_id = ?",
+                                       arguments: [conversationID]) ?? 0
+        try Self.saveMessage(message, conversationID: conversationID, ordinal: ordinal, db: db)
+        try db.execute(sql: "UPDATE conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?",
+                       arguments: [now.timeIntervalSince1970, conversationID])
+        return [NativeTaskDeliveredPost(conversationID: conversationID, message: message)]
     }
 }

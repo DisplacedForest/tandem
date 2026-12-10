@@ -819,24 +819,32 @@ extension SelfTest {
         store.ensureVeraThread()
         guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion's conversation exists") }
         let engine = try NativeTaskEngineIdentity(CardShot.engineURL)
-        func made(_ request: NativeResearchTaskRequest, workerType: String) throws -> (chat: String, remote: String) {
+        func made(_ request: NativeResearchTaskRequest, workerType: String) throws -> (chat: String, remote: String, reference: NativeTaskReference) {
             let origin = try NativeTaskFixture.origin(repository)
             let prepared = try repository.prepareTaskReference(origin: origin, engine: engine, request: request, profile: nil)
             let remote = UUID().uuidString
-            _ = try repository.acknowledgeTaskReference(id: prepared.id, snapshot: try scheduleWithoutKindsSnapshot(prepared, remote: remote, workerType: workerType, state: "queued"))
+            let acknowledged = try repository.acknowledgeTaskReference(id: prepared.id, snapshot: try scheduleWithoutKindsSnapshot(prepared, remote: remote, workerType: workerType, state: "queued"))
             store.conversations = try repository.listConversations()
-            return (origin.conversationID, remote)
+            return (origin.conversationID, remote, acknowledged)
         }
         let companion = try made(try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Write the bed note", mode: "scheduled",
                                                                                               scheduleID: UUID().uuidString.lowercased()), title: "Bed note"),
                                  workerType: NativeSchedule.companionWorkerType)
-        let other = try made(try NativeResearchTaskRequest(objective: "Compare heaters", deliverables: ["A short summary"], workerType: "document"),
+        let other = try made(try NativeResearchTaskRequest(objective: "Compare heaters", deliverables: ["A short summary"], workerType: "document",
+                                                           title: "Heater comparison"),
                              workerType: "document")
         store.reloadNativeTaskReferences()
-        store.recordTaskArtifacts([.artifact(NativeResearchArtifact(id: companion.remote, title: "Bed note", report: "# Beds", sources: [], kind: "document"))],
-                                  conversationID: companion.chat, messageID: UUID().uuidString)
-        store.recordTaskArtifacts([.artifact(NativeResearchArtifact(id: other.remote, title: "Heater comparison", report: "# Heat", sources: [], kind: "document"))],
-                                  conversationID: other.chat, messageID: UUID().uuidString)
+        let finishedWork: [((chat: String, remote: String, reference: NativeTaskReference), String, [String: Any])] = [
+            (companion, NativeSchedule.companionWorkerType, ["kind": "companion_report", "query": "Write the bed note", "report": "# Beds", "summary": "Bed note",
+                                                              "sources": [], "keep": true, "shape": NativeCompanionShape.decide(keep: true, text: "# Beds")]),
+            (other, "document", ["kind": "document_report", "query": "Compare heaters", "report": "# Heat", "sources": []]),
+        ]
+        for (work, workerType, result) in finishedWork {
+            let finished = try scheduleWithoutKindsSnapshot(work.reference, remote: work.remote, workerType: workerType, state: "completed", result: result)
+            _ = try repository.acknowledgeTaskReference(id: work.reference.id, snapshot: finished)
+            _ = try repository.projectTask(id: work.reference.id, snapshot: finished)
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+        }
         store.reloadArtifacts()
         guard let bed = store.artifactRecords.first(where: { $0.title == "Bed note" }),
               let heat = store.artifactRecords.first(where: { $0.title == "Heater comparison" }) else {

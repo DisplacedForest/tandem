@@ -1571,7 +1571,7 @@ enum NativeToolEvalRunner {
             let references = (try? repository.taskReferences(conversationID: conversationID)) ?? []
             let terminal = !references.isEmpty && references.allSatisfy { state($0, repository)?.isTerminal == true }
             if terminal {
-                store.reconcileTaskArtifacts(conversationID: conversationID)
+                store.deliverNativeTasks(conversationID: conversationID)
                 let landed = references.allSatisfy { delivered($0, repository, conversationID: conversationID) >= 1 }
                 if landed { return true }
                 let since = settledAt ?? ContinuousClock.now

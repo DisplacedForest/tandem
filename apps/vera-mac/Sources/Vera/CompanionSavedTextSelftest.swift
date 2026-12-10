@@ -65,13 +65,12 @@ enum CompanionSavedTextFixture {
 
     static func libraryItems(_ store: ChatStore) -> String? {
         guard let thread = store.veraThreadID else { return nil }
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "saved-text-before", title: "Frost checklist",
-                                                                      report: "# Frost checklist\n\nCover the beds.", sources: []))],
-                                  conversationID: thread, messageID: UUID().uuidString)
+        guard let repository = store.repository as? LocalChatRepository else { return nil }
+        _ = try? NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: thread, title: "Frost checklist",
+                                                            report: "# Frost checklist\n\nCover the beds.")
         _ = try? store.artifactRepository?.resolveArtifacts(conversationID: thread, choice: .keep)
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "saved-text-linked", title: "Weekly greenhouse note",
-                                                                      report: "# Weekly note\n\nVents checked.", sources: []))],
-                                  conversationID: thread, messageID: UUID().uuidString)
+        _ = try? NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: thread, title: "Weekly greenhouse note",
+                                                            report: "# Weekly note\n\nVents checked.")
         store.reloadArtifacts()
         return store.artifactRecords.first { $0.title == "Frost checklist" }?.id
     }
@@ -689,8 +688,10 @@ extension SelfTest {
                                       detail: CompanionSavedTextFixture.approvalQuestion, taskReferenceID: waiting.id.uuidString, checkInKey: "asked")
         store.schedules = [schedule]
         store.scheduleRuns = [schedule.id: [paused, asked]]
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "scan-artifact", title: "Bed note", report: "# Bed note", sources: []))],
-                                  conversationID: thread, messageID: UUID().uuidString)
+        if let local = store.repository as? LocalChatRepository {
+            try NativeTaskDeliverySelftest.libraryDocument(local, conversationID: thread, title: "Bed note", report: "# Bed note")
+        }
+        store.reloadArtifacts()
         guard let artifact = store.artifactRecords.first(where: { $0.title == "Bed note" }) else {
             throw NativeTaskFixture.Failure.assertion("The companion artifact was saved")
         }
@@ -749,10 +750,8 @@ extension SelfTest {
                                                      status: .approved, embedding: nil, sourceConversationID: thread,
                                                      sourceMessageID: first.id.uuidString, createdAt: now, updatedAt: now),
                                   decision: .accepted, note: "Fixture")
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "lib-companion", title: "Frost checklist", report: "# Frost", sources: []))],
-                                  conversationID: thread, messageID: UUID().uuidString)
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "lib-ordinary", title: "Heating options", report: "# Heat", sources: []))],
-                                  conversationID: ordinary.id, messageID: UUID().uuidString)
+        try NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: thread, title: "Frost checklist", report: "# Frost")
+        try NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: ordinary.id, title: "Heating options", report: "# Heat")
         _ = try repository.recordArtifact(ArtifactDraft(kind: .document, title: "Old note", conversationID: nil, originTitle: "Ada", messageID: nil,
                                                         sourceKey: "saved-text-old", data: Data("# Old".utf8), mime: "text/markdown", fileExtension: "md"),
                                           revising: nil)
@@ -762,10 +761,8 @@ extension SelfTest {
             try repository.saveConversation(conversation)
             store.conversations.append(conversation)
         }
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "lib-impostor", title: "Impostor note", report: "# I", sources: []))],
-                                  conversationID: impostor.id, messageID: UUID().uuidString)
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "lib-mixed", title: "Mixed note", report: "# M", sources: []))],
-                                  conversationID: mixed.id, messageID: UUID().uuidString)
+        try NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: impostor.id, title: "Impostor note", report: "# I")
+        try NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: mixed.id, title: "Mixed note", report: "# M")
         store.reloadArtifacts()
         for (title, expected) in [("Impostor note", "companion"), ("Mixed note", "Plan companion")] {
             guard let item = store.artifactRecords.first(where: { $0.title == title }) else { throw NativeTaskFixture.Failure.assertion("The \(title) item exists") }

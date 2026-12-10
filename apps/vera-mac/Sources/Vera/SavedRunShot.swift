@@ -11,7 +11,8 @@ enum SavedRunShot {
     static let list = "saved-list"
     static let scheduled = "saved-scheduled"
     static let sheet = "saved-sheet"
-    static let views: Set<String> = [chat, companion, window, list, scheduled, sheet]
+    static let library = "saved-library"
+    static let views: Set<String> = [chat, companion, window, list, scheduled, sheet, library]
 
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
@@ -345,6 +346,40 @@ enum SavedRunShot {
         }
     }
 
+    static func libraryPicture(_ request: Request, scratch: URL, config: ConfigStore) throws -> Prepared {
+        guard let path = request.stores.first else {
+            throw Refused(description: "Pass \(storeFlag) with a saved conversation file to draw a saved run.")
+        }
+        let artifacts = scratch.appendingPathComponent("artifacts", isDirectory: true)
+        let repository: LocalChatRepository
+        do {
+            let copied = try copy(path, into: scratch)
+            repository = try LocalChatRepository(url: copied, artifactDirectory: artifacts,
+                                                 projectsDirectory: scratch.appendingPathComponent("projects", isDirectory: true))
+        } catch {
+            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+        }
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                              attachmentStore: NativeAttachmentStore(directory: artifacts),
+                              nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)
+        let references = (try? repository.taskReferences(conversationID: nil)) ?? []
+        var conversations: [String] = []
+        for reference in references where !conversations.contains(reference.origin.conversationID) {
+            conversations.append(reference.origin.conversationID)
+        }
+        for conversation in conversations { store.deliverNativeTasks(conversationID: conversation) }
+        store.reloadArtifacts()
+        store.section = .artifacts
+        let size = CGSize(width: 1180, height: request.height ?? 860)
+        let content = AnyView(ShotView(store: store, section: .artifacts, height: size.height, width: size.width)
+            .environment(\.renderSafe, true)
+            .environmentObject(store)
+            .environmentObject(config)
+            .frame(width: size.width, height: size.height)
+            .background(Theme.bg))
+        return Prepared(store: store, content: content, size: size, scratch: scratch)
+    }
+
     static func prepare(_ request: Request, scratch: URL) throws -> Prepared {
         let store = try emptyStore(scratch)
         let config = fixtureConfig()
@@ -367,6 +402,9 @@ enum SavedRunShot {
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .background(Color(light: "#D0D0D0", dark: "#0C0C0C")))
             return Prepared(store: store, content: content, size: size, scratch: scratch)
+        }
+        if request.view == library {
+            return try libraryPicture(request, scratch: scratch, config: config)
         }
         if request.view == list {
             let references = try request.stores.flatMap { try SavedRunShot.read($0, conversation: nil, needsConversation: false).references.reversed() }

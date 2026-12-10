@@ -13,6 +13,7 @@ struct OpenWorkDocument: Equatable, Sendable {
 struct WorkDocumentCache {
     let open: OpenWorkDocument
     let reference: NativeTaskReference?
+    let saved: ArtifactRecord?
     let document: WorkDocument?
 }
 
@@ -65,21 +66,27 @@ struct WorkDocument: Equatable, Identifiable {
         }
     }
 
-    static func make(_ open: OpenWorkDocument, references: [NativeTaskReference]) -> WorkDocument? {
-        make(open, reference: reference(open, in: references))
+    struct Saved: Equatable {
+        let title: String
+        let text: String
+        let sources: [PulseSource]
     }
 
-    static func make(_ open: OpenWorkDocument, reference: NativeTaskReference?) -> WorkDocument? {
+    static func make(_ open: OpenWorkDocument, references: [NativeTaskReference], saved: Saved? = nil) -> WorkDocument? {
+        make(open, reference: reference(open, in: references), saved: saved)
+    }
+
+    static func make(_ open: OpenWorkDocument, reference: NativeTaskReference?, saved: Saved? = nil) -> WorkDocument? {
         let shown = reference.flatMap { try? NativeTaskProjection.display(reference: $0, snapshot: $0.snapshot) }
         if let artifact = shown?.artifact ?? open.artifact {
-            return WorkDocument(id: artifact.id, title: artifact.title, text: artifact.report, sources: artifact.sources,
-                                finished: true, status: "")
+            return WorkDocument(id: artifact.id, title: saved?.title ?? artifact.title, text: saved?.text ?? artifact.report,
+                                sources: saved?.sources ?? artifact.sources, finished: true, status: "")
         }
         guard let reference, let shown else { return nil }
-        let text = reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
+        let text = saved?.text ?? reference.snapshot.map { written(title: shown.card.title, checkpoint: $0.checkpoint) } ?? ""
         let ended = [.stopped, .failed].contains(shown.card.status)
-        return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: shown.card.title, text: text, sources: [],
-                            finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
+        return WorkDocument(id: reference.remoteTaskID ?? reference.id.uuidString, title: saved?.title ?? shown.card.title, text: text,
+                            sources: saved?.sources ?? [], finished: false, status: text.isEmpty || ended ? shown.card.milestone : "")
     }
 }
 
@@ -101,10 +108,18 @@ extension ChatStore {
     func shownWorkDocument(in window: UUID?) -> WorkDocument? {
         guard let open = openWorkDocument, open.conversationID == selectedID, open.belongs(to: window) else { return nil }
         let reference = WorkDocument.reference(open, in: nativeTaskReferences)
-        if let cached = workDocumentCache, cached.open == open, cached.reference == reference { return cached.document }
-        let document = WorkDocument.make(open, reference: reference)
-        workDocumentCache = WorkDocumentCache(open: open, reference: reference, document: document)
+        let record = (reference?.remoteTaskID ?? open.artifact?.id)
+            .flatMap { taskPieceIDs[Self.taskArtifactSourceKey($0)] }
+            .flatMap { id in artifactRecords.first { $0.id == id } }
+        if let cached = workDocumentCache, cached.open == open, cached.reference == reference, cached.saved == record { return cached.document }
+        let document = WorkDocument.make(open, reference: reference, saved: record.flatMap(savedWorkDocument))
+        workDocumentCache = WorkDocumentCache(open: open, reference: reference, saved: record, document: document)
         return document
+    }
+
+    func savedWorkDocument(_ record: ArtifactRecord) -> WorkDocument.Saved? {
+        guard let current = artifactVersions(record.id).last, let text = artifactText(current) else { return nil }
+        return WorkDocument.Saved(title: record.title, text: text, sources: current.details.sources)
     }
 
     func openWorkDocument(card value: String, in window: UUID? = nil) {

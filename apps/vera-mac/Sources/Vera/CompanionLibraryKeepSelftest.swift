@@ -20,9 +20,9 @@ enum CompanionLibraryKeepFixture {
     }
 
     static func save(_ store: ChatStore, title: String, conversationID: String) {
-        store.recordTaskArtifacts([NativeDisplayBlock.artifact(NativeResearchArtifact(id: "keep-\(UUID().uuidString)", title: title,
-                                                                                      report: "# \(title)\n\nNoted.", sources: []))],
-                                  conversationID: conversationID, messageID: UUID().uuidString)
+        guard let repository = store.repository as? LocalChatRepository else { return }
+        _ = try? NativeTaskDeliverySelftest.libraryDocument(repository, conversationID: conversationID, title: title, report: "# \(title)\n\nNoted.")
+        store.reloadArtifacts()
     }
 
     static func saveOldWay(_ repository: any ArtifactRepository, title: String, conversationID: String, copiedName: String) throws {
