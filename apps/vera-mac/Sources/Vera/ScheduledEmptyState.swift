@@ -118,8 +118,8 @@ struct ScheduledSuggestionCard: View {
                 Text(starting ? ScheduledEmptyState.starting : suggestion.prompt).font(.system(size: Look.lineSize)).foregroundStyle(Look.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, Look.cardTrailing)
-            Spacer(minLength: 0)
         }
         .frame(width: Look.cardWidth, height: Look.cardHeight)
         .overlay(RoundedRectangle(cornerRadius: Look.cardRadius, style: .continuous)
