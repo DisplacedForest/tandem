@@ -139,7 +139,7 @@ enum Shot {
         } else if view == "brand-gallery" || view.hasPrefix("chats-image-save") {
             size = CGSize(width: 900, height: 640)
         } else if view == "scheduled-editor" {
-            size = CGSize(width: 480, height: 340)
+            size = CGSize(width: 740, height: 560)
         } else if view == "brand-marks" {
             size = CGSize(width: 900, height: 320)
         } else if view == "companion-picker" {
@@ -714,7 +714,9 @@ enum Shot {
                 ScheduleEditor(target: .new, draft: draft, onSave: { _ in })
                     .environment(\.renderSafe, true)
                     .environmentObject(store)
-                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .padding(.leading, 30)
+                    .padding(.top, 19)
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
                     .background(Theme.bg)
             )
         } else if view == "vera-header" {
