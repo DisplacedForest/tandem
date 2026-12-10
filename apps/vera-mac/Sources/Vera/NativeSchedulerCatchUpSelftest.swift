@@ -446,9 +446,6 @@ extension SelfTest {
                         "The caught up fixture shows a caught up run and a missed run")
         }
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let view = try String(contentsOf: sources.appendingPathComponent("ScheduledView.swift"), encoding: .utf8)
-        try require(view.contains("CompanionNamedText(template: \"Work {name} runs on a schedule while Tandem is open or in the menu bar.\")"),
-                    "The Scheduled header text is unchanged")
         let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)

@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 final class ChatStore: ObservableObject {
     @Published var conversations: [Conversation] = []
     @Published var selectedID: String? {
-        didSet { if pendingSourceNotice?.conversationID != selectedID { pendingSourceNotice = nil } }
+        didSet {
+            if pendingSourceNotice?.conversationID != selectedID { pendingSourceNotice = nil }
+            if selectedID != oldValue, let id = selectedScheduleID,
+               schedules.first(where: { $0.id == id })?.conversationID != selectedID { selectedScheduleID = nil }
+        }
     }
     @Published var pendingSourceNotice: NativeMemorySourceNotice?
     @Published var memorySettingsNotice: String?
@@ -273,8 +277,16 @@ final class ChatStore: ObservableObject {
     let nativeGrantSource = NativeFolderGrantSource()
     var rulesRevision: Int { nativeRuleSource.revision }
     var grantsRevision: Int { nativeGrantSource.revision }
-    @Published var schedules: [NativeSchedule] = []
-    @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:]
+    @Published var schedules: [NativeSchedule] = [] {
+        didSet { refreshRunningScheduleRuns() }
+    }
+    @Published var selectedScheduleID: String?
+    @Published var pendingScrollMessageID: UUID?
+    @Published var scheduleNotice: String?
+    @Published var scheduleRuns: [String: [NativeScheduleRun]] = [:] {
+        didSet { refreshRunningScheduleRuns() }
+    }
+    var runningScheduleRuns: [NativeScheduleRun] = []
     @Published var scheduleRunStarts: [String: Date] = [:]
     @Published var scheduleRunEnds: [String: Date] = [:]
     @Published var scheduleError: String?
@@ -919,6 +931,8 @@ final class ChatStore: ObservableObject {
     }
 
     func select(_ id: String) {
+        selectedScheduleID = nil
+        pendingScrollMessageID = nil
         if let current = selectedID, isVeraThread(current), !isVeraThread(id), section == .vera { markCompanionSeen() }
         if isVeraThread(id) { markCompanionSeen() }
         stashDraft()
@@ -930,6 +944,45 @@ final class ChatStore: ObservableObject {
         loadMessagesIfNeeded(id)
         reconcileTaskArtifacts(conversationID: id)
         if isVeraThread(id) { revealWaitingCompanionWorkOnce() }
+    }
+
+    func openSchedule(_ id: String) {
+        scheduleNotice = nil
+        selectedScheduleID = id
+        guard let schedule = schedules.first(where: { $0.id == id }), schedule.owner != .dot, let conversationID = schedule.conversationID else { return }
+        if !conversations.contains(where: { $0.id == conversationID }), let repository,
+           let stored = try? repository.listConversations().first(where: { $0.id == conversationID }) {
+            conversations.insert(stored, at: 0)
+        }
+        guard conversations.contains(where: { $0.id == conversationID }) else {
+            scheduleNotice = "The chat that held this run is gone."
+            return
+        }
+        stashDraft()
+        if selectedID != conversationID { pendingDocumentMessageID = nil }
+        selectedID = conversationID
+        draft = drafts[conversationID] ?? ""
+        loadMessagesIfNeeded(conversationID)
+        reconcileTaskArtifacts(conversationID: conversationID)
+    }
+
+    func openCompanionSchedule(_ id: String) {
+        scheduleNotice = nil
+        ensureVeraThread()
+        guard let thread = veraThreadID else { return }
+        select(thread)
+        pendingScrollMessageID = latestScheduleMessage(id, in: thread)
+    }
+
+    func latestScheduleMessage(_ scheduleID: String, in conversationID: String) -> UUID? {
+        let runs = scheduleRuns[scheduleID] ?? []
+        let references = Set(runs.compactMap { $0.taskReferenceID?.lowercased() })
+        let replies = Set(runs.compactMap { $0.messageID?.lowercased() })
+        guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return nil }
+        return conversation.messages.last { message in
+            let triggered = message.delivery.map { references.contains($0.referenceID.lowercased()) } ?? false
+            return (triggered || replies.contains(message.id.uuidString.lowercased())) && TranscriptVisibility.shows(message, in: conversation)
+        }?.id
     }
 
     func openChats() {

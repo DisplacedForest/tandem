@@ -322,13 +322,13 @@ extension SelfTest {
                     "A paused assistant's schedule offers only resuming them and editing")
         try require(CompanionSentence.plain(NativeScheduleControls.title(.resumeAssistant), name: "Ada") == "Resume Ada", "The resume control names the assistant")
         try require(NativeScheduleControls.pausedNote(dot, assistantPaused: false) == nil
-                    && NativeScheduleControls.controls(for: dot, assistantPaused: false) == [.runNow, .pause, .edit],
+                    && NativeScheduleControls.controls(for: dot, assistantPaused: false) == [.pause, .runNow, .edit],
                     "An active assistant's schedule keeps its normal controls")
         try require(NativeScheduleControls.pausedNote(own, assistantPaused: true) == nil
-                    && NativeScheduleControls.controls(for: own, assistantPaused: true) == [.runNow, .pause, .edit],
+                    && NativeScheduleControls.controls(for: own, assistantPaused: true) == [.pause, .runNow, .edit],
                     "A chat's own schedule ignores the assistant's pause")
         try require(NativeScheduleControls.pausedNote(stopped, assistantPaused: true) == nil
-                    && NativeScheduleControls.controls(for: stopped, assistantPaused: true) == [.runNow, .resume, .edit],
+                    && NativeScheduleControls.controls(for: stopped, assistantPaused: true) == [.resume, .runNow, .edit],
                     "A schedule paused on its own keeps its own resume")
     }
 

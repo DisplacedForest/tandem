@@ -25,7 +25,6 @@ extension ChatStore {
 
     var keepsRunningInMenuBar: Bool { menuBarPreference ?? !schedules.isEmpty }
 
-    var menuBarIsDefaulted: Bool { menuBarPreference == nil && !schedules.isEmpty }
 
     var nextScheduledRun: (schedule: NativeSchedule, at: Date)? {
         schedules.compactMap { schedule -> (NativeSchedule, Date)? in
@@ -96,15 +95,6 @@ extension ChatStore {
         let detail = run.outcome == .waiting ? SavedWording.question(run.detail, scheduled: true) : SavedWording.scheduled(NativeScheduler.shownNote(run.detail))
         return CompanionSavedText.line(detail, appWritten: run.noteIsAppWritten(companionWork: companionWork)
                                            || detail.hasPrefix(CompanionSavedText.marker))
-    }
-
-    func answerScheduleRun(_ run: NativeScheduleRun, choice: String) {
-        guard let reference = run.taskReferenceID else { return }
-        switch NativeScheduleAnswer.route(choice) {
-        case .retry: retryNativeTask(reference)
-        case .stop: cancelNativeTask(reference)
-        case .answer: answerNativeTask(reference, choice: choice)
-        }
     }
 
     nonisolated static func checkInQuestion(_ prompt: String, companion: Bool) -> String {
@@ -347,6 +337,47 @@ extension ChatStore {
     func stopScheduleRun(_ run: NativeScheduleRun) {
         guard let reference = run.taskReferenceID else { return }
         cancelNativeTask(reference)
+    }
+
+    func refreshRunningScheduleRuns() {
+        let own = Set(schedules.filter { $0.owner != .dot }.map(\.id))
+        runningScheduleRuns = scheduleRuns.values.flatMap { $0 }
+            .filter { own.contains($0.scheduleID) && $0.outcome == .running && $0.taskReferenceID != nil }
+    }
+
+    func scheduleTaskWorking(_ run: NativeScheduleRun) -> Bool {
+        guard run.conversationID != veraThreadID, let value = run.taskReferenceID, let id = UUID(uuidString: value) else { return false }
+        if nativeTaskStopPresses.contains(id) { return false }
+        guard let reference = nativeTaskReferences.first(where: { $0.id == id }) else { return true }
+        if reference.cancelRequested || reference.snapshot?.cancelRequested == true { return false }
+        switch reference.snapshot?.state {
+        case nil, .queued?, .running?, .paused?: return true
+        default: return false
+        }
+    }
+
+    func openScheduleRun(in conversationID: String) -> NativeScheduleRun? {
+        runningScheduleRuns.filter { $0.conversationID == conversationID && scheduleTaskWorking($0) }
+            .max { ($0.startedAt ?? $0.scheduledFor) < ($1.startedAt ?? $1.scheduledFor) }
+    }
+
+    func scheduleRunWorking(_ message: Message) -> Bool {
+        guard message.contentType == .runOrigin, message.role == .assistant, !runningScheduleRuns.isEmpty else { return false }
+        let id = message.id.uuidString.lowercased()
+        return runningScheduleRuns.contains { $0.messageID?.lowercased() == id && scheduleTaskWorking($0) }
+    }
+
+    var selectedSchedule: NativeSchedule? {
+        schedules.first { $0.id == selectedScheduleID }
+    }
+
+    var shownScheduleChat: Conversation? {
+        selectedScheduleChat.flatMap { $0.id == selectedID ? $0 : nil }
+    }
+
+    var selectedScheduleChat: Conversation? {
+        guard let schedule = selectedSchedule, schedule.owner != .dot, let id = schedule.conversationID else { return nil }
+        return conversations.first { $0.id == id }
     }
 
     func openScheduleRun(_ run: NativeScheduleRun) {

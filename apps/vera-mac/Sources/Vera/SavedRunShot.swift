@@ -9,7 +9,8 @@ enum SavedRunShot {
     static let companion = "saved-companion"
     static let window = "saved-window"
     static let list = "saved-list"
-    static let views: Set<String> = [chat, companion, window, list]
+    static let scheduled = "saved-scheduled"
+    static let views: Set<String> = [chat, companion, window, list, scheduled]
 
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
@@ -43,6 +44,7 @@ enum SavedRunShot {
         let references: [NativeTaskReference]
         var runStarts: [String: Date] = [:]
         var runEnds: [String: Date] = [:]
+        var schedules: [NativeSchedule] = []
     }
 
     struct Prepared {
@@ -275,7 +277,8 @@ enum SavedRunShot {
             conversation.messages = try repository.messages(conversationID: id)
             let schedules = NativeScheduleStore(database: repository.database)
             return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id),
-                         runStarts: (try? schedules.runStarts()) ?? [:], runEnds: (try? schedules.runEnds()) ?? [:])
+                         runStarts: (try? schedules.runStarts()) ?? [:], runEnds: (try? schedules.runEnds()) ?? [:],
+                         schedules: (try? schedules.all()) ?? [])
         } catch let refused as Refused {
             throw refused
         } catch {
@@ -361,7 +364,13 @@ enum SavedRunShot {
         store.scheduleRunEnds = loaded.runEnds
         if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
         let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
-        if request.view == chat {
+        if request.view == scheduled {
+            store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
+                                                    updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
+            store.schedules = loaded.schedules
+            store.selectedScheduleID = loaded.schedules.first { $0.conversationID == saved.id }?.id
+            store.section = .scheduled
+        } else if request.view == chat {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
                                                     updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
             store.section = .chat
@@ -388,12 +397,12 @@ enum SavedRunShot {
             return Prepared(store: store, content: content, size: size, scratch: scratch)
         }
         let wide = store.openWorkDocument != nil
-        let size = CGSize(width: wide ? 1400 : 1180, height: request.height ?? (request.view == chat ? 860 : 1040))
+        let size = CGSize(width: wide ? 1400 : 1180, height: request.height ?? (request.view == chat || request.view == scheduled ? 860 : 1040))
         let panel = request.view == companion && !wide
             ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                            rules: store.companionRulesSummary, activity: [], results: [])
             : nil
-        let shot = ShotView(store: store, section: request.view == chat ? .chat : .vera, companionPanel: panel,
+        let shot = ShotView(store: store, section: request.view == chat ? .chat : request.view == scheduled ? .scheduled : .vera, companionPanel: panel,
                             height: size.height, transcript: saved.messages, width: size.width)
         let content = AnyView(shot
             .environment(\.scheduledStepsShown, request.steps)
