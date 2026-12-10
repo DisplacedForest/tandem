@@ -317,19 +317,32 @@ struct ScheduledMain: View {
         store.openSchedule(id)
     }
 
+    enum Shown: Equatable {
+        case chat(Conversation)
+        case titleOnly(String)
+        case empty
+    }
+
+    static func shown(_ store: ChatStore) -> Shown {
+        if let chat = store.shownScheduleChat ?? store.suggestionChat { return .chat(chat) }
+        if let schedule = store.selectedSchedule, schedule.owner != .dot { return .titleOnly(schedule.title) }
+        return .empty
+    }
+
     @ViewBuilder private var content: some View {
-        if let chat = store.shownScheduleChat {
+        switch Self.shown(store) {
+        case .chat(let chat):
             VStack(spacing: 0) {
                 ConversationTopBar(conversation: chat)
                 ChatPane(companion: false)
             }
-        } else if let schedule = store.selectedSchedule, schedule.owner != .dot {
+        case .titleOnly(let title):
             VStack(spacing: 0) {
-                ScheduledTitleBar(title: schedule.title)
+                ScheduledTitleBar(title: title)
                 Spacer(minLength: 0)
             }
-        } else {
-            Color.clear
+        case .empty:
+            ScheduledEmptyState()
         }
     }
 }

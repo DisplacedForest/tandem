@@ -118,13 +118,17 @@ enum CitationResolver {
         guard !sources.isEmpty else { return text }
         guard !hasWrittenList(text.components(separatedBy: "\n")) else { return text }
         guard !scan(text, known: Set(sources.map(\.n))).refs.isEmpty else { return text }
+        return withSourcesList(text, sources: sources) ?? text
+    }
+
+    static func withSourcesList(_ text: String, sources: [PulseSource]) -> String? {
         let entries = sources.sorted { $0.n < $1.n }.compactMap { source -> String? in
             let url = source.url.trimmingCharacters(in: .whitespacesAndNewlines)
             guard NativeResearchReportSafety.destination(url) != nil else { return nil }
             let title = source.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return title.isEmpty ? "\(source.n). \(url)" : "\(source.n). \(title) (\(url))"
         }
-        guard !entries.isEmpty else { return text }
+        guard !entries.isEmpty else { return nil }
         return trailingTrimmed(text) + "\n\n## Sources\n\n" + entries.joined(separator: "\n") + "\n"
     }
 
@@ -479,7 +483,7 @@ enum CitationResolver {
         return rest
     }
 
-    private static func hasWrittenList(_ lines: [String]) -> Bool {
+    static func hasWrittenList(_ lines: [String]) -> Bool {
         headingIndices(lines).contains { heading in
             guard let next = nextNonBlank(lines, after: heading) else { return false }
             return entryPrefix(lines[next]) != nil || bulletRest(lines[next]) != nil

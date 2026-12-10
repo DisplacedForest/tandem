@@ -15,8 +15,10 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let downloadsFlag = "--downloads"
     static let stepsFlag = "--steps"
     static let heightFlag = "--height"
+    static let unselectedFlag = "--nothing-selected"
     static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
@@ -37,6 +39,8 @@ enum SavedRunShot {
         let pane: Bool
         var steps = 0
         var height: CGFloat? = nil
+        var unselected = false
+        var downloads = false
     }
 
     struct Saved {
@@ -186,7 +190,9 @@ enum SavedRunShot {
             }
             height = CGFloat(points)
         }
-        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height)
+        return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
+                       unselected: arguments.contains(unselectedFlag),
+                       downloads: arguments.contains(downloadsFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -368,7 +374,7 @@ enum SavedRunShot {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
                                                     updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
             store.schedules = loaded.schedules
-            store.selectedScheduleID = loaded.schedules.first { $0.conversationID == saved.id }?.id
+            store.selectedScheduleID = request.unselected ? nil : loaded.schedules.first { $0.conversationID == saved.id }?.id
             store.section = .scheduled
         } else if request.view == chat {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
@@ -408,6 +414,7 @@ enum SavedRunShot {
             .environment(\.scheduledStepsShown, request.steps)
             .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
             .environment(\.renderSafe, true)
+            .environment(\.documentDownloadsShown, request.downloads)
             .environmentObject(store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)

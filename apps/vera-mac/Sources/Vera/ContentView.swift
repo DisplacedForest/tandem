@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var search = ""
     @AppStorage("sidebarCollapsed", store: AppLocations.preferences) private var sidebarCollapsed = false
     @StateObject private var workflowEditor = WorkflowEditorStore()
+    @StateObject private var downloadNotices = DocumentDownloadNotices()
     @State private var windowWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 1200
     @State private var fullScreen = false
@@ -39,7 +40,10 @@ struct ContentView: View {
             store.select(id)
         } else if stop.section == .scheduled {
             select(.scheduled)
-            if let id = stop.scheduleID { store.openSchedule(id) } else { store.selectedScheduleID = nil }
+            if let id = stop.scheduleID { store.openSchedule(id) } else {
+                store.selectedScheduleID = nil
+                store.suggestionChatID = nil
+            }
         } else {
             if let pane = stop.pane { store.agenticPane = pane }
             select(stop.section)
@@ -79,12 +83,14 @@ struct ContentView: View {
                 .accessibilityHidden(documentFills)
                 .overlay {
                     if documentFills, let document {
-                        WorkDocumentPane(document: document, fills: true, onClose: store.closeWorkDocument)
+                        WorkDocumentPane(document: document, fills: true, opened: store.openWorkDocument, onClose: store.closeWorkDocument,
+                                         notices: downloadNotices)
                     }
                 }
                 if let document, let width = paneWidth {
                     Divider()
-                    WorkDocumentPane(document: document, onClose: store.closeWorkDocument).frame(width: width)
+                    WorkDocumentPane(document: document, opened: store.openWorkDocument, onClose: store.closeWorkDocument,
+                                     notices: downloadNotices).frame(width: width)
                 } else if document != nil {
                     EmptyView()
                 } else if store.showCanvas, chatSection {
