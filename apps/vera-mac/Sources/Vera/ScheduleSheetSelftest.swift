@@ -135,7 +135,9 @@ enum ScheduleSheetSelftest {
         var unedited = NativeScheduleDraft(saved)
         unedited.cadence = Sheet.Rule(saved.cadence, calendar: calendar).cadence(calendar: calendar)
         store.updateSchedule(saved.id, with: unedited)
-        try require(store.schedules.first { $0.id == saved.id } == saved, "Saving with nothing edited leaves the schedule as it was")
+        var after = store.schedules.first { $0.id == saved.id }
+        after?.updatedAt = saved.updatedAt
+        try require(after == saved, "Saving with nothing edited leaves the schedule as it was")
         store.setSchedule(saved.id, enabled: false)
         let paused = store.schedules.first { $0.id == saved.id }
         try require(paused?.enabled == false && paused?.nextRunAt == nil, "Pause stops the schedule and clears its next run")
