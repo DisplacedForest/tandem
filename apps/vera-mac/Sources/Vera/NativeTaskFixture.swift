@@ -209,10 +209,17 @@ enum NativeTaskFixture {
         }
         let here: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Six thousand words on lighthouses."),
                                                NativeTaskTools.placeKey: .string(NativeTaskTools.inReply)]
-        let hereRefusal = await refused(here)
-        try require(hereRefusal == NativeTaskTools.writeItHere && tool.check?(here) == NativeTaskTools.writeItHere
+        let hereAnswer = try await tool.execute(here)
+        try require(hereAnswer == .object(["message": .string(NativeTaskTools.writeItHere), "started": .bool(false)])
+                    && tool.check?(here) == nil && (try repository.taskReferences().count) == before,
+                    "A document the person asked for in the reply starts nothing and answers with where to write it, as an ordinary answer and not as a fault to repair")
+        let sent = #"{"worker_type":"document","objective":"Six thousand words on lighthouses.","asked_for_in":"reply"}"#
+        let passed = try tool.validatedArguments(sent)
+        let loopAnswer = try await tool.execute(passed)
+        try require(passed[NativeTaskTools.placeKey] == .string(NativeTaskTools.inReply)
+                    && loopAnswer == .object(["message": .string(NativeTaskTools.writeItHere), "started": .bool(false)])
                     && (try repository.taskReferences().count) == before,
-                    "A document the person asked for in the reply starts nothing and sends the piece back to the reply")
+                    "Sent the way the model sends it, that call passes as well formed, so nothing tells the model to correct it and send it again")
         let unsaid = await refused(["worker_type": .string("document"), "objective": .string("A guide to repotting.")])
         let unknown = await refused(["worker_type": .string("document"), "objective": .string("A guide to repotting."),
                                      NativeTaskTools.placeKey: .string("somewhere")])

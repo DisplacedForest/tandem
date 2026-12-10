@@ -78,7 +78,9 @@ enum NativeTaskTools {
                 guard case .string(let place) = arguments[placeKey], place == inReply || place == asDocument else {
                     throw NativeToolError.invalidArguments(missingPlace)
                 }
-                if workerType == "document", place == inReply { throw NativeToolError.invalidArguments(writeItHere) }
+                if workerType == "document", place == inReply {
+                    return .object(["message": .string(writeItHere), "started": .bool(false)])
+                }
                 var request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
                     guard NativeToolCallContext.otherToolRan == false else {
@@ -94,6 +96,7 @@ enum NativeTaskTools {
                             let titled = request.titled(title)
                             if ChatStore.fitsStore(titled, profile: profile) { request = titled }
                         }
+                        if place == inReply { request = request.answeredInReply() }
                         try Task.checkCancellation()
                     } catch let refusal as NotStarted {
                         return .object(["message": .string(refusal.message), "started": .bool(false)])
@@ -156,7 +159,6 @@ enum NativeTaskTools {
         built.summary = summary
         built.check = { arguments in
             guard case .string(let kind)? = arguments["worker_type"], case .string(let objective)? = arguments["objective"] else { return nil }
-            if kind == "document", case .string(inReply)? = arguments[placeKey] { return writeItHere }
             if kind == generalWorkerType {
                 guard !objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return NativeCompanionTaskPayload.emptyAssignment }
                 return NativeCompanionTaskPayload.assignmentRefusal(objective)

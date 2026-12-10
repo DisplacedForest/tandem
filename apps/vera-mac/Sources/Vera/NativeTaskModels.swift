@@ -190,6 +190,11 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         return (try? NativeResearchTaskRequest(dot: dot, title: cut)) ?? self
     }
 
+    func answeredInReply() -> NativeResearchTaskRequest {
+        guard let dot else { return self }
+        return (try? NativeResearchTaskRequest(dot: dot.answeringInReply(), title: title)) ?? self
+    }
+
     private enum CodingKeys: String, CodingKey {
         case objective, deliverables, title, dot, refusals
         case workerType = "worker_type"
@@ -262,7 +267,7 @@ struct NativeCompanionCarried: Codable, Equatable, Hashable, Sendable {
 
 struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     static let modes: Set<String> = ["manual", "scheduled", "proactive"]
-    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals", "reads_message"]
+    static let payloadKeys: Set<String> = ["assignment", "mode", "goal", "connected_tool_ids", "native_binding", "schedule_id", "said", "carried", "refusals", "reads_message", "in_reply"]
     static var assignmentBytes: Int { NativeResourcePolicy.requestBytes }
     static let emptyAssignment = "The assignment is empty. Nothing was started."
 
@@ -284,12 +289,19 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
     let carried: NativeCompanionCarried?
     let refusals: NativeCarriedRefusals?
     let readsMessage: Bool
+    private(set) var inReply = false
     private var savedGoal: NativeCarriedJSON? = nil
     private var savedTools: NativeCarriedJSON? = nil
 
     var origin: NativeRunOrigin { NativeRunOrigin(mode: mode, scheduleID: scheduleID) }
 
     var typedRequest: String { said ?? "" }
+
+    func answeringInReply() -> NativeCompanionTaskPayload {
+        var copy = self
+        copy.inReply = true
+        return copy
+    }
 
     init(assignment: String, mode: String, scheduleID: String? = nil, said: String? = nil,
          carried: NativeCompanionCarried? = nil, refusals: NativeCarriedRefusals? = nil, readsMessage: Bool = false, admitting: Bool = true) throws {
@@ -327,6 +339,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         case scheduleID = "schedule_id"
         case said, carried, refusals
         case readsMessage = "reads_message"
+        case inReply = "in_reply"
     }
 
     init(from decoder: Decoder) throws {
@@ -340,6 +353,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
                       readsMessage: container.decodeIfPresent(Bool.self, forKey: .readsMessage) ?? false, admitting: false)
         savedGoal = NativeCarriedJSON.carried(container, .goal)
         savedTools = NativeCarriedJSON.carried(container, .savedTools)
+        inReply = try container.decodeIfPresent(Bool.self, forKey: .inReply) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -353,6 +367,7 @@ struct NativeCompanionTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(carried, forKey: .carried)
         try container.encodeIfPresent(refusals, forKey: .refusals)
         if readsMessage { try container.encode(true, forKey: .readsMessage) }
+        if inReply { try container.encode(true, forKey: .inReply) }
     }
 }
 

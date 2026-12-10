@@ -71,8 +71,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         NativeChatStreamSnapshot(content: "", toolCalls: calls, finishReason: "tool_calls")
     }
 
-    static func general(_ objective: String) -> NativeChatToolCall {
-        call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
+    static func general(_ objective: String, place: String = NativeTaskTools.asDocument) -> NativeChatToolCall {
+        call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string(objective), NativeTaskTools.placeKey: .string(place)])
     }
 
     static func answered(_ messages: [NativeChatMessage]) -> Bool { messages.last?.role == "tool" }
@@ -201,7 +201,7 @@ enum CompanionAskedWorkFixture {
                 if user == "What is 7 plus 8?" { return CompanionAskedWorkTransport.say("15") }
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say(reply) }
                 if user == library { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(written)]) }
-                if user == ordinary { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(command)]) }
+                if user == ordinary { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(command, place: NativeTaskTools.inReply)]) }
                 return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(user)])
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
@@ -227,6 +227,10 @@ enum CompanionAskedWorkFixture {
             try require(commanded.count == 2 && commanded.map { $0.request.dot?.said ?? "-" }.sorted() == [ordinary, command].sorted()
                             && commanded.allSatisfy { $0.request.dot?.typedRequest == $0.request.dot?.said },
                         "The work carries what the person typed, never the assignment the model wrote")
+            try require(commanded.map { $0.request.dot?.inReply == true } .sorted { $0 && !$1 } == [true, false]
+                            && commanded.first { $0.request.dot?.inReply == true }?.request.dot?.said == ordinary
+                            && reference.request.dot?.inReply == false,
+                        "Work started for something asked for in the reply still starts, and carries that with it; other work doesn't")
             let held = try await send(harness, "What is 7 plus 8?")
             let state = try harness.repository.taskReference(id: reference.id)?.snapshot?.state
             try require(held.text == "15" && state == .running && results(held).isEmpty,
