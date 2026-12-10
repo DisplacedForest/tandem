@@ -547,8 +547,11 @@ enum NativeTaskDelivery {
             var written: URL?
             do {
                 if let draft = try libraryDraft(db, reference: reference, snapshot: snapshot, conversationID: conversationID) {
-                    let target = try LocalChatRepository.revisionTarget(db, messageID: reference.origin.assistantMessageID.uuidString)
-                        ?? LocalChatRepository.revisionTarget(db, messageID: reference.origin.userMessageID.uuidString)
+                    var target: String?
+                    if snapshot.state == .completed {
+                        target = try LocalChatRepository.revisionTarget(db, messageID: reference.origin.assistantMessageID.uuidString)
+                            ?? LocalChatRepository.revisionTarget(db, messageID: reference.origin.userMessageID.uuidString)
+                    }
                     let earlier = try LocalChatRepository.artifactVersion(db, sourceKey: draft.sourceKey)?.id
                     let version = try LocalChatRepository.recordArtifact(db, directory: directory, draft: draft, revising: target)
                     if version.id != earlier { written = directory.appendingPathComponent(version.fileName) }

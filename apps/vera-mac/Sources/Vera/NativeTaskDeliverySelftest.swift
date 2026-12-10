@@ -1620,6 +1620,58 @@ extension NativeTaskDeliverySelftest {
         try upgradeKeepsOldWorkQuiet()
         try upgradeLeavesRevisionsAlone()
         try await retryKeepsOneDocument()
+        try await unfinishedRevisionStaysApart()
+    }
+
+    static func unfinishedRevisionStaysApart() async throws {
+        for ending in ["canceled", "completed"] {
+            let directory = try libraryScratch()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+            let report = "# Winter reading plan\n\nWeek one and week two."
+            let original = try work(repository, workerType: "document", title: "Winter reading plan")
+            _ = try save(repository, original, try snapshot(original.reference, remote: original.remote, state: "completed",
+                result: ["kind": "document_report", "query": original.reference.request.objective, "report": report, "sources": []]))
+            let posted = try repository.deliverTaskMessages(id: original.reference.id)
+            guard let entry = try repository.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(original.remote))?.artifactID,
+                  let block = posted.first.flatMap({ NativeTaskDelivery.onlyDocument($0.message) }) else {
+                throw NativeTaskFixture.Failure.assertion("The finished document is delivered and saved")
+            }
+            let revising = try work(repository, workerType: "document", title: "Winter reading plan, longer", conversationID: original.conversationID)
+            try repository.setRevisionTarget(messageID: revising.reference.origin.assistantMessageID.uuidString, artifactID: entry)
+            let last: NativeTaskSnapshot
+            if ending == "canceled" {
+                last = try snapshot(revising.reference, remote: revising.remote, state: "canceled",
+                                    checkpoint: plantingCheckpoint(["Week three."]), canceled: true)
+            } else {
+                last = try snapshot(revising.reference, remote: revising.remote, state: "completed",
+                    result: ["kind": "document_report", "query": revising.reference.request.objective,
+                             "report": "# Winter reading plan\n\nWeek one, two and three.", "sources": []])
+            }
+            _ = try save(repository, revising, last)
+            _ = try repository.deliverTaskMessages(id: revising.reference.id)
+            let records = try repository.listArtifacts()
+            let kept = try repository.artifactVersions(entry)
+            if ending == "canceled" {
+                let partial = try libraryVersions(repository, revising)
+                try require(records.count == 2 && kept.count == 1 && records.first { $0.id == entry }?.title == "Winter reading plan"
+                            && libraryText(repository, kept.last) == report,
+                            "A stopped attempt started from a Revise turn leaves the finished document's entry, title and text alone")
+                try require(partial.count == 1 && partial.first?.artifactID != entry && libraryText(repository, partial.first)?.contains("Week three.") == true,
+                            "The stopped attempt is kept as its own entry")
+                let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                                      attachmentStore: NativeAttachmentStore(directory: directory), artifactPersistenceEnabled: false)
+                await store.connect()
+                store.select(original.conversationID)
+                store.reloadNativeTaskReferences()
+                store.openWorkDocument(block)
+                try require(store.shownWorkDocument?.text == report,
+                            "Opened from its first result, the finished document still shows its full text: \(store.shownWorkDocument?.text ?? "none")")
+            } else {
+                try require(records.count == 1 && kept.count == 2 && libraryText(repository, kept.last) == "# Winter reading plan\n\nWeek one, two and three.",
+                            "A finished attempt started from a Revise turn becomes the next version of the same entry")
+            }
+        }
     }
 
     static func stoppedDocumentKept() throws {

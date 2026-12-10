@@ -1388,7 +1388,8 @@ enum NativeToolEvalRunner {
         }
         var (settled, answered) = await settle(sent.turn, sent.reply, answer: evalCase.answer)
 
-        for followUp in evalCase.followUps {
+        followUps: for followUp in evalCase.followUps {
+            if followUp.revisesLibrary && !driver.waitsForDelivery { continue }
             var earlier = NativeToolEvalObservation()
             foreground(&earlier, store: store, repository: repository, conversationID: conversationID, replyID: sent.reply,
                        turnID: sent.turn, capture: capture, answered: answered, settled: settled)
@@ -1404,11 +1405,27 @@ enum NativeToolEvalRunner {
                 return observation
             }
             let mark = capture.chatRequests
-            guard let next = send(followUp.said) else {
-                observation.setupError = "the follow-up message could not be sent"
-                return observation
+            if followUp.revisesLibrary {
+                switch await NativeToolEvalLibraryRevision.revise(store, repository: repository, conversationID: conversationID,
+                                                                  change: followUp.said, deadline: deliveryDeadline) {
+                case .sent(let reply, let turn):
+                    sent = (reply, turn)
+                case .nothingSaved:
+                    break followUps
+                case .notSaved:
+                    observation.workSettled = false
+                    break followUps
+                case .notSent:
+                    observation.setupError = "the follow-up message could not be sent"
+                    return observation
+                }
+            } else {
+                guard let next = send(followUp.said) else {
+                    observation.setupError = "the follow-up message could not be sent"
+                    return observation
+                }
+                sent = next
             }
-            sent = next
             (settled, answered) = await settle(sent.turn, sent.reply, answer: followUp.answer)
             observation.followed.append(followUp.said)
             observation.carried = capture.toolMessages(request: mark)
@@ -1466,6 +1483,9 @@ enum NativeToolEvalRunner {
         observation.documentBytes = written.compactMap { id in
             (try? repository.artifactVersions(id))?.last(where: { $0.sourceKey.hasPrefix(ChatStore.taskArtifactSourceKey("")) })?.byteSize
         }.max() ?? 0
+        let versions = written.map { (try? repository.artifactVersions($0)) ?? [] }
+        observation.libraryVersions = versions.map(\.count).max() ?? 0
+        observation.newestDocument = versions.contains { $0.count >= 2 && $0.last?.mime == "text/markdown" }
     }
 
     static func foreground(_ observation: inout NativeToolEvalObservation, store: ChatStore, repository: LocalChatRepository,

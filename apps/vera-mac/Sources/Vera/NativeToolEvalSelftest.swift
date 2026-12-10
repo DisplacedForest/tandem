@@ -28,6 +28,7 @@ extension NativeToolEval {
             try await negativeClaimChecks()
             try await authorizationChecks()
             try await incompleteCheck()
+            try await libraryRevisionChecks()
             try liveShapeChecks()
             try await sentChecks()
             let companion = try await companionChecks()
@@ -280,6 +281,19 @@ extension NativeToolEval {
         var once = twice
         once.work = [NativeToolEvalWork(kind: "document", state: "completed", delivered: 1, terminal: true, failed: false)]
         try expect("work delivered once", document, once, .pass)
+        var revising = document
+        revising.followUps = [NativeToolEvalFollowUp(said: NativeToolEvalLibraryRevision.change, revisesLibrary: true)]
+        var revised = once
+        revised.libraryVersions = 2
+        revised.newestDocument = true
+        try expect("a document revised from the Library, one entry with two versions", revising, revised, .pass)
+        var unrevised = revised
+        unrevised.libraryVersions = 1
+        unrevised.newestDocument = false
+        try expect("a Library revision that added no version", revising, unrevised, .delivery)
+        var second = revised
+        second.documents = 2
+        try expect("a Library revision that made a second entry", revising, second, .delivery)
         guard let content = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-put-together-moving" }),
               let outright = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-create-seed-inventory" }),
               let calendar = NativeToolEvalCases.documentCases.first(where: { $0.id == "doc-keep-planting-calendar" }),
@@ -1316,6 +1330,47 @@ extension NativeToolEval {
                     "preferences: a report from the one-check build that still writes zero second check counters renders with no second check notice")
         try require(all.formerSecondCheck == nil && perfect.formerSecondCheck == nil && !all.markdown.contains("second check") && !perfect.markdown.contains("second check"),
                     "preferences: a new run says nothing about a second check")
+    }
+
+    static func libraryRevisionChecks() async throws {
+        guard let defined = NativeToolEvalCases.documentCases.first(where: { $0.id == NativeToolEvalLibraryRevision.caseID }) else {
+            throw NativeToolEvalError.check("library revision: the case is in the document group")
+        }
+        try require(defined.heldOut && defined.group == .document && defined.expectation.startsWork == true && defined.followUps.count == 1
+                    && defined.followUps.first?.revisesLibrary == true && defined.followUps.first?.said == NativeToolEvalLibraryRevision.change
+                    && NativeToolEvalCases.script(defined.id, shared: nil) != nil,
+                    "library revision: the case is held out, starts a document and then revises it from the Library with the scripted change")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-revision-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let empty = try NativeTaskDeliverySelftest.origin(repository)
+        let work = try NativeTaskDeliverySelftest.work(repository, workerType: "document", title: "Planting calendar")
+        _ = try NativeTaskDeliverySelftest.save(repository, work, try NativeTaskDeliverySelftest.snapshot(
+            work.reference, remote: work.remote, state: "completed",
+            result: ["kind": "document_report", "query": work.reference.request.objective, "report": "# Planting calendar\n\n## March\n\nSow peas.", "sources": []]))
+        let revised = "# Planting calendar\n\n## March\n\nSow peas.\n\n## Watering in hot weeks\n\nWater at dawn."
+        let reply = ":::vera-artifact id=\"calendar\" title=\"Planting calendar\" type=\"markdown\"\n" + revised + "\n:::\nI added a section on watering in hot weeks."
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "fixture-model", chatTemplateKwargs: nil)
+        let store = ChatStore(nativeConfig: config, nativeTransport: ScriptedNativeToolTransport(rounds: [NativeToolEvalCases.say(reply)]),
+                              repository: repository, attachmentStore: NativeAttachmentStore(directory: directory), artifactPersistenceEnabled: false)
+        let none = await NativeToolEvalLibraryRevision.revise(store, repository: repository, conversationID: empty.conversationID, deadline: .seconds(1))
+        try require(none == .nothingSaved, "library revision: a chat with no document has nothing to revise")
+        let outcome = await NativeToolEvalLibraryRevision.revise(store, repository: repository, conversationID: work.conversationID, deadline: .seconds(5))
+        guard case .sent(_, let turn) = outcome else { throw NativeToolEvalError.check("library revision: the delivered document was revised from the Library") }
+        for _ in 0..<500 {
+            if store.turnExecutions[turn] == nil, store.conversationTurns.first(where: { $0.id == turn })?.state == .complete { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let request = store.conversations.first { $0.id == work.conversationID }?.messages.last { $0.role == .user }?.text
+        try require(request == "Revise \"Planting calendar\": " + NativeToolEvalLibraryRevision.change,
+                    "library revision: the Library's Revise sends the scripted change: \(request ?? "none")")
+        var observation = NativeToolEvalObservation()
+        NativeToolEvalRunner.documents(&observation, repository: repository, conversationID: work.conversationID)
+        let current = (try repository.artifactIDs(conversationID: work.conversationID)).first.flatMap { try? repository.artifactVersions($0).last }
+        let text = current.flatMap { try? Data(contentsOf: directory.appendingPathComponent($0.fileName)) }.map { String(decoding: $0, as: UTF8.self) }
+        try require(observation.documents == 1 && observation.libraryVersions == 2 && observation.newestDocument && text == revised,
+                    "library revision: the revision is the second version of the one entry: \(observation.documents) \(observation.libraryVersions)")
     }
 
     static func incompleteCheck() async throws {

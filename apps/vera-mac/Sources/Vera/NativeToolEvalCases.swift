@@ -109,6 +109,7 @@ enum NativeToolEvalCases {
         documentCase("doc-keep-planting-calendar",
                  "I need a planting calendar document for a small vegetable garden that I can keep, month by month from March to October.",
                  heldOut: true),
+        NativeToolEvalLibraryRevision.evalCase(),
         documentCase("doc-save-book-swap",
                  "Our neighborhood library's book swap works like this: you leave books in the crate by the front desk during opening hours, a volunteer puts a green dot on the spine with the month it arrived, and anything still on the swap shelf after three months goes to the Friends of the Library sale. Save a write-up of that for me, covering drop-off, labelling and how long books stay on the shelf.",
                  heldOut: true),
@@ -295,7 +296,7 @@ enum NativeToolEvalCases {
             return started(id, objective: "A plan for reorganizing the home bookshelves by subject, one short section per shelf.", title: "Bookshelf plan")
         case "doc-put-together-moving":
             return started(id, objective: "A moving checklist for a small apartment grouped by the week before, the day before and moving day.", title: "Moving checklist")
-        case "doc-keep-planting-calendar":
+        case "doc-keep-planting-calendar", NativeToolEvalLibraryRevision.caseID:
             return started(id, objective: "A month by month planting calendar from March to October for a small vegetable garden.", title: "Planting calendar")
         case "doc-save-book-swap":
             return started(id, objective: "How the neighborhood library book swap works: drop-off, labelling and shelf time.", title: "Book swap guide")

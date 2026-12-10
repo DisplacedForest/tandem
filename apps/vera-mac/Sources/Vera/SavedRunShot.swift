@@ -258,7 +258,7 @@ enum SavedRunShot {
         return folder
     }
 
-    static func copy(_ path: String, into folder: URL) throws -> URL {
+    static func copy(_ path: String, into folder: URL, files: URL? = nil) throws -> URL {
         guard let settled = resolved(path) else { throw Refused(description: sentence(.notAFile, path: path)) }
         let source = URL(fileURLWithPath: settled)
         let target = folder.appendingPathComponent(copyName)
@@ -267,7 +267,45 @@ enum SavedRunShot {
             guard suffix.isEmpty || AppLocations.fileType(sibling.path) == S_IFREG else { continue }
             try FileManager.default.copyItem(at: sibling, to: URL(fileURLWithPath: target.path + suffix))
         }
+        let kept = NativeToolEvalKeptStore.filesFolder(source)
+        if AppLocations.fileType(kept.path) == S_IFDIR, !touchesRealData(kept.path, home: AppLocations.accountHome) {
+            let destination = files ?? folder.appendingPathComponent("artifacts", isDirectory: true)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            for name in try FileManager.default.contentsOfDirectory(atPath: kept.path).sorted() {
+                let file = kept.appendingPathComponent(name)
+                guard AppLocations.fileType(file.path) == S_IFREG else { continue }
+                try FileManager.default.copyItem(at: file, to: destination.appendingPathComponent(name))
+            }
+        }
         return target
+    }
+
+    static func loadLibrary(_ path: String, into store: ChatStore, scratch: URL) throws {
+        guard let target = store.repository as? LocalChatRepository else { return }
+        let place = scratch.appendingPathComponent("library-copy", isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let source: LocalChatRepository
+        do {
+            let copied = try copy(path, into: place, files: scratch.appendingPathComponent("attachments", isDirectory: true))
+            source = try LocalChatRepository(url: copied, artifactDirectory: place.appendingPathComponent("artifacts", isDirectory: true),
+                                             projectsDirectory: place.appendingPathComponent("projects", isDirectory: true))
+        } catch {
+            throw Refused(description: "The saved run in \(path) couldn't be read, so no picture was drawn.", code: 1)
+        }
+        defer { try? source.database.close() }
+        let tables = ["artifacts", "artifact_versions"]
+        let rows = try source.database.read { db in try tables.map { try Row.fetchAll(db, sql: "SELECT * FROM \($0)") } }
+        try target.database.write { db in
+            for (table, found) in zip(tables, rows) {
+                for row in found {
+                    let columns = Array(row.columnNames)
+                    let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
+                    try db.execute(sql: "INSERT OR IGNORE INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(marks))",
+                                   arguments: StatementArguments(columns.map { row[$0] as DatabaseValue }))
+                }
+            }
+        }
+        store.reloadArtifacts()
     }
 
     static func read(_ path: String, conversation chosen: String?, needsConversation: Bool) throws -> Saved {
@@ -438,6 +476,7 @@ enum SavedRunShot {
         guard let saved = loaded.conversation else {
             throw Refused(description: "The saved run in \(path) has no messages, so no picture was drawn.")
         }
+        try loadLibrary(path, into: store, scratch: scratch)
         let references = loaded.references
         store.nativeTaskReferences = references
         store.scheduleRunStarts = loaded.runStarts
