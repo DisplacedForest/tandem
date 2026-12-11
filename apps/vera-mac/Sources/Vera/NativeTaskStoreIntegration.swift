@@ -92,9 +92,6 @@ extension ChatStore {
                 default: return false
                 }
             }
-            if update.blocks.contains(where: { if case .artifact = $0 { true } else { false } }) {
-                recordTaskArtifacts(update.blocks, conversationID: update.conversationID, messageID: update.messageID.uuidString)
-            }
             let merged = Self.keepingSavedAnswers(update.blocks + kept, current: conversations[conversation].messages[message].displayBlocks)
             guard conversations[conversation].messages[message].displayBlocks != merged else { continue }
             conversations[conversation].messages[message].displayBlocks = merged

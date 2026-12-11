@@ -1,4 +1,4 @@
-4 apps/vera-mac/Sources/Vera/ArtifactProducerSelftest.swift
+1 apps/vera-mac/Sources/Vera/ArtifactProducerSelftest.swift
 2 apps/vera-mac/Sources/Vera/CanvasPanel.swift
 3 apps/vera-mac/Sources/Vera/CardAnswerButtons.swift
 10 apps/vera-mac/Sources/Vera/CardSentenceLiteralSelftest.swift

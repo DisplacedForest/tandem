@@ -43,12 +43,15 @@ struct ArtifactDetails: Hashable, Codable, Sendable {
     var canvasType: ArtifactType? = nil
     var language: String? = nil
     var contentAvailable: Bool = true
+    var producerOrder: ArtifactProducerOrder? = nil
+    var unfinished: Bool = false
 
     init(
         filePath: String? = nil, changeKind: NativeFileChangeKind? = nil, movedFrom: String? = nil,
         beforeText: String? = nil, truncated: Bool = false, sources: [PulseSource] = [],
         prompt: String? = nil, imageSize: String? = nil, canvasType: ArtifactType? = nil,
-        language: String? = nil, contentAvailable: Bool = true
+        language: String? = nil, contentAvailable: Bool = true, producerOrder: ArtifactProducerOrder? = nil,
+        unfinished: Bool = false
     ) {
         self.filePath = filePath
         self.changeKind = changeKind
@@ -61,6 +64,8 @@ struct ArtifactDetails: Hashable, Codable, Sendable {
         self.canvasType = canvasType
         self.language = language
         self.contentAvailable = contentAvailable
+        self.producerOrder = producerOrder
+        self.unfinished = unfinished
     }
 
     init(from decoder: Decoder) throws {
@@ -76,6 +81,21 @@ struct ArtifactDetails: Hashable, Codable, Sendable {
         canvasType = try? container.decodeIfPresent(ArtifactType.self, forKey: .canvasType)
         language = try container.decodeIfPresent(String.self, forKey: .language)
         contentAvailable = (try? container.decodeIfPresent(Bool.self, forKey: .contentAvailable)) ?? true
+        producerOrder = try? container.decodeIfPresent(ArtifactProducerOrder.self, forKey: .producerOrder)
+        unfinished = (try? container.decodeIfPresent(Bool.self, forKey: .unfinished)) ?? false
+    }
+}
+
+struct ArtifactProducerOrder: Hashable, Codable, Sendable {
+    var terminal: Bool
+    var generation: Int
+    var event: Int?
+
+    static func precedes(_ stored: ArtifactProducerOrder?, _ incoming: ArtifactProducerOrder) -> Bool {
+        guard let stored else { return true }
+        if stored.terminal != incoming.terminal { return !stored.terminal }
+        if stored.generation != incoming.generation { return stored.generation < incoming.generation }
+        return (stored.event ?? Int.min) < (incoming.event ?? Int.min)
     }
 }
 
@@ -90,6 +110,7 @@ struct ArtifactDraft: Sendable {
     var mime: String
     var fileExtension: String
     var details: ArtifactDetails = ArtifactDetails()
+    var producedAt: Date? = nil
 }
 
 enum ArtifactConversationDeletion: Sendable { case keep, keepAsCompanion, delete }
@@ -194,93 +215,115 @@ extension LocalChatRepository: ArtifactRepository {
     func recordArtifact(_ draft: ArtifactDraft, revising artifactID: String?) throws -> ArtifactVersion {
         let directory = artifactDirectory
         return try database.write { db in
-            let contentHash = Self.contentHash(draft.data)
-            let now = Date()
-            var target: String?
-            var ordinal = 1
-            if let existing = try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) {
+            try Self.recordArtifact(db, directory: directory, draft: draft, revising: artifactID)
+        }
+    }
+
+    static func recordArtifact(_ db: Database, directory: URL, draft: ArtifactDraft, revising artifactID: String?) throws -> ArtifactVersion {
+        let contentHash = Self.contentHash(draft.data)
+        let now = min(draft.producedAt ?? Date(), Date())
+        var target: String?
+        var ordinal = 1
+        if let existing = try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) {
+            let last = try Int.fetchOne(
+                db, sql: "SELECT MAX(ordinal) FROM artifact_versions WHERE artifact_id = ?",
+                arguments: [existing.artifactID]) ?? existing.ordinal
+            if let order = draft.details.producerOrder {
+                guard ArtifactProducerOrder.precedes(existing.details.producerOrder, order), existing.ordinal == last else { return existing }
                 if existing.contentHash == contentHash {
-                    guard !draft.details.sources.isEmpty, draft.details.sources != existing.details.sources else { return existing }
                     var updated = existing
-                    updated.details.sources = draft.details.sources
+                    updated.details.producerOrder = order
+                    updated.details.unfinished = draft.details.unfinished
+                    if !draft.details.sources.isEmpty { updated.details.sources = draft.details.sources }
                     try db.execute(
                         sql: "UPDATE artifact_versions SET details_json = ? WHERE id = ?",
                         arguments: [String(decoding: try nativeTaskEncoded(updated.details), as: UTF8.self), existing.id])
                     return try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) ?? updated
                 }
-                target = existing.artifactID
-                let last = try Int.fetchOne(
-                    db, sql: "SELECT MAX(ordinal) FROM artifact_versions WHERE artifact_id = ?",
-                    arguments: [existing.artifactID]) ?? existing.ordinal
-                ordinal = last + 1
-            } else if let artifactID,
-               let row = try Row.fetchOne(db, sql: "SELECT kind FROM artifacts WHERE id = ?", arguments: [artifactID]),
-               (row["kind"] as String?) == draft.kind.rawValue {
-                target = artifactID
-                let last = try Int.fetchOne(
-                    db, sql: "SELECT MAX(ordinal) FROM artifact_versions WHERE artifact_id = ?",
-                    arguments: [artifactID]) ?? 0
-                ordinal = last + 1
+            } else if existing.contentHash == contentHash {
+                guard !draft.details.sources.isEmpty, draft.details.sources != existing.details.sources else { return existing }
+                var updated = existing
+                updated.details.sources = draft.details.sources
+                try db.execute(
+                    sql: "UPDATE artifact_versions SET details_json = ? WHERE id = ?",
+                    arguments: [String(decoding: try nativeTaskEncoded(updated.details), as: UTF8.self), existing.id])
+                return try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) ?? updated
             }
-            let detailsJSON = String(decoding: try nativeTaskEncoded(draft.details), as: UTF8.self)
-            let fileName = "artifact-\(UUID().uuidString.lowercased()).\(draft.fileExtension)"
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let fileURL = directory.appendingPathComponent(fileName)
-            try draft.data.write(to: fileURL, options: .atomic)
-            do {
-                let artifactKey: String
-                if let target {
-                    artifactKey = target
-                    try db.execute(
-                        sql: "UPDATE artifacts SET title = ?, updated_at = ? WHERE id = ?",
-                        arguments: [draft.title, now.timeIntervalSince1970, target])
-                } else {
-                    artifactKey = UUID().uuidString.lowercased()
-                    try db.execute(
-                        sql: """
-                            INSERT INTO artifacts (id, kind, title, conversation_id, origin_title, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                            """,
-                        arguments: [
-                            artifactKey, draft.kind.rawValue, draft.title, draft.conversationID, draft.originTitle,
-                            now.timeIntervalSince1970, now.timeIntervalSince1970,
-                        ])
-                }
-                let version = ArtifactVersion(
-                    id: UUID().uuidString.lowercased(), artifactID: artifactKey, ordinal: ordinal,
-                    sourceKey: draft.sourceKey, fileName: fileName, mime: draft.mime, byteSize: draft.data.count,
-                    contentHash: contentHash, messageID: draft.messageID, details: draft.details, createdAt: now)
+            target = existing.artifactID
+            ordinal = last + 1
+        } else if let artifactID,
+           let row = try Row.fetchOne(db, sql: "SELECT kind FROM artifacts WHERE id = ?", arguments: [artifactID]),
+           (row["kind"] as String?) == draft.kind.rawValue {
+            target = artifactID
+            let last = try Int.fetchOne(
+                db, sql: "SELECT MAX(ordinal) FROM artifact_versions WHERE artifact_id = ?",
+                arguments: [artifactID]) ?? 0
+            ordinal = last + 1
+        }
+        let detailsJSON = String(decoding: try nativeTaskEncoded(draft.details), as: UTF8.self)
+        let fileName = "artifact-\(UUID().uuidString.lowercased()).\(draft.fileExtension)"
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent(fileName)
+        try draft.data.write(to: fileURL, options: .atomic)
+        do {
+            let artifactKey: String
+            var stamp = now.timeIntervalSince1970
+            if let target {
+                artifactKey = target
+                let stored = try Double.fetchOne(db, sql: "SELECT updated_at FROM artifacts WHERE id = ?", arguments: [target])
+                stamp = max(stamp, stored ?? stamp)
+                try db.execute(
+                    sql: "UPDATE artifacts SET title = ?, updated_at = ? WHERE id = ?",
+                    arguments: [draft.title, stamp, target])
+            } else {
+                artifactKey = UUID().uuidString.lowercased()
                 try db.execute(
                     sql: """
-                        INSERT INTO artifact_versions
-                            (id, artifact_id, ordinal, source_key, file_name, mime, byte_size, content_hash, message_id,
-                             details_json, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO artifacts (id, kind, title, conversation_id, origin_title, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
-                        version.id, version.artifactID, version.ordinal, version.sourceKey, version.fileName,
-                        version.mime, version.byteSize, version.contentHash, version.messageID, detailsJSON,
-                        now.timeIntervalSince1970,
+                        artifactKey, draft.kind.rawValue, draft.title, draft.conversationID, draft.originTitle,
+                        stamp, stamp,
                     ])
-                return try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) ?? version
-            } catch {
-                try? FileManager.default.removeItem(at: fileURL)
-                throw error
             }
+            let version = ArtifactVersion(
+                id: UUID().uuidString.lowercased(), artifactID: artifactKey, ordinal: ordinal,
+                sourceKey: draft.sourceKey, fileName: fileName, mime: draft.mime, byteSize: draft.data.count,
+                contentHash: contentHash, messageID: draft.messageID, details: draft.details,
+                createdAt: Date(timeIntervalSince1970: stamp))
+            try db.execute(
+                sql: """
+                    INSERT INTO artifact_versions
+                        (id, artifact_id, ordinal, source_key, file_name, mime, byte_size, content_hash, message_id,
+                         details_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    version.id, version.artifactID, version.ordinal, version.sourceKey, version.fileName,
+                    version.mime, version.byteSize, version.contentHash, version.messageID, detailsJSON,
+                    stamp,
+                ])
+            return try Self.fetchArtifactVersion(db, sourceKey: draft.sourceKey) ?? version
+        } catch {
+            try? FileManager.default.removeItem(at: fileURL)
+            throw error
         }
     }
 
+    static func revisionTarget(_ db: Database, messageID: String) throws -> String? {
+        try String.fetchOne(
+            db,
+            sql: """
+                SELECT t.artifact_id FROM artifact_revision_targets t
+                JOIN artifacts a ON a.id = t.artifact_id
+                WHERE t.message_id = ?
+                """,
+            arguments: [messageID])
+    }
+
     func revisionTarget(messageID: String) throws -> String? {
-        try database.read { db in
-            try String.fetchOne(
-                db,
-                sql: """
-                    SELECT t.artifact_id FROM artifact_revision_targets t
-                    JOIN artifacts a ON a.id = t.artifact_id
-                    WHERE t.message_id = ?
-                    """,
-                arguments: [messageID])
-        }
+        try database.read { db in try Self.revisionTarget(db, messageID: messageID) }
     }
 
     func setRevisionTarget(messageID: String, artifactID: String) throws {
@@ -361,6 +404,10 @@ extension LocalChatRepository: ArtifactRepository {
 
     private static func fetchArtifact(_ db: Database, id: String) throws -> ArtifactRecord? {
         try Row.fetchOne(db, sql: "\(artifactSelect) WHERE a.id = ?", arguments: [id]).flatMap(decodeArtifact)
+    }
+
+    static func artifactVersion(_ db: Database, sourceKey: String) throws -> ArtifactVersion? {
+        try fetchArtifactVersion(db, sourceKey: sourceKey)
     }
 
     private static func fetchArtifactVersion(_ db: Database, sourceKey: String) throws -> ArtifactVersion? {

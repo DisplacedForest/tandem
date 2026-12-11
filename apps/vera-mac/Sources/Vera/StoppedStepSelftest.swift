@@ -9,13 +9,13 @@ extension SelfTest {
                 ? NativeCompanionScriptedModel.call("water_bed", "{\"bed\":\"north\"}") : .text("Finished the assignment.\n\nDetails follow.")
         }
         func shown(_ result: [String: Any], title: String = "Water the north bed") throws
-            -> (reference: NativeTaskReference, card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?) {
+            -> (reference: NativeTaskReference, card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?, result: [String: Any]) {
             var result = result
             result["query"] = title
             let reference = try OngoingWorkFixture.reference(conversationID: "stopped-step", title: title, workerType: "companion",
                                                              state: "completed", result: result)
             let display = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot)
-            return (reference, display.card, display.artifact)
+            return (reference, display.card, display.artifact, result)
         }
         func fields(_ card: NativeTaskCardPresentation) -> [String] {
             [card.milestone, card.answer ?? "", card.stop?.step ?? "", card.stop?.earlier ?? ""]
@@ -146,19 +146,22 @@ extension SelfTest {
         let seeded = try CompanionLibraryKeepFixture.store(name: "Ada")
         defer { try? FileManager.default.removeItem(at: seeded.directory) }
         guard let thread = seeded.store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
-        func record(_ shown: (reference: NativeTaskReference, card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?)) {
-            seeded.store.recordTaskArtifacts([.taskCard(shown.card)] + (shown.artifact.map { [NativeDisplayBlock.artifact($0)] } ?? []),
-                                             conversationID: thread, messageID: UUID().uuidString)
+        func record(_ shown: (reference: NativeTaskReference, card: NativeTaskCardPresentation, artifact: NativeResearchArtifact?, result: [String: Any])) throws {
+            let request = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Water the north bed", mode: "manual"))
+            let work = try NativeTaskDeliverySelftest.work(seeded.repository, conversationID: thread, request: request)
+            let finished = try NativeTaskDeliverySelftest.snapshot(work.reference, remote: work.remote, state: "completed", result: shown.result)
+            _ = try NativeTaskDeliverySelftest.save(seeded.repository, work, finished)
+            _ = try seeded.repository.deliverTaskMessages(id: work.reference.id)
             seeded.store.reloadArtifacts()
         }
-        for each in [leftShown, after, declined, stopped] { record(each) }
+        for each in [leftShown, after, declined, stopped] { try record(each) }
         try require(seeded.store.artifactRecords.isEmpty, "No stop reaches the Library: \(seeded.store.artifactRecords.map(\.title))")
         let keeping = try NativeCompanionHarness(rules: [.networkSends: .act], script: water)
         keeping.model.classifier { .text("{\"keep\": true}") }
         _ = try keeping.create()
         let kept = try shown(try keeping.result(try await keeping.runUntilSettled()), title: "Water the north bed")
         try require(kept.artifact != nil && kept.card.stop == nil, "A finished document still has its document")
-        record(kept)
+        try record(kept)
         try require(seeded.store.artifactRecords.count == 1, "A finished document still reaches the Library")
 
         var oldLeft = leftResult

@@ -131,6 +131,7 @@ enum NativeTaskDeliverySelftest {
         try await loadedCopyKeepsNoRunningCard()
         try await stopAfterTheReplyIsDeleted()
         try await NativeTaskPresenceLapseSelftest.run()
+        try await runLibrary()
         print("  result delivery OK (one line then the result, once, card and Stop while running, stopped card, lines, failed, companion, documents, scheduled, old history, reader left alone, model context, copy)")
     }
 
@@ -717,6 +718,27 @@ enum NativeTaskDeliverySelftest {
         return try repository.projectTask(id: work.reference.id, snapshot: snapshot)
     }
 
+    @discardableResult
+    static func libraryDocument(_ repository: LocalChatRepository, conversationID: String, title: String, report: String,
+                                workerType: String = "document", posting: Bool = false) throws -> Work {
+        let companion = workerType == NativeSchedule.companionWorkerType
+        let request = companion
+            ? try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: "Write " + title, mode: "manual"), title: title)
+            : try NativeResearchTaskRequest(objective: "Write " + title, deliverables: ["A short document"], workerType: workerType, title: title)
+        let work = try work(repository, conversationID: conversationID, request: request)
+        if !posting { try repository.recordSettledBeforeDelivery(id: work.reference.id) }
+        var result: [String: Any] = ["kind": companion ? "companion_report" : "document_report", "query": request.objective,
+                                     "report": report, "sources": []]
+        if companion {
+            result["keep"] = true
+            result["shape"] = NativeCompanionShape.decide(keep: true, text: report)
+            result["summary"] = title
+        }
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "completed", result: result))
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        return work
+    }
+
     static func delivered(_ repository: LocalChatRepository, _ conversationID: String) throws -> [Message] {
         try repository.messages(conversationID: conversationID).filter { $0.delivery != nil }
     }
@@ -1054,8 +1076,9 @@ enum NativeTaskDeliverySelftest {
         let work = try work(repository)
         _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "canceled", canceled: true))
         let stopped = card(try replyMessage(repository, work))
-        try require((try repository.deliverTaskMessages(id: work.reference.id)).isEmpty && stopped?.status == .stopped && stopped?.canCancel == false,
-                    "Work stopped from its card gets no message and its card reads as stopped")
+        try require((try repository.deliverTaskMessages(id: work.reference.id)).isEmpty && stopped?.status == .stopped && stopped?.canCancel == false
+                    && (try repository.listArtifacts()).isEmpty,
+                    "Work stopped from its card gets no message, nothing in the Library, and its card reads as stopped")
         let gone = try self.work(repository)
         _ = try save(repository, gone, try research(gone))
         try repository.deleteConversation(gone.conversationID)
@@ -1488,7 +1511,7 @@ enum NativeTaskDeliverySelftest {
         if let update = try fresh.projectTask(id: other.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
         let once = records()
         if let update = try fresh.projectTask(id: other.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
-        try require(once == 1 && records() == 1, "A delivered document missing from the Library is recovered once: \(once) \(records())")
+        try require(once == 1 && records() == 1, "A delivered document is in the Library once, and later delivery passes add nothing: \(once) \(records())")
     }
 
     static func commonMarkCode() throws {
@@ -1560,6 +1583,388 @@ enum NativeTaskDeliverySelftest {
             let hits = words.intersection(banned)
             try require(hits.isEmpty && !text.contains("\u{2014}") && !text.contains("Tandem"),
                         "Copy stays first person and plain: \(hits) in \(text)")
+        }
+    }
+}
+
+extension NativeTaskDeliverySelftest {
+    static let plantingOutline: [[String: Any]] = [
+        ["heading": "Beds", "instructions": ""], ["heading": "Calendar", "instructions": ""],
+        ["heading": "Watering", "instructions": ""], ["heading": "Harvest", "instructions": ""],
+    ]
+
+    static func plantingCheckpoint(_ drafts: [String]) -> [String: Any] {
+        ["phase": "draft", "outline": plantingOutline, "drafts": drafts]
+    }
+
+    static func libraryScratch() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-library-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    static func libraryVersions(_ repository: LocalChatRepository, _ work: Work) throws -> [ArtifactVersion] {
+        guard let id = try repository.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(work.remote))?.artifactID else { return [] }
+        return try repository.artifactVersions(id)
+    }
+
+    static func libraryText(_ repository: LocalChatRepository, _ version: ArtifactVersion?) -> String? {
+        guard let version else { return nil }
+        return (try? Data(contentsOf: repository.artifactDirectory.appendingPathComponent(version.fileName))).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    static func changes(_ repository: LocalChatRepository) throws -> Int {
+        try repository.database.read { db in try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0 }
+    }
+
+    static func writes(_ repository: LocalChatRepository, _ work: Work) throws -> (posts: [NativeTaskDeliveredPost], changes: Int) {
+        let before = try changes(repository)
+        let posts = try repository.deliverTaskMessages(id: work.reference.id)
+        return (posts, try changes(repository) - before)
+    }
+
+    static func libraryClaimed(_ repository: LocalChatRepository, _ work: Work) throws -> Bool {
+        try repository.taskLibrarySaves().contains(work.reference.id)
+    }
+
+    static func writtenText(_ repository: LocalChatRepository, _ work: Work) throws -> String {
+        guard let reference = try repository.taskReference(id: work.reference.id), let snapshot = try repository.taskProjection(id: work.reference.id)?.snapshot else {
+            return ""
+        }
+        let title = try NativeTaskProjection.display(reference: reference, snapshot: snapshot).card.title
+        return WorkDocument.written(title: title, checkpoint: snapshot.checkpoint)
+    }
+
+    static func runLibrary() async throws {
+        try stoppedDocumentKept()
+        try failedDocumentKept()
+        try keptAcrossRelaunch()
+        try await libraryWriteFails()
+        try nothingToKeep()
+        try upgradeKeepsOldWorkQuiet()
+        try upgradeLeavesRevisionsAlone()
+        try await retryKeepsOneDocument()
+        try await unfinishedRevisionStaysApart()
+    }
+
+    static func unfinishedRevisionStaysApart() async throws {
+        for ending in ["canceled", "completed"] {
+            let directory = try libraryScratch()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+            let report = "# Winter reading plan\n\nWeek one and week two."
+            let original = try work(repository, workerType: "document", title: "Winter reading plan")
+            _ = try save(repository, original, try snapshot(original.reference, remote: original.remote, state: "completed",
+                result: ["kind": "document_report", "query": original.reference.request.objective, "report": report, "sources": []]))
+            let posted = try repository.deliverTaskMessages(id: original.reference.id)
+            guard let entry = try repository.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(original.remote))?.artifactID,
+                  let block = posted.first.flatMap({ NativeTaskDelivery.onlyDocument($0.message) }) else {
+                throw NativeTaskFixture.Failure.assertion("The finished document is delivered and saved")
+            }
+            let revising = try work(repository, workerType: "document", title: "Winter reading plan, longer", conversationID: original.conversationID)
+            try repository.setRevisionTarget(messageID: revising.reference.origin.assistantMessageID.uuidString, artifactID: entry)
+            let last: NativeTaskSnapshot
+            if ending == "canceled" {
+                last = try snapshot(revising.reference, remote: revising.remote, state: "canceled",
+                                    checkpoint: plantingCheckpoint(["Week three."]), canceled: true)
+            } else {
+                last = try snapshot(revising.reference, remote: revising.remote, state: "completed",
+                    result: ["kind": "document_report", "query": revising.reference.request.objective,
+                             "report": "# Winter reading plan\n\nWeek one, two and three.", "sources": []])
+            }
+            _ = try save(repository, revising, last)
+            _ = try repository.deliverTaskMessages(id: revising.reference.id)
+            let records = try repository.listArtifacts()
+            let kept = try repository.artifactVersions(entry)
+            if ending == "canceled" {
+                let partial = try libraryVersions(repository, revising)
+                try require(records.count == 2 && kept.count == 1 && records.first { $0.id == entry }?.title == "Winter reading plan"
+                            && libraryText(repository, kept.last) == report,
+                            "A stopped attempt started from a Revise turn leaves the finished document's entry, title and text alone")
+                try require(partial.count == 1 && partial.first?.artifactID != entry && libraryText(repository, partial.first)?.contains("Week three.") == true,
+                            "The stopped attempt is kept as its own entry")
+                let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository,
+                                      attachmentStore: NativeAttachmentStore(directory: directory), artifactPersistenceEnabled: false)
+                await store.connect()
+                store.select(original.conversationID)
+                store.reloadNativeTaskReferences()
+                store.openWorkDocument(block)
+                try require(store.shownWorkDocument?.text == report,
+                            "Opened from its first result, the finished document still shows its full text: \(store.shownWorkDocument?.text ?? "none")")
+            } else {
+                try require(records.count == 1 && kept.count == 2 && libraryText(repository, kept.last) == "# Winter reading plan\n\nWeek one, two and three.",
+                            "A finished attempt started from a Revise turn becomes the next version of the same entry")
+            }
+        }
+    }
+
+    static func stoppedDocumentKept() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let work = try work(repository, workerType: "document", title: "Planting plan")
+        let drafts = ["Bed one has lettuce.", "Sow in March."]
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running", checkpoint: plantingCheckpoint(drafts)))
+        _ = try repository.deliverTaskMessages(id: work.reference.id)
+        try require(try repository.listArtifacts().isEmpty && !(try libraryClaimed(repository, work)),
+                    "Nothing reaches the Library while the document is still being written")
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "canceled",
+                                                    checkpoint: plantingCheckpoint(drafts), canceled: true))
+        let posts = try repository.deliverTaskMessages(id: work.reference.id)
+        let again = try writes(repository, work)
+        let versions = try libraryVersions(repository, work)
+        let text = libraryText(repository, versions.last)
+        let records = try repository.listArtifacts()
+        let found = ArtifactLibrarySelection(search: "planting").visible(records)
+        try require(posts.isEmpty && again.posts.isEmpty && again.changes == 0 && (try delivered(repository, work.conversationID)).isEmpty,
+                    "A stopped document posts no message, and delivering it again writes nothing: \(again.changes)")
+        try require(records.count == 1 && versions.count == 1 && found.map(\.id) == records.map(\.id) && records.first?.title == "Planting plan",
+                    "A stopped document is one Library entry, found by its title: \(records.map(\.title))")
+        try require(text == (try writtenText(repository, work)) && text?.contains("Bed one has lettuce.") == true
+                    && text?.contains("Sow in March.") == true && text?.contains("## Watering") == false,
+                    "The Library entry holds the two written sections: \(text ?? "none")")
+        try require(versions.first?.details.unfinished == true && (try libraryClaimed(repository, work)),
+                    "The entry is saved as unfinished and the save is recorded")
+    }
+
+    static func failedDocumentKept() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let work = try work(repository, workerType: "document", title: "Planting plan")
+        _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "failed",
+                                                    checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."])))
+        let posts = try repository.deliverTaskMessages(id: work.reference.id)
+        let versions = try libraryVersions(repository, work)
+        try require(posts.count == 1 && hasCard(posts.first?.message), "A failed document still posts its card")
+        try require((try repository.listArtifacts()).count == 1 && versions.count == 1
+                    && libraryText(repository, versions.first) == (try writtenText(repository, work))
+                    && versions.first?.messageID == posts.first?.message.id.uuidString,
+                    "A failed document with written sections is one Library entry holding them")
+    }
+
+    static func keptAcrossRelaunch() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("chat.sqlite")
+        let first = try LocalChatRepository(url: url, artifactDirectory: directory)
+        let stopped = try work(first, workerType: "document", title: "Planting plan")
+        _ = try save(first, stopped, try snapshot(stopped.reference, remote: stopped.remote, state: "canceled",
+                                                  checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."]), canceled: true))
+        _ = try first.deliverTaskMessages(id: stopped.reference.id)
+        let finished = try work(first, workerType: "document", title: "Winter reading plan")
+        _ = try save(first, finished, try snapshot(finished.reference, remote: finished.remote, state: "completed",
+            result: ["kind": "document_report", "query": finished.reference.request.objective, "report": "# Winter reading plan\n\nWeek one.", "sources": []]))
+        let posted = try first.deliverTaskMessages(id: finished.reference.id)
+        let relaunched = try LocalChatRepository(url: url, artifactDirectory: directory)
+        let expected = try writtenText(relaunched, stopped)
+        let after = try [stopped, finished].flatMap { try relaunched.deliverTaskMessages(id: $0.reference.id) }
+        for _ in 0..<3 { _ = try relaunched.projectTask(id: finished.reference.id, snapshot: nil) }
+        let later = try relaunched.deliverTaskMessages(id: finished.reference.id)
+        let stoppedVersions = try libraryVersions(relaunched, stopped)
+        let finishedVersions = try libraryVersions(relaunched, finished)
+        try require(posted.count == 1 && after.isEmpty && later.isEmpty && (try delivered(relaunched, stopped.conversationID)).isEmpty,
+                    "Delivery after a relaunch posts nothing again")
+        try require(stoppedVersions.count == 1 && libraryText(relaunched, stoppedVersions.first) == expected,
+                    "A stopped document's entry and its text survive a relaunch")
+        try require(finishedVersions.count == 1 && (try relaunched.listArtifacts()).count == 2
+                    && libraryText(relaunched, finishedVersions.first) == "# Winter reading plan\n\nWeek one.",
+                    "A finished document delivered again after a relaunch stays one entry with one version")
+    }
+
+    static func libraryWriteFails() async throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let blocker = directory.appendingPathComponent("blocked")
+        try Data("x".utf8).write(to: blocker)
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: blocker.appendingPathComponent("library", isDirectory: true))
+        let work = try work(repository, workerType: "document", title: "Planting plan")
+        let failed = try snapshot(work.reference, remote: work.remote, state: "failed",
+                                  checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."]))
+        _ = try save(repository, work, failed)
+        let control = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let controlWork = try self.work(control, workerType: "document", title: "Planting plan")
+        _ = try save(control, controlWork, try snapshot(controlWork.reference, remote: controlWork.remote, state: "failed",
+                                                        checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."])))
+        try await control.database.write { db in
+            try db.execute(sql: "INSERT INTO native_task_deliveries(reference_id, kind, message_id, conversation_id, delivered_at) VALUES (?, ?, NULL, ?, 0)",
+                           arguments: [controlWork.reference.id.uuidString, NativeDeliveredMessage.library, controlWork.conversationID])
+        }
+        let messageOnly = try writes(control, controlWork)
+        let first = try writes(repository, work)
+        let posts = first.posts
+        try require(posts.count == 1 && (try repository.taskResultDeliveries()[work.reference.id]) == .some(posts.first?.message.id),
+                    "When saving to the Library fails the message and its claim still commit")
+        try require(messageOnly.posts.count == 1 && messageOnly.changes > 0 && first.changes == messageOnly.changes,
+                    "A failed Library save writes only the message and its claim: \(first.changes) against \(messageOnly.changes)")
+        let retried = try writes(repository, work)
+        try require(retried.posts.isEmpty && retried.changes == 0, "A retry that fails again writes nothing: \(retried.changes)")
+        try require(try repository.listArtifacts().isEmpty && !(try libraryClaimed(repository, work)),
+                    "A failed Library save leaves no entry and no Library claim")
+        let store = await store(repository)
+        store.select(work.conversationID)
+        store.reloadNativeTaskReferences()
+        store.openWorkDocument(card: work.reference.id.uuidString)
+        try require(store.shownWorkDocument?.text.contains("Sow in March.") == true,
+                    "The pane still shows the written text while the save is owed")
+        try FileManager.default.removeItem(at: blocker)
+        if let update = try repository.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        if let update = try repository.projectTask(id: work.reference.id, snapshot: nil) { store.applyNativeTaskUpdates([update]) }
+        let again = try repository.deliverTaskMessages(id: work.reference.id)
+        let settled = try writes(repository, work)
+        let versions = try libraryVersions(repository, work)
+        try require(again.isEmpty && settled.posts.isEmpty && settled.changes == 0 && versions.count == 1 && (try repository.listArtifacts()).count == 1 && (try libraryClaimed(repository, work))
+                    && (try delivered(repository, work.conversationID)).count == 1,
+                    "Once the folder can be written the next delivery records the entry and its claim, once")
+        try require(store.artifactRecords.count == 1 && store.shownWorkDocument?.text == libraryText(repository, versions.first),
+                    "The open pane reads the saved entry")
+    }
+
+    static func nothingToKeep() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+        let empty = try work(repository, workerType: "document", title: "Planting plan")
+        _ = try save(repository, empty, try snapshot(empty.reference, remote: empty.remote, state: "canceled",
+                                                     checkpoint: plantingCheckpoint([" "]), canceled: true))
+        let lookup = try work(repository)
+        _ = try save(repository, lookup, try research(lookup))
+        let stoppedLookup = try work(repository)
+        _ = try save(repository, stoppedLookup, try snapshot(stoppedLookup.reference, remote: stoppedLookup.remote, state: "canceled", canceled: true))
+        for each in [empty, lookup, stoppedLookup] {
+            _ = try repository.deliverTaskMessages(id: each.reference.id)
+            try require(try libraryClaimed(repository, each), "Work with nothing to keep is settled in the same pass")
+            let again = try writes(repository, each)
+            try require(again.posts.isEmpty && again.changes == 0, "Delivering settled work again writes nothing: \(again.changes)")
+        }
+        try require(try repository.listArtifacts().isEmpty, "Work with nothing written, and work that isn't a document, adds nothing to the Library")
+    }
+
+    static func preChange(_ repository: LocalChatRepository, keeping old: [(Work, String)]) throws {
+        try repository.database.write { db in
+            try db.execute(sql: "DELETE FROM native_task_deliveries WHERE kind = ?", arguments: [NativeDeliveredMessage.library])
+            try db.execute(sql: "DELETE FROM artifacts")
+        }
+        for (work, text) in old {
+            _ = try repository.recordArtifact(ArtifactDraft(
+                kind: .document, title: work.reference.request.title ?? "", conversationID: work.conversationID, originTitle: "Reading rooms",
+                messageID: nil, sourceKey: ChatStore.taskArtifactSourceKey(work.remote), data: Data(text.utf8),
+                mime: "text/markdown", fileExtension: "md"), revising: nil)
+        }
+    }
+
+    static func upgradeKeepsOldWorkQuiet() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("chat.sqlite")
+        let before = try LocalChatRepository(url: url, artifactDirectory: directory)
+        let report = "# Winter reading plan\n\nWeek one."
+        let finished = try work(before, workerType: "document", title: "Winter reading plan")
+        _ = try save(before, finished, try snapshot(finished.reference, remote: finished.remote, state: "completed",
+            result: ["kind": "document_report", "query": finished.reference.request.objective, "report": report, "sources": []]))
+        let stopped = try work(before, workerType: "document", title: "Planting plan", conversationID: finished.conversationID)
+        _ = try save(before, stopped, try snapshot(stopped.reference, remote: stopped.remote, state: "canceled",
+                                                   checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."]), canceled: true))
+        let failed = try work(before, workerType: "document", title: "Seed order", conversationID: finished.conversationID)
+        _ = try save(before, failed, try snapshot(failed.reference, remote: failed.remote, state: "failed",
+                                                  checkpoint: plantingCheckpoint(["Order the peas."])))
+        let lookup = try work(before, conversationID: finished.conversationID)
+        _ = try save(before, lookup, try research(lookup))
+        let all = [finished, stopped, failed, lookup]
+        for each in all { _ = try before.deliverTaskMessages(id: each.reference.id) }
+        try preChange(before, keeping: [(finished, report)])
+        let oldVersion = try before.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(finished.remote))
+        let messagesBefore = try before.messages(conversationID: finished.conversationID)
+        try require(oldVersion?.details.producerOrder == nil && (try before.taskResultDeliveries()[stopped.reference.id]) == nil,
+                    "The store is set up as it was before the change")
+        let upgraded = try LocalChatRepository(url: url, artifactDirectory: directory)
+        let posts = try all.flatMap { try upgraded.deliverTaskMessages(id: $0.reference.id) }
+        let messagesAfter = try upgraded.messages(conversationID: finished.conversationID)
+        try require(posts.isEmpty && messagesAfter.map(\.id) == messagesBefore.map(\.id)
+                    && messagesAfter.map(\.displayBlocks) == messagesBefore.map(\.displayBlocks),
+                    "The first delivery after the upgrade posts no message, card or check-in for old work")
+        let finishedVersions = try libraryVersions(upgraded, finished)
+        try require(finishedVersions.count == 1 && finishedVersions.first?.id == oldVersion?.id
+                    && finishedVersions.first?.details.producerOrder != nil && finishedVersions.first?.details.unfinished == false,
+                    "An old finished document already in the Library stays one version and gains its order in place")
+        try require(libraryText(upgraded, try libraryVersions(upgraded, stopped).first) == (try writtenText(upgraded, stopped))
+                    && libraryText(upgraded, try libraryVersions(upgraded, failed).first) == (try writtenText(upgraded, failed))
+                    && (try libraryVersions(upgraded, lookup)).isEmpty && (try upgraded.listArtifacts()).count == 3,
+                    "Old stopped and failed documents with written sections gain an entry; other work gains none")
+        try require(try all.allSatisfy { try libraryClaimed(upgraded, $0) }, "Every old piece of work is settled for the Library")
+        let ended = Date(timeIntervalSince1970: 1)
+        let dated = try upgraded.listArtifacts().filter { $0.title != "Winter reading plan" }
+        try require(dated.count == 2 && dated.allSatisfy { $0.createdAt == ended && $0.updatedAt == ended },
+                    "An old stopped or unfinished document is dated when its writing ended, not when it was saved: \(dated.map(\.createdAt))")
+    }
+
+    static func upgradeLeavesRevisionsAlone() throws {
+        let directory = try libraryScratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("chat.sqlite")
+        let before = try LocalChatRepository(url: url, artifactDirectory: directory)
+        let report = "# Winter reading plan\n\nWeek one."
+        let finished = try work(before, workerType: "document", title: "Winter reading plan")
+        _ = try save(before, finished, try snapshot(finished.reference, remote: finished.remote, state: "completed",
+            result: ["kind": "document_report", "query": finished.reference.request.objective, "report": report, "sources": []]))
+        _ = try before.deliverTaskMessages(id: finished.reference.id)
+        try preChange(before, keeping: [(finished, "# Winter reading plan\n\nAn older wording.")])
+        guard let original = try before.artifactVersion(sourceKey: ChatStore.taskArtifactSourceKey(finished.remote)) else {
+            throw NativeTaskFixture.Failure.assertion("The old entry exists")
+        }
+        let revision = try before.recordArtifact(ArtifactDraft(
+            kind: .document, title: "Winter reading plan, revised", conversationID: finished.conversationID, originTitle: "Reading rooms",
+            messageID: nil, sourceKey: "canvas:revision:0:plan", data: Data("# Winter reading plan\n\nWeek one, revised.".utf8),
+            mime: "text/markdown", fileExtension: "md"), revising: original.artifactID)
+        let upgraded = try LocalChatRepository(url: url, artifactDirectory: directory)
+        _ = try upgraded.deliverTaskMessages(id: finished.reference.id)
+        let versions = try upgraded.artifactVersions(original.artifactID)
+        try require(versions.map(\.id) == [original.id, revision.id] && (try upgraded.listArtifacts()).count == 1
+                    && (try libraryClaimed(upgraded, finished)),
+                    "Old finished work recorded again adds no version above a person's revision: \(versions.map(\.sourceKey))")
+    }
+
+    static func retryKeepsOneDocument() async throws {
+        for ending in ["completed", "canceled"] {
+            let directory = try libraryScratch()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let repository = try LocalChatRepository(inMemory: true, artifactDirectory: directory)
+            let work = try work(repository, workerType: "document", title: "Planting plan")
+            let decision = UUID().uuidString
+            let asking = try snapshot(work.reference, remote: work.remote, state: "needs_decision",
+                                      decision: ["id": decision, "prompt": "Writing needs an explicit retry to continue.", "choices": ["retry"]],
+                                      checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."]))
+            _ = try save(repository, work, asking)
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            try require(try repository.listArtifacts().isEmpty && !(try libraryClaimed(repository, work)),
+                        "Nothing is recorded in the Library while the document waits for a retry")
+            let resumed = try snapshot(work.reference, remote: work.remote, state: "running",
+                                       checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March."]))
+            let client = NativeTaskClient { _, _, _, _ in (try nativeTaskEncoded(resumed), 200) }
+            let base = work.reference.engine.base
+            let service = NativeTaskHandoffService(repository: repository, client: client, configuredBase: { base })
+            let tracker = NativeTaskTracker(repository: repository, client: client, service: service, configuredBase: { base })
+            await tracker.retry(work.reference.id)
+            await tracker.stop()
+            try require(try repository.taskProjection(id: work.reference.id)?.snapshot?.state == .running
+                        && (try repository.listArtifacts()).isEmpty,
+                        "Retry resumes the same work and still records nothing")
+            let final: NativeTaskSnapshot
+            if ending == "completed" {
+                final = try snapshot(work.reference, remote: work.remote, state: "completed",
+                    result: ["kind": "document_report", "query": work.reference.request.objective,
+                             "report": "# Planting plan\n\nBeds, calendar, watering and harvest.", "sources": []])
+            } else {
+                final = try snapshot(work.reference, remote: work.remote, state: "canceled",
+                                     checkpoint: plantingCheckpoint(["Bed one has lettuce.", "Sow in March.", "Water at dusk."]), canceled: true)
+            }
+            _ = try save(repository, work, final)
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            _ = try repository.deliverTaskMessages(id: work.reference.id)
+            let versions = try libraryVersions(repository, work)
+            let expected = ending == "completed" ? "# Planting plan\n\nBeds, calendar, watering and harvest." : try writtenText(repository, work)
+            try require((try repository.listArtifacts()).count == 1 && versions.count == 1 && libraryText(repository, versions.first) == expected,
+                        "A retried document that then ends as \(ending) is one entry with its final text")
         }
     }
 }

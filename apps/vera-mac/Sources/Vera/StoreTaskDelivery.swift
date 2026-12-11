@@ -4,25 +4,41 @@ extension ChatStore {
     func refreshNativeTaskDeliveries() {
         guard let local = repository as? LocalChatRepository else { return }
         nativeTaskResultDeliveries = (try? local.taskResultDeliveries()) ?? nativeTaskResultDeliveries
-        recoverDeliveredDocuments()
+        refreshNativeTaskLibrarySaves()
+    }
+
+    private func refreshNativeTaskLibrarySaves() {
+        guard let local = repository as? LocalChatRepository, let saves = try? local.taskLibrarySaves(),
+              saves != nativeTaskLibrarySaves else { return }
+        nativeTaskLibrarySaves = saves
+        reloadArtifacts()
     }
 
     @discardableResult
     func deliverNativeTaskMessages(_ updates: [NativeTaskMessageUpdate], now: Date = Date()) -> Bool {
         guard let local = repository as? LocalChatRepository else { return false }
         var delivered = false
+        var attempted = false
         var seen: Set<UUID> = []
         for update in updates {
             guard let id = update.referenceID, seen.insert(id).inserted,
-                  !nativeTaskResultDeliveries.keys.contains(id),
-                  let posts = try? local.deliverTaskMessages(id: id, now: now) else { continue }
+                  !(nativeTaskResultDeliveries.keys.contains(id) && nativeTaskLibrarySaves.contains(id)) else { continue }
+            attempted = true
+            guard let posts = try? local.deliverTaskMessages(id: id, now: now) else { continue }
             for post in posts {
                 noteDeliveredConversation(post)
                 delivered = true
             }
         }
-        if delivered { refreshNativeTaskDeliveries() } else { recoverDeliveredDocuments() }
+        if delivered { refreshNativeTaskDeliveries() } else if attempted { refreshNativeTaskLibrarySaves() }
         return reconcileDeliveredMessages() || delivered
+    }
+
+    func deliverNativeTasks(conversationID: String) {
+        let references = ((try? nativeTaskRepository?.taskReferences(conversationID: conversationID)) ?? nil) ?? []
+        deliverNativeTaskMessages(references.map {
+            NativeTaskMessageUpdate(conversationID: conversationID, messageID: $0.origin.assistantMessageID, blocks: [], referenceID: $0.id)
+        })
     }
 
     func noteDeliveredConversation(_ post: NativeTaskDeliveredPost) {
@@ -31,14 +47,6 @@ extension ChatStore {
             conversations[index].isPersisted = true
         } else if let stored = try? repository?.listConversations().first(where: { $0.id == post.conversationID }) {
             conversations.insert(stored, at: 0)
-        }
-    }
-
-    func recoverDeliveredDocuments() {
-        guard artifactRepository != nil, let local = repository as? LocalChatRepository,
-              let documents = try? local.deliveredDocuments() else { return }
-        for post in documents {
-            recordTaskArtifacts(post.message.displayBlocks, conversationID: post.conversationID, messageID: post.message.id.uuidString)
         }
     }
 

@@ -417,7 +417,7 @@ Not included: indexing file contents and App Sandbox entitlements.
 
 ### Library
 
-The **Library** destination in the rail lists everything the app produces: documents, research reports, generated images, file changes made in your folders (created, edited, moved and trashed files, but not folder creation) and canvas pieces. Opening one shows it natively, and Revise sends your change request back into the conversation it came from. A reply that produces the same kind of artifact becomes the next version, and every version stays viewable and savable.
+The **Library** destination in the rail lists everything the app produces: documents, research reports, generated images, file changes made in your folders (created, edited, moved and trashed files, but not folder creation) and canvas pieces. Opening one shows it natively, and Revise sends your change request back into the conversation it came from. A reply that produces the same kind of artifact becomes the next version, and every version stays viewable and savable. A background document that's stopped, or can't be finished, after some of it was written is kept there too, with the text written so far.
 
 All artifacts live in one store in the app's local database next to the conversations. File bytes, such as images and document files, are kept in the app's attachments directory under Application Support, so artifacts survive a relaunch. The app does not remove files from the attachments directory when it starts.
 
@@ -498,7 +498,7 @@ When an action isn't run, the chat says why in one sentence, and a command that 
 
 When a send is aimed at an address you didn't type yourself, for example one that came from a web page, a message or a tool's output, Tandem asks first even if **Send on your behalf** is set to Allowed. Allowing that address from the menu on the confirmation's Allow button stops it asking for that address.
 
-Where a rule or setting decided it, **Change in Rules** opens Settings, Rules. Nothing is ever changed from inside the chat. Work your companion does in the background stops at the same point and shows **Needs you**: the card says the step was not run, shows the step for you to do, gives the reason and says what earlier steps in that work did. A stop isn't saved to Library. The model is told the same reason, so what it says matches what you see.
+Where a rule or setting decided it, **Change in Rules** opens Settings, Rules. Nothing is ever changed from inside the chat. Work your companion does in the background stops at the same point and shows **Needs you**: the card says the step was not run, shows the step for you to do, gives the reason and says what earlier steps in that work did. A stop like this isn't saved to Library. The model is told the same reason, so what it says matches what you see.
 
 ### Preferences
 

@@ -844,7 +844,7 @@ enum NativeToolEvalCompanion {
                     store.answerNativeTask(reference.id.uuidString, choice: choice)
                 }
                 guard snapshot?.state.isTerminal == true else { continue }
-                store.reconcileTaskArtifacts(conversationID: reference.origin.conversationID)
+                store.deliverNativeTasks(conversationID: reference.origin.conversationID)
                 if NativeToolEvalRunner.delivered(reference, repository, conversationID: reference.origin.conversationID) >= 1 {
                     finished.insert(reference.id)
                     continue
