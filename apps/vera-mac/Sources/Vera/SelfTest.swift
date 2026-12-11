@@ -633,7 +633,7 @@ enum SelfTest {
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try StoppedReplyStatusSelftest.run() } catch { print("SELFTEST ERROR: stopped reply status \(error)"); exit(1) }
-        do { try NativeCallTranscriptSelftest.run() } catch { print("SELFTEST ERROR: written-out calls \(error)"); exit(1) }
+        do { try await NativeCallTranscriptSelftest.run() } catch { print("SELFTEST ERROR: written-out calls \(error)"); exit(1) }
         do { try await ChatRequestLimitsSelftest.run() } catch { print("SELFTEST ERROR: chat request limits \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }

@@ -1,5 +1,7 @@
+import Combine
 import Foundation
 
+@MainActor
 enum NativeCallTranscriptSelftest {
     static let require = NativeTaskFixture.require
     static let name = NativeTaskTools.toolName
@@ -37,7 +39,7 @@ enum NativeCallTranscriptSelftest {
         NativeCallTranscript.Turn(tools: [name, "web_search"], calls: [.init(name: name, arguments: arguments)], results: [result])
     }
 
-    static func run() throws {
+    static func run() async throws {
         try observedReply()
         try sentencesAround()
         try resultOnly()
@@ -48,7 +50,11 @@ enum NativeCallTranscriptSelftest {
         try arriving()
         try shortResults()
         try angleBrackets()
-        print("  written-out calls OK (observed transcript, kept sentences, result echo, key order, other JSON, no calls, names in sentences, arriving, short results, angle brackets)")
+        try await onlyTranscript()
+        try await sentenceThenTranscript()
+        try await whileStreaming()
+        try await noCallTurn()
+        print("  written-out calls OK (observed transcript, kept sentences, result echo, key order, other JSON, no calls, names in sentences, arriving, short results, angle brackets, through the loop and the saved chat)")
     }
 
     static func clean(_ text: String) throws {
@@ -157,5 +163,151 @@ enum NativeCallTranscriptSelftest {
                              ("<tool_call>{\"name\": \"look\", \"arguments\": {}}</tool_call>", ""), ("a < b and <b>bold</b>", "a < b and <b>bold</b>")] {
             try require(NativeStrayCall.removed(text) == left, "Angle-bracket calls are cleaned as before: \(NativeStrayCall.removed(text))")
         }
+    }
+
+    nonisolated static let notesName = "garden_notes_lookup"
+    nonisolated static let notesID = "fixture-garden-notes"
+    nonisolated static let notesArguments = "{\"bed\":\"north\"}"
+    nonisolated static let notesPage = "Last frost: April 20"
+    nonisolated static let plainAnswer = "The north bed is safe to plant after April 20."
+    nonisolated static let kept = "The north bed can be planted once the frost has passed."
+
+    nonisolated static var notesResult: String {
+        (try? NativeToolLoop.serializedResult(.object(["page": .string(notesPage)]))) ?? "{}"
+    }
+
+    nonisolated static var written: String {
+        "**Tool Call: " + notesName + "**\n```json\n{\n  \"bed\": \"north\"\n}\n```\n\n**Tool Result:**\n```json\n{\n  \"page\": \"" + notesPage + "\"\n}\n```"
+    }
+
+    nonisolated static var leftovers: [String] { [notesName, "Tool Call", "Tool Result", notesPage, "```"] }
+
+    nonisolated static func notes() -> NativeToolDefinition {
+        NativeToolDefinition(id: notesID, name: notesName, title: "Read the garden notes", description: "Read the garden notes for a bed",
+            parameters: .object(["type": .string("object"), "properties": .object(["bed": .object(["type": .string("string")])])]),
+            confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
+            execute: { _ in .object(["page": .string(notesPage)]) })
+    }
+
+    nonisolated static func pieces(_ text: String) -> [NativeChatStreamSnapshot] {
+        stride(from: 4, to: text.count, by: 4).map { NativeChatStreamSnapshot(content: String(text.prefix($0)), toolCalls: [], finishReason: nil) }
+            + [NativeChatStreamSnapshot(content: text, toolCalls: [], finishReason: "stop")]
+    }
+
+    nonisolated static func rounds(_ reply: String) -> [[NativeChatStreamSnapshot]] {
+        let call = NativeChatToolCall(id: "notes-call", name: notesName, arguments: notesArguments)
+        let answer = [NativeChatStreamSnapshot(content: plainAnswer, toolCalls: [], finishReason: "stop")]
+        return [[NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")], pieces(reply), answer, answer]
+    }
+
+    struct Outcome {
+        let shown: Message
+        let saved: Message?
+        let published: [String]
+        let histories: [[NativeChatMessage]]
+    }
+
+    static func settled(_ store: ChatStore, replies: Int) async throws -> Message {
+        try await NativeSessionFixture.eventually("The reply settles") {
+            let assistant = store.selected?.messages.filter { $0.role == .assistant } ?? []
+            return assistant.count == replies && assistant.last?.state == .complete
+        }
+        guard let reply = store.selected?.messages.last(where: { $0.role == .assistant }) else { throw NativeTaskFixture.Failure.assertion("A reply exists") }
+        return reply
+    }
+
+    static func through(_ rounds: [[NativeChatStreamSnapshot]], next: Bool = true) async throws -> Outcome {
+        let repository = try LocalChatRepository(inMemory: true)
+        let tool = notes()
+        let transport = ScriptedNativeToolTransport(rounds: rounds)
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository, nativeEnabledToolIDs: [tool.id],
+                              nativeToolRegistry: NativeToolRegistry(definitions: [tool]), artifactPersistenceEnabled: false)
+        await store.connect()
+        store.newConversation()
+        var published: [String] = []
+        let watch = store.$conversations.sink { conversations in
+            published.append(contentsOf: conversations.flatMap(\.messages).filter { $0.role == .assistant }.map(\.text))
+        }
+        defer { watch.cancel() }
+        try require(store.sendText("What do the garden notes say about the north bed?", fromComposer: true), "The message sends")
+        let shown = try await settled(store, replies: 1)
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last(where: { $0.role == .assistant })
+        if next {
+            try require(store.sendText("Thanks.", fromComposer: true), "The next message sends")
+            _ = try await settled(store, replies: 2)
+        }
+        return Outcome(shown: shown, saved: saved, published: published, histories: transport.histories)
+    }
+
+    static func tidy(_ outcome: Outcome, expected: String?, label: String) throws {
+        let text = outcome.shown.text
+        for leftover in leftovers {
+            try require(!text.contains(leftover), "\(label): the shown reply has no written-out call: \(text)")
+        }
+        if let expected { try require(text == expected, "\(label): the model's own words are kept exactly: \(text)") }
+        let card = outcome.shown.toolActivities
+        try require(card.count == 1 && card.first?.name == notesName && card.first?.state == .succeeded,
+                    "\(label): the step the card is drawn from is still there and succeeded: \(card.map { "\($0.name) \($0.state)" })")
+        try require(card.first?.result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String] } == ["page": notesPage],
+                    "\(label): the step keeps the result the app returned: \(card.first?.result ?? "-")")
+        try require(outcome.saved?.text == text, "\(label): what is saved is what was shown: \(outcome.saved?.text ?? "-")")
+        try require(outcome.saved?.toolActivities.first?.state == .succeeded, "\(label): the saved reply keeps its step")
+        guard outcome.histories.count >= 3, let later = outcome.histories.last else {
+            throw NativeTaskFixture.Failure.assertion("\(label): the next turn reaches the model: \(outcome.histories.count)")
+        }
+        try require(later.last?.role == "user" && later.last?.content.contains("Thanks.") == true, "\(label): the last request is the next turn")
+        let earlier = later.filter { $0.role == "assistant" }.map(\.content)
+        try require(earlier.contains { $0.contains(text) }, "\(label): the next turn carries the reply as shown: \(earlier)")
+        for words in outcome.histories.dropFirst().flatMap({ $0.filter { $0.role == "assistant" }.map(\.content) }) {
+            for leftover in ["Tool Call", "Tool Result", "```", notesPage] {
+                try require(!words.contains(leftover), "\(label): no later request carries the written-out call as the assistant's words: \(words)")
+            }
+        }
+    }
+
+    static func onlyTranscript() async throws {
+        let outcome = try await through(rounds(written))
+        try tidy(outcome, expected: plainAnswer, label: "A written-out call alone")
+        try require(outcome.histories.count == 4, "A reply left empty goes back for a plain answer before the next turn: \(outcome.histories.count)")
+    }
+
+    static func sentenceThenTranscript() async throws {
+        let outcome = try await through(rounds(kept + "\n\n" + written))
+        try tidy(outcome, expected: kept, label: "A sentence and a written-out call")
+    }
+
+    static func whileStreaming() async throws {
+        for reply in [written, kept + "\n\n" + written] {
+            let outcome = try await through(rounds(reply), next: false)
+            for text in outcome.published {
+                for leftover in leftovers {
+                    try require(!text.contains(leftover), "Nothing of a written-out call is published while it arrives: \(text)")
+                }
+            }
+            var yielded: [String] = []
+            let loop = NativeToolLoop(transport: ScriptedNativeToolTransport(rounds: rounds(reply)), registry: NativeToolRegistry(definitions: [notes()]))
+            for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "What do the garden notes say about the north bed?")],
+                                                  model: "local-model", enabledToolIDs: [notesID]) {
+                yielded.append(snapshot.content)
+            }
+            for text in yielded {
+                for leftover in leftovers {
+                    try require(!text.contains(leftover), "Nothing of a written-out call is yielded while it arrives: \(text)")
+                }
+            }
+            if reply != written {
+                let partial = Set(yielded.filter { !$0.isEmpty && $0 != kept })
+                try require(partial.count >= 2 && partial.allSatisfy { reply.hasPrefix($0) && !$0.contains("*") }, "The sentence itself streams in pieces: \(partial)")
+                try require(yielded.last == kept, "The loop ends on the sentence: \(yielded.last ?? "-")")
+            }
+        }
+    }
+
+    static func noCallTurn() async throws {
+        let text = "A **Tool Call:** line in a note looks like this:\n\n```json\n{\"bed\": \"north\", \"page\": \"" + notesPage + "\"}\n```"
+        let outcome = try await through([pieces(text)], next: false)
+        try require(outcome.shown.text == text && outcome.shown.toolActivities.isEmpty, "A turn without a call shows its reply unchanged: \(outcome.shown.text)")
+        try require(outcome.saved?.text == text, "A turn without a call saves its reply unchanged: \(outcome.saved?.text ?? "-")")
     }
 }

@@ -61,6 +61,16 @@ enum ConversationShot {
                 confirmationMessageID = message.id
             }
         }
+        if view.contains("written-out") {
+            let fixture = NativeCallTranscriptSelftest.self
+            let activity = NativeToolActivity(id: "notes-call", toolID: fixture.notesID, name: fixture.notesName, title: "Read the garden notes", round: 1,
+                request: fixture.notesArguments, result: fixture.notesResult, state: .succeeded, confirmationRequired: false)
+            let left = NativeCallTranscript.removed(fixture.written, turn: NativeCallTranscript.Turn(offered: [activity.name], activities: [activity]))
+            messages = [
+                Message(role: .user, text: "What do the garden notes say about the north bed?"),
+                Message(role: .assistant, text: left.isEmpty ? fixture.plainAnswer : left, toolActivities: [activity]),
+            ]
+        }
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { [:] }, writeConfiguration: { _ in })
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
         let hosting = NSHostingView(rootView: VStack(spacing: 0) {
