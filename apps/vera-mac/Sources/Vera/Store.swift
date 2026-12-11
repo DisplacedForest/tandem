@@ -1897,6 +1897,21 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    func nameSchedule(_ id: String) {
+        guard generatesConversationTitles, let transport = nativeTransport, let model = nativeConfig?.model, !model.isEmpty,
+              let store = nativeScheduleStore, let schedule = try? store.get(id) else { return }
+        let first = schedule.title
+        guard first == ScheduleEditor.name(from: schedule.instruction) else { return }
+        let timeout = titleGenerationTimeout
+        Task {
+            guard let title = await ConversationTitleGenerator.generate(transport: transport, model: model, user: schedule.instruction, assistant: "", timeout: timeout),
+                  var current = try? store.get(id), current.title == first else { return }
+            current.title = title
+            guard (try? store.save(current)) != nil else { return }
+            self.reloadSchedules()
+        }
+    }
+
     func toggleMemoryExclusion(_ id: String) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[index].memoryExcluded.toggle()
@@ -2859,9 +2874,11 @@ final class ChatStore: ObservableObject {
                 guard let self else { return false }
                 return await self.turnMemoryIsCurrent(turn)
             },
-            willExecute: { [weak self] activity in
+            willExecute: { [weak self, turnRegistry] activity in
                 guard let self else { return false }
-                return await self.prepareTurnDispatch(activity, turn: turn)
+                let changes = turnRegistry.definitions.first { $0.id == activity.toolID && $0.name == activity.name }
+                    .map(NativeToolTurnRecord.makesChange) ?? true
+                return await self.prepareTurnDispatch(activity, turn: turn, changes: changes)
             },
             confirm: { [weak self, turnRegistry] activity in
                 guard let self else { return false }
@@ -2875,6 +2892,7 @@ final class ChatStore: ObservableObject {
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
+            .inCompanionThread(isVeraThread(turn.conversationID))
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,
@@ -3153,7 +3171,7 @@ final class ChatStore: ObservableObject {
                     markAnsweredAsk(conversation: location.conversation, reply: location.reply)
                     followArtifact(conversations[location.conversation].messages[location.reply])
                     conversations[location.conversation].messages[location.reply].state = partialAnswer ? .interrupted : .complete
-                    conversations[location.conversation].messages[location.reply].failure = partialAnswer ? NativeToolLoop.unfinishedLead : nil
+                    conversations[location.conversation].messages[location.reply].failure = partialAnswer ? ReplyStatus.unfinished : nil
                     conversations[location.conversation].updatedAt = Date()
                     let finalMessage = conversations[location.conversation].messages[location.reply]
                     let completedAt = conversations[location.conversation].updatedAt
@@ -3205,7 +3223,7 @@ final class ChatStore: ObservableObject {
                     conversations[i].messages[replyIndex].state = .interrupted
                     conversations[i].messages[replyIndex].failure = error is CancellationError
                         ? "This answer stopped before another step could run. Check its settings before retrying."
-                        : NativeTransientFailure.describe(error)
+                        : ReplyStatus.failed(error)
                     conversations[i].updatedAt = Date()
                     if let userIndex, userIndex >= 0, userIndex < conversations[i].messages.count,
                        conversations[i].messages[userIndex].routeNote?.route == .bridged,

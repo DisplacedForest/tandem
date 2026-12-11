@@ -8,12 +8,14 @@ enum ArtifactExportProblem: Error, Equatable, Sendable, CaseIterable {
     case noSpace
     case readOnly
     case other
+    case notMade
 }
 
 struct ArtifactExportAttempt: Equatable, Identifiable, Sendable {
     enum Source: Equatable, Sendable {
         case version(artifactID: String, ArtifactVersion)
         case image(URL)
+        case document(DocumentDownloadFormat)
     }
 
     let id: UUID
@@ -66,7 +68,7 @@ enum ArtifactExportNotice: Equatable, Identifiable {
             case .folderUnavailable: return "\(lead) That folder isn't available."
             case .noSpace: return "\(lead) There isn't enough space there."
             case .readOnly: return "\(lead) That disk can't be written to."
-            case .other: return "\(lead) The file couldn't be written."
+            case .other, .notMade: return "\(lead) The file couldn't be written."
             }
         }
     }
@@ -74,7 +76,7 @@ enum ArtifactExportNotice: Equatable, Identifiable {
     var canChooseLocation: Bool {
         guard case .failed(_, let problem) = self else { return false }
         switch problem {
-        case .sourceMissing, .sourceUnreadable: return false
+        case .sourceMissing, .sourceUnreadable, .notMade: return false
         case .notAllowed, .folderUnavailable, .noSpace, .readOnly, .other: return true
         }
     }
@@ -97,6 +99,18 @@ struct ArtifactExporter {
     var write: (Data, URL) throws -> Void = ArtifactExporter.atomicWrite
     var stage: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
 
+    static func fileName(title: String, fallback: String, extension ext: String) -> String {
+        let disallowed = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines)
+        let cleaned = title.components(separatedBy: disallowed).joined(separator: " ")
+            .split(separator: " ").joined(separator: " ")
+        var base = String(cleaned.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let room = 255 - (ext.isEmpty ? 0 : ext.utf8.count + 1)
+        while base.utf8.count > room { base.removeLast() }
+        base = base.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let stem = base.isEmpty ? fallback : base
+        return ext.isEmpty ? stem : "\(stem).\(ext)"
+    }
+
     static func atomicWrite(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: .atomic)
     }
@@ -106,6 +120,7 @@ struct ArtifactExporter {
         switch attempt.source {
         case .version(_, let value): version = value
         case .image(let source): return copy(attempt, from: source)
+        case .document: return .failed(attempt, .other)
         }
         let data: Data
         switch read(version) {

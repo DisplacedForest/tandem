@@ -7,6 +7,7 @@ struct NativeScheduleDraft: Equatable, Sendable {
     var owner: NativeScheduleOwner = .conversation
     var cadence: NativeScheduleCadence = .daily(minuteOfDay: 9 * 60)
     var projectID: String?
+    var namesItself = false
 
     init() {}
 
@@ -260,6 +261,7 @@ extension ChatStore {
             try store.save(schedule)
             scheduleError = nil
             reloadSchedules()
+            if draft.namesItself { nameSchedule(schedule.id) }
             return schedule
         } catch {
             scheduleError = error.localizedDescription
@@ -288,7 +290,7 @@ extension ChatStore {
             var schedule = try NativeSchedule(id: existing.id, owner: draft.owner,
                                               conversationID: draft.owner == existing.owner ? existing.conversationID : nil,
                                               workerType: draft.workerType, title: draft.title, instruction: draft.instruction,
-                                              cadence: draft.cadence, timeZone: draft.cadence == existing.cadence ? existing.timeZone : .current,
+                                              cadence: draft.cadence, timeZone: existing.timeZone,
                                               enabled: existing.enabled, lastRunAt: existing.lastRunAt,
                                               lastOutcome: existing.lastOutcome, createdAt: existing.createdAt, updatedAt: Date(),
                                               projectID: existing.projectID)

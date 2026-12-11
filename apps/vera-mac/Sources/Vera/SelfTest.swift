@@ -390,7 +390,7 @@ enum SelfTest {
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
-            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); try await OrdinaryReplyWordsSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
@@ -493,6 +493,8 @@ enum SelfTest {
         catch { print("NATIVE TASK DISPLAY FIXTURE FAILED: \(error)"); exit(1) }
         do { try await NativeTaskDeliverySelftest.run() }
         catch { print("SELFTEST ERROR: result delivery \(error)"); exit(1) }
+        do { try await NativeTaskStartTimeoutSelftest.run() }
+        catch { print("SELFTEST ERROR: start timeout \(error)"); exit(1) }
         do { try await ConversationLoadSelftest.run() } catch { print("SELFTEST ERROR: conversation load \(error)"); exit(1) }
         do { try MessageActionsSelftest.run() }
         catch { print("SELFTEST ERROR: message actions \(error)"); exit(1) }
@@ -539,6 +541,8 @@ enum SelfTest {
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
         do { try ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
         do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
+        do { try await ScheduleSheetSelftest.run() } catch { print("SELFTEST ERROR: schedule sheet \(error)"); exit(1) }
+        do { try IdleMeasureSelftest.run() } catch { print("SELFTEST ERROR: idle measure \(error)"); exit(1) }
         do { try await runNativeFolderTools() } catch { print("SELFTEST ERROR: native folder tools \(error)"); exit(1) }
         do { try await runNativeRules() } catch { print("SELFTEST ERROR: native rules \(error)"); exit(1) }
         do { try runNativeCardChoices() } catch { print("SELFTEST ERROR: native card choices \(error)"); exit(1) }
@@ -594,6 +598,7 @@ enum SelfTest {
         do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await ReplyMatchesWhatRanSelftest.run() } catch { print("SELFTEST ERROR: replies match what ran \(error)"); exit(1) }
+        do { try await OrdinaryReplyWordsSelftest.run() } catch { print("SELFTEST ERROR: ordinary reply words \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
@@ -609,6 +614,7 @@ enum SelfTest {
         do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
+        do { try StoppedReplyStatusSelftest.run() } catch { print("SELFTEST ERROR: stopped reply status \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }
@@ -647,6 +653,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: artifact library selection \(error)"); exit(1) }
         do { try ArtifactExportSelftest.run() }
         catch { print("SELFTEST ERROR: artifact export \(error)"); exit(1) }
+        do { try await DocumentDownloadSelftest.run() }
+        catch { print("SELFTEST ERROR: document downloads \(error)"); exit(1) }
         do { try CitationResolverSelftest.run() }
         catch { print("SELFTEST ERROR: citation resolver \(error)"); exit(1) }
         do { try await ArtifactProducerSelftest.run() }
@@ -1385,7 +1393,8 @@ enum SelfTest {
             }
             guard service.listCalls == baselineLists,
                   limitedFinal?.activities.last?.state == .failed,
-                  limitedFinal?.content.isEmpty == false,
+                  limitedFinal?.isPartial == true,
+                  limitedFinal?.content.isEmpty == true,
                   limitedTransport.schemas.last?.isEmpty == true else {
                 print("SELFTEST ERROR: native tool executed beyond round limit"); exit(1)
             }

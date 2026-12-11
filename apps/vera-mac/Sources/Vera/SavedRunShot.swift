@@ -10,13 +10,18 @@ enum SavedRunShot {
     static let window = "saved-window"
     static let list = "saved-list"
     static let scheduled = "saved-scheduled"
-    static let views: Set<String> = [chat, companion, window, list, scheduled]
+    static let sheet = "saved-sheet"
+    static let views: Set<String> = [chat, companion, window, list, scheduled, sheet]
 
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let downloadsFlag = "--downloads"
     static let stepsFlag = "--steps"
     static let heightFlag = "--height"
+    static let scheduleFlag = "--schedule"
+    static let opensFlag = "--opens"
+    static let newFlag = "--new"
     static let unselectedFlag = "--nothing-selected"
     static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
@@ -38,7 +43,11 @@ enum SavedRunShot {
         let pane: Bool
         var steps = 0
         var height: CGFloat? = nil
+        var schedule: String? = nil
+        var opens: ScheduleSheetMenu? = nil
+        var new = false
         var unselected = false
+        var downloads = false
     }
 
     struct Saved {
@@ -188,8 +197,17 @@ enum SavedRunShot {
             }
             height = CGFloat(points)
         }
+        var opens: ScheduleSheetMenu?
+        if arguments.contains(opensFlag) {
+            guard let raw = NativeToolEval.value(opensFlag, in: arguments), let menu = ScheduleSheetMenu(rawValue: raw) else {
+                throw Refused(description: "\(opensFlag) takes kind, time, day or results.")
+            }
+            opens = menu
+        }
         return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
-                       unselected: arguments.contains(unselectedFlag))
+                       schedule: NativeToolEval.value(scheduleFlag, in: arguments), opens: opens, new: arguments.contains(newFlag),
+                       unselected: arguments.contains(unselectedFlag),
+                       downloads: arguments.contains(downloadsFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -266,7 +284,8 @@ enum SavedRunShot {
         defer { try? repository.database.close() }
         do {
             guard needsConversation else {
-                return Saved(conversation: nil, references: try repository.taskReferences(conversationID: nil))
+                return Saved(conversation: nil, references: try repository.taskReferences(conversationID: nil),
+                             schedules: (try? NativeScheduleStore(database: repository.database).all()) ?? [])
             }
             let earliest = try repository.database.read { db in
                 try String.fetchOne(db, sql: "SELECT conversation_id FROM messages ORDER BY created_at, ordinal LIMIT 1")
@@ -329,6 +348,26 @@ enum SavedRunShot {
     static func prepare(_ request: Request, scratch: URL) throws -> Prepared {
         let store = try emptyStore(scratch)
         let config = fixtureConfig()
+        if request.view == sheet {
+            let schedules = try request.stores.flatMap { try SavedRunShot.read($0, conversation: nil, needsConversation: false).schedules }
+            let wanted = request.schedule?.lowercased() ?? ""
+            let named = schedules.filter { wanted.isEmpty || $0.title.lowercased().contains(wanted) }
+            let schedule = named.first(where: \.enabled) ?? named.first
+            guard request.new || schedule != nil else {
+                throw Refused(description: "The saved store holds no schedule with that name, so no picture was drawn.")
+            }
+            let editor = ScheduleEditor(target: request.new ? .new : schedule.map { .existing($0) } ?? .new, opens: request.opens) { _ in }
+                .environment(\.renderSafe, true)
+                .environmentObject(store)
+                .environmentObject(config)
+            let fitted = NSHostingView(rootView: editor).fittingSize
+            let size = CGSize(width: fitted.width + 60, height: fitted.height + 38)
+            let content = AnyView(editor
+                .padding(.leading, 30).padding(.trailing, 30).padding(.top, 19).padding(.bottom, 19)
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .background(Color(light: "#D0D0D0", dark: "#0C0C0C")))
+            return Prepared(store: store, content: content, size: size, scratch: scratch)
+        }
         if request.view == list {
             let references = try request.stores.flatMap { try SavedRunShot.read($0, conversation: nil, needsConversation: false).references.reversed() }
             guard !references.isEmpty else {
@@ -411,6 +450,7 @@ enum SavedRunShot {
             .environment(\.scheduledStepsShown, request.steps)
             .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
             .environment(\.renderSafe, true)
+            .environment(\.documentDownloadsShown, request.downloads)
             .environmentObject(store)
             .environmentObject(config)
             .frame(width: size.width, height: size.height)

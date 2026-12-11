@@ -24,19 +24,23 @@ enum NativeTaskTranscript {
         }
     }
 
+    static let unfinishedRequest = "This request didn't finish."
+    static let stoppedRequest = "That request was stopped."
+    static let workingRequest = "Working on your request."
+
     static func companionStatus(in message: Message, awaitingDecision: Bool) -> String? {
         guard ToolCallParser.parse(message.text).clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !awaitingDecision, message.state != .interrupted, visibleBlocks(in: message, companionThread: true).isEmpty,
               message.artifacts.isEmpty, message.attachments.isEmpty, message.ask == nil else { return nil }
-        if message.toolActivities.contains(where: { $0.state == .pending }) { return "Working on your request." }
-        if message.toolActivities.contains(where: { $0.state == .failed }) { return "I couldn't finish that request." }
+        if message.toolActivities.contains(where: { $0.state == .pending }) { return workingRequest }
+        if message.toolActivities.contains(where: { $0.state == .failed }) { return unfinishedRequest }
         for block in message.displayBlocks {
             if case .commandRun(let run) = block {
-                if run.outcome == .canceled { return "That request was stopped." }
-                if run.outcome != .ran || run.exitCode != 0 { return "I couldn't finish that request." }
+                if run.outcome == .canceled { return stoppedRequest }
+                if run.outcome != .ran || run.exitCode != 0 { return unfinishedRequest }
             }
         }
-        if message.toolActivities.contains(where: { $0.state == .canceled }) { return "That request was stopped." }
+        if message.toolActivities.contains(where: { $0.state == .canceled }) { return stoppedRequest }
         return nil
     }
 

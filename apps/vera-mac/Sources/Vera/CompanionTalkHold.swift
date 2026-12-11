@@ -107,7 +107,7 @@ enum CompanionHoldCopy {
     static let resting = "Nothing was changed. You are paused, so nothing new can start. Tell the person to resume you and ask again."
     static let changed = "Changed. What you were doing before has stopped, and you are now doing the job as it stands, with what you had already found."
     static let stoppedOnly = "What you were doing before has stopped, but the changed job couldn't be started. Tell the person plainly and suggest asking for it again."
-    static let changedWorkCouldNotStart = "I couldn't start the changed work. Ask me for it again."
+    static let changedWorkCouldNotStart = "The changed work didn't start. Ask for it again."
     static let changeSaved = "The change is saved. What you were doing before is finishing stopping, and the changed job starts by itself as soon as it has. Tell the person that in one line. They don't need to say it again."
     static let changeWithdrawn = "Stopped. The changed job was waiting to start and now won't. Say so plainly."
     static let changeResting = "The person changed this one. The changed job starts when you are resumed. Stopping this one now also drops the changed job."
@@ -257,7 +257,8 @@ extension ChatStore {
         let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
         guard usable, turnOwned(gate.turn),
               ChatStore.fittedChange(work, said: gate.said, carried: trial,
-                                    refusals: refusals, profile: profile, engine: engine) != nil else {
+                                    refusals: refusals, profile: profile, engine: engine,
+                                    inReply: old.request.dot?.inReply == true) != nil else {
             return CompanionTalkTools.refusal(CompanionHoldCopy.couldNotChange)
         }
         let change = NativeTaskPendingChange(work: work, said: gate.said, origin: origin, refusals: refusals)
@@ -326,7 +327,8 @@ extension ChatStore {
             guard usable, !dotProfile.isPaused else { continue }
             let engine = nativeTaskEngine.base.flatMap { try? NativeTaskEngineIdentity($0) } ?? NativeTaskLocalEngine.identity
             guard let request = ChatStore.fittedChange(change.work, said: change.said, carried: carried,
-                                                       refusals: change.refusals, profile: profile, engine: engine)?.request else {
+                                                       refusals: change.refusals, profile: profile, engine: engine,
+                                                       inReply: old.request.dot?.inReply == true)?.request else {
                 _ = try? projection.withdrawTaskChange(id: old.id)
                 companionError = CompanionHoldCopy.changedWorkCouldNotStart
                 reloadNativeTaskReferences()

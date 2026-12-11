@@ -2,10 +2,34 @@ import Foundation
 import GRDB
 
 final class NativeTurnCurrencyFlag: @unchecked Sendable {
-    private let lock = NSLock()
+    private let condition = NSCondition()
     private var raised = false
-    var value: Bool { lock.withLock { raised } }
-    func raise() { lock.withLock { raised = true } }
+
+    var value: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return raised
+    }
+
+    func raise() {
+        condition.lock()
+        raised = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func wait(seconds: Int = NativeTurnCurrencyHold.ceilingSeconds) async -> Bool {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread {
+                let limit = Date().addingTimeInterval(TimeInterval(seconds))
+                self.condition.lock()
+                while !self.raised, self.condition.wait(until: limit) {}
+                let seen = self.raised
+                self.condition.unlock()
+                continuation.resume(returning: seen)
+            }
+        }
+    }
 }
 
 struct NativeTurnCurrencyHold: Sendable {
@@ -487,28 +511,33 @@ enum NativeTurnCurrencyFixture {
         let repository = NativeSessionReadFailureRepository(base)
         repository.failReadsAfterAcceptance = false
         let staleFailure = DispatchSemaphore(value: 0)
+        let held = DispatchSemaphore(value: 0)
         repository.checkpointFailGate = staleFailure
-        repository.checkpointHold = 0.4
+        repository.checkpointHoldGate = held
         let transport = NativeSteppedTransport()
         let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport,
             repository: repository, artifactPersistenceEnabled: false)
         store.newConversation()
         store.sendText("replace the attempt while its checkpoint is stale")
         guard let conversationID = store.selectedID else { throw NativeTaskFixture.Failure.assertion("The sent message has a conversation") }
-        try await NativeSessionFixture.eventually("The first attempt's checkpoint is in flight") {
-            store.turnExecutions.values.contains { $0.checkpoint != nil }
+        try require(await repository.checkpointEntered.wait(), "The first attempt's checkpoint is in flight")
+        guard let stale = store.turnExecutions.values.compactMap(\.checkpoint).first else {
+            throw NativeTaskFixture.Failure.assertion("The first attempt owns its checkpoint")
         }
         guard let messageID = store.selected?.messages.last?.id else { throw NativeTaskFixture.Failure.assertion("The answer exists") }
         store.stopAnswer(messageID)
         store.retryAnswer(messageID)
-        try await NativeSessionFixture.eventually("The replacement attempt's checkpoint commits and holds") { repository.checkpointLanded.value }
+        try require(await repository.checkpointLanded.wait(), "The replacement attempt's checkpoint commits and holds")
         guard let replacement = store.turnExecutions.values.first, let handle = replacement.checkpoint else {
             throw NativeTaskFixture.Failure.assertion("The replacement attempt owns an active checkpoint")
         }
+        try require(!repository.checkpointReturned.value, "The stale attempt's checkpoint is still held when the replacement's lands")
         staleFailure.signal()
-        try await Task.sleep(for: .milliseconds(80))
+        try require(await repository.checkpointReturned.wait(), "The stale attempt's checkpoint returns late")
+        await stale.value
         try require(store.turnExecutions.values.first === replacement && replacement.checkpoint == handle,
                     "A stale attempt's late checkpoint return leaves the replacement's checkpoint handle alone")
+        held.signal()
         await transport.first.release()
         await transport.second.release()
         try await NativeSessionFixture.eventually("The replacement completes after its checkpoint") {
