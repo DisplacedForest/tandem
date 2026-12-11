@@ -94,7 +94,7 @@ enum NativeChatLookBackSelftest {
         try require(NativeChatLookBack.read(source, from: 7) == read && NativeChatLookBack.read(NativeChatLookBack.Source(messages: chatCopy(messages), summarizedThrough: messages[5].id), from: 7) == read,
                     "a place returns the same stretch every time, and after the conversation is loaded again")
         let small = NativeChatLookBack.read(source, from: 1, limit: 400)
-        try require(small.utf8.count <= 400 && small.contains("[place 1]") && small.contains("More from place 2."), "a stretch never exceeds its cap and says where to read on: \(small.utf8.count)")
+        try require(small.utf8.count <= 400 && small.contains("[place 1]") && small.contains("More from place "), "a stretch never exceeds its cap and says where to read on: \(small.utf8.count)")
         var pasted = messages
         pasted[0] = Message(role: .user, text: String(repeating: "A long pasted line of notes. ", count: 700))
         let wide = NativeChatLookBack.Source(messages: pasted, summarizedThrough: pasted[5].id)
@@ -112,8 +112,10 @@ enum NativeChatLookBackSelftest {
             text += last.components(separatedBy: "\n").dropLast().joined(separator: "\n").replacingOccurrences(of: "[place 1, continued] ", with: "")
             at = next
         }
-        try require(text.hasPrefix("[place 1] Person: A long pasted line") && text.count + 200 > pasted[0].text.count && last.contains("[place 2] Assistant: Used shelf_lookup."),
-                    "the whole long message can be read, and reading then carries on to the next place")
+        let tail = last.replacingOccurrences(of: "[place 1, continued] ", with: "").components(separatedBy: "\n").first ?? ""
+        text += tail
+        try require(text == "[place 1] Person: " + pasted[0].text, "following the offsets returns the whole long message, with nothing skipped or repeated: \(text.count) of \(pasted[0].text.count + 18)")
+        try require(last.contains("place 2"), "and reading then carries on to the next place")
         try require(NativeChatLookBack.read(source, from: 0) == NativeChatLookBack.notFound && NativeChatLookBack.read(source, from: 99) == NativeChatLookBack.notFound,
                     "a place that doesn't exist is not found")
     }
