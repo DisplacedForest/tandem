@@ -461,7 +461,7 @@ enum ProjectContextSelftest {
             }
             let chatBodies = wire.bodies.dropFirst(before).filter { body in
                 let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])?["messages"] as? [[String: Any]]
-                return !NativeCompanionClaim.isJudge(sent?.first?["content"] as? String)
+                return sent != nil && !NativeCompanionClaim.isJudge(sent?.first?["content"] as? String)
             }
             guard chatBodies.count == 1, let raw = chatBodies.last,
                   let payload = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],

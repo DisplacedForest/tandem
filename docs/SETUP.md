@@ -117,6 +117,27 @@ The app persists the user message, reply placeholder, and pending turn in one lo
 
 Recovery distinguishes never-sent messages from requests that might already have reached a provider or tool. It detects a dead owning process and interrupts that answer, including when another app instance remains open. Tool dispatch writes its uncertainty marker before execution. Retry refuses to replay uncertain actions, even when the tool did not require a confirmation dialog. Explicit retries of older interrupted history keep their original message IDs and use only replay-safe research tools. If the final state cannot save, the app retains that answer's local ownership and retries only the state write. It does not repeat provider or tool work, and the queue continues once storage recovers. Provider credentials are not stored in turn records.
 
+### Long chats
+
+An ordinary chat that gets long is compacted instead of losing its oldest messages. The saved conversation never changes and every message stays on screen. Only what is sent to the model changes.
+
+Before each model request the app compares the request with a compaction point. The point is the smaller of half the room the model's context leaves for input and 24,000 tokens, and never less than 6,000 tokens above the part of the request that is the same every time (the instructions and the tool list). It is worked out from the context size alone, the same way for every model. Past the point, two things happen in order:
+
+1. Old tool results are cleared from what is sent. The three most recent stay word for word and each older one becomes one line naming the tool. If that brings the request under the point, nothing else happens.
+2. Otherwise the model writes one summary of the earlier part of the conversation, and the request becomes the summary plus the recent messages. A line in the conversation, "Earlier messages were summarized.", marks where, and opens to show the summary.
+
+A chat that has sat idle and is over half its point is compacted the same way, so the next message starts from a shorter request. Sending `/compact` in a chat summarizes it right away, and words after it say what to keep, for example `/compact keep the budget numbers`. Whatever the point, a request is compacted before it passes 85% of the input room. When the context size isn't known, nothing is compacted automatically and `/compact` still works. The companion conversation is not compacted.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VERA_COMPACT_ROOM_DIVISOR` | `2` | The compaction point is the input room divided by this. |
+| `VERA_COMPACT_MOST_TOKENS` | `24000` | The share of the room is capped at this many tokens. |
+| `VERA_COMPACT_HEADROOM_TOKENS` | `6000` | The compaction point is at least this far above the instructions and the tool list. |
+| `VERA_COMPACT_IDLE_SECONDS` | `600` | How long a chat sits idle before it is compacted ahead of time. |
+| `VERA_COMPACT_KEPT_TOOL_RESULTS` | `3` | How many of the most recent tool results stay word for word. |
+
+Values must be positive whole numbers; anything else uses the default.
+
 ### Native background research
 
 The Research and documents switch in Settings, Tools (previously called Background work, and before that Deep research) turns on both research and documents. It exposes `create_background_task` during typed chat. Required fields are `worker_type` (`research` or `document`), `objective` and `asked_for_in` (`reply` when the person asked for the result in the reply, `document` when they asked for a document or did not say; a document asked for in the reply is not started). `deliverables` is optional: any number of items of any length, or none. The objective and all deliverables together can be as long as one saved request holds, about 245,000 characters of plain text (less for text with many accented or non-Latin characters, since its size as stored also counts). Anything longer is refused with both numbers and nothing is started. Long material is not refused below that: it is condensed in steps, as described in [Resource policy](#resource-policy). With no `title`, a short title is derived from the first line of the objective. An optional `title` (one line, up to 200 characters) names the result. Research needs a SearXNG URL from Settings, Search. With none set, the handoff is refused with a plain explanation. Documents do not search the web. Foreground chat uses this durable handoff for explicitly requested research and documents. Ordinary chat retains short web lookups through the search tool. Background handoff needs durable local chat storage. The original chat shows a persistent card with progress, Stop, and an explicit Retry when it applies. Completion adds one read-only artifact: a cited report for research, a markdown document for a document task. Either one also appears in [Library](#library). The app restores cards after restart and refreshes saved task state before saving progress. Known task IDs are never recreated after a missing-task response. Saved reports stay readable if search is later unset.

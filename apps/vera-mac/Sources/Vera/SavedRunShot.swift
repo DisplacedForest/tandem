@@ -16,6 +16,7 @@ enum SavedRunShot {
     static let storeFlag = "--store"
     static let conversationFlag = "--conversation"
     static let noPaneFlag = "--no-pane"
+    static let summaryOpenFlag = "--summary-open"
     static let downloadsFlag = "--downloads"
     static let stepsFlag = "--steps"
     static let heightFlag = "--height"
@@ -49,6 +50,7 @@ enum SavedRunShot {
         var new = false
         var unselected = false
         var downloads = false
+        var summaryOpen = false
         var stopRefused = false
     }
 
@@ -58,6 +60,7 @@ enum SavedRunShot {
         var runStarts: [String: Date] = [:]
         var runEnds: [String: Date] = [:]
         var schedules: [NativeSchedule] = []
+        var checkpoint: NativeChatCheckpoint? = nil
     }
 
     struct Prepared {
@@ -209,7 +212,8 @@ enum SavedRunShot {
         return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
                        schedule: NativeToolEval.value(scheduleFlag, in: arguments), opens: opens, new: arguments.contains(newFlag),
                        unselected: arguments.contains(unselectedFlag),
-                       downloads: arguments.contains(downloadsFlag), stopRefused: arguments.contains(stopRefusedFlag))
+                       downloads: arguments.contains(downloadsFlag), summaryOpen: arguments.contains(summaryOpenFlag),
+                       stopRefused: arguments.contains(stopRefusedFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -302,7 +306,7 @@ enum SavedRunShot {
             let schedules = NativeScheduleStore(database: repository.database)
             return Saved(conversation: conversation, references: try repository.taskReferences(conversationID: id),
                          runStarts: (try? schedules.runStarts()) ?? [:], runEnds: (try? schedules.runEnds()) ?? [:],
-                         schedules: (try? schedules.all()) ?? [])
+                         schedules: (try? schedules.all()) ?? [], checkpoint: (try? repository.chatCheckpoints())?[id])
         } catch let refused as Refused {
             throw refused
         } catch {
@@ -408,6 +412,7 @@ enum SavedRunShot {
         store.scheduleRunEnds = loaded.runEnds
         if let engine = references.last?.engine.base { store.nativeTaskEngine.set(engine) }
         let document = request.pane && request.view != window ? newestDocument(references, messages: saved.messages) : nil
+        if let checkpoint = loaded.checkpoint { store.chatCheckpoints[saved.id] = checkpoint }
         if request.view == scheduled {
             store.conversations.insert(Conversation(id: saved.id, title: saved.title, messages: saved.messages,
                                                     updatedAt: saved.updatedAt, originType: saved.originType, originID: saved.originID), at: 0)
@@ -449,8 +454,9 @@ enum SavedRunShot {
             ? CompanionOverviewModel.build(name: store.companion.leading, profile: store.dotProfile,
                                            rules: store.companionRulesSummary, activity: [], results: [])
             : nil
-        let shot = ShotView(store: store, section: request.view == chat ? .chat : request.view == scheduled ? .scheduled : .vera, companionPanel: panel,
+        var shot = ShotView(store: store, section: request.view == chat ? .chat : request.view == scheduled ? .scheduled : .vera, companionPanel: panel,
                             height: size.height, transcript: saved.messages, width: size.width)
+        shot.summaryOpen = request.summaryOpen
         let content = AnyView(shot
             .environment(\.scheduledStepsShown, request.steps)
             .environment(\.scheduleChat, saved.originType == ChatStore.scheduleOriginType)
