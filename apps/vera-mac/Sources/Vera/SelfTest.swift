@@ -625,6 +625,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try await NativeMemoryRelevanceSelftest.run() } catch { print("SELFTEST ERROR: memory relevance \(error)"); exit(1) }
         do { try NativeChatKeptStateSelftest.run() } catch { print("SELFTEST ERROR: kept after a summary \(error)"); exit(1) }
         do { try await NativeKeptAssignmentSelftest.run() } catch { print("SELFTEST ERROR: kept assignment \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }

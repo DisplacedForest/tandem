@@ -16,6 +16,29 @@ enum NativeMemoryRetrievalLimits {
     static let lexicalTerms = 48
     static let bytesPerToken = 3
     static let framingTokens = 60
+    static let defaultSimilarityFloor = 0.45
+    static let similarityFloorSetting = "VERA_MEMORY_SIMILARITY_FLOOR"
+    static let defaultWordLetters = 3
+    static let wordLettersSetting = "VERA_MEMORY_WORD_LETTERS"
+    static let similarityFloor = configured(similarityFloorSetting, defaultSimilarityFloor, ProcessInfo.processInfo.environment)
+    static let wordLetters = NativeChatBudget.configured(wordLettersSetting, defaultWordLetters, ProcessInfo.processInfo.environment)
+    static let wordEndings = ["s", "es", "ed", "ing", "'s"]
+    static let commonWords: Set<String> = [
+        "the", "and", "for", "are", "but", "not", "you", "your", "yours", "all", "any", "can", "could", "would", "should", "had", "has", "have",
+        "her", "hers", "him", "his", "she", "they", "them", "their", "theirs", "its", "our", "ours", "was", "were", "been", "being", "will",
+        "shall", "may", "might", "must", "did", "does", "doing", "done", "how", "who", "whom", "whose", "what", "when", "where", "which", "why",
+        "this", "that", "these", "those", "there", "here", "then", "than", "with", "without", "from", "into", "onto", "about", "over", "under",
+        "after", "before", "again", "also", "just", "only", "very", "much", "many", "more", "most", "some", "such", "each", "every", "both",
+        "few", "other", "another", "same", "too", "now", "out", "off", "one", "two", "get", "got", "let", "lets", "use", "see", "say", "said",
+        "tell", "told", "ask", "asked", "know", "need", "want", "like", "make", "made", "please", "thanks", "thank", "okay", "yes", "yeah",
+        "sure", "well", "still", "yet", "ever", "never", "always", "really", "thing", "things", "something", "anything", "nothing", "everything",
+        "today", "tomorrow", "yesterday", "going", "come", "came", "back", "give", "gave", "take", "took", "put", "keep", "kept", "kind", "sort",
+    ]
+
+    static func configured(_ name: String, _ fallback: Double, _ environment: [String: String]) -> Double {
+        guard let raw = environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines), let value = Double(raw), value.isFinite, value > 0, value <= 1 else { return fallback }
+        return value
+    }
 }
 
 enum NativeMemoryVectorCodec {
@@ -243,6 +266,43 @@ enum NativeMemoryRetrieval {
             tokens += cost
         }
         return selected
+    }
+
+    static func words(_ text: String, letters: Int = NativeMemoryRetrievalLimits.wordLetters) -> Set<String> {
+        var found: Set<String> = []
+        for raw in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }) {
+            var word = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+            if word.hasSuffix("'s") { word.removeLast(2) }
+            guard word.count >= letters, !NativeMemoryRetrievalLimits.commonWords.contains(word) else { continue }
+            found.insert(word)
+        }
+        return found
+    }
+
+    static func sameWord(_ one: String, _ other: String) -> Bool {
+        if one == other { return true }
+        let (short, long) = one.count <= other.count ? (one, other) : (other, one)
+        guard long.hasPrefix(short) else { return false }
+        return NativeMemoryRetrievalLimits.wordEndings.contains(String(long.dropFirst(short.count)))
+    }
+
+    static func shares(_ asked: Set<String>, with record: NativeMemoryRecord) -> Bool {
+        guard !asked.isEmpty else { return false }
+        let held = words(([record.title, record.summary] + record.details).joined(separator: " "))
+        return asked.contains { word in held.contains { sameWord(word, $0) } }
+    }
+
+    static func relevant(_ ordered: [NativeMemoryCandidate], current: String, previous: String?,
+                         similarityFloor: Double = NativeMemoryRetrievalLimits.similarityFloor) -> [NativeMemoryCandidate] {
+        let asked = words(current).union(previous.map { words($0) } ?? [])
+        return ordered.filter { candidate in
+            if let cosine = candidate.cosine, cosine >= similarityFloor { return true }
+            return shares(asked, with: candidate.record)
+        }
+    }
+
+    static func previous(_ history: [NativeTurnHistoryMessage]) -> String? {
+        history.last { $0.role == "user" && !$0.text.isEmpty }?.text
     }
 
     static func preferProject(_ ordered: [NativeMemoryCandidate], projectID: String?) -> [NativeMemoryCandidate] {

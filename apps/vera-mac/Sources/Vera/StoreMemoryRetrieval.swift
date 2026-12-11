@@ -176,6 +176,12 @@ extension ChatStore {
                 if preferred.map(\.record.id) != ordered.map(\.record.id) { trace.notes.append("Project facts ranked first.") }
                 ordered = preferred
             }
+            let about = NativeMemoryRetrieval.relevant(ordered, current: query.current, previous: NativeMemoryRetrieval.previous(history))
+            if about.count < ordered.count {
+                let left = ordered.count - about.count
+                trace.notes.append("\(left) \(left == 1 ? "memory was" : "memories were") left out for not being about this message.")
+            }
+            ordered = about
             let budgeted = NativeMemoryRetrieval.budget(ordered)
             let ranked = budgeted.map { NativeMemoryRanked(record: $0.record, score: $0.rerank ?? $0.fused, revision: $0.revision) }
             let selected = try local.eligibleMemory(ranked, bankScope: nativeMemorySettings.bankScope, now: nativeMemoryNow(), sensitive: sensitive)
