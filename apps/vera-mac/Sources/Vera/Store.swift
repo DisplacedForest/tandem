@@ -345,10 +345,15 @@ final class ChatStore: ObservableObject {
     var canSubmitChat: Bool { repository != nil }
     @Published var conversationTurns: [NativeConversationTurn] = []
     @Published var turnStatuses: [UUID: String] = [:]
-    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
+    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
+    let lookBackOpen = NativeChatLookBackGate()
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: String] = [:]
+    var chatClearedResults: [String: String] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
     var compactionPolicy = NativeChatCompactionPolicy.standard
     var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
     var lastChatBudgets: [String: NativeChatBudget] = [:]
@@ -2905,6 +2910,8 @@ final class ChatStore: ObservableObject {
                                            typed: typed, capture: capture, authorizer: authorizer, timeout: checkTimeout)
         let talk = talkSetup?.control
         if let talkSetup { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + talkSetup.tools) }
+        let lookBack = lookBackTool(for: turn)
+        if let lookBack { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [lookBack]) }
         let contextBase = nativeConfig.baseURL
         let contextModel = nativeConfig.model
         let contextCeiling = nativeConfig.options.contextCeiling
@@ -2939,6 +2946,7 @@ final class ChatStore: ObservableObject {
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,
                                                      grantsAvailable: !turnGrants.isEmpty, profileTool: profileTool != nil)
         if talk != nil { enabledToolIDs.insert(CompanionTalkTools.toolID) }
+        if lookBack != nil && capabilityProfile.supportsTools { enabledToolIDs.insert(NativeChatLookBack.toolID) }
         if turn.companionEvent != nil { enabledToolIDs = [] }
         let grantNote = NativeFolderTools.turnGrantNote(enabledIDs: enabledToolIDs, grants: turnGrants)
         let bridgeConfig = effectiveBridgeConfig

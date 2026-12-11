@@ -52,6 +52,12 @@ The past-chat search control reads at most 48 recent messages from each of 12 lo
 
 The Sensitive information setting covers the wider set: settings text, code, hidden reasoning, and similar content. Never remember (the default) skips those turns completely. Suggest for review only lets them produce suggestions marked "Contains sensitive text:" in the review queue. Nothing is saved until you accept it. Accepting one keeps its source so it can be recalled. Switching back to Never remember stops recall of those records without deleting them.
 
+### A long chat keeps its past reachable
+
+When a long chat's older messages are summarized, or old tool outputs are cleared to save room, the originals stay in the app's store. The model gets a look back tool for that chat only. It can fetch a cleared tool output exactly as it was first received, read the messages a summary replaced, or search the summarized part for a few words. It never reads another conversation and never runs a tool again to get an answer.
+
+A message that set one of your rules, and the reply that acknowledged it, come back as a short placeholder. If you later removed the rule, the placeholder says an instruction given there was withdrawn. So looking back can't put a removed rule in front of the model again. Everything looked up is marked as a record of the past, with the rules in force coming only from your saved rules. A chat that has never been summarized or cleared doesn't get the tool.
+
 ## Project scope
 
 A fact proposed from a conversation that belongs to a project is tagged with that project, on the proposal and on the record once you accept it. Facts proposed from conversations outside any project carry no tag and stay shared.
