@@ -128,9 +128,10 @@ enum ServiceAllowSelftest {
         func harness() async throws -> (NativeCompanionHarness, NativeMCPChangesConnection, String, String) {
             let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([NativeMCPChangesSelftest.tool("post_update")], reads: [], acts: ["post_update"])
             let id = server.toolID("post_update")
+            let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
             var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
                 NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                    ? NativeCompanionScriptedModel.call(id, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished.")
+                    ? NativeCompanionScriptedModel.call(offered, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished.")
             }
             let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
             let thread = harness.thread
@@ -219,7 +220,7 @@ enum ServiceAllowSelftest {
         let (manager, _, server) = try await NativeMCPChangesSelftest.connected(names.map { NativeMCPChangesSelftest.tool($0) }, reads: [], acts: Set(names))
         let ids = Dictionary(uniqueKeysWithValues: names.map { ($0, server.toolID($0)) })
         let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
-        let store = ChatStore(nativeConfig: config, nativeTransport: ServiceAllowTransport(ids), repository: try LocalChatRepository(inMemory: true),
+        let store = ChatStore(nativeConfig: config, nativeTransport: ServiceAllowTransport(ids.mapValues { manager.authority.offeredName($0) }), repository: try LocalChatRepository(inMemory: true),
                               nativeEnabledToolIDs: Set(ids.values), nativeMCP: manager, artifactPersistenceEnabled: false)
         await store.connect()
         let (_, disk) = ServiceSettingSelftest.wire(store, manager, server)

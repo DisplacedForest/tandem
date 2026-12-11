@@ -119,7 +119,7 @@ enum NativeMCPAuthorityAuthSelftest {
         let assistant = try scope(), worker = try scope("worker"), focused = try scope(mode: "focused")
         let originalRevision = try await authority.revision(scope: assistant)
         for scope in [assistant, worker, focused] {
-            try check(try await authority.catalog(scope: scope) == [definition.schema], "Authorized scopes use different catalogs")
+            try check(try await authority.catalog(scope: scope) == authority.definitions(scope: "focused", readable: false).map(\.schema) && definition.id == name, "Authorized scopes use different catalogs")
             _ = try await authority.call(scope: scope, id: UUID().uuidString, name: name, arguments: .object([:]))
         }
         manager.setEnabled([])

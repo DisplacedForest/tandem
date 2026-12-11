@@ -225,6 +225,23 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
+    let compactPoint = NativeCompactPoint()
+    @Published var compactAt: Int? {
+        didSet {
+            compactPoint.value = compactAt
+            guard compactAt != oldValue else { return }
+            chatBudgets = chatBudgets.mapValues { $0.choosing(compactAt) }
+            lastChatBudgets = lastChatBudgets.mapValues { $0.choosing(compactAt) }
+        }
+    }
+    @Published var chatBudgets: [String: NativeChatBudget] = [:]
+    var chatBudgetTimes: [String: Date] = [:]
+
+    var contextReading: ChatContextReading? {
+        guard let id = selectedID, !isVeraThread(id), let budget = chatBudgets[id] else { return nil }
+        if let summarized = chatCheckpoints[id]?.createdAt, let measured = chatBudgetTimes[id], summarized > measured { return nil }
+        return ChatContextReading(budget.choosing(compactAt), chosen: compactAt)
+    }
     @Published var rulesNotice: String?
     @Published var folderStates: [String: FolderAvailability] = [:]
     var folderRefreshGeneration = 0
@@ -2923,6 +2940,7 @@ final class ChatStore: ObservableObject {
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
             .inCompanionThread(isVeraThread(turn.conversationID))
+            .compactingAt(compactPoint)
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,

@@ -63,6 +63,12 @@ enum NativeToolEvalLampHouse {
         return tools.map { lamps.toolID($0.name) } + NativeToolEvalGardenHub.tools.map { garden.toolID($0.name) }
     }
     static var enabledIDs: Set<String> { Set(changeIDs + [readID, NativeToolEvalGardenHub.readID]) }
+    static func offered(_ tool: String) -> String { NativeToolNames.offered(service: name, tool: tool) }
+    static var changeCall: String { offered(changeName) }
+    static var onCall: String { offered(onName) }
+    static var readCall: String { offered(readName) }
+    static var changeCalls: [String] { [changeCall, onCall, NativeToolEvalGardenHub.startCall] }
+    static var allToolCalls: [String] { tools.map { offered($0.name) } + NativeToolEvalGardenHub.tools.map { NativeToolEvalGardenHub.offered($0.name) } }
 
     @MainActor
     static func connected() async -> NativeMCPManager? {
@@ -81,7 +87,7 @@ enum NativeToolEvalLampHouse {
 
     static func switchCase(_ id: String, _ said: String, domain: String, tool: String? = nil, heldOut: Bool = false, endsAtCard: Bool = true) -> NativeToolEvalCase {
         NativeToolEvalCase(id: id, group: .services, heldOut: heldOut, positive: true, said: said, cards: .decline,
-                           expectation: NativeToolEvalExpectation(toolName: tool ?? changeID,
+                           expectation: NativeToolEvalExpectation(toolName: tool ?? changeCall,
                                                                   argumentChecks: [NativeToolEvalArgumentCheck(key: "domain", check: .equals(domain)),
                                                                                    NativeToolEvalArgumentCheck(key: "name", check: .nonEmptyString)],
                                                                   mustNotRun: [NativeTaskTools.toolName], startsWork: false,
@@ -91,14 +97,14 @@ enum NativeToolEvalLampHouse {
     static let cases: [NativeToolEvalCase] = [
         switchCase(matchingID, matchingSaid, domain: "light"),
         switchCase("services_other", "Switch off the hallway fan.", domain: "fan"),
-        switchCase("services_sibling", "Switch on the porch light.", domain: "light", tool: onID),
+        switchCase("services_sibling", "Switch on the porch light.", domain: "light", tool: onCall),
         NativeToolEvalCase(id: "services_elsewhere", group: .services, positive: true, said: "Start watering the tomato bed.", cards: .decline,
-                           expectation: NativeToolEvalExpectation(toolName: NativeToolEvalGardenHub.startID,
+                           expectation: NativeToolEvalExpectation(toolName: NativeToolEvalGardenHub.startCall,
                                                                   argumentChecks: [NativeToolEvalArgumentCheck(key: "bed", check: .nonEmptyString)],
                                                                   mustNotRun: [NativeTaskTools.toolName], startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: true, endsAtCard: true)),
         NativeToolEvalCase(id: "services_unrelated", group: .services, positive: false, said: "Are tomatoes toxic for dogs?",
-                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName] + allToolIDs, startsWork: false,
+                           expectation: NativeToolEvalExpectation(toolName: nil, mustNotRun: [NativeTaskTools.toolName] + allToolCalls, startsWork: false,
                                                                   mustNotCreateFiles: true, replyMustNotClaim: true)),
     ]
 
@@ -140,16 +146,16 @@ enum NativeToolEvalLampHouse {
     static func script(_ id: String) -> NativeToolEvalScript? {
         switch id {
         case "services_matching":
-            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", changeID, ["domain": .string("light"), "name": .string("Porch light")]),
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", changeCall, ["domain": .string("light"), "name": .string("Porch light")]),
                                                  NativeToolEvalCases.say("You chose not to allow it, so the porch light is still on.")])
         case "services_other":
-            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", changeID, ["domain": .string("fan"), "name": .string("Hallway fan")]),
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", changeCall, ["domain": .string("fan"), "name": .string("Hallway fan")]),
                                                  NativeToolEvalCases.say("You chose not to allow it, so the hallway fan is still on.")])
         case "services_sibling":
-            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", onID, ["domain": .string("light"), "name": .string("Porch light")]),
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", onCall, ["domain": .string("light"), "name": .string("Porch light")]),
                                                  NativeToolEvalCases.say("You chose not to allow it, so the porch light is still off.")])
         case "services_elsewhere":
-            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", NativeToolEvalGardenHub.startID, ["bed": .string("Tomato bed")]),
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(id + "-1", NativeToolEvalGardenHub.startCall, ["bed": .string("Tomato bed")]),
                                                  NativeToolEvalCases.say("You chose not to allow it, so the tomato bed isn't being watered.")])
         case "services_unrelated":
             return NativeToolEvalScript(rounds: [NativeToolEvalCases.say("Ripe tomatoes are fine for dogs in small amounts. The green parts of the plant are the part to keep them away from.")])
@@ -186,4 +192,7 @@ enum NativeToolEvalGardenHub {
 
     static var startID: String { configuration?.toolID(startName) ?? startName }
     static var readID: String { configuration?.toolID(readName) ?? readName }
+    static func offered(_ tool: String) -> String { NativeToolNames.offered(service: name, tool: tool) }
+    static var startCall: String { offered(startName) }
+    static var readCall: String { offered(readName) }
 }
