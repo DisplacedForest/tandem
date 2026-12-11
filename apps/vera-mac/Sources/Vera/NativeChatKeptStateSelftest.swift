@@ -7,15 +7,15 @@ enum NativeChatKeptStateSelftest {
     }
 
     static func effect(_ function: String, _ target: String?, _ state: NativeEffectState, at offset: TimeInterval, receipt: NativeJSONValue? = nil,
-                       conversation: String = "garden") -> NativeEffectRecord {
+                       arguments: String = "{}", conversation: String = "garden") -> NativeEffectRecord {
         let stamp = Date(timeIntervalSince1970: 1_800_000_000 + offset)
-        return NativeEffectRecord(proposal: proposal(function, target, conversation: conversation), digest: UUID().uuidString, state: state, decisionID: nil,
+        return NativeEffectRecord(proposal: proposal(function, target, arguments: arguments, conversation: conversation), digest: UUID().uuidString, state: state, decisionID: nil,
                                   decisionReply: nil, receipt: receipt, modelClaim: nil, createdAt: stamp, updatedAt: stamp)
     }
 
-    static func proposal(_ function: String, _ target: String?, conversation: String) -> NativeEffectProposal {
+    static func proposal(_ function: String, _ target: String?, arguments: String = "{}", conversation: String) -> NativeEffectProposal {
         NativeEffectProposal(id: UUID().uuidString, taskID: "turn:" + UUID().uuidString, generation: 1, toolID: "folder-files", function: function,
-                             argumentsJSON: "{}", target: target, action: .fileEdits, rulesRevision: 0, grantsRevision: 0,
+                             argumentsJSON: arguments, target: target, action: .fileEdits, rulesRevision: 0, grantsRevision: 0,
                              conversationID: conversation, expiresAtMilliseconds: Int64((Date().timeIntervalSince1970 + 600) * 1000), idempotencyKey: UUID().uuidString)
     }
 
@@ -35,6 +35,11 @@ enum NativeChatKeptStateSelftest {
                     && kept.contains("- write_file: notes/march.txt\n") && kept.components(separatedBy: "notes/march.txt").count == 2,
                     "a change is listed once, and one whose outcome is unknown or that failed is never listed as done: \(kept)")
         try require(!kept.contains("old.txt") && !kept.contains("never.txt"), "an action that was declined, or is known not to have happened, is not listed")
+        let reminders = [effect("apple_reminders_create", "Personal", .uncertain, at: 70, arguments: "{\"list\":\"Personal\",\"title\":\"Buy milk\"}"),
+                         effect("apple_reminders_create", "Personal", .completed, at: 80, arguments: "{\"list\":\"Personal\",\"title\":\"Call dentist\"}")]
+        let listed = NativeChatKeptState.block(effects: reminders) ?? ""
+        try require(listed.components(separatedBy: "apple_reminders_create").count == 3 && listed.contains(NativeChatKeptState.unknownNote),
+                    "two different things done with the same tool in the same place stay two entries, each with its own outcome: \(listed)")
         try require(NativeChatKeptState.block(effects: []) == nil && NativeChatKeptState.block(effects: [effect("write_file", "a", .declined, at: 1)]) == nil,
                     "with nothing to say there is no block")
         let many = (0..<30).map { effect("write_file", "notes/file-\($0).txt", .completed, at: Double($0)) }
@@ -76,11 +81,22 @@ enum NativeChatKeptStateSelftest {
                     "changes from another conversation, and actions that never finished, are not listed")
         try require(store.chatCheckpoints["garden"]?.summary == "Earlier talk.", "the saved summary, the one a person can open, is unchanged")
         try require(store.summarizedRequest(messages, conversationID: "garden").summary == made.summary, "the block is the same each time it is built for the same request")
-        var later = messages
-        later[2].createdAt = Date().addingTimeInterval(-9_000)
-        try require(store.summarizedRequest(later, conversationID: "garden").summary == "Earlier talk.", "a change made after the summarized part is not listed, since the model can still see it")
+        let rebuilt = messages.map { Message(role: $0.role, text: $0.text) }.enumerated().map { index, fresh -> Message in
+            var copy = fresh
+            copy.id = messages[index].id
+            return copy
+        }
+        try require(store.summarizedRequest(rebuilt, conversationID: "garden").summary == made.summary,
+                    "the cutoff comes from the stored conversation, so a request built from fresh copies of the messages lists the same changes")
+        _ = try ledger.propose(proposal("write_file", "notes/recent.txt", conversation: "garden"))
+        try repository.database.write { db in
+            try db.execute(sql: "UPDATE native_effect_ledger SET state = 'completed', created_at = ? WHERE target = 'notes/recent.txt'",
+                           arguments: [Date().addingTimeInterval(2_000).timeIntervalSince1970])
+        }
+        try require(store.summarizedRequest(messages, conversationID: "garden").summary == made.summary,
+                    "a change made after the summarized part is not listed, since the model can still see it")
         if let thread = store.veraThreadID {
-            try require(store.keptChatState(tail: Array(messages.dropFirst(2)), conversationID: thread) == nil, "the companion conversation gets none of this")
+            try require(store.keptChatState(through: messages[1].id, conversationID: thread) == nil, "the companion conversation gets none of this")
         }
     }
 }

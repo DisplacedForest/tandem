@@ -13,19 +13,23 @@ enum NativeChatKeptState {
         return shown
     }
 
-    static func entry(_ record: NativeEffectRecord) -> String? {
-        guard record.state == .completed || record.state == .uncertain, let ran = NativeCompanionWorker.ran(record) else { return nil }
-        let target = record.proposal.target?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let what = cut(record.proposal.function + (target.isEmpty ? "" : ": " + target), bytes: entryBytes)
-        return "- " + what + (ran ? "" : unknownNote)
+    static func named(_ record: NativeEffectRecord) -> String {
+        let target = record.proposal.target?.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) ?? ""
+        let subject = CompanionTalkTools.subject(record)?.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) ?? ""
+        var parts = [record.proposal.function]
+        if !target.isEmpty { parts.append(target) }
+        if !subject.isEmpty && subject != target { parts.append(subject) }
+        return cut(parts.joined(separator: ": "), bytes: entryBytes)
     }
 
     static func block(effects: [NativeEffectRecord]) -> String? {
         var seen = Set<String>()
         var entries: [String] = []
-        for record in effects.reversed() {
-            guard let line = entry(record), seen.insert(record.proposal.function + "\n" + (record.proposal.target ?? "")).inserted else { continue }
-            entries.append(line)
+        for record in effects.sorted(by: { $0.createdAt > $1.createdAt }) {
+            guard record.state == .completed || record.state == .uncertain, let ran = NativeCompanionWorker.ran(record) else { continue }
+            let name = named(record)
+            guard seen.insert(name).inserted else { continue }
+            entries.append("- " + name + (ran ? "" : unknownNote))
         }
         guard !entries.isEmpty else { return nil }
         let kept = Array(entries.prefix(entryLimit).reversed())
@@ -39,8 +43,11 @@ enum NativeChatKeptState {
 }
 
 extension ChatStore {
-    func keptChatState(tail: [Message], conversationID: String) -> String? {
-        guard !isVeraThread(conversationID), let local = repository as? LocalChatRepository, let boundary = tail.first?.createdAt else { return nil }
+    func keptChatState(through last: UUID, conversationID: String) -> String? {
+        guard !isVeraThread(conversationID), let local = repository as? LocalChatRepository,
+              let stored = conversations.first(where: { $0.id == conversationID })?.messages,
+              let index = stored.firstIndex(where: { $0.id == last }), stored.indices.contains(index + 1) else { return nil }
+        let boundary = stored[index + 1].createdAt
         let effects = (try? NativeEffectLedgerStore(database: local.database).records(conversationID: conversationID)) ?? []
         return NativeChatKeptState.block(effects: effects.filter { $0.createdAt < boundary })
     }

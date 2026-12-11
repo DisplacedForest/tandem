@@ -37,7 +37,7 @@ extension ChatStore {
             dropChatCheckpoint(conversationID)
             return (cleared, nil)
         }
-        return (tail, NativeChatKeptState.joined(summary: checkpoint.summary, kept: keptChatState(tail: tail, conversationID: conversationID)))
+        return (tail, NativeChatKeptState.joined(summary: checkpoint.summary, kept: keptChatState(through: checkpoint.lastMessageID, conversationID: conversationID)))
     }
 
     @discardableResult
