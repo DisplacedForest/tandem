@@ -66,6 +66,18 @@ enum NativeCompanionCompactionSelftest {
         try require(reacted.hasPrefix(NativeCompanionCompaction.reactionsLead) && reacted.contains("You wrote \"Blue it is.\"") && reacted.contains(MessageReplyCopy.reactionLine(["👍"]))
                     && !reacted.contains("Thanks.") && NativeCompanionCompaction.reactions(said, marks: [:]) == nil,
                     "a reaction on a summarized message is carried with what it was put on, and with none there is nothing to carry")
+        let many = (0..<14).map { Message(role: .assistant, text: "Answer \($0).") }
+        var given: [UUID: [String]] = [:]
+        var times: [UUID: Double] = [:]
+        for (index, message) in many.enumerated() {
+            given[message.id] = ["👍"]
+            times[message.id] = Double(index)
+        }
+        times[many[0].id] = 100
+        let capped = NativeCompanionCompaction.reactions(many, marks: given, latest: times) ?? ""
+        try require(capped.contains("\"Answer 0.\"") && capped.contains("\"Answer 13.\"") && !capped.contains("\"Answer 1.\"")
+                    && capped.components(separatedBy: "\n").count == NativeCompanionCompaction.reactionLimit + 1,
+                    "when there are many, the newest reactions are the ones carried, so a fresh reaction on an old message is never crowded out")
         try require(NativeCompanionCompaction.summary("S", reactions: reacted) == NativeCompanionCompaction.quiet + "\n\nS\n\n" + reacted, "reactions follow the summary")
         try require(NativeCompanionCompaction.summary("S") == NativeCompanionCompaction.quiet + "\n\nS" && !NativeCompanionCompaction.quiet.contains("\u{2014}"),
                     "the summary the model sees opens with the line telling it not to mention the summarizing")
