@@ -30,10 +30,6 @@ final class ChatStore: ObservableObject {
         }
     }
     @Published var settingsTab: SettingsTab = .connection  // selected Settings tab; deep links set it before opening Settings
-    @Published var agenticPane: AgenticPane = .canvas   // which Agentic surface the sidebar shows
-    @Published var agenticFlowID: String?
-    @Published var pulseCards: [PulseCard] = []
-    @Published var pulseVeins: [PulseVein] = []   // pinned ambient veins, populated from vera-api
     @Published var memoryRecords: [NativeMemoryRecord] = []
     @Published var projectError: String?
     @Published var memoryLibraryRevision = 0
@@ -79,18 +75,8 @@ final class ChatStore: ObservableObject {
     }
     @Published var memoryGroomOutcome: NativeMemoryGroomOutcome?
     @Published var generating = false        // true for the whole turn (drives the living flame mark)
-    @Published var groundingStatus: [String: KnowledgeGroundingStatus] = [:]
-    @Published var pulseRatings: [String: String] = [:]   // Pulse cardID → "up"/"down"
     @Published var messageRatings: [UUID: String] = [:]   // chat messageID → "up"/"down"
     @Published var companionMarks = CompanionMessageMarks()
-    @Published var bookmarkedPulseIDs: Set<String> = []
-    @Published var readPulseIDs: Set<String> = []         // cards whose detail this person has opened
-    @Published var restoreState: [String: String] = [:]   // "<cardID>:<opIndex>" → running/done/failed
-    @Published var actionState: [String: String] = [:]    // Pulse cardID → running/done/dismissed/failed
-    @Published var digestItemState: [String: String] = [:] // "<cardID>:<itemID>" → pending/running/approved/skipped/failed
-    @Published var pulseContinuation: [String: PulseContinuationState] = [:]
-    @Published var pulseDetail: PulseCard? = nil    // open card detail (lifted here so the sidebar can dismiss it)
-    @Published var pulseVeinDetail: PulseVein? = nil // open vein overlay (ditto)
     @Published var focusTick: Int = 0         // bump to move the cursor into the composer
     @Published var attachments: [Attachment] = []   // pending composer attachments (images/docs)
     @Published var attachmentError: String?
@@ -337,10 +323,6 @@ final class ChatStore: ObservableObject {
     var nativeSchedulerLoop: Task<Void, Never>?
     let attachmentStore: NativeAttachmentStore
     private let artifactPersistenceEnabled: Bool
-    var nativeKnowledgeQuery: @Sendable (URL, String, [String]) async -> KnowledgeClient.QueryResult = { base, query, collections in
-        await KnowledgeClient(base: base).query(query, collections: collections)
-    }
-    private let pulseFeedProvider: (any PulseFeedProviding)?
     var isLive: Bool { nativeTransport != nil && repository != nil }
     var canSubmitChat: Bool { repository != nil }
     @Published var conversationTurns: [NativeConversationTurn] = []
@@ -370,7 +352,6 @@ final class ChatStore: ObservableObject {
     var conversationTurnToken: [Int64]?
     var dirtyTurnConversations: Set<String> = []
     var conversationTurnHeaders: [UUID: NativeConversationTurnHeader] = [:]
-    var isPulseConfigured: Bool { client != nil }
     var mediaBase: String? { client?.base.absoluteString }
     var currentNativeConfig: NativeChatConfig? { nativeConfig }
     var hasChatTransport: Bool { nativeTransport != nil }
@@ -393,7 +374,6 @@ final class ChatStore: ObservableObject {
          nativeToolRegistry: NativeToolRegistry? = nil,
          nativeMCP: NativeMCPManager? = nil,
          capabilityDeclarations: [NativeToolDeclaration] = [],
-         pulseFeed: (any PulseFeedProviding)? = nil,
          attachmentStore: NativeAttachmentStore = NativeAttachmentStore(),
          startupCleanup: StartupCleanup? = nil,
          nativeTaskConfiguration: NativeTaskConfiguration? = nil,
@@ -473,7 +453,6 @@ final class ChatStore: ObservableObject {
         usesInjectedToolRegistry = nativeToolRegistry != nil
         self.repository = repository
         self.repositoryInitializationError = repositoryError
-        self.pulseFeedProvider = pulseFeed
         self.attachmentStore = attachmentStore
         chatConfigurationError = repositoryError
         selectedID = conversations.first?.id
@@ -686,204 +665,11 @@ final class ChatStore: ObservableObject {
         }
         startNativeTaskRecovery()
         startNativeScheduler()
-        await refreshPulse()
         reloadNativeMemory()
         runMemoryGroom()
         runNativeMemoryMaintenance()
         indexApprovedMemoryIfNeeded()
-        startReconcileLoop()
         startMemoryGroomLoop()
-    }
-
-    /// Re-fetch the Pulse feed from vera-api (its standalone store). Reflects adds/deletes,
-    /// and restores persisted bookmark state.
-    func refreshPulse() async {
-        guard let client else { return }
-        async let cardsTask = client.fetchPulseCards()
-        async let veinsTask = client.fetchPulseVeins()
-        let (cards, veins) = await (cardsTask, veinsTask)
-        pulseCards = cards
-        pulseVeins = veins   // empty when vera-api is unconfigured or returns none
-        bookmarkedPulseIDs = Set(cards.filter { $0.status == "bookmarked" }.map { $0.id })
-        readPulseIDs = Set(cards.filter { $0.read }.map { $0.id })   // per-row read state
-    }
-
-    /// Mark a card read the moment its detail opens. Optimistic (insert + decrement the
-    /// chip's unread now), then persist to vera-api and reconcile the counts on refresh. Idempotent.
-    func markPulseRead(_ card: PulseCard) {
-        guard !readPulseIDs.contains(card.id) else { return }
-        readPulseIDs.insert(card.id)
-        if let i = pulseVeins.firstIndex(where: { $0.kind == card.kind }), pulseVeins[i].unread > 0 {
-            pulseVeins[i].unread -= 1
-        }
-        guard let client else { return }
-        Task {
-            await client.markPulseRead(id: card.id)
-            await refreshPulse()   // reconcile unread counts + max severity from the server
-        }
-    }
-
-    // MARK: - Pulse tiers: pinned ambient veins vs the research feed
-
-    /// Kinds that have a pinned vein — every other kind falls into the research feed.
-    private var veinedKinds: Set<String> { Set(pulseVeins.map { $0.kind }) }
-
-    /// The research feed: cards whose kind has no pinned vein (research + any unknown kind).
-    var feedCards: [PulseCard] { pulseCards.filter { !veinedKinds.contains($0.kind) } }
-
-    /// Active cards for one vein (matched by kind), newest first as the store returns them.
-    func veinCards(_ kind: String) -> [PulseCard] { pulseCards.filter { $0.kind == kind } }
-
-    /// A vein's cards grouped by category in fixed order (Vera/Infra/Health/Updates),
-    /// newest-first within each group (store order is preserved). Empty groups are dropped.
-    func veinCardsByCategory(_ kind: String) -> [(PulseCategory, [PulseCard])] {
-        let cards = veinCards(kind)
-        return PulseCategory.allCases.compactMap { cat in
-            let group = cards.filter { PulseCategory.of($0) == cat }
-            return group.isEmpty ? nil : (cat, group)
-        }
-    }
-
-    /// Restore or reject one grooming op, routed to the correct store by `op.store`.
-    /// Restore = one-time undo; Reject = undo + don't-redo (suppressed next run). Optimistic state,
-    /// then reconcile the feed. A "stale" result means a later run already changed the target.
-    func restoreMemoryOp(_ card: PulseCard, _ op: GroomOp) { decideGroomOp(card, op, mode: "restore") }
-    func rejectOp(_ card: PulseCard, _ op: GroomOp) { decideGroomOp(card, op, mode: "reject") }
-
-    private func decideGroomOp(_ card: PulseCard, _ op: GroomOp, mode: String) {
-        guard let client else { return }
-        let key = "\(card.id):\(op.index)"
-        restoreState[key] = "running"
-        Task {
-            let state = await client.decideGroomOp(store: op.store, mode: mode,
-                                                   cardID: card.id, opIndex: op.index)
-            restoreState[key] = (state == "done") ? (mode == "reject" ? "rejected" : "done") : state
-            await refreshPulse()
-        }
-    }
-
-    /// Approve/Reject a flagged-for-review proposal (a digest item) inline — reuses the
-    /// digest decision path; Approve commits the staged action, Reject suppresses it.
-    func decideProposal(_ card: PulseCard, _ item: PulseDigestItem, approve: Bool) {
-        decideDigestItem(card, item, approve: approve)
-    }
-
-    private var reconcileStarted = false
-    private func startReconcileLoop() {
-        guard !reconcileStarted else { return }
-        reconcileStarted = true
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in await self?.reconcile() }
-        }
-        Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
-                guard let self else { return }
-                await self.reconcile()
-            }
-        }
-    }
-
-    private func reconcile() async {
-        await refreshPulse()
-    }
-
-    // MARK: - Bookmark + feedback
-
-    func bookmarkPulse(_ card: PulseCard) {
-        let turningOn = !bookmarkedPulseIDs.contains(card.id)
-        if turningOn { bookmarkedPulseIDs.insert(card.id) } else { bookmarkedPulseIDs.remove(card.id) }
-        guard let client else { return }
-        Task { await client.setPulseBookmark(id: card.id, on: turningOn) }
-    }
-
-    /// Thumbs-up/down a Pulse card. Tapping the active thumb again clears it (no record on clear).
-    func ratePulse(_ card: PulseCard, _ sentiment: String) {
-        if pulseRatings[card.id] == sentiment { pulseRatings[card.id] = nil; return }
-        pulseRatings[card.id] = sentiment
-        guard let client else { return }
-        Task {
-            await client.postFeedback([
-                "kind": "pulse", "sentiment": sentiment, "topic": card.title, "title": card.title,
-                "content": card.body, "chat_id": card.id, "model": nativeConfig?.model ?? "",
-            ])
-        }
-    }
-
-    /// Confirm a Pulse action card → execute it server-side, then reflect the outcome.
-    func confirmAction(_ card: PulseCard) {
-        guard let action = card.action, let client else { return }
-        actionState[card.id] = "running"
-        Task {
-            let out = await client.commitAction(token: action.token)
-            if let out, (out["ok"] as? Bool) == true {
-                actionState[card.id] = "done"
-            } else {
-                actionState[card.id] = "failed: " + ((out?["error"] as? String) ?? "error")
-            }
-        }
-    }
-
-    /// Dismiss a Pulse action card → drop the staged action; nothing runs.
-    func dismissAction(_ card: PulseCard) {
-        actionState[card.id] = "dismissed"
-        guard let action = card.action, let client else { return }
-        Task { await client.dismissAction(token: action.token) }
-    }
-
-    /// The live state of one digest item (local optimistic state overrides the stored state).
-    func digestState(_ card: PulseCard, _ item: PulseDigestItem) -> String {
-        digestItemState["\(card.id):\(item.itemID)"] ?? item.state
-    }
-
-    /// Approve (request) or skip one item of a digest card.
-    func decideDigestItem(_ card: PulseCard, _ item: PulseDigestItem, approve: Bool) {
-        guard let client else { return }
-        let key = "\(card.id):\(item.itemID)"
-        digestItemState[key] = "running"
-        Task {
-            let ok = await client.decideDigestItem(cardID: card.id, itemID: item.itemID, approve: approve)
-            digestItemState[key] = ok ? (approve ? "approved" : "skipped") : "failed"
-            // A successful apply changes the system: re-check so the card reflects reality
-            // (the pending count drops) without waiting for the daily scheduled check.
-            if ok, approve, card.category == "update" {
-                await client.checkUpdatesNow()
-                await refreshPulse()
-            }
-        }
-    }
-
-    /// Force a fresh stack-updates check, then refresh the feed (the updates card's "Check now").
-    func checkUpdatesNow() {
-        guard let client else { return }
-        Task {
-            await client.checkUpdatesNow()
-            await refreshPulse()
-        }
-    }
-
-    /// Go to the Pulse feed, dismissing any open card/vein detail. Lets the sidebar Pulse
-    /// button act as a "back to feed" from anywhere inside Pulse.
-    func goToPulse() {
-        section = .pulse
-        pulseDetail = nil
-        pulseVeinDetail = nil
-    }
-
-    /// Approve-all / skip-all the still-pending items of a digest card.
-    func decideDigestAll(_ card: PulseCard, approve: Bool) {
-        guard let client else { return }
-        for item in card.items where digestState(card, item) == "pending" {
-            digestItemState["\(card.id):\(item.itemID)"] = "running"
-        }
-        Task {
-            await client.decideDigestAll(cardID: card.id, approve: approve)
-            for item in card.items where digestItemState["\(card.id):\(item.itemID)"] == "running" {
-                digestItemState["\(card.id):\(item.itemID)"] = approve ? "approved" : "skipped"
-            }
-        }
     }
 
     /// Thumbs-up/down a chat response → preference data for later post-training (RLHF/DPO).
@@ -2011,14 +1797,6 @@ final class ChatStore: ObservableObject {
         catch { chatConfigurationError = "The conversation instructions could not save: \(error.localizedDescription)" }
     }
 
-    func setConversationGrounding(_ id: String, _ collectionIDs: [String]) {
-        guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
-        conversations[index].grounding = collectionIDs
-        conversations[index].updatedAt = Date()
-        do { try repository?.saveConversation(conversations[index]) }
-        catch { chatConfigurationError = "The grounding selection could not save: \(error.localizedDescription)" }
-    }
-
     func adoptPersona(_ id: String?) {
         nativePersonaID = id
     }
@@ -2118,95 +1896,6 @@ final class ChatStore: ObservableObject {
             draft = ""
         }
         veraThreadID = nil
-    }
-
-    enum PulseContinuationState: Equatable {
-        case opening
-        case failed(String)
-    }
-
-    static let pulseContinuationDatabaseFailure = "Tandem couldn't create the local conversation. Try again."
-
-    func openPulseInChat(_ card: PulseCard, onOpened: (() -> Void)? = nil) {
-        if pulseContinuation[card.id] == .opening { return }
-        guard let repository else {
-            pulseContinuation[card.id] = .failed(Self.pulseContinuationDatabaseFailure)
-            return
-        }
-        do {
-            if let existing = try repository.conversation(originType: PulseSeed.originType, originID: card.id) {
-                pulseContinuation[card.id] = nil
-                openContinuation(existing, onOpened: onOpened)
-                return
-            }
-        } catch {
-            pulseContinuation[card.id] = .failed(Self.pulseContinuationDatabaseFailure)
-            return
-        }
-        guard let provider = pulseFeedProvider ?? (client as (any PulseFeedProviding)?) else {
-            pulseContinuation[card.id] = .failed("Pulse isn't connected. Set up the vera-api service to continue this card.")
-            return
-        }
-        pulseContinuation[card.id] = .opening
-        Task {
-            let result = await provider.pulseFeed()
-            finishContinuation(card: card, result: result, repository: repository, onOpened: onOpened)
-        }
-    }
-
-    private func finishContinuation(
-        card: PulseCard, result: PulseFeedResult, repository: any ChatRepository,
-        onOpened: (() -> Void)?
-    ) {
-        switch result {
-        case .unconfigured:
-            pulseContinuation[card.id] = .failed("Pulse isn't connected. Set up the vera-api service to continue this card.")
-        case .transport:
-            pulseContinuation[card.id] = .failed("Pulse couldn't be reached. Try again.")
-        case .malformed:
-            pulseContinuation[card.id] = .failed("This Pulse card couldn't be opened.")
-        case .success(let cards, let rawIDs):
-            guard let fresh = cards.first(where: { $0.id == card.id }) else {
-                pulseContinuation[card.id] = .failed(rawIDs.contains(card.id)
-                    ? "This Pulse card couldn't be opened."
-                    : "This Pulse card is no longer available.")
-                return
-            }
-            let now = Date()
-            let seed = PulseSeed.message(for: fresh, at: now)
-            let conversation = Conversation(
-                id: UUID().uuidString, title: fresh.title, messages: [seed],
-                createdAt: now, updatedAt: now, isPersisted: true,
-                originType: PulseSeed.originType, originID: fresh.id)
-            do {
-                try repository.createOriginConversation(conversation, seed: seed)
-            } catch {
-                if let existing = try? repository.conversation(
-                    originType: PulseSeed.originType, originID: card.id) {
-                    pulseContinuation[card.id] = nil
-                    openContinuation(existing, onOpened: onOpened)
-                } else {
-                    pulseContinuation[card.id] = .failed(Self.pulseContinuationDatabaseFailure)
-                }
-                return
-            }
-            pulseContinuation[card.id] = nil
-            conversations.insert(conversation, at: 0)
-            pulseDetail = nil
-            onOpened?()
-            select(conversation.id)
-            focusTick &+= 1
-        }
-    }
-
-    private func openContinuation(_ conversation: Conversation, onOpened: (() -> Void)?) {
-        if !conversations.contains(where: { $0.id == conversation.id }) {
-            conversations.insert(conversation, at: 0)
-        }
-        pulseDetail = nil
-        onOpened?()
-        select(conversation.id)
-        focusTick &+= 1
     }
 
     // MARK: - Attachments (composer)
@@ -2964,10 +2653,6 @@ final class ChatStore: ObservableObject {
         let assistantName = companionThread ? companionName : nil
         let activeTools = turnRegistry.active(enabledIDs: enabledToolIDs)
         let accessNotes = systemAccessNotes(turnRegistry, enabledIDs: enabledToolIDs)
-        let allowedGrounding = Set(conversations.first(where: { $0.id == id })?.grounding ?? [])
-        let groundingCollections = turn.grounding.filter { allowedGrounding.contains($0) }
-        let groundingBase = client?.base
-        groundingStatus[id] = nil
         lastRequestTrace = NativeRequestTrace.make(
             model: nativeConfig.model, streaming: nativeConfig.streaming,
             options: nativeConfig.options, timestamp: Date())
@@ -3040,33 +2725,6 @@ final class ChatStore: ObservableObject {
                 selectedMemories = retrieval.selected
                 if let trace = retrieval.trace { memoryRetrievalTraces[id] = trace }
                 var groundingAssembly: KnowledgeGrounding.Assembly?
-                if !groundingCollections.isEmpty {
-                    if let groundingBase {
-                        setTurnStatus("Searching knowledge…", turn: turn)
-                        groundingStatus[id] = .retrieving
-                        let result = await nativeKnowledgeQuery(groundingBase, text, groundingCollections)
-                        let researchActive = activeTools.contains {
-                            NativeWebTools.researchCapableIDs.contains($0.id)
-                        }
-                        switch result {
-                        case .ok(let passages) where !passages.isEmpty:
-                            groundingAssembly = KnowledgeGrounding.assemble(
-                                passages,
-                                startAt: researchActive
-                                    ? KnowledgeGrounding.numberingOffsetWithResearch + 1 : 1)
-                            groundingStatus[id] = .grounded(passages.count)
-                        case .ok:
-                            groundingStatus[id] = .empty
-                        case .unconfigured:
-                            groundingStatus[id] = .unconfigured
-                        case .error(let detail):
-                            groundingStatus[id] = .error(detail)
-                        }
-                        setTurnStatus("Thinking…", turn: turn)
-                    } else {
-                        groundingStatus[id] = .unconfigured
-                    }
-                }
                 if !nativeMemorySettings.enabled {
                     selectedMemories = []
                 } else if let local = repository as? LocalChatRepository {

@@ -31,12 +31,12 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
     static let primary: [SidebarDestination] = [.chats, .library, .scheduled, .integrations]
     static let secondary: [SidebarDestination] = [.projects, .memory]
 
-    func isRailSelected(section: AppSection, pane: AgenticPane) -> Bool {
+    func isRailSelected(section: AppSection) -> Bool {
         if self == .chats { return [.chat, .vera, .projects].contains(section) }
-        return isSelected(section: section, pane: pane)
+        return isSelected(section: section)
     }
 
-    func isSelected(section: AppSection, pane: AgenticPane, showingConversation: Bool = false) -> Bool {
+    func isSelected(section: AppSection, showingConversation: Bool = false) -> Bool {
         switch self {
         case .chats: section == .chat && !showingConversation
         case .projects: section == .projects
