@@ -358,8 +358,8 @@ extension SelfTest {
                     originMessages.count > originBefore ? originMessages.last?.text : nil)
         }
         let research = try checkIn(workerType: "research")
-        try require(research.threadText == nil && research.originText == "The scheduled \"Bed check\" stopped to ask: Which bed?",
-                    "An older research schedule's question still posts in its own chat: \(research)")
+        try require(research.threadText == nil && research.originText == nil,
+                    "An older research schedule's question posts no second message, since its own chat already shows the card: \(research)")
         let companion = try checkIn(workerType: NativeSchedule.companionWorkerType)
         try require(companion.originText == nil && companion.threadText?.hasPrefix("The scheduled \"Bed check\" stopped to ask: ") == true,
                     "A companion run's question from its own chat posts in the companion's conversation: \(companion)")

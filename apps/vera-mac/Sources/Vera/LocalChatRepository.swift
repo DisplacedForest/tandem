@@ -496,6 +496,14 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         }
     }
 
+    func claimScheduleCheckIn(runID: String, key: String, referenceID: UUID, decisionID: String) throws -> Bool {
+        try database.write { db in
+            guard let snapshot = try Self.readTaskProjection(db, id: referenceID)?.snapshot,
+                  snapshot.state == .needsDecision, snapshot.decision?.id == decisionID else { return false }
+            return try NativeScheduleStore.claimCheckIn(db, runID: runID, key: key)
+        }
+    }
+
     func appendDisplayBlock(_ block: NativeDisplayBlock, messageID: UUID) throws -> [NativeDisplayBlock]? {
         try database.write { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT display_blocks_json FROM messages WHERE id = ?", arguments: [messageID.uuidString]) else { return nil }
