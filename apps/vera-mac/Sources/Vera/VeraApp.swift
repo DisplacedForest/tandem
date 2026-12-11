@@ -91,6 +91,7 @@ struct VeraApp: App {
         storeInstance.followServiceRemovals(of: configInstance)
         storeInstance.followServiceSettings(of: configInstance)
         storeInstance.asksForCompanionName = live
+        storeInstance.compactAt = configInstance.nativeSettings.compactAt
         storeInstance.asksForSystemAccess = live
         storeInstance.companionNameResolver = { configInstance.suppliedAssistantName }
         storeInstance.companionNameWriter = { name in

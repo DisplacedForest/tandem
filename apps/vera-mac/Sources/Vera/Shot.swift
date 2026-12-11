@@ -21,6 +21,10 @@ enum Shot {
             CompanionNoSettingsShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if ChatContextShot.views.contains(view) {
+            ChatContextShot.render(view: view, to: path, appearance: appearance)
+            return
+        }
         if view == "companion-attention" {
             CompanionAttentionShot.render(to: path)
             return
