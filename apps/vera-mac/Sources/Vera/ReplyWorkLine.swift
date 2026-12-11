@@ -38,7 +38,7 @@ struct ReplyWorkLine<Said: View>: View {
 
     private func summaryLabel(_ activities: [NativeToolActivity], text: String, open: Bool?) -> some View {
         HStack(spacing: 0) {
-            if let lead = ReplyWorkModel.lead(activities) {
+            if let lead = ReplyWorkModel.lead(activities, running: work.running) {
                 ScheduledRunStepIcon(step: lead, icon: icon(lead.service), size: Look.summaryIcon)
                     .frame(width: Look.summaryText, alignment: .leading)
             }
@@ -48,9 +48,9 @@ struct ReplyWorkLine<Said: View>: View {
         .contentShape(Rectangle())
     }
 
-    private func summary(_ id: Int, _ activities: [NativeToolActivity], live: Bool) -> some View {
+    private func summary(_ id: Int, _ activities: [NativeToolActivity]) -> some View {
         let open = stepsOpen(id)
-        let text = ReplyWorkModel.summary(activities, live: live)
+        let text = ReplyWorkModel.current(activities, running: work.running)
         return Button { shown[id] = !open } label: { summaryLabel(activities, text: text, open: open) }
             .buttonStyle(.plain)
             .accessibilityLabel(text)
@@ -58,9 +58,6 @@ struct ReplyWorkLine<Said: View>: View {
             .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
     }
 
-    private func live(_ activities: [NativeToolActivity]) -> Bool {
-        work.running && activities.contains { $0.state == .pending }
-    }
 
     private func steps(_ activities: [NativeToolActivity]) -> some View {
         VStack(alignment: .leading, spacing: Look.stepGap) {
@@ -71,7 +68,9 @@ struct ReplyWorkLine<Said: View>: View {
                             .frame(width: Look.stepText - Look.stepLead, alignment: .leading)
                         Text(ReplyWorkModel.line(row)).lineLimit(1).truncationMode(.tail)
                     }
-                    if let problem = row.problem {
+                    if let why = row.why {
+                        RefusalReasonLine(why: why).padding(.leading, Look.stepText - Look.stepLead)
+                    } else if let problem = row.problem {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             InterfaceIconView(icon: .warning, size: InterfaceIconSize.small)
                             Text(problem).fixedSize(horizontal: false, vertical: true)
@@ -107,14 +106,14 @@ struct ReplyWorkLine<Said: View>: View {
                         said(text).padding(.top, Look.headerGap)
                     case .stretch(let id, let activities):
                         VStack(alignment: .leading, spacing: 0) {
-                            summary(id, activities, live: live(activities))
+                            summary(id, activities)
                             if stepsOpen(id) { steps(activities) }
                         }
                         .padding(.top, Look.headerGap)
                     }
                 }
             } else if work.running, let current = work.stretches.last {
-                summaryLabel(current, text: ReplyWorkModel.summary(current, live: live(current)), open: nil)
+                summaryLabel(current, text: ReplyWorkModel.current(current, running: true), open: nil)
                     .accessibilityElement(children: .combine)
                     .padding(.top, Look.stepGap)
             }
@@ -129,6 +128,23 @@ struct ReplyWorkLine<Said: View>: View {
             TimelineView(.periodic(from: work.began, by: 1)) { context in body(context.date) }
         } else {
             body(frozenNow ?? Date())
+        }
+    }
+}
+
+struct ReplyWorkSaid: View {
+    let text: String
+    var companionThread = false
+
+    var body: some View {
+        if companionThread {
+            ProseMarkdown(text: text)
+                .padding(.horizontal, ConversationMetrics.bubblePaddingH)
+                .padding(.vertical, ConversationMetrics.bubblePaddingV)
+                .background(Theme.assistantBubble)
+                .clipShape(RoundedRectangle(cornerRadius: ConversationMetrics.bubbleRadius, style: .continuous))
+        } else {
+            ProseMarkdown(text: text)
         }
     }
 }

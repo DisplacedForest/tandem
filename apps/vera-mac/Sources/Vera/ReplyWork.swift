@@ -6,6 +6,7 @@ struct ReplyWorkRow: Equatable, Identifiable {
     let line: String
     var count: Int
     var problem: String?
+    var why: NativeRuleWhy? = nil
 }
 
 enum ReplyWorkPart: Equatable, Identifiable {
@@ -43,13 +44,21 @@ enum ReplyWorkModel {
         message.toolActivities.filter { $0.toolID != CompanionTalkTools.toolID }
     }
 
-    static func stamped(_ next: [NativeToolActivity], earlier: [NativeToolActivity], text: String, now: Date) -> [NativeToolActivity] {
+    static let unplaced = -1
+
+    static func kept(_ offset: Int, before: String, text: String) -> Bool {
+        guard offset >= 0, offset <= before.count, offset <= text.count else { return false }
+        return before.prefix(offset) == text.prefix(offset)
+    }
+
+    static func stamped(_ next: [NativeToolActivity], earlier: [NativeToolActivity], before: String, text: String, now: Date) -> [NativeToolActivity] {
         var known: [String: NativeToolActivity] = [:]
         for activity in earlier { known[activity.id] = activity }
+        let moved = earlier.contains { activity in activity.after.map { !kept($0, before: before, text: text) } ?? false }
         var result = next
         for index in result.indices {
             let before = known[result[index].id]
-            result[index].after = before?.after ?? result[index].after ?? text.count
+            result[index].after = moved ? unplaced : before?.after ?? result[index].after ?? text.count
             if result[index].state == .pending {
                 result[index].until = nil
             } else {
@@ -64,7 +73,7 @@ enum ReplyWorkModel {
         let total = text.count
         var offsets: [Int] = []
         for activity in activities {
-            guard let after = activity.after, after >= (offsets.last ?? 0), after <= total else { return nil }
+            guard let after = activity.after, after >= 0, after >= (offsets.last ?? 0), after <= total else { return nil }
             offsets.append(after)
         }
         for offset in Set(offsets) where offset > 0 && offset < total {
@@ -78,8 +87,7 @@ enum ReplyWorkModel {
         let activities = counted(message)
         guard message.role == .assistant, message.delivery == nil, !activities.isEmpty else { return nil }
         let seconds: TimeInterval? = {
-            let ends = activities.compactMap(\.until)
-            guard ends.count == activities.count, let last = ends.max(), last >= message.createdAt else { return nil }
+            guard let last = activities.compactMap(\.until).max(), last >= message.createdAt else { return nil }
             return last.timeIntervalSince(message.createdAt)
         }()
         guard let offsets = placed(activities, in: message.text) else {
@@ -112,12 +120,6 @@ enum ReplyWorkModel {
     static func saying(_ text: String, in message: Message) -> Message {
         var copy = message
         copy.text = text
-        return copy
-    }
-
-    static func said(_ text: String, in message: Message) -> Message {
-        var copy = Message(role: .assistant, text: text)
-        copy.createdAt = message.createdAt
         return copy
     }
 
@@ -159,10 +161,9 @@ enum ReplyWorkModel {
         }
         if let service = service(activity) {
             return NativeRunStep(tool: activity.toolID, line: RuleRows.readableTool(service.tool, service: service.name), service: service.name,
-                                 subject: NativeCompanionWorker.subject(values) ?? NativeRunStep.soleText(values))
+                                 subject: NativeCompanionWorker.subject(values))
         }
-        let title = ScheduledRunSteps.toolName(activity.toolID) ?? activity.title
-        return NativeRunStep(tool: activity.toolID, line: title, subject: NativeCompanionWorker.subject(values) ?? NativeRunStep.soleText(values))
+        return NativeRunStep(tool: activity.toolID, line: activity.title, subject: NativeCompanionWorker.subject(values))
     }
 
     static func problem(_ activity: NativeToolActivity) -> String? {
@@ -188,7 +189,8 @@ enum ReplyWorkModel {
             if trouble == nil, let last = rows.last, last.problem == nil, last.line == made.shown, last.step.tool == made.tool {
                 rows[rows.count - 1].count += 1
             } else {
-                rows.append(ReplyWorkRow(id: activity.id, step: made, line: made.shown, count: 1, problem: trouble))
+                rows.append(ReplyWorkRow(id: activity.id, step: made, line: made.shown, count: 1, problem: trouble,
+                                         why: activity.toolID == NativeCommandTools.toolID ? nil : activity.why))
             }
         }
         return rows
@@ -238,7 +240,15 @@ enum ReplyWorkModel {
         return joined.prefix(1).uppercased() + joined.dropFirst()
     }
 
-    static func lead(_ activities: [NativeToolActivity]) -> NativeRunStep? {
-        ScheduledRunSteps.lead(activities.map(step))
+    static func current(_ activities: [NativeToolActivity], running: Bool) -> String {
+        let pending = activities.filter { $0.state == .pending }
+        guard running, !pending.isEmpty else { return summary(activities) }
+        return summary(pending, live: true)
+    }
+
+    static func lead(_ activities: [NativeToolActivity], running: Bool = false) -> NativeRunStep? {
+        let pending = activities.filter { $0.state == .pending }
+        if running, !pending.isEmpty { return ScheduledRunSteps.lead(pending.map(step)) }
+        return ScheduledRunSteps.lead(activities.map(step))
     }
 }
