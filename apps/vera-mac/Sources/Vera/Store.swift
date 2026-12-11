@@ -2891,7 +2891,7 @@ final class ChatStore: ObservableObject {
             },
             authorizer: authorizer, request: trusted, restrictions: restrictions,
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
-            contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
+            window: { await NativeModelContext.window(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
@@ -3091,7 +3091,7 @@ final class ChatStore: ObservableObject {
                 let systemPrompt = composeSystem(openingRules, preferences)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
-                    return (composeSystem(rules, stepPreferences.next()), rules != nil)
+                    return (composeSystem(rules, stepPreferences.next()), rules?.utf8.count ?? 0)
                 }.placed(chatRulePlaces(for: id))
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,

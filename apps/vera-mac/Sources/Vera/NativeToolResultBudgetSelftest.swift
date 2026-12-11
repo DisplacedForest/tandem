@@ -150,7 +150,7 @@ enum NativeToolResultBudgetSelftest {
         let long = NativeJSONValue.object(["text": .string(String(repeating: "x", count: 200_000))])
         for (tokens, whole) in [(128_000 as Int?, true), (16_000, false), (nil, false)] {
             let transport = NativeMCPChatFixture(name: "fixture", arguments: "{}")
-            let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [definition(long)]), contextTokens: { tokens })
+            let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [definition(long)]), window: { tokens.map(NativeModelWindow.reported) })
             var result: String?
             for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Look")], model: "fixture", enabledToolIDs: ["fixture"]) {
                 if let found = snapshot.activities.last?.result { result = found }
@@ -161,7 +161,7 @@ enum NativeToolResultBudgetSelftest {
         }
         var fixed = definition(long)
         fixed.resultByteBudget = 512
-        let loop = NativeToolLoop(transport: NativeMCPChatFixture(name: "fixture", arguments: "{}"), registry: NativeToolRegistry(definitions: [fixed]), contextTokens: { 128_000 })
+        let loop = NativeToolLoop(transport: NativeMCPChatFixture(name: "fixture", arguments: "{}"), registry: NativeToolRegistry(definitions: [fixed]), window: { .reported(128_000) })
         for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Look")], model: "fixture", enabledToolIDs: ["fixture"]) {
             try require((snapshot.activities.last?.result?.utf8.count ?? 0) <= 512, "a tool's own budget still holds")
         }
@@ -179,11 +179,15 @@ enum NativeToolResultBudgetSelftest {
         let content = try NativeToolLoop.serializedResult(long)
         let history = (0..<3).flatMap { [NativeChatMessage(role: "user", content: "Look \($0)"), NativeChatMessage(role: "tool", content: content, toolCallID: "call-\($0)")] }
         let limit = NativeToolResultBudget.promptRoom(128_000, nil)
-        let fitted = NativeToolResultBudget.fitted(history, contextTokens: 128_000)
+        let wide = NativeModelWindow.reported(128_000)
+        func cut(_ messages: [NativeChatMessage], schemas: [NativeToolSchema] = [], window: NativeModelWindow?) -> [NativeChatMessage] {
+            NativeToolResultBudget.fitted(messages, budget: NativeChatBudget.measure(messages, schemas: schemas, window: window, outputTokens: nil))
+        }
+        let fitted = cut(history, window: wide)
         try require(NativeToolResultBudget.size(fitted) <= limit && fitted.last?.content == content && fitted[1].content.contains("\"truncated\":true") && fitted[1].toolCallID == "call-0",
                     "earlier answers are shortened first when a conversation outgrows the model")
-        try require(NativeToolResultBudget.fitted(Array(history.prefix(2)), contextTokens: 128_000, beside: 140_000)[1].content.contains("\"truncated\":true"), "a large tool list counts too")
-        try require(NativeToolResultBudget.fitted(Array(history.prefix(2)), contextTokens: 128_000) == Array(history.prefix(2)) && NativeToolResultBudget.fitted(history, contextTokens: nil) == history,
+        try require(cut(Array(history.prefix(2)), schemas: [NativeToolSchema(name: "wide", description: String(repeating: "d", count: 140_000), parameters: .object([:]))], window: wide)[1].content.contains("\"truncated\":true"), "a large tool list counts too")
+        try require(cut(Array(history.prefix(2)), window: wide) == Array(history.prefix(2)) && cut(history, window: nil) == history,
                     "nothing is shortened when it fits or the context is unknown")
     }
     static func definition(_ value: NativeJSONValue) -> NativeToolDefinition {

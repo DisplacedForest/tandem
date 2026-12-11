@@ -388,7 +388,7 @@ enum NativeMemoryGate {
     static let liveBudgetMilliseconds = 1_800_000
     static let livePauseSeconds = 2
     static let diagnosticLimit = 200
-    static let contextCeiling = 2_000
+    static let contextCeiling = 2_700
     static let bank = "household"
     static let contextStart = "What the user asked you to remember"
     static let contextEnd = "End of what the user asked you to remember"
