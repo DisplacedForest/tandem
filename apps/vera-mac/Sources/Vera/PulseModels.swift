@@ -1,13 +1,13 @@
 import Foundation
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case vera, chat, projects, artifacts, scheduled, integrations, pulse, memory, agentic
+    case vera, chat, projects, artifacts, scheduled, integrations, memory
     var id: String { rawValue }
     var title: String {
         switch self {
         case .vera: "Your companion"; case .chat: "Chats"; case .projects: "Projects"
         case .artifacts: "Library"; case .scheduled: "Scheduled"; case .integrations: "Plugins"
-        case .pulse: "Pulse"; case .memory: "Memory"; case .agentic: "Workflows"
+        case .memory: "Memory"
         }
     }
     var icon: String {
@@ -18,9 +18,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .artifacts: "books.vertical"
         case .scheduled: "calendar.badge.clock"
         case .integrations: "puzzlepiece.extension"
-        case .pulse: "newspaper"
         case .memory: "tray.full"
-        case .agentic: "point.3.connected.trianglepath.dotted"
         }
     }
     var glyph: InterfaceIcon {
@@ -31,9 +29,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .artifacts: .library
         case .scheduled: .scheduled
         case .integrations: .plugins
-        case .pulse: .pulse
         case .memory: .memory
-        case .agentic: .workflows
         }
     }
     var placeholder: (title: String, note: String)? {
@@ -48,7 +44,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 }
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case connection, model, persona, memory, knowledge, nativeTools, rules, image, search, services, plugins, identity, about
+    case connection, model, persona, memory, nativeTools, rules, image, search, identity, about
     var id: String { rawValue }
 }
 
@@ -155,47 +151,6 @@ struct GroomOp: Identifiable, Hashable {
     var reversible: Bool { !before.isEmpty }   // undo is offered wherever a before-snapshot exists
 }
 
-/// System-vein sub-groups, fixed render order. `.vera` is the fallback for legacy/untagged cards.
-enum PulseCategory: String, CaseIterable, Identifiable {
-    case vera, infra, health, update
-    var id: String { rawValue }
-    var title: String {
-        switch self { case .vera: "Tandem"; case .infra: "Infra"; case .health: "Health"; case .update: "Updates" }
-    }
-    var icon: String {
-        switch self {
-        case .vera: "brain"
-        case .infra: "server.rack"
-        case .health: "heart.text.square"
-        case .update: "arrow.triangle.2.circlepath"
-        }
-    }
-    static func of(_ card: PulseCard) -> PulseCategory { PulseCategory(rawValue: card.category ?? "") ?? .vera }
-}
-
-/// A pinned ambient vein from the backend registry (`GET /pulse/veins`). Rendered as a
-/// slim chip above the research feed; quiet ("nominal") until a card of its `kind` arrives, then it
-/// lights up with a count + severity-colored dot.
-struct PulseVein: Identifiable, Hashable {
-    let kind: String
-    let label: String
-    let icon: String          // SF Symbol name
-    let order: Int
-    let nominalLabel: String  // chip text when the vein has no active card today
-    var unread: Int = 0           // this person's unread count (drives the dot + count)
-    var maxSeverity: String? = nil // max severity among UNREAD cards (drives the dot color)
-    var id: String { kind }
-
-    static func mock() -> [PulseVein] {
-        [
-            PulseVein(kind: "status", label: "Status", icon: "gauge", order: 0, nominalLabel: "nominal"),
-            PulseVein(kind: "rivergauge", label: "River gauge", icon: "water.waves", order: 1, nominalLabel: "steady"),
-            PulseVein(kind: "geopolitics", label: "Geopolitics", icon: "globe", order: 2, nominalLabel: "quiet"),
-            PulseVein(kind: "orchard", label: "Orchard frost and irrigation watch", icon: "leaf", order: 3, nominalLabel: "dormant"),
-        ]
-    }
-}
-
 struct PulseCard: Identifiable, Hashable {
     let id: String
     var title: String      // "Pulse · " prefix stripped
@@ -216,149 +171,4 @@ struct PulseCard: Identifiable, Hashable {
     var category: String? = nil
     var changeSet: [GroomOp] = [] // reversible memory-tending diff (audit + restore)
     var items: [PulseDigestItem] = [] // multi-item digest rows (per-row approve/skip)
-
-    static func mock() -> [PulseCard] {
-        // The feed is research-grade only. Weather/Signal watch live in chips now, not here.
-        [
-            .init(id: "p1", title: "Ashvale Rovers",
-                  preview: "Rovers secured top-flight safety with a 3-1 win. A striker brace and a late third sealed it. Six points clear of the drop now.",
-                  subtitle: "Pulse", tint: "#3a5a40"),
-            .init(id: "p3", title: "Local LLM + AMD GPU",
-                  preview: "MLX hit production maturity. FLUX image gen ~3.8x faster on M5 vs M4, and ROCm 6.x now treats PyTorch as a first-class backend.",
-                  subtitle: "Pulse", tint: "#5b4636"),
-            .init(id: "p5", title: "Winemaking",
-                  preview: "Sur lie aging with weekly bâtonnage builds mid-palate weight without oak. Worth trying on the next white batch.",
-                  subtitle: "Pulse", tint: "#5a4a6b"),
-            .init(id: "p6", title: "Around town",
-                  preview: "Two things worth a look this weekend downtown. A maker's market Saturday and live music at the amphitheater Sunday evening.",
-                  subtitle: "Pulse", tint: "#4a5a6b"),
-        ]
-    }
-
-    static func statusMock() -> [PulseCard] {
-        [
-            groomMock(),
-            PulseCard(id: "st-infra", title: "vera-api restarted",
-                      preview: "Container came back after a brief blip; all routers healthy.",
-                      subtitle: "Status", kind: "status", severity: "notice", category: "infra"),
-            PulseCard(id: "st-health", title: "Search backend degraded",
-                      preview: "The search endpoint was slow to respond on the last two checks.",
-                      subtitle: "Status", kind: "status", severity: "alert", category: "health"),
-            updateDigestMock(),
-        ]
-    }
-
-    static func updateDigestMock() -> PulseCard {
-        func row(_ id: String, _ t: String, _ s: String, _ group: String, _ state: String = "pending") -> PulseDigestItem {
-            PulseDigestItem(itemID: id, title: t, subtitle: s, mediaType: nil, tmdbID: nil,
-                            token: state == "info" ? nil : id, state: state, group: group)
-        }
-        return PulseCard(
-            id: "st-update", title: "4 updates available",
-            preview: "Containers, dashboards, and network gear have updates ready to apply.",
-            subtitle: "Status", body: "", kind: "status", severity: "notice", category: "update",
-            items: [
-                row("u1", "search backend", "new image available", "Containers"),
-                row("u2", "host os", "v2.6.0 → v2.6.1", "Host OS", "info"),
-                row("u3", "dashboard card", "v3.2.2 → v3.2.3", "HACS"),
-                row("u4", "router", "5.1.15 → 5.2.0", "Network"),
-            ])
-    }
-
-    /// The unified nightly grooming digest — one card spanning both stores (World-model +
-    /// Knowledge store) with a Flagged-for-review section, each applied op Restore/Reject-able.
-    static func groomMock() -> PulseCard {
-        func belief(_ id: String, _ topic: String, _ content: String, _ tier: String = "archive") -> GroomSnapshot {
-            var s = GroomSnapshot(kind: "belief", id: id); s.topic = topic; s.content = content; s.tier = tier; return s
-        }
-        func entity(_ id: String, _ type: String, _ name: String, _ attrs: [String: String]) -> GroomSnapshot {
-            var s = GroomSnapshot(kind: "entity", id: id); s.type = type; s.name = name; s.attrs = attrs; return s
-        }
-        func typeSnap(_ type: String, _ fields: [String], _ migrated: [String]) -> GroomSnapshot {
-            var s = GroomSnapshot(kind: "type", id: "type:\(type)"); s.type = type
-            s.schemaFields = fields; s.entityCount = migrated.count; s.migrated = migrated; return s
-        }
-        return PulseCard(
-            id: "st-groom", title: "Last night I tended my knowledge · merged 1; promoted 1; GC'd 1",
-            preview: "Overnight I tended my world-model and the home knowledge store.",
-            subtitle: "System", body: "Everything I changed is reversible. Restore or reject anything below.",
-            kind: "status", severity: nil, category: "vera",
-            changeSet: [
-                GroomOp(index: 0, type: "merge", store: "memory", reason: "two notes about the same thing",
-                        before: [belief("a1", "Network", "The home runs managed networking gear."),
-                                 belief("a2", "Network", "Managed switches are used across the house.")],
-                        after: belief("m1", "Network", "The home runs managed networking gear throughout.")),
-                GroomOp(index: 1, type: "promote", store: "memory", reason: "promoted into core",
-                        before: [belief("p1", "Home", "Jordan lives in Springfield.")],
-                        after: belief("p1", "Home", "Jordan lives in Springfield.", "core")),
-                GroomOp(index: 2, type: "promote", store: "knowledge", reason: "codified a stabilized type's schema",
-                        before: [typeSnap("appliance", [], [])],
-                        after: typeSnap("appliance", ["brand", "model", "room"],
-                                        ["Dishwasher", "Fridge", "Washer", "Dryer", "Oven", "Microwave"])),
-                GroomOp(index: 3, type: "gc", store: "knowledge", reason: "removed orphan (no attributes left)",
-                        before: [entity("sensor:hallway-old", "sensor", "hallway-old", [:])], after: nil),
-            ],
-            items: [
-                PulseDigestItem(itemID: "review:promote:service", title: "Codify 'service' type?",
-                                subtitle: "4 entities, 0.83 coverage. Stabilizing but not a confident auto-promote.",
-                                mediaType: nil, tmdbID: nil, token: "tok", state: "pending",
-                                group: "Flagged for review"),
-            ])
-    }
-
-    /// The weekly media-curation digest — a multi-item approve/skip card for the Media vein.
-    static func mediaDigestMock() -> PulseCard {
-        func item(_ id: String, _ t: String, _ s: String, _ mt: String, _ tmdb: Int, _ state: String = "pending") -> PulseDigestItem {
-            PulseDigestItem(itemID: id, title: t, subtitle: s, mediaType: mt, tmdbID: tmdb, token: id, state: state,
-                            poster: "https://image.tmdb.org/t/p/w185/\(id).jpg",
-                            link: "https://www.imdb.com/title/tt\(tmdb)/")
-        }
-        return PulseCard(
-            id: "media-digest", title: "Worth adding this week",
-            preview: "8 picks for the library. Add the ones you want.",
-            subtitle: "Media", body: "This week I'd add these to the library. Tap add to grab each, or skip to pass.",
-            kind: "media",
-            items: [
-                item("m1", "The Traitors", "2023 · TV · Cultural-moment reality competition", "tv", 135157),
-                item("m2", "Dune: Prophecy", "2024 · TV · Acclaimed prestige sci-fi", "tv", 90228),
-                item("m3", "Yellowstone", "2018 · TV · Flagship modern Western drama", "tv", 73586, "approved"),
-                item("m4", "Alien", "1979 · Movie · Essential canon, missing from the shelf", "movie", 348),
-                item("m5", "The Bear", "2022 · TV · Critical darling, high relevance", "tv", 136315, "skipped"),
-            ])
-    }
-
-    /// A deep-research card for the detail-view shot: first-person body, citation refs, an inline image.
-    static func deepMock() -> PulseCard {
-        let body = """
-        I'm surfacing this because Ashvale's entire summer hinges on one number, and it happens to be a club record. [1]
-
-        ```vera:stats
-        {"cards":[{"value":"£70m","label":"reported fee","sub":"club record"},{"value":"34","label":"league apps","sub":"this season"},{"value":"7","label":"goal contributions"}]}
-        ```
-
-        Joe Carter is being lined up as potentially the most expensive sale in the club's history [1], with reported interest pushing toward the £70m mark after a breakout campaign in midfield. [2]
-
-        [[img:1]]
-
-        That fee reshapes the rebuild. With the window closing on September 1, the manager is said to favour reinvesting in one deep-lying playmaker rather than spreading the budget across three squad pieces. [2,3]
-
-        ```vera:chart
-        {"type":"bar","title":"Midfield minutes, 2025-26","yLabel":"mins","series":[{"name":"mins","points":[{"x":"Carter","y":2890},{"x":"Okafor","y":2100},{"x":"Reyes","y":2750}]}]}
-        ```
-
-        So what: if the Carter sale completes, the tell will be the reinvestment. Watch for a single marquee midfielder, not a scattering of depth signings. [3]
-        """
-        return PulseCard(
-            id: "deep", title: "Ashvale's record-breaking summer", preview: "Carter sale could fund the rebuild.",
-            subtitle: "Pulse", imageURL: "", tint: "#472f22",
-            sourceList: [
-                PulseSource(n: 1, title: "Ashvale eye club-record fee for Carter", url: "https://sport.example.com/ashvale-record-fee"),
-                PulseSource(n: 2, title: "Inside Ashvale Rovers' transfer plan", url: "https://news.example.com/ashvale-transfer-plan"),
-                PulseSource(n: 3, title: "The manager's midfield priority for the window", url: "https://local.example.com/midfield-priority"),
-            ],
-            inlineImages: [
-                PulseInlineImage(n: 1, url: "", caption: "Joe Carter in midfield this season", sourceN: 2),
-            ],
-            body: body)
-    }
 }

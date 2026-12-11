@@ -5,7 +5,6 @@ struct ContentView: View {
     @EnvironmentObject var config: ConfigStore
     @State private var search = ""
     @AppStorage("sidebarCollapsed", store: AppLocations.preferences) private var sidebarCollapsed = false
-    @StateObject private var workflowEditor = WorkflowEditorStore()
     @StateObject private var downloadNotices = DocumentDownloadNotices()
     @State private var windowWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 1200
@@ -19,14 +18,13 @@ struct ContentView: View {
         switch item {
         case .vera: store.openVeraThread()
         case .chat: store.openChats()
-        case .pulse: store.goToPulse()
         case .memory: store.section = .memory
-        case .projects, .artifacts, .scheduled, .integrations, .agentic: store.section = item
+        case .projects, .artifacts, .scheduled, .integrations: store.section = item
         }
     }
 
     private var currentStop: WindowHistory.Stop {
-        WindowHistory.Stop(section: store.section, conversationID: store.selectedID, pane: store.agenticPane,
+        WindowHistory.Stop(section: store.section, conversationID: store.selectedID,
                            scheduleID: store.selectedScheduleID)
     }
 
@@ -45,7 +43,6 @@ struct ContentView: View {
                 store.suggestionChatID = nil
             }
         } else {
-            if let pane = stop.pane { store.agenticPane = pane }
             select(stop.section)
         }
     }
@@ -55,7 +52,7 @@ struct ContentView: View {
         let paneWidth = documentWidth
         let documentFills = document != nil && paneWidth == nil
         return HStack(spacing: 0) {
-            VeraSidebar(collapsed: $sidebarCollapsed, search: $search, workflowEditor: workflowEditor, onSelect: select)
+            VeraSidebar(collapsed: $sidebarCollapsed, search: $search, onSelect: select)
             Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, WindowStripMetrics.height)
             HStack(spacing: 0) {
                 Group {
@@ -67,9 +64,7 @@ struct ContentView: View {
                             ConversationTopBar(conversation: store.selected)
                             ChatPane(companion: false)
                         }
-                    case .pulse: PulseView()
                     case .memory: MemoryView()
-                    case .agentic: AgenticView(workflowEditor: workflowEditor)
                     case .scheduled: ScheduledMain()
                     case .artifacts: ArtifactsView()
                     case .projects: ProjectsView()
@@ -162,7 +157,7 @@ struct ContentView: View {
     }
 
     private var chatSection: Bool { store.section == .chat || store.section == .vera }
-    private var sidebarWide: Bool { !sidebarCollapsed || (store.section == .agentic && store.agenticFlowID != nil) }
+    private var sidebarWide: Bool { !sidebarCollapsed }
     private var companionThread: Bool {
         CompanionProfileState.available(section: store.section, companionThread: store.isVeraThread(store.selectedID))
     }
@@ -716,14 +711,6 @@ struct ChatPane: View {
                         revealPendingTask(proxy)
                     }
                     .modifier(WorkDocumentSheet(document: $openedWorkReport, inPane: paneArtifact))
-                }
-                if convo.isPersisted, store.isPulseConfigured {
-                    HStack(spacing: 12) {
-                        KnowledgeGroundingChip(conversation: convo)
-                        Spacer()
-                    }
-                    .frame(maxWidth: ConversationMetrics.columnWidth)
-                    .padding(.horizontal, 28).padding(.top, 4)
                 }
                 ComposerField().padding(.horizontal, 28).padding(.bottom, 18).padding(.top, 6)
                     .frame(maxWidth: ConversationMetrics.columnWidth)
