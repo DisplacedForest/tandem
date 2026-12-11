@@ -202,6 +202,7 @@ enum NativePreferencesSelftest {
         try await permission(require)
         try scope(require)
         try prompts(require)
+        try await promptOrder(require)
         try await companionPrompt(require)
         try await storeTurns(require)
         try await storeRequests(require)
@@ -1164,13 +1165,15 @@ enum NativePreferencesSelftest {
     private static func prompts(_ require: (Bool, String) throws -> Void) throws {
         let statements = ["Never use em dashes.", "Call me Sam"]
         let block = NativePreferencePrompt.section(statements) ?? ""
-        try require(block == "The person's standing preferences. Follow every one in everything you write:\n- Never use em dashes.\n- Call me Sam",
+        try require(block == NativePreferencePrompt.header + "\n- Never use em dashes.\n- Call me Sam",
+                    "The shared formatter lists every statement")
+        try require(NativePreferencePrompt.header == "The person's standing preferences come first wherever they disagree with the formatting guidance above. Follow every one in everything you write:",
                     "The shared formatter lists every statement")
         try require(NativePreferencePrompt.section([]) == nil, "No preferences means no section")
         let assembled = NativeContextAssembler.assemble(NativeContextInput(persona: "Persona", userScope: "About me", preferences: statements,
                                                                            conversationInstructions: "Be careful", timestamp: Date(), timeZone: .current))
         let names = assembled.sections.map(\.name)
-        try require(names.firstIndex(of: "preferences") == names.firstIndex(of: "user").map { $0 + 1 }, "Preferences come right after the user section")
+        try require(names.last == "preferences" && names.filter { $0 == "preferences" }.count == 1, "Preferences come last in the assembled context, once")
         try require(assembled.prompt.contains(block), "The assembled context carries the preferences")
         let plain = NativeContextAssembler.assemble(NativeContextInput(persona: "Persona", userScope: "About me", timestamp: Date(), timeZone: .current))
         try require(!plain.sections.contains { $0.name == "preferences" } && plain.prompt.contains("What the user saved about themselves\nAbout me"),
@@ -1198,6 +1201,104 @@ enum NativePreferencesSelftest {
         try require(bare.first?.content.contains(NativePreferencePrompt.header) == false, "No preferences leaves the document prompt unchanged")
     }
 
+    private static func promptOrder(_ require: (Bool, String) throws -> Void) async throws {
+        let statement = "Always answer in exactly one short sentence."
+        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let replyStart = "\n\nAnswer the user's question directly and concisely."
+        func placed(_ prompt: String, _ label: String) throws {
+            guard let header = prompt.range(of: NativePreferencePrompt.header),
+                  let charts = prompt.range(of: NativePresentationContract.charts.contract.text),
+                  let artifacts = prompt.range(of: NativePresentationContract.artifacts.contract.text),
+                  let reply = prompt.range(of: replyStart) else {
+                throw NativeTaskFixture.Failure.assertion("\(label): the prompt carries the formatting guidance, the preferences and the reply instruction")
+            }
+            try require(charts.upperBound < header.lowerBound && artifacts.upperBound < header.lowerBound,
+                        "\(label): preferences come after the charts and artifacts guidance")
+            try require(prompt[header.lowerBound..<reply.lowerBound] == section, "\(label): preferences sit right before the reply instruction")
+            try require(prompt.components(separatedBy: NativePreferencePrompt.header).count == 2, "\(label): the preferences appear once")
+        }
+
+        let ordinaryRepository = try tracked()
+        try NativePreferenceStore(database: ordinaryRepository.database).add(statement: statement)
+        let ordinaryTransport = NativePreferenceStubTransport(classifierReply: nothing)
+        let ordinary = turnStore(ordinaryTransport, ordinaryRepository)
+        defer { ordinary.conversationTurnLoop?.cancel() }
+        try await send(ordinary, "What goes well with basil?", settled: 1, ordinaryTransport)
+        try placed(ordinaryTransport.systemPrompts[0], "An ordinary chat")
+
+        let projectRepository = try tracked()
+        try NativePreferenceStore(database: projectRepository.database).add(statement: statement)
+        let projectTransport = NativePreferenceStubTransport(classifierReply: nothing)
+        let projectStore = turnStore(projectTransport, projectRepository)
+        defer { projectStore.conversationTurnLoop?.cancel() }
+        guard let project = projectStore.createProject(name: "Garden") else { throw NativeTaskFixture.Failure.assertion("A project saves") }
+        projectStore.newConversation(inProject: project.id)
+        try await send(projectStore, "What goes well with basil?", settled: 1, projectTransport)
+        let projectPrompt = projectTransport.systemPrompts[0]
+        try placed(projectPrompt, "A project chat")
+        try require(projectPrompt.contains("Project name: \"Garden\""), "A project chat carries its project")
+
+        let companionRepository = try tracked()
+        try NativePreferenceStore(database: companionRepository.database).add(statement: statement)
+        let companionTransport = NativePreferenceStubTransport(classifierReply: nothing)
+        let companion = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: companionTransport, repository: companionRepository,
+                                  nativeAssistantName: "Ada", artifactPersistenceEnabled: false)
+        defer { companion.conversationTurnLoop?.cancel() }
+        companion.loadDotProfile()
+        companion.skipDotSetup()
+        companion.ensureVeraThread()
+        guard let thread = companion.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion conversation exists") }
+        companion.openVeraThread()
+        try require(companion.sendText("What goes well with basil?", fromComposer: true), "The companion message sends")
+        try await eventually("The companion turn settles") {
+            companion.turnExecutions.isEmpty && !companionTransport.systemPrompts.isEmpty
+                && companion.conversations.first { $0.id == thread }?.messages.last?.role == .assistant
+        }
+        let companionPrompt = companionTransport.systemPrompts.last ?? ""
+        try placed(companionPrompt, "The companion conversation")
+        try require(companionPrompt.contains("Your name is Ada."), "The companion conversation carries its companion sections")
+
+        let bareRepository = try tracked()
+        let bareTransport = NativePreferenceStubTransport(classifierReply: nothing)
+        let bare = turnStore(bareTransport, bareRepository)
+        defer { bare.conversationTurnLoop?.cancel() }
+        try await send(bare, "What goes well with basil?", settled: 1, bareTransport)
+        try require(!bareTransport.systemPrompts[0].contains(NativePreferencePrompt.header) && bareTransport.systemPrompts[0].contains(replyStart),
+                    "With no saved preference there is no preferences section")
+
+        let removedRepository = try tracked()
+        let removedPreferences = NativePreferenceStore(database: removedRepository.database)
+        let removed = try removedPreferences.add(statement: statement)
+        try removedPreferences.remove(id: removed.id)
+        let removedTransport = NativePreferenceStubTransport(classifierReply: nothing)
+        let removedStore = turnStore(removedTransport, removedRepository)
+        defer { removedStore.conversationTurnLoop?.cancel() }
+        try await send(removedStore, "What goes well with basil?", settled: 1, removedTransport)
+        try require(!removedTransport.systemPrompts[0].contains(NativePreferencePrompt.header) && !removedTransport.systemPrompts[0].contains(statement),
+                    "A removed preference is not sent")
+
+        let viewed = try PromptIdentitySelftest.fixtureStore()
+        for isCompanion in [false, true] {
+            let preview = viewed.fullPromptPreview(companion: isCompanion, now: PromptIdentitySelftest.fixed, timeZone: PromptIdentitySelftest.zone)
+            let names = preview.parts.map(\.name)
+            guard let shown = names.firstIndex(of: "preferences"), let charts = names.firstIndex(of: "format:charts"),
+                  let artifacts = names.firstIndex(of: "format:artifacts"), let reply = names.firstIndex(of: "reply") else {
+                throw NativeTaskFixture.Failure.assertion("The full prompt view lists the formatting guidance, the preferences and the reply instruction")
+            }
+            try require(charts < shown && artifacts < shown && reply == shown + 1 && preview.parts[shown].sent
+                        && names.filter { $0 == "preferences" }.count == 1,
+                        "The full prompt view shows the preferences last, right before the reply instruction")
+            try require(preview.text.range(of: NativePreferencePrompt.header + "\n- Keep replies short" + replyStart) != nil,
+                        "The full prompt view text matches what is sent")
+        }
+        for row in try viewed.nativePreferenceStore?.active() ?? [] { try viewed.nativePreferenceStore?.remove(id: row.id) }
+        let empty = viewed.fullPromptPreview(companion: false, now: PromptIdentitySelftest.fixed, timeZone: PromptIdentitySelftest.zone)
+        let emptyNames = empty.parts.map(\.name)
+        try require(!empty.text.contains(NativePreferencePrompt.header) && emptyNames.firstIndex(of: "reply") == emptyNames.firstIndex(of: "preferences").map { $0 + 1 }
+                    && empty.parts.first { $0.name == "preferences" }?.sent == false,
+                    "With nothing saved the full prompt view shows an unsent preferences line before the reply instruction")
+    }
+
     private static func companionPrompt(_ require: (Bool, String) throws -> Void) async throws {
         var harness = try NativeCompanionHarness(rules: [:]) { _ in NativeCompanionScriptedModel.text("Done.\n\nNothing else.") }
         let preferences = NativePreferenceStore(database: harness.repository.database)
@@ -1208,6 +1309,13 @@ enum NativePreferencesSelftest {
         let system = harness.model.allRequests.first?.first { $0.role == "system" }?.content ?? ""
         try require(system.contains(NativePreferencePrompt.header) && system.contains("- Never use em dashes."),
                     "The companion worker instructions carry preferences")
+        if let cite = system.range(of: "When you used web results"), let header = system.range(of: NativePreferencePrompt.header),
+           let reply = system.range(of: "\n\nUse tools when they help.") {
+            try require(cite.upperBound < header.lowerBound && system[header.lowerBound..<reply.lowerBound] == "\(NativePreferencePrompt.header)\n- Never use em dashes.",
+                        "Handed-off work puts preferences last, right before its reply instruction")
+        } else {
+            try require(false, "Handed-off work carries its citation guidance, preferences and reply instruction")
+        }
         let relay = NativeCompanionWorkerRelay().environment(database: harness.repository.database)
         try require(relay.preferences() == ["Never use em dashes."], "The live companion environment reads saved preferences")
     }

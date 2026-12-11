@@ -1242,7 +1242,7 @@ enum NativePreferenceCapture {
 }
 
 enum NativePreferencePrompt {
-    static let header = "The person's standing preferences. Follow every one in everything you write:"
+    static let header = "The person's standing preferences come first wherever they disagree with the formatting guidance above. Follow every one in everything you write:"
     static let maximumCharacters = header.count
         + NativePreferenceStore.maximumActive * (NativePreferenceStore.maximumStatementCharacters + 3)
 

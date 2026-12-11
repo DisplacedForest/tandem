@@ -204,7 +204,6 @@ enum NativeContextAssembler {
         add("policy", reach == nil ? policy : reachPolicy, cap: Caps.policy)
         add("persona", input.persona, cap: Caps.persona)
         add("user", userSection(input.userScope), cap: Caps.user)
-        add("preferences", NativePreferencePrompt.section(input.preferences) ?? "", cap: Caps.preferences)
         if let rules = input.rules { sections.append(NativeContextSection(name: "rules", content: rules, truncated: false)) }
         if let name = input.projectName {
             let prefix = name.unicodeScalars.prefix(128)
@@ -229,6 +228,7 @@ enum NativeContextAssembler {
         for contract in NativePresentationContract.allCases where input.contracts.contains(contract) {
             add("format:\(contract.rawValue)", contract.contract.text, cap: Caps.contract)
         }
+        add("preferences", NativePreferencePrompt.section(input.preferences) ?? "", cap: Caps.preferences)
         return NativeAssembledContext(sections: sections)
     }
 

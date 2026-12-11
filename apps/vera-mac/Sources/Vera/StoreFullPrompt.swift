@@ -77,10 +77,13 @@ extension ChatStore {
             shown.insert(part, at: anchor.map { $0 + 1 } ?? min(1, shown.count))
         }
         insert(NativeSystemPromptPart(name: "user", lead: "", text: "Nothing saved yet.", sent: false), after: ["policy", "persona"])
-        insert(NativeSystemPromptPart(name: "preferences", lead: "", text: "Nothing saved yet.", sent: false), after: ["policy", "persona", "user"])
+        if !shown.contains(where: { $0.name == "preferences" }) {
+            shown.insert(NativeSystemPromptPart(name: "preferences", lead: "", text: "Nothing saved yet.", sent: false),
+                         at: shown.firstIndex { $0.name == "reply" } ?? shown.count)
+        }
         if !shown.contains(where: { ["memory", "knowledge"].contains($0.name) }) {
             insert(NativeSystemPromptPart(name: NativeSystemPrompt.memoryPlaceholderName, lead: "", text: NativeSystemPrompt.memoryPlaceholder, sent: false),
-                   after: ["policy", "persona", "user", "preferences", "project", "conversation", "assistant", "session"])
+                   after: ["policy", "persona", "user", "project", "conversation", "assistant", "session"])
         }
         return shown
     }
