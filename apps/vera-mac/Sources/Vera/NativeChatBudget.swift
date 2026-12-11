@@ -28,6 +28,16 @@ struct NativeModelWindow: Equatable, Sendable {
     }
 }
 
+final class NativeCompactPoint: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: Int?
+
+    var value: Int? {
+        get { lock.lock(); defer { lock.unlock() }; return tokens }
+        set { lock.lock(); tokens = newValue.flatMap { $0 > 0 ? $0 : nil }; lock.unlock() }
+    }
+}
+
 struct NativeChatBudget: Equatable, Sendable {
     enum Source: Equatable, Sendable {
         case reported

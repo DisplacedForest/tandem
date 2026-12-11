@@ -225,8 +225,10 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
+    let compactPoint = NativeCompactPoint()
     @Published var compactAt: Int? {
         didSet {
+            compactPoint.value = compactAt
             guard compactAt != oldValue else { return }
             chatBudgets = chatBudgets.mapValues { $0.choosing(compactAt) }
             lastChatBudgets = lastChatBudgets.mapValues { $0.choosing(compactAt) }
@@ -2931,7 +2933,7 @@ final class ChatStore: ObservableObject {
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
             .inCompanionThread(isVeraThread(turn.conversationID))
-            .compactingAt(compactAt)
+            .compactingAt(compactPoint)
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,

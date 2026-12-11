@@ -106,6 +106,9 @@ enum ChatContextSelftest {
         try require(store.contextReading?.soon == false && store.contextReading?.showsRing == false, "raising the point takes effect on the chat's reading at once")
         try require(store.chatBudgets["first"]?.compactTokens == 32_768 && store.lastChatBudgets["first"]?.compactTokens == 32_768,
                     "and on the measurement the idle check reads, so a chat never compacts against a point that was changed")
+        store.noteChatBudget(made.choosing(8_000), conversationID: "first")
+        try require(store.chatBudgets["first"]?.compactTokens == 32_768 && store.lastChatBudgets["first"]?.compactTokens == 32_768 && store.compactPoint.value == 64_000,
+                    "a request already running when the point was changed can't put the old point back")
         let policy = NativeChatCompactionPolicy.standard
         try require(policy.decide(.init(used: 30_000, compactRoom: 24_000, room: nil)) != nil && policy.decide(.init(used: 20_000, compactRoom: 24_000, room: nil)) == nil
                     && policy.decide(.init(used: 30_000, compactRoom: nil, room: nil)) == nil,

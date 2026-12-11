@@ -146,6 +146,7 @@ extension ChatStore {
 
     func noteChatBudget(_ budget: NativeChatBudget, conversationID: String) {
         guard !isVeraThread(conversationID) else { return }
+        let budget = budget.choosing(compactAt)
         lastChatBudgets[conversationID] = budget
         chatBudgets[conversationID] = budget
         chatBudgetTimes[conversationID] = Date()

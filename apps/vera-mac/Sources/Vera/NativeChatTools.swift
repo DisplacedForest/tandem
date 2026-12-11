@@ -745,9 +745,9 @@ struct NativeToolLoop: Sendable {
     typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Int)
     var system: SystemRefresh?
     var measured: (@Sendable (NativeChatBudget) -> Void)?
-    var compactAt: Int?
+    var compactAt: NativeCompactPoint?
 
-    func compactingAt(_ point: Int?) -> NativeToolLoop {
+    func compactingAt(_ point: NativeCompactPoint) -> NativeToolLoop {
         var loop = self
         loop.compactAt = point
         return loop
@@ -801,7 +801,7 @@ struct NativeToolLoop: Sendable {
     }
 
     private func budget(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int, window: NativeModelWindow?) -> NativeChatBudget {
-        NativeChatBudget.measure(history, schemas: schemas, ruleBytes: rules, window: window, outputTokens: outputTokens, compactAt: compactAt)
+        NativeChatBudget.measure(history, schemas: schemas, ruleBytes: rules, window: window, outputTokens: outputTokens, compactAt: compactAt?.value)
     }
 
     private func fitRoom(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int,
