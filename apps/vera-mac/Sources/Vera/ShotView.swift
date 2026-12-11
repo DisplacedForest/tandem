@@ -13,6 +13,7 @@ struct ShotView: View {
     var folderState: FolderAvailability = .usable
     var command: Bool = false
     var schedule: Bool = false
+    var summaryOpen: Bool = false
     var chrome: ShotChrome = .window
     var collapsedSidebar: Bool = false
     var fullScreenShot: Bool = false
@@ -584,6 +585,10 @@ struct ShotView: View {
                         onToolDecision: command || cardChat != nil ? { _, _ in } : nil, companionThread: store.isVeraThread(store.selectedID))
                     if let marker = shotMarker(for: message) {
                         TranscriptMarkerRow(marker: marker)
+                    }
+                    if let selected = store.selected, message.id == store.summaryAnchor(in: selected, visible: shotMessages),
+                       let checkpoint = store.chatCheckpoint(selected.id) {
+                        ChatSummaryMarkerRow(checkpoint: checkpoint, open: summaryOpen)
                     }
                 }
             }

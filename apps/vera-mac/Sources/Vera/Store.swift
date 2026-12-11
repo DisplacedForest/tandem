@@ -189,6 +189,10 @@ final class ChatStore: ObservableObject {
         return (profile, nativeTaskConfiguration == nil || profile != nil)
     }
     private var nativeTransport: (any NativeChatTransport)?
+    func compactionModel() -> (transport: any NativeChatTransport, name: String)? {
+        guard let nativeTransport, let name = nativeConfig?.model, !name.isEmpty else { return nil }
+        return (nativeTransport, name)
+    }
     private var titleGenerationInFlight: Set<String> = []
     private var titleGenerationAttempted: Set<String> = []
     var titleGenerationTimeout: Duration = .seconds(20)
@@ -323,6 +327,9 @@ final class ChatStore: ObservableObject {
     var canSubmitChat: Bool { repository != nil }
     @Published var conversationTurns: [NativeConversationTurn] = []
     @Published var turnStatuses: [UUID: String] = [:]
+    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
+    @Published var compactingChats: Set<String> = []
+    @Published var compactionFailures: Set<String> = []
     @Published var turnConfirmations: [UUID: NativeToolConfirmationRequest] = [:]
     var turnConfirmationTokens: [UUID: UUID] = [:]
     var turnExecutions: [UUID: NativeTurnExecution] = [:]
@@ -443,6 +450,7 @@ final class ChatStore: ObservableObject {
         chatConfigurationError = repositoryError
         selectedID = conversations.first?.id
         prepareRuleRecords()
+        loadChatCheckpoints()
         recoverDepartedServices()
         loadArtifacts()
         if artifactPersistenceEnabled, let artifactRepository, let local = repository as? LocalChatRepository,
@@ -621,6 +629,7 @@ final class ChatStore: ObservableObject {
             do {
                 conversations = try repository.listConversations()
                 chatConfigurationError = nil
+                loadChatCheckpoints()
             } catch {
                 conversations = []
                 chatConfigurationError = "Local history couldn't open: \(error.localizedDescription)"
@@ -2408,6 +2417,11 @@ final class ChatStore: ObservableObject {
             chatConfigurationError = repositoryInitializationError ?? "Local history couldn't open"
             return
         }
+        if compactFromComposer(text) {
+            draft = ""
+            return
+        }
+        if let selectedID { compactionFailures.remove(selectedID) }
         let imageCount = atts.filter { $0.nativeRecord?.isImage == true }.count
         let route = attachmentRoute(imageCount: imageCount)
         if route == .needsDecision, let model = nativeConfig?.model {
@@ -3090,10 +3104,12 @@ final class ChatStore: ObservableObject {
                     let rules = try readRules()
                     return (composeSystem(rules, stepPreferences.next()), rules != nil)
                 }.placed(chatRulePlaces(for: id))
-                let history = NativeChatHistoryBuilder.build(
-                    messages: turnMessages, systemPrompt: systemPrompt,
+                let summarized = summarizedRequest(turnMessages, conversationID: id)
+                let built = NativeChatHistoryBuilder.build(
+                    messages: summarized.messages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
                     contextCeiling: nativeConfig.options.contextCeiling)
+                let history = summarized.summary.map { NativeChatCompactor.inserting($0, into: built) } ?? built
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
                 let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
                 turnExecutions[turn.id]?.corrects = !outputRules.isEmpty
