@@ -188,6 +188,26 @@ enum NativeChatLookBackSelftest {
         let gone = NativeChatLookBack.definition { nil }
         try require(try await gone.execute(["search": .string("seed")]) == .object(["notice": .string(NativeChatLookBack.heading), "record": .string(NativeChatLookBack.notFound)]),
                     "with nothing to look back at, nothing is returned")
+        var quoted = messages
+        let rows = String(repeating: "{\"bed\":\"north\",\"note\":\"sow \\\"early\\\" peas\"}\n", count: 600)
+        quoted[1].toolActivities = [activity("call-rows", result: rows)]
+        let json = NativeChatLookBack.Source(messages: quoted, summarizedThrough: quoted[5].id)
+        let paged = NativeChatLookBack.definition { json }
+        var whole = ""
+        var at = 0
+        for _ in 0..<3 {
+            let answer = try await paged.execute(["reference": .string("call-rows"), "offset": .number(Double(at))])
+            let sent = try NativeToolLoop.serializedResult(answer)
+            try require(sent.utf8.count <= (paged.resultByteBudget ?? 0), "an answer full of quotes still fits its budget once it is written out as it is sent: \(sent.utf8.count)")
+            guard case .object(let fields) = answer, case .string(let record)? = fields["record"] else { break }
+            let lines = record.components(separatedBy: "\n")
+            guard let more = lines.last, more.hasPrefix("More of this output"), let next = Int(more.components(separatedBy: "offset ").last?.dropLast() ?? "") else {
+                throw NativeTaskFixture.Failure.assertion("Look back: a page of a long quoted output keeps the line saying where to continue: \(lines.last ?? "")")
+            }
+            whole += lines.dropFirst().dropLast().joined(separator: "\n")
+            at = next
+        }
+        try require(!whole.isEmpty && rows.hasPrefix(whole), "and the pages join up to the stored output exactly")
         let gate = NativeChatLookBackGate()
         let gated = NativeChatLookBack.definition(available: { gate.has("garden") }) { source }
         try require(!gated.isAvailable(), "the tool isn't available to a chat with nothing to look back at")

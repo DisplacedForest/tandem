@@ -4,12 +4,16 @@ final class NativeChatLookBackAllowance: @unchecked Sendable {
     private let lock = NSLock()
     private var used = 0
 
-    func take(_ bytes: Int, limit: Int) -> Int {
+    func left(of limit: Int) -> Int {
         lock.lock()
         defer { lock.unlock() }
-        let allowed = max(0, min(bytes, limit - used))
-        used += allowed
-        return allowed
+        return max(0, limit - used)
+    }
+
+    func take(_ bytes: Int) {
+        lock.lock()
+        used += bytes
+        lock.unlock()
     }
 }
 
@@ -53,6 +57,7 @@ enum NativeChatLookBack {
     static let excerptCharacters = 240
     static let inlineResultCharacters = 400
     static let footerBytes = 160
+    static let leastBytes = 1_024
 
     static let parameters: NativeJSONValue = .object([
         "type": .string("object"),
@@ -89,11 +94,29 @@ enum NativeChatLookBack {
         }
     }
 
+    static func weight(_ text: String) -> Int {
+        var total = 0
+        for byte in text.utf8 {
+            switch byte {
+            case 0x22, 0x5C, 0x0A, 0x0D, 0x09: total += 2
+            case 0..<0x20: total += 6
+            default: total += 1
+            }
+        }
+        return total
+    }
+
     static func cut(_ text: String, bytes: Int) -> String {
-        guard text.utf8.count > bytes else { return text }
-        var shorter = String(text.prefix(bytes))
-        while shorter.utf8.count > bytes { shorter.removeLast() }
-        return shorter
+        guard weight(text) > bytes else { return text }
+        var kept = ""
+        var used = 0
+        for character in text {
+            let cost = weight(String(character))
+            if used + cost > bytes { break }
+            kept.append(character)
+            used += cost
+        }
+        return kept
     }
 
     static func lines(_ source: Source) -> [String?] {
@@ -127,7 +150,7 @@ enum NativeChatLookBack {
         guard start < whole.count || (start == 0 && whole.isEmpty) else { return nil }
         let rest = String(whole.dropFirst(start))
         let room = max(1, limit - footerBytes)
-        guard rest.utf8.count > room else { return (rest, true) }
+        guard weight(rest) > room else { return (rest, true) }
         let shown = cut(rest, bytes: room)
         return (shown + "\n" + more(start + shown.count), false)
     }
@@ -141,19 +164,19 @@ enum NativeChatLookBack {
         for index in (place - 1)..<all.count {
             guard let line = all[index] else { continue }
             let entry = "[place \(index + 1)] " + line
-            if shown.isEmpty && (offset > 0 || entry.utf8.count > limit - footerBytes) {
+            if shown.isEmpty && (offset > 0 || weight(entry) > limit - footerBytes) {
                 guard let part = window(entry, offset: offset, limit: limit, more: { "More of place \(index + 1): call again with place \(index + 1) and offset \($0)." }) else { return notFound }
                 guard part.finished else { return part.text }
                 shown.append((offset > 0 ? "[place \(index + 1), continued] " : "") + part.text)
-                used += shown[0].utf8.count + 1
+                used += weight(shown[0]) + 2
                 continue
             }
-            if used + entry.utf8.count > limit - footerBytes {
+            if used + weight(entry) > limit - footerBytes {
                 next = index + 1
                 break
             }
             shown.append(entry)
-            used += entry.utf8.count + 1
+            used += weight(entry) + 2
         }
         guard !shown.isEmpty else { return notFound }
         if let next { shown.append("More from place \(next).") }
@@ -173,7 +196,7 @@ enum NativeChatLookBack {
             guard masked[index] != nil, masked[index] != withdrawn, masked[index] != ruleSet, let result = activity.result else { return notFound }
             let lead = offset > 0 ? "The output of \(activity.name), continued. " : "The output of \(activity.name), as it was first received. "
             guard offset == 0 || offset < result.count else { return notFound }
-            let part = window(String(result.dropFirst(max(0, offset))), offset: 0, limit: limit - lead.utf8.count - untrusted.utf8.count - 1,
+            let part = window(String(result.dropFirst(max(0, offset))), offset: 0, limit: limit - weight(lead) - weight(untrusted) - 2,
                               more: { "More of this output: call again with the same reference and offset \(max(0, offset) + $0)." })
             return lead + untrusted + "\n" + (part?.text ?? "")
         }
@@ -207,15 +230,15 @@ enum NativeChatLookBack {
         return best.map { "[place \($0.place)] " + $0.excerpt }.joined(separator: "\n") + "\nRead on from any of these with its place number."
     }
 
-    static func answer(_ source: Source, arguments: [String: NativeJSONValue]) -> String {
+    static func answer(_ source: Source, arguments: [String: NativeJSONValue], limit: Int = callBytes) -> String {
         var offset = 0
         if case .number(let value)? = arguments["offset"], value.isFinite, value >= 0, value < 100_000_000 { offset = Int(value) }
         if case .string(let value)? = arguments["offset"], let number = Int(value.trimmingCharacters(in: .whitespaces)), number >= 0 { offset = number }
         if case .string(let reference)? = arguments["reference"], !reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return original(source, reference: reference, offset: offset)
+            return original(source, reference: reference, offset: offset, limit: limit)
         }
-        if case .number(let place)? = arguments["place"], place.isFinite, place >= 1, place < 1_000_000 { return read(source, from: Int(place), offset: offset) }
-        if case .string(let place)? = arguments["place"], let number = Int(place.trimmingCharacters(in: .whitespaces)) { return read(source, from: number, offset: offset) }
+        if case .number(let place)? = arguments["place"], place.isFinite, place >= 1, place < 1_000_000 { return read(source, from: Int(place), offset: offset, limit: limit) }
+        if case .string(let place)? = arguments["place"], let number = Int(place.trimmingCharacters(in: .whitespaces)) { return read(source, from: number, offset: offset, limit: limit) }
         if case .string(let text)? = arguments["search"] { return search(source, for: text) }
         return notFound
     }
@@ -228,14 +251,15 @@ enum NativeChatLookBack {
             confirmation: .none, isAvailable: available,
             execute: { arguments in
                 guard let source = await source() else { return reply(notFound) }
-                let found = cut(answer(source, arguments: arguments), bytes: callBytes)
+                let left = allowance.left(of: turnBytes)
+                guard left >= leastBytes else { return reply(spent) }
+                let found = cut(answer(source, arguments: arguments, limit: min(callBytes, left)), bytes: min(callBytes, left))
                 guard found != notFound else { return reply(notFound) }
-                let allowed = allowance.take(found.utf8.count, limit: turnBytes)
-                guard allowed > 0 else { return reply(spent) }
-                return reply(allowed < found.utf8.count ? cut(found, bytes: allowed) : found)
+                allowance.take(weight(found))
+                return reply(found)
             })
         definition.effect = .read
-        definition.resultByteBudget = callBytes + 1_024
+        definition.resultByteBudget = callBytes + weight(heading) + 256
         return definition
     }
 }
