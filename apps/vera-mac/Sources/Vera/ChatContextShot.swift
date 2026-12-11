@@ -36,7 +36,7 @@ enum ChatContextShot {
         let reading = ChatContextReading(made.budget.choosing(made.chosen), chosen: made.chosen)
         let root = VStack(alignment: .trailing, spacing: 10) {
             Spacer(minLength: 0)
-            ChatContextPanel(reading: reading, still: true, onChoose: { _ in })
+            ChatContextPanel(reading: reading, still: true, onChoose: { _ in }, onCompact: {})
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
                 .padding(.trailing, 34)

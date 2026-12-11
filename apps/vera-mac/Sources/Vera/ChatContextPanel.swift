@@ -49,6 +49,7 @@ struct ChatContextReading: Equatable {
     static let pickerTitle = "Compact at"
     static let pickerLine = "Lower keeps the conversation shorter. Older messages are summarized sooner."
     static let soonLine = "Compacts soon"
+    static let compactNow = "Compact now"
     static let unknownLine = "This model's server doesn't say how much it can hold."
 
     let usedTokens: Int
@@ -151,7 +152,9 @@ struct ChatContextRing: View {
 
 struct ChatContextControl: View {
     let reading: ChatContextReading
+    var status: (text: String, working: Bool)? = nil
     let onChoose: (Int?) -> Void
+    let onCompact: () -> Void
     @State private var showing = false
 
     var body: some View {
@@ -161,7 +164,7 @@ struct ChatContextControl: View {
             .help(reading.soon ? ChatContextReading.soonLine : ChatContextReading.title)
             .accessibilityLabel(reading.ringLabel)
             .popover(isPresented: $showing, arrowEdge: .top) {
-                ChatContextPanel(reading: reading, onChoose: onChoose)
+                ChatContextPanel(reading: reading, status: status, onChoose: onChoose, onCompact: onCompact)
             }
     }
 }
@@ -169,7 +172,9 @@ struct ChatContextControl: View {
 struct ChatContextPanel: View {
     let reading: ChatContextReading
     var still = false
+    var status: (text: String, working: Bool)? = nil
     let onChoose: (Int?) -> Void
+    let onCompact: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -215,9 +220,22 @@ struct ChatContextPanel: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            if reading.soon {
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                Text(ChatContextReading.soonLine).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textPrimary)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            HStack(spacing: 8) {
+                if let status {
+                    Text(status.text).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                } else if reading.soon {
+                    Text(ChatContextReading.soonLine).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                }
+                Spacer(minLength: 12)
+                Button(action: onCompact) {
+                    Text(ChatContextReading.compactNow).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surfaceHover))
+                }
+                .buttonStyle(.plain)
+                .disabled(status?.working == true)
+                .opacity(status?.working == true ? 0.5 : 1)
             }
         }
         .padding(14)

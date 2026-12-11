@@ -80,17 +80,20 @@ enum ChatContextSelftest {
         let second = Conversation(id: "second", title: "Second", messages: [], updatedAt: Date())
         store.conversations += [first, second]
         let made = ChatContextShot.budget("context-panel-soon").budget
-        store.noteChatBudget(made, conversation: "first")
+        store.noteChatBudget(made, conversationID: "first")
         store.selectedID = "first"
         try require(store.contextReading?.usedTokens == made.used / 3 && store.contextReading?.soon == true, "a chat shows its own latest measurement")
         store.selectedID = "second"
         try require(store.contextReading == nil, "switching chats never shows another chat's numbers")
         if let thread = store.veraThreadID {
-            store.noteChatBudget(made, conversation: thread)
+            store.noteChatBudget(made, conversationID: thread)
             store.selectedID = thread
             try require(store.contextReading == nil && store.chatBudgets[thread] == nil, "the companion conversation gets no ring and no panel")
         }
         store.selectedID = "first"
+        store.chatCheckpoints["first"] = NativeChatCheckpoint(conversationID: "first", lastMessageID: UUID(), summary: "Earlier talk.", createdAt: Date().addingTimeInterval(5))
+        try require(store.contextReading == nil, "once older messages are summarized the old measurement is no longer shown")
+        store.chatCheckpoints["first"] = nil
         store.compactAt = 64_000
         try require(store.contextReading?.chosen == 64_000, "a choice is carried into the reading")
         try require(store.contextReading?.soon == false && store.contextReading?.showsRing == false, "raising the point takes effect on the chat's reading at once")

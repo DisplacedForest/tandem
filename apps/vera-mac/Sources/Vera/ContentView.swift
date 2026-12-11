@@ -462,7 +462,9 @@ struct ChatPane: View {
     private func transcriptRows(_ convo: Conversation) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(convo.messages.filter { TranscriptVisibility.shows($0, in: convo) || store.scheduleRunWorking($0) }) { msg in
+                let visible = convo.messages.filter { TranscriptVisibility.shows($0, in: convo) || store.scheduleRunWorking($0) }
+                let summaryAnchor = store.summaryAnchor(in: convo, visible: visible)
+                ForEach(visible) { msg in
                     let confirmation = store.turnConfirmations[msg.id]
                     let confirmationToken = store.turnConfirmationTokens[msg.id]
                     MessageRow(message: msg, nativeActions: true,
@@ -488,6 +490,13 @@ struct ChatPane: View {
                         TranscriptMarkerRow(marker: marker)
                             .id("\(msg.id.uuidString)-marker")
                     }
+                    if msg.id == summaryAnchor, let checkpoint = store.chatCheckpoint(convo.id) {
+                        ChatSummaryMarkerRow(checkpoint: checkpoint)
+                            .id("\(msg.id.uuidString)-summary")
+                    }
+                }
+                if let status = store.summaryStatus(convo.id) {
+                    ChatSummaryStatusRow(text: status.text, working: status.working)
                 }
                 Color.clear.frame(height: 1).id("bottom")
             }
@@ -1886,7 +1895,9 @@ struct ComposerField: View {
                         return .handled
                     }
                 if let reading = store.contextReading, reading.showsRing {
-                    ChatContextControl(reading: reading) { config.setCompactAt($0, store: store) }
+                    ChatContextControl(reading: reading, status: store.selectedID.flatMap { store.summaryStatus($0) },
+                                       onChoose: { config.setCompactAt($0, store: store) },
+                                       onCompact: { if let id = store.selectedID { _ = store.compactChat(id, keep: nil) } })
                 }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {
                     Button { store.stopAnswer(stoppable) } label: {
