@@ -22,6 +22,17 @@ enum NativeChatCheckpointStore {
             """)
     }
 
+    static let clearedMigration = "nativeChatClearedResultsV52"
+
+    static func migrateCleared(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE native_chat_cleared_results (
+                conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                through_message_id TEXT NOT NULL
+            );
+            """)
+    }
+
     static func checkpoint(_ row: Row) -> NativeChatCheckpoint? {
         guard let last = UUID(uuidString: row["last_message_id"]) else { return nil }
         let created: Double = row["created_at"]
@@ -50,6 +61,26 @@ extension LocalChatRepository {
                     summary = excluded.summary, created_at = excluded.created_at
                 """, arguments: [checkpoint.conversationID, checkpoint.lastMessageID.uuidString, checkpoint.summary,
                                  checkpoint.createdAt.timeIntervalSince1970])
+        }
+    }
+
+    func chatClearedResults() throws -> [String: UUID] {
+        try database.read { db in
+            var found: [String: UUID] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT conversation_id, through_message_id FROM native_chat_cleared_results") {
+                guard let id = UUID(uuidString: row["through_message_id"]) else { continue }
+                found[row["conversation_id"]] = id
+            }
+            return found
+        }
+    }
+
+    func saveChatClearedResults(conversationID: String, through: UUID) throws {
+        try database.write { db in
+            try db.execute(sql: """
+                INSERT INTO native_chat_cleared_results(conversation_id, through_message_id) VALUES (?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET through_message_id = excluded.through_message_id
+                """, arguments: [conversationID, through.uuidString])
         }
     }
 
@@ -154,6 +185,35 @@ enum NativeChatCompactor {
         }
         guard cut > start else { return nil }
         return Plan(summarized: Array(messages[start..<cut]), last: messages[cut - 1].id)
+    }
+
+    static let keptToolResults = 3
+
+    static func clearedResult(_ name: String) -> String {
+        "[The output of \(name) was cleared to save room. Ask for it again if it is needed.]"
+    }
+
+    static func clearThrough(_ messages: [Message], keep: Int = keptToolResults) -> UUID? {
+        var seen = 0
+        for index in messages.indices.reversed() {
+            seen += messages[index].toolActivities.filter { $0.result != nil }.count
+            guard seen >= keep else { continue }
+            let older = messages[..<index]
+            guard older.contains(where: { message in message.toolActivities.contains { $0.result != nil } }) else { return nil }
+            return older.last?.id
+        }
+        return nil
+    }
+
+    static func clearing(_ messages: [Message], through: UUID?) -> [Message] {
+        guard let through, let last = messages.firstIndex(where: { $0.id == through }) else { return messages }
+        var result = messages
+        for index in 0...last {
+            for item in result[index].toolActivities.indices where result[index].toolActivities[item].result != nil {
+                result[index].toolActivities[item].result = clearedResult(result[index].toolActivities[item].name)
+            }
+        }
+        return result
     }
 
     static func rendered(_ history: [NativeChatMessage]) -> String {

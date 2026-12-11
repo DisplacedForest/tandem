@@ -331,6 +331,7 @@ final class ChatStore: ObservableObject {
     @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
+    var chatClearedResults: [String: UUID] = [:]
     @Published var turnConfirmations: [UUID: NativeToolConfirmationRequest] = [:]
     var turnConfirmationTokens: [UUID: UUID] = [:]
     var turnExecutions: [UUID: NativeTurnExecution] = [:]

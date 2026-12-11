@@ -148,6 +148,15 @@ enum NativeChatCompactionSelftest {
                     && request[1].content.contains("Person: Look up 0") && request[1].content.contains("Assistant used notes_lookup")
                     && request[1].content.contains("[result shortened]") && request[1].content.hasSuffix("keep this: the dates"),
                     "the summary request carries the earlier summary, the messages and what to keep")
+        let through = NativeChatCompactor.clearThrough(messages)
+        try require(through == messages[2].id, "the three newest tool results stay, and older ones are marked to clear")
+        let clearedOnce = NativeChatCompactor.clearing(messages, through: through)
+        let results = clearedOnce.flatMap(\.toolActivities).compactMap(\.result)
+        try require(results.prefix(1) == [NativeChatCompactor.clearedResult("notes_lookup")] && results.dropFirst().allSatisfy { $0.hasPrefix("rrr") }
+                    && clearedOnce.map(\.text) == messages.map(\.text) && clearedOnce.flatMap(\.toolActivities).map(\.id) == messages.flatMap(\.toolActivities).map(\.id),
+                    "an older result becomes one line naming the tool, and its call and every message stay")
+        try require(NativeChatCompactor.clearing(clearedOnce, through: through) == clearedOnce && NativeChatCompactor.clearing(messages, through: nil) == messages
+                    && NativeChatCompactor.clearThrough(Array(messages.suffix(5))) == nil, "clearing twice changes nothing, and three or fewer results are left alone")
         try require(NativeChatCompactor.clean("<think>hm</think>\n Kept. ") == "Kept." && NativeChatCompactor.clean(" \n") == nil,
                     "an empty summary is refused")
         try require(NativeChatCompactor.shown("## Next\nSend it.\n# **Files**\n- a.md") == "**Next**\n\nSend it.\n**Files**\n\n- a.md",

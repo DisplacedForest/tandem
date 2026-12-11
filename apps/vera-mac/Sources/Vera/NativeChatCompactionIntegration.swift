@@ -5,6 +5,7 @@ extension ChatStore {
     func loadChatCheckpoints() {
         guard let local = repository as? LocalChatRepository else { return }
         chatCheckpoints = (try? local.chatCheckpoints()) ?? [:]
+        chatClearedResults = (try? local.chatClearedResults()) ?? [:]
     }
 
     func chatCheckpoint(_ conversationID: String) -> NativeChatCheckpoint? {
@@ -24,12 +25,25 @@ extension ChatStore {
     }
 
     func summarizedRequest(_ messages: [Message], conversationID: String) -> (messages: [Message], summary: String?) {
-        guard let checkpoint = chatCheckpoint(conversationID) else { return (messages, nil) }
-        guard let tail = NativeChatCompactor.tail(after: checkpoint, in: messages) else {
+        guard !isVeraThread(conversationID) else { return (messages, nil) }
+        let cleared = NativeChatCompactor.clearing(messages, through: chatClearedResults[conversationID])
+        guard let checkpoint = chatCheckpoint(conversationID) else { return (cleared, nil) }
+        guard let tail = NativeChatCompactor.tail(after: checkpoint, in: cleared) else {
             dropChatCheckpoint(conversationID)
-            return (messages, nil)
+            return (cleared, nil)
         }
         return (tail, checkpoint.summary)
+    }
+
+    @discardableResult
+    func clearOldToolResults(_ messages: [Message], conversationID: String) -> Bool {
+        guard !isVeraThread(conversationID), let through = NativeChatCompactor.clearThrough(messages),
+              through != chatClearedResults[conversationID] else { return false }
+        if let held = chatClearedResults[conversationID], let old = messages.firstIndex(where: { $0.id == held }),
+           let new = messages.firstIndex(where: { $0.id == through }), new <= old { return false }
+        chatClearedResults[conversationID] = through
+        try? (repository as? LocalChatRepository)?.saveChatClearedResults(conversationID: conversationID, through: through)
+        return true
     }
 
     func settledMessages(_ conversation: Conversation) -> [Message] {
