@@ -6,12 +6,9 @@ enum NativeToolResultBudget {
 
     static let roomPercent = 75
     static let leastShare = 16
-    static let imageBytes = 4_096
 
     static func promptRoom(_ contextTokens: Int, _ outputTokens: Int?) -> Int {
-        let policy = NativeResourcePolicy(contextTokens: contextTokens, outputTokens: outputTokens, reasoning: false)
-        guard let outputTokens, outputTokens > 0 else { return policy.promptBytes }
-        return max(1, min(policy.promptBytes, (contextTokens - outputTokens) * NativeResourcePolicy.charactersPerToken))
+        NativeChatBudget.room(contextTokens, outputTokens)
     }
 
     static func sized(contextTokens: Int?, outputTokens: Int? = nil, used: Int) -> Int {
@@ -21,17 +18,13 @@ enum NativeToolResultBudget {
     }
 
     static func size(_ history: [NativeChatMessage]) -> Int {
-        history.reduce(0) { total, message in
-            total + message.content.utf8.count + message.images.count * imageBytes
-                + message.toolCalls.reduce(0) { $0 + $1.name.utf8.count + $1.arguments.utf8.count }
-        }
+        NativeChatBudget.cost(history)
     }
 
-    static func fitted(_ history: [NativeChatMessage], contextTokens: Int?, outputTokens: Int? = nil, beside: Int = 0) -> [NativeChatMessage] {
-        guard let contextTokens, contextTokens > 0 else { return history }
-        let room = promptRoom(contextTokens, outputTokens)
+    static func fitted(_ history: [NativeChatMessage], budget: NativeChatBudget) -> [NativeChatMessage] {
+        guard let room = budget.room else { return history }
         var result = history
-        var total = size(result) + beside
+        var total = budget.used
         for index in result.indices where total > room && result[index].role == "tool" && result[index].content.utf8.count > defaultBytes {
             let message = result[index]
             let value = (try? NativeJSONValue.piRead(Data(message.content.utf8), maximumBytes: NativeMCPSDKConnection.responseBytes)) ?? .string(message.content)

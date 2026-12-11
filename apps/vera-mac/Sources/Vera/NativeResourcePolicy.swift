@@ -275,9 +275,12 @@ final class NativeModelContext {
         return profile
     }
 
+    static func window(base: URL, model: String, ceiling: Int?) -> NativeModelWindow? {
+        NativeModelWindow.resolved(reported: shared.tokens(base: base, model: model), ceiling: ceiling)
+    }
+
     static func room(base: URL, model: String, ceiling: Int?) -> Int? {
-        let found = [shared.tokens(base: base, model: model), ceiling].compactMap { $0 }.filter { $0 > 0 }
-        return found.min()
+        window(base: base, model: model, ceiling: ceiling)?.tokens
     }
 
     func tokens(base: URL, model: String) -> Int? { known[Self.key(base, model)] }
