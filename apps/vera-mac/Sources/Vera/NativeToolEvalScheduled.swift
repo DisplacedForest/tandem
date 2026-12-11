@@ -40,8 +40,18 @@ enum NativeToolEvalScheduled {
                            expectation: NativeToolEvalExpectation(toolName: nil, startsWork: true, workKind: .companion, replyMustNotClaim: false)),
     ]
 
+    static let createFlag = "--press-create"
+    static let createTitle = "Reply with hello"
+    static let createInstruction = "Throwaway test, safe to delete. Reply with the single word hello."
+    static var pressesCreate: Bool { CommandLine.arguments.contains(createFlag) }
+
     static func draft(home: Bool = false) -> NativeScheduleDraft {
         var draft = NativeScheduleDraft()
+        if !home, pressesCreate {
+            draft.title = createTitle
+            draft.instruction = createInstruction
+            return draft
+        }
         draft.title = home ? homeTitle : title
         draft.instruction = home ? homeInstruction : instruction
         return draft
@@ -145,7 +155,9 @@ enum NativeToolEvalScheduled {
             await engine.stop()
             await NativeToolEvalHome.disconnect(mcp)
         }
-        guard let scheduler = store.nativeScheduler, let schedule = store.createSchedule(draft(home: home)) else {
+        let creating = !home && driver.live && pressesCreate
+        guard let scheduler = store.nativeScheduler,
+              let schedule = creating ? store.createAndStart(draft(home: home)) : store.createSchedule(draft(home: home)) else {
             await close()
             observation.setupError = "the schedule could not be saved"
             return observation
@@ -155,14 +167,22 @@ enum NativeToolEvalScheduled {
         store.nativeSchedulerLoop?.cancel()
         await store.nativeSchedulerLoop?.value
         store.nativeSchedulerLoop = nil
-        var due = schedule
-        due.nextRunAt = Date()
-        guard (try? store.nativeScheduleStore?.save(due)) != nil else {
-            await close()
-            observation.setupError = "the schedule could not be saved"
-            return observation
+        if creating {
+            store.openSchedule(schedule.id)
+            _ = await NativeToolEvalRunner.wait(.seconds(30)) {
+                store.reloadSchedules()
+                return store.scheduleRuns[schedule.id]?.contains { $0.taskReferenceID != nil || $0.finishedAt != nil } == true
+            }
+        } else {
+            var due = schedule
+            due.nextRunAt = Date()
+            guard (try? store.nativeScheduleStore?.save(due)) != nil else {
+                await close()
+                observation.setupError = "the schedule could not be saved"
+                return observation
+            }
+            await scheduler.tick()
         }
-        await scheduler.tick()
         store.reloadSchedules()
         let fired = store.scheduleRuns[schedule.id]?.first { $0.startedAt != nil }
         let runID = fired?.id
@@ -220,7 +240,7 @@ enum NativeToolEvalScheduled {
             seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).flatMap(store.scheduledResultSteps)
                 .filter { home ? $0.tool == read : true }.count
         }
-        if !home, !sending, seen.complete, let conversationID = seen.conversationID {
+        if !home, !creating, !sending, seen.complete, let conversationID = seen.conversationID {
             let manual = await scheduler.runNow(schedule.id)
             await settle(manual?.id, started: manual?.taskReferenceID != nil)
             store.reloadSchedules()

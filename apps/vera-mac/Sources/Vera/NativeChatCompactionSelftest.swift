@@ -299,12 +299,13 @@ enum NativeChatCompactionSelftest {
         try harness.repository.saveChatCheckpoint(NativeChatCheckpoint(conversationID: harness.threadID, lastMessageID: last.id, summary: "FORCED", createdAt: Date()))
         harness.store.loadChatCheckpoints()
         guard let conversation = harness.store.conversations.first(where: { $0.id == harness.threadID }) else { throw NativeTaskFixture.Failure.assertion("the companion conversation is open") }
-        try require(harness.store.chatCheckpoint(harness.threadID) == nil && harness.store.summaryAnchor(in: conversation, visible: conversation.messages) == nil,
+        try require(harness.store.summaryAnchor(in: conversation, visible: conversation.messages) == nil && harness.store.summaryStatus(harness.threadID) == nil,
                     "the companion conversation never shows the line")
         try await say(harness, second, in: harness.threadID)
         guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the companion message is sent") }
-        try require(!sent.messages.contains { $0.content.contains("FORCED") } && sent.messages.contains { $0.content.contains(first) },
-                    "and its requests are built from the messages, with no summary")
+        try require(sent.messages.contains { $0.content == NativeChatCompactor.summaryMessage(NativeCompanionCompaction.summary("FORCED")).content }
+                    && !sent.messages.contains { $0.role == "user" && $0.content.contains(first) },
+                    "and its next request carries the saved summary, told to stay unmentioned, in place of the summarized messages")
     }
 
     nonisolated static let lookupName = "records_lookup"

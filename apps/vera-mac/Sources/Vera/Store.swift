@@ -3021,10 +3021,8 @@ final class ChatStore: ObservableObject {
                     }
                     setTurnStatus("Thinking…", turn: turn)
                 }
-                if !companionThread {
-                    await settleChatWindow(nativeConfig, transport: nativeTransport)
-                    try await ensureTurnCurrent(turn)
-                }
+                await settleChatWindow(nativeConfig, transport: nativeTransport)
+                try await ensureTurnCurrent(turn)
                 var turnMessages = turn.history.map(\.message)
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {
                     turnMessages[current].routeNote = conversations[location.conversation].messages[userIndex].routeNote
