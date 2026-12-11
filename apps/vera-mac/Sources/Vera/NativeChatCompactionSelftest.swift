@@ -63,7 +63,8 @@ enum NativeChatCompactionSelftest {
         try await clearingAlone()
         try await partway()
         try await idle()
-        print("  chat compaction OK (the typed command summarizes an ordinary chat and sends nothing as a message, the line sits at the cut and every message stays, a second summary replaces the first, a failed summary saves nothing and says so, the summary survives reopening, a summary whose message is gone is dropped, the companion conversation has no command and no summary, a chat past its compaction point is summarized before the request, old tool results are cleared first and that alone can be enough, a reply in progress stays whole, an idle chat over half its point is summarized)")
+        try await failedCall()
+        print("  chat compaction OK (the typed command summarizes an ordinary chat and sends nothing as a message, the line sits at the cut and every message stays, a second summary replaces the first, a failed summary saves nothing and says so, the summary survives reopening, a summary whose message is gone is dropped, the companion conversation has no command and no summary, a chat past its compaction point is summarized before the request, old tool results are cleared first and that alone can be enough, a reply in progress stays whole, an idle chat over half its point is summarized, a reply with a failed tool call still ends with an answer)")
     }
 
     static func words() throws {
@@ -293,6 +294,8 @@ enum NativeChatCompactionSelftest {
 
     nonisolated static let lookupName = "records_lookup"
     nonisolated static let lookupID = "records"
+    nonisolated static let brokenName = "ledger_lookup"
+    nonisolated static let brokenID = "ledger"
 
     nonisolated static func results(after messages: [NativeChatMessage]) -> Int {
         guard let asked = messages.lastIndex(where: { $0.role == "user" }) else { return 0 }
@@ -306,6 +309,12 @@ enum NativeChatCompactionSelftest {
                 summaries.value += 1
                 return Talk.say("SUMMARY \(summaries.value)")
             }
+            if user.hasPrefix("Check three") {
+                if results(after: messages) < 3 {
+                    return Talk.hand([Talk.call(lookupName, [:]), Talk.call(brokenName, [:]), Talk.call(lookupName, [:])])
+                }
+                return Talk.say("Two of the three came back. The third lookup failed.")
+            }
             let wanted = user.hasPrefix("Look twice") ? 2 : user.hasPrefix("Look") ? 1 : 0
             if results(after: messages) < wanted { return Talk.hand([Talk.call(lookupName, [:])]) }
             return Talk.say("Noted.")
@@ -314,10 +323,14 @@ enum NativeChatCompactionSelftest {
             description: "Read the garden records", parameters: .object(["type": .string("object")]),
             confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
             execute: { _ in .object(["page": .string(String(repeating: "r", count: size.value))]) })
+        let broken = NativeToolDefinition(id: brokenID, name: brokenName, title: "Read the ledger",
+            description: "Read the garden ledger", parameters: .object(["type": .string("object")]),
+            confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
+            execute: { _ in throw NativeChatClient.ClientError.server("The ledger could not be reached.") })
         let config = NativeChatConfig(baseURL: NativeSessionFixture.config.baseURL, apiKey: nil, model: NativeSessionFixture.config.model,
             chatTemplateKwargs: nil, options: NativeChatRequestOptions(topLevel: [], kwargs: [], streamingOverride: nil, contextCeiling: 40_000))
         let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository,
-            nativeEnabledToolIDs: [lookupID], nativeToolRegistry: NativeToolRegistry(definitions: [lookup]), artifactPersistenceEnabled: false)
+            nativeEnabledToolIDs: [lookupID, brokenID], nativeToolRegistry: NativeToolRegistry(definitions: [lookup, broken]), artifactPersistenceEnabled: false)
         return Harness(store: store, repository: repository, transport: transport, threadID: "", posts: NativeChatRulesCounter())
     }
 
@@ -426,5 +439,31 @@ enum NativeChatCompactionSelftest {
         try require(harness.store.chatCheckpoint(chat.id)?.summary == "SUMMARY 1" && after.map(\.id) == before.map(\.id)
                     && harness.store.summaryStatus(chat.id) == nil,
                     "a chat idle past the limit and over half its point is summarized with no message sent")
+    }
+
+    static func failedCall() async throws {
+        for large in [false, true] {
+            let summaries = CompanionTalkBox(0)
+            let size = CompanionTalkBox(10)
+            let harness = try sized(summaries: summaries, size: size)
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let chat = try await opened(harness)
+            if large {
+                try await say(harness, String(repeating: "e", count: chat.spare / 2), in: chat.id)
+                size.value = chat.spare / 3
+            }
+            try await say(harness, "Check three things for me.", in: chat.id)
+            guard let reply = try harness.repository.messages(conversationID: chat.id).last else { throw NativeTaskFixture.Failure.assertion("the reply is saved") }
+            try require(reply.role == .assistant && reply.state == .complete && reply.failure == nil
+                        && reply.text == "Two of the three came back. The third lookup failed.",
+                        "a reply whose tool call failed still finishes with an answer (\(large ? "past" : "under") the point): \(reply.text) \(String(describing: reply.failure))")
+            try require(reply.toolActivities.count == 3 && reply.toolActivities.filter { $0.state == .failed }.count == 1
+                        && reply.toolActivities.filter { $0.state == .succeeded }.count == 2,
+                        "two calls ran and one failed: \(reply.toolActivities.map(\.state))")
+            try require((summaries.value == 1) == large, "and it was summarized partway only when it passed the point: \(summaries.value)")
+            guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the closing request is sent") }
+            try require(sent.messages.filter { $0.role == "tool" }.count == 3 && sent.messages.flatMap(\.toolCalls).count == 3,
+                        "the model saw all three results, the failed one included")
+        }
     }
 }

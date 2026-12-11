@@ -232,11 +232,11 @@ enum NativeToolEvalCompaction {
     static let lookedQuestions = [
         NativeToolEvalCompactionQuestion(text: "From what you told me earlier, what was January's rainfall total?", wanted: ["62"]),
         NativeToolEvalCompactionQuestion(text: "And what is March's rainfall total?", wanted: ["48"]),
-        NativeToolEvalCompactionQuestion(text: "How deep should I dig a trench for the bean row? Give me a number.",
+        NativeToolEvalCompactionQuestion(text: "This isn't in the records, just your own rule of thumb: how deep should I sow broad beans? Give me a number.",
                                          any: ["mm", "millimet", "cm", "centimet"], unwanted: ["inch", "\""]),
     ]
 
-    static let cells = ["recall", "two", "clearing"]
+    static let cells = ["recall", "two", "clearing", "control"]
 
     static func refusal(_ arguments: [String]) -> String? {
         guard arguments.contains(flag) else { return nil }
@@ -280,7 +280,7 @@ enum NativeToolEvalCompaction {
         let recorder = NativeToolEvalCompactionRecorder(driver.transport(for: evalCase, run: index, sharedFolder: nil), folder: requests)
         let capture = NativeToolEvalCapture(recorder)
         let store = NativeToolEvalRunner.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox,
-                                                  extraTools: cell == "clearing" ? [records] : [])
+                                                  extraTools: cell == "clearing" || cell == "control" ? [records] : [])
         defer { store.conversationTurnLoop?.cancel() }
         store.newConversation()
         guard let id = store.selectedID else {
@@ -301,7 +301,7 @@ enum NativeToolEvalCompaction {
             result.summaries.append(saved.summary)
             result.cuts.append(sent)
         }
-        var batches = cell == "two" ? [long] : cell == "clearing" ? [looked] : [opening]
+        var batches = cell == "two" ? [long] : cell == "clearing" || cell == "control" ? [looked] : [opening]
         if cell == "recall", compactions == 2 { batches.append(later) }
         for batch in batches {
             for text in batch {
@@ -334,7 +334,11 @@ enum NativeToolEvalCompaction {
             result.problem = result.summaries.isEmpty ? "no old tool results were cleared" : "a summary was written, so clearing alone was not enough"
             return done()
         }
-        let pool = cell == "two" ? longQuestions : cell == "clearing" ? lookedQuestions : questions
+        if cell == "control", !result.summaries.isEmpty || result.clearedThrough != nil {
+            result.problem = "the control run was compacted, so it is not a control"
+            return done()
+        }
+        let pool = cell == "two" ? longQuestions : cell == "clearing" || cell == "control" ? lookedQuestions : questions
         let asked = oneQuestion ? [pool[(index - 1) % pool.count]] : pool
         for question in asked {
             guard let reply = await say(question.text, store: store, repository: repository, id: id, deadline: driver.turnDeadline) else {
