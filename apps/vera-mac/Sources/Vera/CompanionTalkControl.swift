@@ -337,7 +337,8 @@ enum CompanionTalkCopy {
 
     static let couldNotStart = "it couldn't start"
     static let reasons = ["input_limit": "what it was given was too large",
-                          "request_conflict": "it couldn't be picked up again safely"]
+                          "request_conflict": "it couldn't be picked up again safely",
+                          NativeCompanionPromise.nothingDoneReason: "it ended before anything was looked up or changed"]
 
     static let modelSentences: [String] = [couldNotStart, lead, tail, guide, approvalNote, otherWork, stopDescription, answerDescription, stopTitle, answerTitle,
                                            notTyped, notFirst, notCurrent, unknownItem, invalid, notGoing, alreadyStopping, unclear, startedAfter, alreadyFinished, alreadyEnded, stopped,

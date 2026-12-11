@@ -10,6 +10,7 @@ enum NativeScheduledRunShot {
         ["n": 1, "title": "Service notices", "url": "https://example.org/water/notices"],
         ["n": 2, "title": "Water quality report", "url": "https://example.org/water/quality"],
     ]
+    static let promised = "I'll read the district's notices page and its latest quality report, then tell you whether the tap water is fine for today's top-off."
     static let askingInstruction = "Check the water district's notices for chloramine or pH changes before I top off the aquarium, and email the reef club if anything changed."
     static let prompt = CompanionSavedText.marker + " wants to email the reef club."
     static let decision: [String: Any] = [
@@ -33,22 +34,27 @@ enum NativeScheduledRunShot {
         let start = started(view, now: now, calendar: calendar)
         let landed = start.addingTimeInterval(47 * 60)
         let asking = view == "result-ran-asked"
+        let promise = view == "result-ran-promise"
+        let companion = asking || promise
         guard let repository = try? LocalChatRepository(inMemory: true),
               let schedule = try? NativeSchedule(id: "shot-water", owner: .conversation, conversationID: conversationID,
-                                                 workerType: asking ? NativeSchedule.companionWorkerType : "research",
+                                                 workerType: companion ? NativeSchedule.companionWorkerType : "research",
                                                  title: title, instruction: asking ? askingInstruction : instruction, cadence: .daily(minuteOfDay: 5 * 60),
                                                  timeZone: calendar.timeZone, nextRunAt: calendar.date(byAdding: .day, value: 1, to: start)),
               let request = try? schedule.taskRequest() else { return .chat }
         let state: String
         switch view {
         case "result-ran-asked": state = "needs_decision"
-        case "result-ran-failed": state = "failed"
+        case "result-ran-failed", "result-ran-promise": state = "failed"
         default: state = "completed"
         }
         guard let reference = try? OngoingWorkFixture.reference(conversationID: conversationID, title: title,
-                workerType: asking ? "companion" : "research", state: state,
-                result: state == "completed" ? ["kind": "research_report", "query": request.objective, "report": report, "sources": sources] : nil,
+                workerType: companion ? "companion" : "research", state: state,
+                result: promise ? ["kind": "companion_report", "query": request.objective, "report": promised, "summary": promised, "sources": [],
+                                   "shape": NativeCompanionShape.answer]
+                    : state == "completed" ? ["kind": "research_report", "query": request.objective, "report": report, "sources": sources] : nil,
                 decision: asking ? decision : nil,
+                checkpoint: promise ? ["failure_reason": NativeCompanionPromise.nothingDoneReason] : [:],
                 request: request) else { return .chat }
         let scheduleStore = NativeScheduleStore(database: repository.database)
         try? scheduleStore.save(schedule)
@@ -75,8 +81,9 @@ enum NativeScheduledRunShot {
             store.nativeTaskEngine.set(OngoingWorkFixture.engineBase)
             store.nativeTaskReferences = [reference]
         } else if let snapshot = reference.snapshot,
-                  let result = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true, now: landed) {
+                  let result = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true, scheduleChat: true, now: landed) {
             messages.append(result)
+            store.nativeTaskReferences = [reference]
         }
         let conversation = Conversation(id: conversationID, title: title, messages: messages, updatedAt: landed,
                                         originType: ChatStore.scheduleOriginType, originID: schedule.id, titleSource: .user)

@@ -404,6 +404,7 @@ struct NativeScheduleRun: Identifiable, Equatable, Hashable, Sendable {
     var messageID: String?
     var taskReferenceID: String?
     var checkInKey: String?
+    var manual = false
 
     init(id: String = UUID().uuidString.lowercased(), scheduleID: String, scheduledFor: Date, startedAt: Date? = nil,
          finishedAt: Date? = nil, outcome: NativeScheduleOutcome, detail: String = "", conversationID: String? = nil,

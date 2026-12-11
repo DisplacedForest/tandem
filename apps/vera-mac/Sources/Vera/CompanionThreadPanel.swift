@@ -222,7 +222,7 @@ struct CompanionThreadPanel: View {
 
     private func activityRow(_ item: CompanionActivityItem) -> some View {
         let new = CompanionOverviewModel.isNew(item, since: newSince)
-        let line = item.line
+        let line = ChatStore.workLine(item.line, id: item.id, failed: store.nativeTaskStopFailures)
         return Button { navigationError = nil; selectedID = item.id } label: {
             HStack(spacing: 10) {
                 OngoingWorkGlyph(glyph: item.glyph)

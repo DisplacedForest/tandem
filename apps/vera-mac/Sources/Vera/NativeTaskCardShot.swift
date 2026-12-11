@@ -189,9 +189,7 @@ struct NativeTaskCardShotSurface: View {
         case "task-card-not-finished":
             result.workerType = "companion"
             result.status = .failed
-            result.milestone = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: "Search the web", outcome: "not done",
-                                                                                          reason: NativeToolRepair.notCorrected)])
-            result.answer = "From the two pages I'd already read, mineral wool costs a little more than fiberglass batts and handles damp better, and rigid foam board is the dearest but the thinnest for the same warmth.\n\nI couldn't look up this month's prices, so the costs above are from those pages and may be out of date."
+            result.milestone = NativeTaskProjection.couldNotFinish
             result.canCancel = false
         default: break
         }

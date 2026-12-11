@@ -107,7 +107,7 @@ struct ChatSummaryMarkerRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(NativeChatCompactor.marker)
             if open {
-                ProseMarkdown(text: checkpoint.summary)
+                ProseMarkdown(text: NativeChatCompactor.shown(checkpoint.summary))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)

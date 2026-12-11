@@ -24,6 +24,7 @@ enum SavedRunShot {
     static let opensFlag = "--opens"
     static let newFlag = "--new"
     static let unselectedFlag = "--nothing-selected"
+    static let stopRefusedFlag = "--stop-refused"
     static let stepsShown = ["summary": 1, "list": 2]
     static let copyName = "saved.sqlite"
 
@@ -50,6 +51,7 @@ enum SavedRunShot {
         var unselected = false
         var downloads = false
         var summaryOpen = false
+        var stopRefused = false
     }
 
     struct Saved {
@@ -210,7 +212,8 @@ enum SavedRunShot {
         return Request(view: view, stores: sources, conversation: conversation, pane: !arguments.contains(noPaneFlag), steps: steps, height: height,
                        schedule: NativeToolEval.value(scheduleFlag, in: arguments), opens: opens, new: arguments.contains(newFlag),
                        unselected: arguments.contains(unselectedFlag),
-                       downloads: arguments.contains(downloadsFlag), summaryOpen: arguments.contains(summaryOpenFlag))
+                       downloads: arguments.contains(downloadsFlag), summaryOpen: arguments.contains(summaryOpenFlag),
+                       stopRefused: arguments.contains(stopRefusedFlag))
     }
 
     static func render(view: String, to path: String, appearance: String, arguments: [String] = CommandLine.arguments) -> Never {
@@ -381,7 +384,7 @@ enum SavedRunShot {
             let items = references.map { OngoingWork.item($0) }
             let rows = VStack(alignment: .leading, spacing: 10) {
                 ForEach(items) { item in
-                    OngoingWorkCard(item: item, onStop: item.stopTitle == nil ? nil : {}, action: {})
+                    OngoingWorkCard(item: item, onStop: item.stopTitle == nil ? nil : {}, stopFailed: request.stopRefused, action: {})
                 }
             }
             .padding(20)
@@ -428,6 +431,9 @@ enum SavedRunShot {
             store.section = .vera
         }
         store.selectedID = saved.id
+        if request.stopRefused {
+            store.nativeTaskStopFailures = Set(references.map { $0.id.uuidString })
+        }
         if let document {
             store.openWorkDocument = OpenWorkDocument(referenceID: document.id, artifact: nil, conversationID: saved.id)
         }

@@ -21,6 +21,10 @@ enum NativeTaskDisplaySelfTest {
                    "Case, spacing and a closing period still count as a repeat")
         try expect(!NativeTaskCardView.repeatsStatus("Reading the planting calendar.", status: "Working on it"),
                    "A different body line stays")
+        try expect(NativeTaskCardView.repeatsStatus(NativeTaskProjection.couldNotFinish, status: NativeTaskCardPresentation.Status.failed.title)
+                   && !NativeTaskCardView.repeatsStatus("Research couldn't finish. The gathered sources are saved.", status: NativeTaskCardPresentation.Status.failed.title)
+                   && !NativeTaskCardView.repeatsStatus(NativeTaskProjection.couldNotFinish, status: "Working on it"),
+                   "A failed card says it couldn't finish once, and a line that adds something stays")
         try expect(card.stopTitle == "Stop research", "A running research card's stop pill keeps its words")
         let encoded = try JSONEncoder().encode(envelope)
         let reopened = try JSONDecoder().decode(NativeMessageEnvelope.self, from: encoded)

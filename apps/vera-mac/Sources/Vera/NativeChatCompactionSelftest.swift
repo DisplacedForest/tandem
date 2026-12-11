@@ -150,6 +150,8 @@ enum NativeChatCompactionSelftest {
                     "the summary request carries the earlier summary, the messages and what to keep")
         try require(NativeChatCompactor.clean("<think>hm</think>\n Kept. ") == "Kept." && NativeChatCompactor.clean(" \n") == nil,
                     "an empty summary is refused")
+        try require(NativeChatCompactor.shown("## Next\nSend it.\n# **Files**\n- a.md") == "**Next**\nSend it.\n**Files**\n- a.md",
+                    "headings in a summary are shown as bold lines")
     }
 
     static func command() async throws {

@@ -202,6 +202,16 @@ enum NativeChatCompactor {
         return result
     }
 
+    static func shown(_ summary: String) -> String {
+        summary.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let trimmed = line.drop { $0 == " " }
+            guard trimmed.hasPrefix("#") else { return String(line) }
+            let title = trimmed.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+            return title.isEmpty ? "" : "**" + title + "**"
+        }.joined(separator: "\n")
+    }
+
     static func clean(_ raw: String) -> String? {
         var text = raw
         while let open = text.range(of: "<think>"), let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {

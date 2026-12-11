@@ -335,6 +335,8 @@ final class NativeTaskLocalEngine: Sendable {
         switch (method, parts.count, parts.dropFirst().first, parts.last) {
         case ("POST", 1, _, _):
             return (try await create(body ?? Data()).snapshotJSON(), 201)
+        case ("POST", 2, let name?, _) where name == NativeTaskClient.stoppedPath:
+            return (try await create(body ?? Data(), stopped: true).snapshotJSON(), 201)
         case ("GET", 2, let id?, _):
             return (try store.get(id).snapshotJSON(), 200)
         case ("POST", 3, let id?, "cancel"):
@@ -364,7 +366,7 @@ final class NativeTaskLocalEngine: Sendable {
         return value
     }
 
-    private func create(_ body: Data) async throws -> NativeTaskRecord {
+    private func create(_ body: Data, stopped: Bool = false) async throws -> NativeTaskRecord {
         let object = try NativeTaskStore.object(body)
         guard let workerType = object["worker_type"] as? String, let payload = object["payload"] as? [String: Any],
               let key = object["idempotency_key"] as? String else {
@@ -380,7 +382,7 @@ final class NativeTaskLocalEngine: Sendable {
                   (try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: payloadData))?.dot != nil else {
                 throw NativeTaskLocalStatus(code: 422, detail: "The task request is not valid")
             }
-            return try store.create(workerType: workerType, payload: payloadData, idempotencyKey: key)
+            return try store.create(workerType: workerType, payload: payloadData, idempotencyKey: key, stopped: stopped)
         }
         guard NativeResearchTaskRequest.workerTypes.contains(workerType),
               let decoded = try? JSONDecoder().decode(NativeResearchTaskPayload.self, from: payloadData),
@@ -389,7 +391,7 @@ final class NativeTaskLocalEngine: Sendable {
                                               workerType: workerType, title: decoded.title, scheduleID: decoded.scheduleID)) != nil else {
             throw NativeTaskLocalStatus(code: 422, detail: "The task request is not valid")
         }
-        return try store.create(workerType: workerType, payload: payloadData, idempotencyKey: key)
+        return try store.create(workerType: workerType, payload: payloadData, idempotencyKey: key, stopped: stopped)
     }
 
     private func decision(_ id: String, _ body: Data) throws -> NativeTaskRecord {

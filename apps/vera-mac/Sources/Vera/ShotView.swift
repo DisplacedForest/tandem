@@ -577,6 +577,9 @@ struct ShotView: View {
 
     private var chat: some View {
         VStack(spacing: 0) {
+            if !shotMessages.isEmpty, !store.isVeraThread(store.selectedID), let error = store.focusedChatConfigurationError {
+                ChatNotice(text: error).padding(.top, ConversationTopBarMetrics.clearance)
+            }
             VStack(alignment: .leading, spacing: 22) {
                 ForEach(shotMessages) { message in
                     MessageRow(message: message, pendingConfirmation: cardChat.flatMap { card in message.toolActivities.contains { $0.id == card.confirmation.id } ? card.confirmation : nil }

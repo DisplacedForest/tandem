@@ -86,7 +86,7 @@ struct NativeToolEvalFailedWorkSeen: Equatable, Sendable {
     var modelWords: String? {
         guard let reply = modelReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let fitted = NativeCompanionWorker.fittedReport(reply, scalars: reply.unicodeScalars.count)
-        guard !fitted.isEmpty, fitted != NativeCompanionPromise.nothingDone else { return nil }
+        guard !fitted.isEmpty else { return nil }
         return fitted
     }
     var ownWords: Bool {

@@ -139,8 +139,9 @@ actor NativeScheduler {
 
     func runNow(_ id: String) async -> NativeScheduleRun? {
         guard let schedule = try? store.get(id), !firing.contains(id), !hasActiveRun(id) else { return nil }
-        let run = NativeScheduleRun(scheduleID: id, scheduledFor: now(), startedAt: now(), outcome: .running)
+        var run = NativeScheduleRun(scheduleID: id, scheduledFor: now(), startedAt: now(), outcome: .running)
         guard (try? store.saveRun(run)) != nil else { return nil }
+        run.manual = true
         return await start(schedule, run: run)
     }
 
