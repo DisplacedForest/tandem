@@ -411,6 +411,12 @@ extension SelfTest {
                         && mixed.hasPrefix(mixedShortened),
                         "An oversized answer that mixes scripts also keeps what the store can hold: \(mixedFitted.count) \(mixedShortened.utf8.count)")
         }
+        let rows = "\"Item\",\"Kind\",\"State\"\n" + (0..<12_000).map { "\"Item \($0)\",\"Supplies\",\"Available\"" }.joined(separator: "\n")
+        let rowsFitted = try NativeCompanionWorker.report(checkpoint, assignment: "Check the reading room hours", text: rows).result!
+        let rowsShortened = try NativeTaskStore.object(rowsFitted)["report"] as? String ?? ""
+        try require(rowsFitted.count <= NativeTaskStore.maximumJSONBytes && rowsFitted.count >= NativeTaskStore.maximumJSONBytes * 9 / 10
+                    && rows.hasPrefix(rowsShortened),
+                    "An oversized answer full of quotes and line breaks fills the saved record too: \(rowsFitted.count)")
     }
 
     private static func companionFinishRelaunch() async throws {

@@ -780,6 +780,13 @@ enum NativeCompanionWorker {
         return body
     }
 
+    static func savedWidth(_ scalar: Unicode.Scalar) -> Int {
+        switch scalar {
+        case "\"", "\\", "/", "\n", "\r", "\t", "\u{08}", "\u{0C}": return 2
+        default: return scalar.value < 0x20 ? 6 : UTF8.width(scalar)
+        }
+    }
+
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
                        notices: [String] = [], usedNoTool: Bool = false, inReply: Bool = false) throws -> NativeTaskStepResult {
@@ -822,7 +829,7 @@ enum NativeCompanionWorker {
                     var dropped = 0
                     for scalar in main.unicodeScalars.reversed() {
                         guard over > 0 else { break }
-                        over -= UTF8.width(scalar)
+                        over -= savedWidth(scalar)
                         dropped += 1
                     }
                     room = max(NativeResourcePolicy.companionShortestReportScalars, room - max(dropped, 1))
