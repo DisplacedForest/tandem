@@ -793,8 +793,8 @@ enum NativeCompanionWorker {
         while true {
             let share = checkpoint.dsh == true || notices.isEmpty ? room : max(room / (2 * notices.count), min(room, NativeResourcePolicy.companionStepScalars))
             let tail = notices.map { fittedReport($0, scalars: share) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
-            let body = tail.isEmpty ? fittedReport(text, scalars: room)
-                : fittedReport(text, scalars: room - tail.unicodeScalars.count - 2) + "\n\n" + tail
+            let main = fittedReport(text, scalars: tail.isEmpty ? room : room - tail.unicodeScalars.count - 2)
+            let body = tail.isEmpty ? main : main + "\n\n" + tail
             let firstParagraph = shown.map(CompanionSavedText.sanitized)
                 ?? body.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#") } ?? body
             let summary = cut(String(firstParagraph.replacingOccurrences(of: "\n", with: " ").prefix(summaryCharacters)), scalars: summaryCharacters)
@@ -818,9 +818,14 @@ enum NativeCompanionWorker {
             if data.count > resultLimit {
                 if checkpoint.dsh == true { throw NativeDSHFailure(code: "report_limit") }
                 if room > NativeResourcePolicy.companionShortestReportScalars {
-                    let each = max(1, body.utf8.count / max(1, body.unicodeScalars.count))
-                    let over = (data.count - resultLimit + each - 1) / each
-                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - over - NativeResourcePolicy.companionShortestReportScalars / 16)
+                    var over = data.count - resultLimit + NativeResourcePolicy.companionShortestReportScalars / 16
+                    var dropped = 0
+                    for scalar in main.unicodeScalars.reversed() {
+                        guard over > 0 else { break }
+                        over -= UTF8.width(scalar)
+                        dropped += 1
+                    }
+                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - max(dropped, 1))
                     continue
                 }
                 if !lean {

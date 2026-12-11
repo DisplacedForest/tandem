@@ -403,6 +403,14 @@ extension SelfTest {
         try require(wideFitted.count <= NativeTaskStore.maximumJSONBytes && wideShortened.utf8.count >= NativeTaskStore.maximumJSONBytes * 9 / 10
                     && wideHuge.hasPrefix(wideShortened),
                     "The same holds for an oversized answer that takes three bytes a character: \(wideFitted.count) \(wideShortened.utf8.count)")
+        for mixed in [String(repeating: "abcd\u{8A9E}", count: 50_000),
+                      String(repeating: "a", count: 200_000) + String(repeating: "\u{8A9E}", count: 50_000)] {
+            let mixedFitted = try NativeCompanionWorker.report(checkpoint, assignment: "Check the reading room hours", text: mixed).result!
+            let mixedShortened = try NativeTaskStore.object(mixedFitted)["report"] as? String ?? ""
+            try require(mixedFitted.count <= NativeTaskStore.maximumJSONBytes && mixedShortened.utf8.count >= NativeTaskStore.maximumJSONBytes * 9 / 10
+                        && mixed.hasPrefix(mixedShortened),
+                        "An oversized answer that mixes scripts also keeps what the store can hold: \(mixedFitted.count) \(mixedShortened.utf8.count)")
+        }
     }
 
     private static func companionFinishRelaunch() async throws {
