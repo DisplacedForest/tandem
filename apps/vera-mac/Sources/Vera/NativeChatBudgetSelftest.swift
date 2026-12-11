@@ -96,9 +96,14 @@ enum NativeChatBudgetSelftest {
                     "the window is the smaller of what the model server reports and the ceiling, and says which")
         let whole = NativeChatBudget.measure(messages, window: .reported(131_072), outputTokens: nil)
         try require(whole.compactTokens == 24_000 && whole.compactRoom == 72_000 && !whole.pastCompact, "with no compaction point chosen, a large window compacts at 24,000 tokens")
-        try require(NativeChatBudget.compactDefault(room: 73_728, fixed: 30_000, divisor: 2, most: 24_000, headroom: 6_000) == 16_000
-                    && NativeChatBudget.compactDefault(room: 73_728, fixed: 3_000, divisor: 2, most: 24_000, headroom: 6_000) == 12_288,
-                    "the default point sits at least a fixed margin above the fixed part of the request")
+        try require(NativeChatBudget.compactDefault(room: 3_000_000, fixed: 92_700, divisor: 2, most: 24_000) == 54_900
+                    && NativeChatBudget.compactDefault(room: 3_000_000, fixed: 9_000, divisor: 2, most: 24_000) == 27_000
+                    && NativeChatBudget.compactDefault(room: 3_000_000, fixed: 0, divisor: 2, most: 24_000) == 24_000,
+                    "the default point is the fixed part of the request plus room for the conversation, so a large fixed part never eats that room")
+        try require(NativeChatBudget.compactDefault(room: 73_728, fixed: 30_000, divisor: 2, most: 24_000) == 17_288
+                    && NativeChatBudget.compactDefault(room: 73_728, fixed: 3_000, divisor: 2, most: 24_000) == 12_788
+                    && NativeChatBudget.compactDefault(room: 30_000, fixed: 45_000, divisor: 2, most: 24_000) == 10_000,
+                    "in a small window the conversation gets half of what the fixed part leaves, and the point never passes the room")
         try require(NativeChatBudget.configured("POINT", 32_000, ["POINT": " 16000 "]) == 16_000 && NativeChatBudget.configured("POINT", 32_000, [:]) == 32_000
                     && NativeChatBudget.configured("POINT", 32_000, ["POINT": "0"]) == 32_000 && NativeChatBudget.configured("POINT", 2, ["POINT": "half"]) == 2
                     && NativeChatBudget.compactDefault(room: 294_912, divisor: 4, most: 64_000) == 24_576 && NativeChatBudget.compactDefault(room: 294_912, divisor: 2, most: 16_000) == 16_000,

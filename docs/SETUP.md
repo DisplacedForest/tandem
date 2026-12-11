@@ -121,7 +121,7 @@ Recovery distinguishes never-sent messages from requests that might already have
 
 An ordinary chat that gets long is compacted instead of losing its oldest messages. The saved conversation never changes and every message stays on screen. Only what is sent to the model changes.
 
-Before each model request the app compares the request with a compaction point. The point is the smaller of half the room the model's context leaves for input and 24,000 tokens, and never less than 6,000 tokens above the part of the request that is the same every time (the instructions and the tool list). It is worked out from the context size alone, the same way for every model. Past the point, two things happen in order:
+Before each model request the app compares the request with a compaction point. The point is the part of the request that is the same every time (the instructions and the tool list) plus room for the conversation. That room is half of what the model's context leaves for input after the fixed part, capped at 24,000 tokens. So a chat with many connected tools still gets the same room for conversation as one with none. It is worked out from the context size and the request alone, the same way for every model. Past the point, two things happen in order:
 
 1. Old tool results are cleared from what is sent. The three most recent stay word for word and each older one becomes one line naming the tool. If that brings the request under the point, nothing else happens.
 2. Otherwise the model writes one summary of the earlier part of the conversation, and the request becomes the summary plus the recent messages. A line in the conversation, "Earlier messages were summarized.", marks where, and opens to show the summary.
@@ -130,9 +130,8 @@ A chat that has sat idle and is over half its point is compacted the same way, s
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VERA_COMPACT_ROOM_DIVISOR` | `2` | The compaction point is the input room divided by this. |
-| `VERA_COMPACT_MOST_TOKENS` | `24000` | The share of the room is capped at this many tokens. |
-| `VERA_COMPACT_HEADROOM_TOKENS` | `6000` | The compaction point is at least this far above the instructions and the tool list. |
+| `VERA_COMPACT_ROOM_DIVISOR` | `2` | The conversation's room is what the fixed part leaves, divided by this. |
+| `VERA_COMPACT_MOST_TOKENS` | `24000` | The conversation's room is capped at this many tokens. |
 | `VERA_COMPACT_IDLE_SECONDS` | `600` | How long a chat sits idle before it is compacted ahead of time. |
 | `VERA_COMPACT_KEPT_TOOL_RESULTS` | `3` | How many of the most recent tool results stay word for word. |
 
