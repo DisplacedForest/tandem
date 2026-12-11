@@ -72,10 +72,7 @@ final class NativeTaskConfiguration {
     }
 
     func matches(_ binding: NativeTaskProfileBinding) -> Bool {
-        guard let profile = settings().profiles.first(where: { $0.id == binding.profileID }),
-              let url = URL(string: profile.baseURL),
-              (try? NativeTaskEngineIdentity(url)) == binding.provider else { return false }
-        return profile.selectedModel == binding.savedModel
+        NativeSavedProfiles.matches(settings().profiles, binding)
     }
 
     private func key(_ profileID: String) async -> NativeCredentialRead? {

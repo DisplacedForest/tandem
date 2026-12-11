@@ -20,6 +20,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
     var retry = false
     var attempt = "initial"
     var nativeUnavailable: String?
+    var nativeWait: NativeTaskExecutorUnavailable.Cause?
     var failureReason: String?
     var automaticRetryStep: String?
     var note: NativeTaskNote?
@@ -52,6 +53,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
         case messageLeftOut = "message_left_out"
         case nextQuery = "next_query"
         case nativeUnavailable = "native_unavailable"
+        case nativeWait = "native_wait"
         case failureReason = "failure_reason"
         case automaticRetryStep = "automatic_retry_step"
     }
@@ -68,6 +70,7 @@ struct NativeResearchCheckpoint: Codable, Equatable, Sendable {
         retry = try container.decodeIfPresent(Bool.self, forKey: .retry) ?? false
         attempt = try container.decodeIfPresent(String.self, forKey: .attempt) ?? "initial"
         nativeUnavailable = try container.decodeIfPresent(String.self, forKey: .nativeUnavailable)
+        nativeWait = try? container.decodeIfPresent(NativeTaskExecutorUnavailable.Cause.self, forKey: .nativeWait)
         failureReason = try container.decodeIfPresent(String.self, forKey: .failureReason)
         automaticRetryStep = try container.decodeIfPresent(String.self, forKey: .automaticRetryStep)
         note = try? container.decodeIfPresent(NativeTaskNote.self, forKey: .note)
@@ -407,10 +410,11 @@ enum NativeResearchWorker {
         let payload = try JSONDecoder().decode(NativeResearchTaskPayload.self, from: task.payload).reading(checkpoint.messageLeftOut == true ? nil : identity.typed)
         do {
             return try await run(task, payload: payload, checkpoint: &checkpoint, exchange: exchange, search: search, identity: try identity.withCurrentRules())
-        } catch is NativeTaskExecutorUnavailable {
+        } catch let unavailable as NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
+            checkpoint.nativeWait = unavailable.cause
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
-                data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this research."]))
+                data: try NativeTaskStore.canonical(["message": NativeTaskWaiting.parkNote(unavailable, otherwise: "Open Tandem with the saved model profile to continue this research.")]))
         } catch let failure as NativeTaskGenerationFailure {
             if payload.words != nil, NativeAskedRequest.crowded(failure) {
                 checkpoint = NativeResearchCheckpoint()
@@ -500,6 +504,7 @@ enum NativeResearchWorker {
     private static func run(_ task: NativeTaskRecord, payload: NativeResearchTaskPayload, checkpoint: inout NativeResearchCheckpoint,
                             exchange: NativeTaskGenerationExchange, search: NativeResearchSearch, identity: NativeWorkerIdentity) async throws -> NativeTaskStepResult {
         checkpoint.nativeUnavailable = nil
+        checkpoint.nativeWait = nil
         guard let binding = payload.nativeBinding else {
             return .failed(checkpoint: try checkpoint.encoded(), reason: "binding_missing")
         }

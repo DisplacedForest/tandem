@@ -83,6 +83,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
     var pending: NativeCompanionPending?
     var effects: [NativeCompanionEffectNote] = []
     var nativeUnavailable: String?
+    var nativeWait: NativeTaskExecutorUnavailable.Cause?
     var keep: Bool?
     var sources: [NativeTaskSource]?
     var weatherResult: String?
@@ -112,6 +113,7 @@ struct NativeCompanionCheckpoint: Codable, Equatable, Sendable {
         case refused = "instruction_refused"
         case refusals = "refusals_read"
         case nativeUnavailable = "native_unavailable"
+        case nativeWait = "native_wait"
         case threadID = "thread_id"
         case automaticRetryRound = "automatic_retry_round"
     }
@@ -375,6 +377,7 @@ enum NativeCompanionWorker {
         }
         checkpoint.threadID = context.threadID
         checkpoint.nativeUnavailable = nil
+        checkpoint.nativeWait = nil
         if checkpoint.rounds == 0, checkpoint.sources == nil, let carried = dot.carried, !carried.sources.isEmpty {
             checkpoint.sources = carried.sources
         }
@@ -386,10 +389,11 @@ enum NativeCompanionWorker {
             var step = try run.progress(checkpoint)
             step.keepsReply = checkpoint.pending != nil
             return step
-        } catch is NativeTaskExecutorUnavailable {
+        } catch let unavailable as NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
+            checkpoint.nativeWait = unavailable.cause
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
-                data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this work."]))
+                data: try NativeTaskStore.canonical(["message": NativeTaskWaiting.parkNote(unavailable, otherwise: "Open Tandem with the saved model profile to continue this work.")]))
         } catch let failure as NativeTaskGenerationFailure {
             if NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try fail(&checkpoint, code: failure.code, message: NativeTaskWorkerFailures.terminalMessage(failure.code, work: "assignment"))

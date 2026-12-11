@@ -32,6 +32,9 @@ enum WordsShot {
         case "words-limit-cards":
             size = CGSize(width: 760, height: 1000)
             content = AnyView(cards(limitCards(store)))
+        case "words-waiting-card":
+            size = CGSize(width: 760, height: 300)
+            content = AnyView(cards(waitingCard(store)))
         case "words-connection-cards":
             size = CGSize(width: 760, height: 1800)
             content = AnyView(cards(connectionCards(store)))
@@ -250,6 +253,15 @@ enum WordsShot {
             guard let reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: title, workerType: kind, state: "failed",
                                                                     checkpoint: ["failure_reason": reason]) else { return nil }
             return (try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot))?.card
+        }
+    }
+
+    static func waitingCard(_ store: ChatStore) -> [NativeTaskCardPresentation] {
+        guard let binding = try? NativeTaskWaitingSelftest.binding(),
+              let reference = try? NativeTaskWaitingSelftest.parked(["native_unavailable": binding.id, "native_wait": "link_absent"], profile: binding,
+                                                                   conversationID: store.veraThreadID ?? "words-thread") else { return [] }
+        return NativeSavedProfiles.$scoped.withValue(NativeTaskWaitingSelftest.saved) {
+            [(try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot))?.card].compactMap { $0 }
         }
     }
 

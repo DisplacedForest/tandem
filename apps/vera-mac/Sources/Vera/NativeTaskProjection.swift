@@ -103,7 +103,9 @@ enum NativeTaskProjection {
             }
         case .blocked:
             card.status = .queued
-            if snapshot.checkpoint.nativeUnavailable != nil {
+            if NativeTaskWaiting.waits(snapshot.checkpoint, profile: reference.profile) {
+                card.milestone = NativeTaskWaiting.line
+            } else if snapshot.checkpoint.nativeUnavailable != nil {
                 card.milestone = reference.profile?.requiresCredential == true
                     ? "Keep Tandem open with the original model profile and its saved credential. \(work) will continue when it is available."
                     : "Keep Tandem open with the original model profile. \(work) will continue when it is available."

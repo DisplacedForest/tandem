@@ -41,6 +41,11 @@ actor NativeScheduler {
     static let waitingNote = "Waiting for your answer."
     static let blockedNote = "Open Tandem with the saved model profile so this run can continue."
 
+    static func blockedLine(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String {
+        guard let checkpoint = snapshot?.checkpoint, NativeTaskWaiting.waits(checkpoint, profile: reference.profile) else { return blockedNote }
+        return NativeTaskWaiting.line
+    }
+
     let store: NativeScheduleStore
     let now: @Sendable () -> Date
     let grace: TimeInterval
