@@ -60,7 +60,7 @@ enum ScheduledRunSendSelftest {
         try await whileQueued()
         try await stoppedBeside()
         try await afterCreateWithProgress()
-        print("  scheduled run send OK (accepted while working, accepted while queued, ordinary reply, run carries on, one result, no second run, saved order, clean request, stop belongs to the run, stop belongs to a writing reply, a created schedule's opening message and the run's progress stay out of the request)")
+        print("  scheduled run send OK (accepted while working, accepted while queued, ordinary reply, run carries on, one result, no second run, saved order, clean request, stop belongs to the run, stop belongs to a writing reply, a created schedule's opening message and the run's progress stay out of the request and out of a summary)")
     }
 
     static func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") throws {
@@ -317,6 +317,14 @@ enum ScheduledRunSendSelftest {
                 throw NativeTaskFixture.Failure.assertion("\(label): the person's message reaches the scripted model")
             }
             try check(!request.contains { $0.content.contains(progress) }, "\(label): the request leaves out the open run's progress")
+            guard let chat = scene.store.conversations.first(where: { $0.id == scene.conversationID }) else {
+                throw NativeTaskFixture.Failure.assertion("\(label): the schedule's chat is still loaded")
+            }
+            let summarized = scene.store.settledMessages(chat)
+            try check(summarized.contains { $0.id == sent.person.id } && summarized.contains { $0.id == sent.replyID },
+                      "\(label): a summary of the chat covers the message and its reply", "\(summarized.count) messages")
+            try check(!summarized.contains { $0.text.contains(instruction) || $0.text.contains(progress) },
+                      "\(label): a summary made during the run leaves out the open run's instructions and progress")
         } catch {
             await finish(scene)
             throw error
