@@ -127,6 +127,14 @@ enum NativeReplyStopSelftest {
         let failing = NativeOnItsOwn.check(said: "Write it while I keep talking", ask: { _ in throw NativeChatClient.ClientError.server("down") })
         let unclear = NativeOnItsOwn.check(said: "Write it while I keep talking", ask: { _ in "I can't tell." })
         let yes = NativeOnItsOwn.check(said: "Write it while I keep talking", ask: { messages in NativeOnItsOwn.asks(messages) ? "{\"on_its_own\": true}" : "" })
+        let slow = NativeOnItsOwn.check(said: "Write it while I keep talking", ask: { _ in
+            try await Task.sleep(for: .seconds(NativeOnItsOwn.seconds + 30))
+            return "{\"on_its_own\": true}"
+        })
+        let began = ContinuousClock.now
+        let late = await slow?() ?? true
+        try require(!late && began.duration(to: .now) < .seconds(8),
+                    "A check that takes too long is no, and it gives up well inside the time a start may take")
         let failed = await failing?() ?? true
         let unsure = await unclear?() ?? true
         let agreed = await yes?() ?? false

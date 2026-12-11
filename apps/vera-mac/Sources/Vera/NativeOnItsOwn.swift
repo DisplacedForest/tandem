@@ -5,7 +5,7 @@ enum NativeOnItsOwn {
     static let description = "true only if the person asked for this to carry on by itself while they keep talking or do something else. Otherwise false, or leave it out."
     static let prompt = "You decide one thing for an app. You get a message a person typed to an assistant. Answer yes only if, in this message, the person asks for the work to run on its own, by itself, behind the conversation, or to carry on while they keep talking or do something else. Asking for a document, research or anything else without saying that is no. Reply with JSON only: {\"on_its_own\": true} or {\"on_its_own\": false}."
     static let messageLabel = "Message:"
-    static let seconds = 15.0
+    static let seconds = 4.0
 
     static func messages(_ said: String) -> [NativeChatMessage] {
         [NativeChatMessage(role: "system", content: prompt), NativeChatMessage(role: "user", content: messageLabel + "\n" + said)]
