@@ -551,7 +551,7 @@ enum SelfTest {
         do { try await runNativeScheduleTools() } catch { print("SELFTEST ERROR: native schedule tool \(error)"); exit(1) }
         do { try await runScheduleWithoutKinds() } catch { print("SELFTEST ERROR: schedule without kinds \(error)"); exit(1) }
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
-        do { try ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
+        do { try await ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
         do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
         do { try await ScheduleSheetSelftest.run() } catch { print("SELFTEST ERROR: schedule sheet \(error)"); exit(1) }
         do { try IdleMeasureSelftest.run() } catch { print("SELFTEST ERROR: idle measure \(error)"); exit(1) }
@@ -625,6 +625,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try await NativeCompanionCompactionSelftest.run() } catch { print("SELFTEST ERROR: companion compaction \(error)"); exit(1) }
         do { try NativeChatKeptStateSelftest.run() } catch { print("SELFTEST ERROR: kept after a summary \(error)"); exit(1) }
         do { try await NativeKeptAssignmentSelftest.run() } catch { print("SELFTEST ERROR: kept assignment \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
@@ -726,6 +727,7 @@ enum SelfTest {
         do { try MemorySettingsCopySelftest.run() } catch { print("SELFTEST ERROR: memory settings copy \(error)"); exit(1) }
         do { try await MemoryScreenCopySelftest.run() } catch { print("SELFTEST ERROR: memory screen copy \(error)"); exit(1) }
         do { try SettingsPlainWordsSelftest.run() } catch { print("SELFTEST ERROR: settings plain words \(error)"); exit(1) }
+        do { try LegacyScreensSelftest.run() } catch { print("SELFTEST ERROR: legacy screens \(error)"); exit(1) }
         await runCapabilityRouting()
         await runPulseContinuation()
         runKnowledge()

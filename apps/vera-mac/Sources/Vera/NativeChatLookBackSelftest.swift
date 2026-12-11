@@ -237,8 +237,10 @@ enum NativeChatLookBackSelftest {
         store.chatClearedResults["garden"] = "call-shelf"
         try require(store.lookBackSource("garden") != nil && store.lookBackOpen.has("garden"), "a chat with cleared tool outputs is offered it too")
         if let thread = store.veraThreadID {
+            try require(store.lookBackSource(thread) == nil && !store.lookBackOpen.has(thread), "the companion conversation is not offered it before it has a summary")
             store.chatCheckpoints[thread] = NativeChatCheckpoint(conversationID: thread, lastMessageID: UUID(), summary: "x", createdAt: Date())
-            try require(store.lookBackSource(thread) == nil, "the companion conversation is not offered it")
+            try require(store.lookBackSource(thread) != nil && store.lookBackOpen.has(thread) && NativeCompanionRouting.foregroundIDs.contains(NativeChatLookBack.toolID),
+                        "and is offered it once it has one")
         }
     }
 }

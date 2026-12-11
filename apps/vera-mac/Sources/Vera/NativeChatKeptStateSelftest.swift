@@ -114,7 +114,7 @@ enum NativeChatKeptStateSelftest {
         let wider = store.summarizedRequest(messages, conversationID: "garden").summary ?? ""
         try require(wider.contains("notes/march.txt") && wider.contains("notes/recent.txt"), "when the summary reaches further, the changes from those replies are listed too")
         if let thread = store.veraThreadID {
-            try require(store.keptChatState(through: messages[1].id, conversationID: thread) == nil, "the companion conversation gets none of this")
+            try require(store.keptChatState(through: messages[1].id, conversationID: thread) == nil, "a conversation that does not hold those messages gets nothing from them")
         }
     }
 }
