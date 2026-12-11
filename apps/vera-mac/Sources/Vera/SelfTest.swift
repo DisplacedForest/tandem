@@ -620,6 +620,7 @@ enum SelfTest {
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try StoppedReplyStatusSelftest.run() } catch { print("SELFTEST ERROR: stopped reply status \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
+        do { try await NativeSpokenAskSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }
