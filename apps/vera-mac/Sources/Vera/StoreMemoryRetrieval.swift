@@ -258,7 +258,7 @@ extension ChatStore {
 }
 
 extension ChatStore {
-    func askedBefore(_ messageID: String, conversationID: String) -> String? {
+    func askedBefore(_ messageID: UUID, conversationID: String) -> String? {
         guard let messages = conversations.first(where: { $0.id == conversationID })?.messages,
               let current = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
         return messages[..<current].last { $0.role == .user && $0.contentType != .runOrigin && !$0.text.isEmpty }?.text
