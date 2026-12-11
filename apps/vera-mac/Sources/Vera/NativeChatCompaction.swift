@@ -116,7 +116,8 @@ struct NativeChatCompactionPolicy: Sendable {
     static let keptToolResults = NativeChatBudget.configured(keptToolResultsSetting, 3, ProcessInfo.processInfo.environment)
 
     static let standard = NativeChatCompactionPolicy { input in
-        guard let room = input.room, room > 0 else { return nil }
+        let known = input.room.flatMap { $0 > 0 ? $0 : nil }
+        guard let room = known ?? input.compactRoom, room > 0 else { return nil }
         let point = min(input.compactRoom ?? room, room)
         let kept = point / keptShareDivisor
         if let idle = input.idleSeconds {
@@ -124,7 +125,7 @@ struct NativeChatCompactionPolicy: Sendable {
             return Decision(keepTurns: 1, keepBytes: kept)
         }
         let pastPoint = input.compactRoom != nil && input.used > point
-        guard pastPoint || input.used * 100 >= room * backstopPercent else { return nil }
+        guard pastPoint || (known != nil && input.used * 100 >= room * backstopPercent) else { return nil }
         return input.replying ? Decision(keepTurns: 1, keepBytes: 0) : Decision(keepTurns: 2, keepBytes: kept)
     }
 }

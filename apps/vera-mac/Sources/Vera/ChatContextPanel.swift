@@ -34,6 +34,7 @@ struct ChatContextReading: Equatable {
         let tokens: Int
         let share: Double?
         var id: Int { kind.rawValue }
+        var shown: Int { ChatContextReading.rounded(tokens) }
     }
 
     struct Choice: Equatable, Identifiable {
@@ -73,6 +74,10 @@ struct ChatContextReading: Equatable {
     static func amount(_ tokens: Int) -> String {
         rounded(tokens).formatted(.number.grouping(.automatic))
     }
+
+    static let counted: Set<Kind> = [.messages, .results, .tools, .instructions, .rules]
+
+    var shownUsed: Int { rows.filter { Self.counted.contains($0.kind) }.reduce(0) { $0 + $1.shown } }
 
     static func share(_ value: Double) -> String {
         let percent = value * 100
@@ -119,8 +124,9 @@ struct ChatContextReading: Equatable {
     }
 
     var usedLine: String {
-        guard let totalTokens else { return "About \(Self.amount(usedTokens)) tokens used" }
-        return "About \(Self.amount(usedTokens)) of \(totalTokens.formatted(.number.grouping(.automatic))) tokens"
+        let used = shownUsed.formatted(.number.grouping(.automatic))
+        guard let totalTokens else { return "About \(used) tokens used" }
+        return "About \(used) of \(totalTokens.formatted(.number.grouping(.automatic))) tokens"
     }
 
     var percentLine: String? { percent.map { "\($0)% used" } }
@@ -153,6 +159,7 @@ struct ChatContextRing: View {
 struct ChatContextControl: View {
     let reading: ChatContextReading
     var status: (text: String, working: Bool)? = nil
+    var busy = false
     let onChoose: (Int?) -> Void
     let onCompact: () -> Void
     @State private var showing = false
@@ -164,7 +171,7 @@ struct ChatContextControl: View {
             .help(reading.soon ? ChatContextReading.soonLine : ChatContextReading.title)
             .accessibilityLabel(reading.ringLabel)
             .popover(isPresented: $showing, arrowEdge: .top) {
-                ChatContextPanel(reading: reading, status: status, onChoose: onChoose, onCompact: onCompact)
+                ChatContextPanel(reading: reading, status: status, busy: busy, onChoose: onChoose, onCompact: onCompact)
             }
     }
 }
@@ -173,6 +180,7 @@ struct ChatContextPanel: View {
     let reading: ChatContextReading
     var still = false
     var status: (text: String, working: Bool)? = nil
+    var busy = false
     let onChoose: (Int?) -> Void
     let onCompact: () -> Void
 
@@ -211,7 +219,7 @@ struct ChatContextPanel: View {
                         RoundedRectangle(cornerRadius: 2).fill(row.kind.color).frame(width: 9, height: 9)
                         Text(row.kind.name).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
                         Spacer(minLength: 12)
-                        Text(ChatContextReading.amount(row.tokens)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.textSecondary)
+                        Text(row.shown.formatted(.number.grouping(.automatic))).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.textSecondary)
                         if let share = row.share {
                             Text(ChatContextReading.share(share)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.textSecondary)
                                 .frame(width: 58, alignment: .trailing)
@@ -234,8 +242,8 @@ struct ChatContextPanel: View {
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surfaceHover))
                 }
                 .buttonStyle(.plain)
-                .disabled(status?.working == true)
-                .opacity(status?.working == true ? 0.5 : 1)
+                .disabled(busy || status?.working == true)
+                .opacity(busy || status?.working == true ? 0.5 : 1)
             }
         }
         .padding(14)

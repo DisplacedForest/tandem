@@ -28,6 +28,13 @@ enum ChatContextSelftest {
         try require(abs(all - 32_768) <= reading.rows.count, "with what's kept for the reply and what's free, the rows fill the window: \(all)")
         try require(reading.rows.map(\.kind).prefix(5).map(\.name) == reading.rows.prefix(5).sorted { $0.tokens > $1.tokens }.map(\.kind.name)
                     && reading.rows.suffix(2).map(\.kind) == [.reply, .free], "largest first, then what's kept for the reply and what's free")
+        let shown = reading.rows.filter { own.contains($0.kind) }.reduce(0) { $0 + $1.shown }
+        try require(reading.shownUsed == shown && reading.usedLine.contains("About \(shown.formatted(.number.grouping(.automatic))) of"),
+                    "the amounts shown on the rows add up exactly to the used amount shown in the header")
+        let uneven = NativeChatBudget.measure([NativeChatMessage(role: "system", content: String(repeating: "a", count: 3_147)),
+                                               NativeChatMessage(role: "user", content: String(repeating: "a", count: 18_147))], window: .reported(32_768), outputTokens: nil)
+        let odd = ChatContextReading(uneven, chosen: nil)
+        try require(odd.rows.prefix(2).map(\.shown) == [6_000, 1_000] && odd.usedLine.hasPrefix("About 7,000 of"), "rounding never makes the header disagree with its rows: \(odd.usedLine)")
         try require(reading.usedLine.hasPrefix("About ") && reading.usedLine.hasSuffix("of 32,768 tokens") && reading.percentLine?.hasSuffix("% used") == true,
                     "the header says about how much of the window is used: \(reading.usedLine)")
         let bare = NativeChatBudget.measure([NativeChatMessage(role: "user", content: String(repeating: "a", count: 3_000))], window: .reported(32_768), outputTokens: nil)
@@ -97,6 +104,12 @@ enum ChatContextSelftest {
         store.compactAt = 64_000
         try require(store.contextReading?.chosen == 64_000, "a choice is carried into the reading")
         try require(store.contextReading?.soon == false && store.contextReading?.showsRing == false, "raising the point takes effect on the chat's reading at once")
+        try require(store.chatBudgets["first"]?.compactTokens == 32_768 && store.lastChatBudgets["first"]?.compactTokens == 32_768,
+                    "and on the measurement the idle check reads, so a chat never compacts against a point that was changed")
+        let policy = NativeChatCompactionPolicy.standard
+        try require(policy.decide(.init(used: 30_000, compactRoom: 24_000, room: nil)) != nil && policy.decide(.init(used: 20_000, compactRoom: 24_000, room: nil)) == nil
+                    && policy.decide(.init(used: 30_000, compactRoom: nil, room: nil)) == nil,
+                    "with no window known, a chosen point still triggers compaction, and nothing does without one")
     }
 
     static func setting() throws {

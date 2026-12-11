@@ -225,7 +225,13 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
-    @Published var compactAt: Int?
+    @Published var compactAt: Int? {
+        didSet {
+            guard compactAt != oldValue else { return }
+            chatBudgets = chatBudgets.mapValues { $0.choosing(compactAt) }
+            lastChatBudgets = lastChatBudgets.mapValues { $0.choosing(compactAt) }
+        }
+    }
     @Published var chatBudgets: [String: NativeChatBudget] = [:]
     var chatBudgetTimes: [String: Date] = [:]
 
