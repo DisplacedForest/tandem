@@ -1726,10 +1726,7 @@ struct ComposerField: View {
     private var draft: Binding<String> {
         Binding(get: { route.draft }, set: { route.draft = $0 })
     }
-    private func submit() {
-        if store.selected.flatMap({ store.openScheduleRun(in: $0.id) }) != nil { return }
-        route.send()
-    }
+    private func submit() { route.send() }
     private var canSend: Bool { route.canSend }
     private var mentionQuery: ComposerMentionQuery? {
         guard route.draft != dismissedDraft else { return nil }
