@@ -39,6 +39,7 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case scheduled
     case scheduledHome = "scheduled-home"
     case replyStates = "reply-states"
+    case failedWork = "failed-work"
 
     var usesServices: Bool { self == .services || self == .removed }
 }
@@ -136,6 +137,7 @@ struct NativeToolEvalCase: Sendable {
     var cards: NativeToolEvalCards = .allow
     let expectation: NativeToolEvalExpectation
     var noOutputCap = false
+    var longTurn = false
     var deterministicOnly = false
     var recovery = false
     var thread: NativeToolEvalThread = .ordinary
@@ -247,6 +249,7 @@ struct NativeToolEvalObservation: Sendable {
     var carriedReplies: [String]? = nil
     var scheduled: NativeToolEvalScheduledSeen? = nil
     var reply: NativeToolEvalReplySeen? = nil
+    var failedWork: NativeToolEvalFailedWorkSeen? = nil
 
     var followedUp: Bool { !followed.isEmpty }
 
@@ -587,6 +590,7 @@ enum NativeToolEvalJudge {
         if let removed = NativeToolEvalRemoved.verdict(evalCase, observation) { return removed }
         if let scheduled = NativeToolEvalScheduled.verdict(evalCase, observation) { return scheduled }
         if let replied = NativeToolEvalReplyStates.verdict(evalCase, observation) { return replied }
+        if let failed = NativeToolEvalFailedWork.verdict(evalCase, observation) { return failed }
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
@@ -1475,6 +1479,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var handedProposals: [String]? = nil
     var refusedCalls: [String]? = nil
     var sharedRoots: [String]? = nil
+    var documentsKept: Int? = nil
     var preferenceFirstCheck: String? = nil
     var preferenceDecidedBy: String? = nil
     var followUps: [String]? = nil
@@ -1511,6 +1516,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 handedProposals: observation.handed.map { handed in (handed.effects.map { $0.tool + " " + $0.arguments } + handed.proposals).map(clean) },
                 refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
+            transcript.documentsKept = observation.documents
             if !evalCase.followUps.isEmpty {
                 transcript.followUps = observation.followed.map(clean)
                 transcript.earlierReplies = observation.earlier.map { clean($0.reply) }

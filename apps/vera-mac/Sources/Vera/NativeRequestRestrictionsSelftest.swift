@@ -317,11 +317,11 @@ extension SelfTest {
              "Search the web"),
             (tool(NativeWebTools.fetchToolID, NativeWebTools.fetchToolName, "Read a web page", .read), ["url": .string("https://example.com/a?SECRET=1")],
              "Read a web page on \"example.com\""),
-            (restrictionStarter(hits), ["worker_type": .string("research"), "objective": .string("SECRET-OBJECTIVE")],
+            (restrictionStarter(hits), ["worker_type": .string("research"), "objective": .string("SECRET-OBJECTIVE"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
              "Start research on a question across web sources now, carrying on after this reply and reporting back in this chat"),
-            (restrictionStarter(hits), ["worker_type": .string("document"), "objective": .string("SECRET-OBJECTIVE")],
+            (restrictionStarter(hits), ["worker_type": .string("document"), "objective": .string("SECRET-OBJECTIVE"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
              "Start writing a document for the Library now, carrying on after this reply and reporting back in this chat"),
-            (restrictionStarter(hits), ["worker_type": .string("general"), "objective": .string("SECRET-OBJECTIVE")],
+            (restrictionStarter(hits), ["worker_type": .string("general"), "objective": .string("SECRET-OBJECTIVE"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
              "Start a separate piece of work now, carrying on after this reply and reporting back in this chat"),
             (scheduler, ["repeat": .string("every_hours"), "hours": .number(6)],
              "Set up a schedule that runs a separate piece of work later, every 6 hours"),
@@ -346,7 +346,7 @@ extension SelfTest {
             ("general", "Count the trays.\nSay \"done\".", "Start a separate piece of work now, carrying on after this reply and reporting back in this chat"),
         ]
         for (kind, objective, expected) in asked {
-            let arguments: [String: NativeJSONValue] = ["worker_type": .string(kind), "objective": .string(objective)]
+            let arguments: [String: NativeJSONValue] = ["worker_type": .string(kind), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]
             let put: String = NativeActionDescription.checked(restrictionStarter(hits), arguments: arguments)
             let shown: String = NativeToolTurnRecord.shown(restrictionStarter(hits), arguments)
             try require(put == expected && NativeProposedCall(restrictionStarter(hits), arguments: arguments).description == expected,

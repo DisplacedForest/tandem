@@ -176,7 +176,7 @@ enum NativeTaskFixture {
         let tool = NativeTaskTools.definition(service: service, origin: try origin(repository), profile: nil,
                                               searchAvailable: { false }, didSave: { _ in })
         let started = try await tool.execute(["worker_type": .string("document"), "title": .string("Repotting seedlings"),
-                                              "objective": .string("Write a short guide to repotting seedlings.")])
+                                              "objective": .string("Write a short guide to repotting seedlings."), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
         let saved = try repository.taskReferences()
         guard case .object(let reply) = started else { throw Failure.assertion("Starting a document answers with an object") }
         let submitted = try await repository.database.read { db in
@@ -188,7 +188,7 @@ enum NativeTaskFixture {
                     "With no search set up, asking for a document saves it and submits it once")
         var refusal: String?
         do {
-            _ = try await tool.execute(["worker_type": .string("research"), "objective": .string("Compare three seed suppliers.")])
+            _ = try await tool.execute(["worker_type": .string("research"), "objective": .string("Compare three seed suppliers."), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
         } catch NativeToolError.failed(let message) {
             refusal = message
         }
@@ -197,6 +197,51 @@ enum NativeTaskFixture {
         }
         try require(refusal == NativeTaskTools.searchUnavailable && (try repository.taskReferences().count) == 1 && afterResearch == 1,
                     "With no search set up, asking for research says so and starts nothing")
+        try await placedInTheReply(tool, repository: repository)
+    }
+
+    static func placedInTheReply(_ tool: NativeToolDefinition, repository: LocalChatRepository) async throws {
+        let before = try repository.taskReferences().count
+        func refused(_ arguments: [String: NativeJSONValue]) async -> String? {
+            do { _ = try await tool.execute(arguments); return nil }
+            catch NativeToolError.invalidArguments(let message) { return message }
+            catch { return String(describing: error) }
+        }
+        let here: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Six thousand words on lighthouses."),
+                                               NativeTaskTools.placeKey: .string(NativeTaskTools.inReply)]
+        let hereAnswer = try await tool.execute(here)
+        try require(hereAnswer == .object(["message": .string(NativeTaskTools.writeItHere), "started": .bool(false)])
+                    && tool.check?(here) == nil && (try repository.taskReferences().count) == before,
+                    "A document the person asked for in the reply starts nothing and answers with where to write it, as an ordinary answer and not as a fault to repair")
+        let sent = #"{"worker_type":"document","objective":"Six thousand words on lighthouses.","asked_for_in":"reply"}"#
+        let passed = try tool.validatedArguments(sent)
+        let loopAnswer = try await tool.execute(passed)
+        try require(passed[NativeTaskTools.placeKey] == .string(NativeTaskTools.inReply)
+                    && loopAnswer == .object(["message": .string(NativeTaskTools.writeItHere), "started": .bool(false)])
+                    && (try repository.taskReferences().count) == before,
+                    "Sent the way the model sends it, that call passes as well formed, so nothing tells the model to correct it and send it again")
+        let unsaid = await refused(["worker_type": .string("document"), "objective": .string("A guide to repotting.")])
+        let unknown = await refused(["worker_type": .string("document"), "objective": .string("A guide to repotting."),
+                                     NativeTaskTools.placeKey: .string("somewhere")])
+        try require(unsaid == NativeTaskTools.missingPlace && unknown == NativeTaskTools.missingPlace && (try repository.taskReferences().count) == before,
+                    "A call that doesn't say where the person asked for the result starts nothing")
+        try require(tool.check?(["worker_type": .string("document"), "objective": .string("A guide to repotting."),
+                                 NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]) == nil
+                    && tool.check?(["worker_type": .string("research"), "objective": .string("Compare three seed suppliers."),
+                                    NativeTaskTools.placeKey: .string(NativeTaskTools.inReply)]) == nil,
+                    "A document asked for as a document, and research wanted in the reply, pass the check")
+        guard case .object(let schema) = tool.parameters, case .array(let required)? = schema["required"],
+              case .object(let fields)? = schema["properties"], case .object(let place)? = fields[NativeTaskTools.placeKey] else {
+            throw Failure.assertion("The schema lists its fields")
+        }
+        try require(required.contains(.string(NativeTaskTools.placeKey))
+                    && place["enum"] == .array([.string(NativeTaskTools.inReply), .string(NativeTaskTools.asDocument)])
+                    && place["description"] == .string(NativeTaskTools.placeDescription),
+                    "Where the person asked for the result is a required choice between the reply and a document")
+        try require(NativeTaskTools.description.contains(NativeTaskTools.whereWritingGoes)
+                    && NativeTaskTools.generalDescription.contains(NativeTaskTools.whereWritingGoes)
+                    && !NativeTaskTools.description.contains("short piece of writing"),
+                    "Both descriptions carry the same instruction about where writing goes, and neither draws the line by length")
     }
 
     @MainActor
