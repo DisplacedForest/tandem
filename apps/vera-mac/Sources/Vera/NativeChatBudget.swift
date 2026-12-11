@@ -61,17 +61,31 @@ struct NativeChatBudget: Equatable, Sendable {
     let rules: Int
     let tools: Int
     let history: Int
+    let results: Int
     let latest: Int
 
-    var used: Int { system + rules + tools + history + latest }
+    var used: Int { system + rules + tools + history + results + latest }
     var free: Int? { room.map { $0 - used } }
     var over: Bool { room.map { used > $0 } ?? false }
     var windowBytes: Int? { windowTokens.map(Self.bytes) }
     var compactRoom: Int? {
-        guard let compactTokens, let room else { return nil }
-        return min(Self.bytes(tokens: compactTokens), room)
+        guard let compactTokens else { return nil }
+        let point = Self.bytes(tokens: compactTokens)
+        return room.map { min(point, $0) } ?? point
     }
     var pastCompact: Bool { compactRoom.map { used > $0 } ?? false }
+
+    func choosing(_ point: Int?) -> NativeChatBudget {
+        let chosen = point.flatMap { $0 > 0 ? $0 : nil }
+        let resolved: Int?
+        if let windowTokens, let room {
+            resolved = min(chosen ?? Self.compactDefault(room: room), windowTokens)
+        } else {
+            resolved = chosen
+        }
+        return NativeChatBudget(windowTokens: windowTokens, source: source, replyTokens: replyTokens, room: room, compactTokens: resolved,
+                                system: system, rules: rules, tools: tools, history: history, results: results, latest: latest)
+    }
 
     static func bytes(tokens: Int) -> Int {
         let (value, overflow) = tokens.multipliedReportingOverflow(by: NativeResourcePolicy.charactersPerToken)
@@ -103,12 +117,14 @@ struct NativeChatBudget: Equatable, Sendable {
     }
 
     static func measure(_ messages: [NativeChatMessage], schemas: [NativeToolSchema] = [], ruleBytes: Int = 0,
-                        window: NativeModelWindow?, outputTokens: Int?) -> NativeChatBudget {
+                        window: NativeModelWindow?, outputTokens: Int?, compactAt: Int? = nil) -> NativeChatBudget {
         let known = window.flatMap { $0.tokens > 0 ? $0 : nil }
         let opening = messages.first.flatMap { $0.role == "system" ? cost($0) : nil } ?? 0
         let rules = min(max(0, ruleBytes), opening)
         let lastUser = messages.lastIndex { $0.role == "user" }
         let latest = lastUser.map { cost(messages[$0]) } ?? 0
+        let results = messages.reduce(0) { $0 + ($1.role == "tool" ? cost($1) : 0) }
+        let chosen = compactAt.flatMap { $0 > 0 ? $0 : nil }
         let source: Source
         switch known?.source {
         case .reported: source = .reported
@@ -116,12 +132,12 @@ struct NativeChatBudget: Equatable, Sendable {
         case nil: source = .unknown
         }
         let fits = known.map { room($0.tokens, outputTokens) }
-        let point = known.flatMap { window in fits.map { min(window.compactAt ?? compactDefault(room: $0), window.tokens) } }
+        let point = known.flatMap { window in fits.map { min(chosen ?? window.compactAt ?? compactDefault(room: $0), window.tokens) } } ?? chosen
         return NativeChatBudget(
             windowTokens: known?.tokens, source: source,
             replyTokens: known.map { reply($0.tokens, outputTokens) },
             room: fits, compactTokens: point,
             system: opening - rules, rules: rules, tools: cost(schemas),
-            history: cost(messages) - opening - latest, latest: latest)
+            history: cost(messages) - opening - latest - results, results: results, latest: latest)
     }
 }

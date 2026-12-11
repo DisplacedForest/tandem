@@ -1885,6 +1885,9 @@ struct ComposerField: View {
                         ComposerReturn.send(to: target, current: { store.selectedID }) { submit() }
                         return .handled
                     }
+                if let reading = store.contextReading, reading.showsRing {
+                    ChatContextControl(reading: reading) { config.setCompactAt($0, store: store) }
+                }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {
                     Button { store.stopAnswer(stoppable) } label: {
                         ComposerControlGlyph(kind: .stop(enabled: true))

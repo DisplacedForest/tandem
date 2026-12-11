@@ -221,6 +221,18 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
+    @Published var compactAt: Int?
+    @Published private(set) var chatBudgets: [String: NativeChatBudget] = [:]
+
+    var contextReading: ChatContextReading? {
+        guard let id = selectedID, !isVeraThread(id), let budget = chatBudgets[id] else { return nil }
+        return ChatContextReading(budget.choosing(compactAt), chosen: compactAt)
+    }
+
+    func noteChatBudget(_ budget: NativeChatBudget, conversation: String) {
+        guard !isVeraThread(conversation) else { return }
+        chatBudgets[conversation] = budget
+    }
     @Published var rulesNotice: String?
     @Published var folderStates: [String: FolderAvailability] = [:]
     var folderRefreshGeneration = 0
@@ -2896,6 +2908,10 @@ final class ChatStore: ObservableObject {
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
             .inCompanionThread(isVeraThread(turn.conversationID))
+            .compacting(at: compactAt)
+            .measuring { [weak self] budget in
+                Task { @MainActor in self?.noteChatBudget(budget, conversation: turn.conversationID) }
+            }
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,
