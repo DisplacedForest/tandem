@@ -10,8 +10,22 @@ enum NativeCompanionCompaction {
         budget.choosing(nil).compactRoom.map { max(1, $0 / max(1, divisor)) }
     }
 
-    static func summary(_ text: String) -> String {
-        quiet + "\n\n" + text
+    static let reactionsLead = "Reactions the person has put on earlier messages that are now summarized:"
+    static let reactionLimit = 10
+    static let reactionTextCharacters = 160
+
+    static func summary(_ text: String, reactions: String? = nil) -> String {
+        quiet + "\n\n" + text + (reactions.map { "\n\n" + $0 } ?? "")
+    }
+
+    static func reactions(_ summarized: [Message], marks: [UUID: [String]]) -> String? {
+        let lines = summarized.compactMap { message -> String? in
+            guard let given = marks[message.id], !given.isEmpty else { return nil }
+            let who = message.role == .user ? "The person wrote" : "You wrote"
+            return "- " + who + " " + CompanionTalkTools.quoted(CompanionTalkTools.clipped(message.text, reactionTextCharacters)) + " " + MessageReplyCopy.reactionLine(given)
+        }
+        guard !lines.isEmpty else { return nil }
+        return reactionsLead + "\n" + lines.suffix(reactionLimit).joined(separator: "\n")
     }
 }
 
@@ -21,6 +35,14 @@ extension ChatStore {
     }
 
     func requestSummary(_ checkpoint: NativeChatCheckpoint) -> String {
-        isVeraThread(checkpoint.conversationID) ? NativeCompanionCompaction.summary(checkpoint.summary) : checkpoint.summary
+        guard isVeraThread(checkpoint.conversationID) else { return checkpoint.summary }
+        return NativeCompanionCompaction.summary(checkpoint.summary, reactions: summarizedReactions(checkpoint))
+    }
+
+    func summarizedReactions(_ checkpoint: NativeChatCheckpoint) -> String? {
+        guard let local = repository as? LocalChatRepository, let marks = try? local.messageMarks(conversationID: checkpoint.conversationID),
+              let stored = conversations.first(where: { $0.id == checkpoint.conversationID })?.messages,
+              let index = stored.firstIndex(where: { $0.id == checkpoint.lastMessageID }) else { return nil }
+        return NativeCompanionCompaction.reactions(Array(stored[...index]), marks: marks.reactions)
     }
 }

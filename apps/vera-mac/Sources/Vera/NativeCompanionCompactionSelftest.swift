@@ -61,6 +61,12 @@ enum NativeCompanionCompactionSelftest {
         let chosen = NativeChatBudget.measure(messages, window: .reported(131_072), outputTokens: nil, compactAt: 64_000)
         try require(chosen.compactRoom == 192_000 && NativeCompanionCompaction.room(chosen) == 36_000, "the Compact at choice does not move the companion's point")
         try require(NativeCompanionCompaction.room(NativeChatBudget.measure(messages, window: nil, outputTokens: nil)) == nil, "with no window known the companion has no point")
+        let said = [Message(role: .user, text: "The blue cover, please."), Message(role: .assistant, text: "Blue it is."), Message(role: .user, text: "Thanks.")]
+        let reacted = NativeCompanionCompaction.reactions(said, marks: [said[1].id: ["👍"], said[2].id: []]) ?? ""
+        try require(reacted.hasPrefix(NativeCompanionCompaction.reactionsLead) && reacted.contains("You wrote \"Blue it is.\"") && reacted.contains(MessageReplyCopy.reactionLine(["👍"]))
+                    && !reacted.contains("Thanks.") && NativeCompanionCompaction.reactions(said, marks: [:]) == nil,
+                    "a reaction on a summarized message is carried with what it was put on, and with none there is nothing to carry")
+        try require(NativeCompanionCompaction.summary("S", reactions: reacted) == NativeCompanionCompaction.quiet + "\n\nS\n\n" + reacted, "reactions follow the summary")
         try require(NativeCompanionCompaction.summary("S") == NativeCompanionCompaction.quiet + "\n\nS" && !NativeCompanionCompaction.quiet.contains("\u{2014}"),
                     "the summary the model sees opens with the line telling it not to mention the summarizing")
     }

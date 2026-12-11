@@ -104,8 +104,8 @@ extension ChatStore {
         let id = turn.conversationID
         let quiet = isVeraThread(id)
         guard let context = compactionContexts[turn.id],
-              let asked = context.build(context.messages).last, asked.role == "user",
-              let current = history.lastIndex(where: { $0.role == "user" && $0.content == asked.content }) else { return nil }
+              let asked = context.build(context.messages).last, asked.role == "user" || quiet,
+              let current = history.lastIndex(where: { $0.role == asked.role && $0.content == asked.content }) else { return nil }
         let replying = current < history.count - 1
         func decision(_ messages: [NativeChatMessage]) -> NativeChatCompactionPolicy.Decision? {
             let budget = measure(messages)
