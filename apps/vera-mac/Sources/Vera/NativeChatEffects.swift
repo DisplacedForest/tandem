@@ -36,7 +36,7 @@ enum NativeChatEffects {
     }
 
     static func timedOut(_ error: Error) -> Bool {
-        if error is NativeCompanionDeadline { return true }
+        if error is NativeCompanionDeadline || error is NativeTaskUnconfirmed { return true }
         if case .failed(let detail)? = error as? NativeToolError { return detail == NativeToolLoop.timedOutMessage }
         return false
     }
