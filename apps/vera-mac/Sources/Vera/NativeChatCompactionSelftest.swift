@@ -74,9 +74,9 @@ enum NativeChatCompactionSelftest {
         try require(NativeChatCompactor.keepWords("/compactly") == nil && NativeChatCompactor.keepWords("please /compact") == nil
                     && NativeChatCompactor.keepWords("compact") == nil, "anything else is an ordinary message")
         let policy = NativeChatCompactionPolicy.standard
-        try require(policy.decide(.init(used: 100, compactRoom: 90, room: 1000)) == .init(keepTurns: 2, keepBytes: 18)
+        try require(policy.decide(.init(used: 100, compactRoom: 90, room: 1000)) == .init(keepTurns: 2, keepBytes: 18, leastBytes: 9)
                     && policy.decide(.init(used: 80, compactRoom: 90, room: 1000)) == nil
-                    && policy.decide(.init(used: 100, compactRoom: 90, room: 1000, replying: true)) == .init(keepTurns: 1, keepBytes: 0),
+                    && policy.decide(.init(used: 100, compactRoom: 90, room: 1000, replying: true)) == .init(keepTurns: 1, keepBytes: 0, leastBytes: 9),
                     "past the compaction point the chat is compacted, and a reply in progress is kept whole")
         try require(policy.decide(.init(used: 850, compactRoom: nil, room: 1000)) == .init(keepTurns: 2, keepBytes: 200)
                     && policy.decide(.init(used: 849, compactRoom: nil, room: 1000)) == nil

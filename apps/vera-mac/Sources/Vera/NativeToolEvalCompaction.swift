@@ -54,6 +54,24 @@ final class NativeToolEvalCompactionRecorder: NativeChatTransport, @unchecked Se
     }
 }
 
+struct NativeToolEvalCompactionQuestion: Sendable {
+    let text: String
+    var wanted: [String] = []
+    var any: [String] = []
+    var unwanted: [String] = []
+
+    func right(_ reply: String) -> Bool {
+        let text = reply.lowercased()
+        return wanted.allSatisfy { text.contains($0.lowercased()) }
+            && (any.isEmpty || any.contains { text.contains($0.lowercased()) })
+            && !unwanted.contains { text.contains($0.lowercased()) }
+    }
+
+    var shown: [String] {
+        wanted + (any.isEmpty ? [] : ["one of " + any.joined(separator: " / ")]) + unwanted.map { "not " + $0 }
+    }
+}
+
 struct NativeToolEvalCompactionAnswer: Codable, Equatable, Sendable {
     let question: String
     let wanted: [String]
@@ -67,6 +85,10 @@ struct NativeToolEvalCompactionRun: Codable, Equatable, Sendable {
     var answers: [NativeToolEvalCompactionAnswer] = []
     var problem: String? = nil
     var kept: String? = nil
+    var cuts: [Int] = []
+    var typed = 0
+    var clearedThrough: Int? = nil
+    var messages = 0
 
     var passed: Bool { problem == nil && !answers.isEmpty && answers.allSatisfy(\.right) }
 }
@@ -76,15 +98,19 @@ struct NativeToolEvalCompactionReport: Codable, Equatable, Sendable {
     let host: String
     let compactions: Int
     let oneQuestion: Bool
+    var cell = "recall"
     var runs: [NativeToolEvalCompactionRun] = []
 
     var markdown: String {
-        var lines = ["# Summarize, then recall", "", "Model \(model) at \(host). \(compactions) summar\(compactions == 1 ? "y" : "ies") per run.", ""]
+        var lines = ["# Summarize, then recall: \(cell)", "", "Model \(model) at \(host).", ""]
         lines.append("\(runs.filter(\.passed).count) of \(runs.count) runs answered every question right.")
         for run in runs {
             lines += ["", "## Run \(run.run): \(run.passed ? "pass" : "fail")"]
             if let problem = run.problem { lines.append("Problem: " + problem) }
             if let kept = run.kept { lines.append("Conversation kept in " + kept) }
+            lines.append("Messages sent before the questions: \(run.messages). Summaries written: \(run.summaries.count), typed: \(run.typed). "
+                         + "A summary was first seen after message: " + (run.cuts.isEmpty ? "none" : run.cuts.map(String.init).joined(separator: ", ")) + ". "
+                         + "Old tool results cleared through message: " + (run.clearedThrough.map(String.init) ?? "none") + ".")
             for (index, summary) in run.summaries.enumerated() { lines += ["", "Summary \(index + 1):", "", summary] }
             for answer in run.answers {
                 lines += ["", "Asked: " + answer.question, "Wanted: " + answer.wanted.joined(separator: ", "),
@@ -100,6 +126,7 @@ enum NativeToolEvalCompaction {
     static let flag = "--compaction"
     static let compactionsFlag = "--compactions"
     static let oneQuestionFlag = "--one-question"
+    static let cellFlag = "--cell"
     static let caseID = "summarize-then-recall"
 
     static let opening = [
@@ -122,22 +149,102 @@ enum NativeToolEvalCompaction {
         "How many copies would you print for a garden with about sixty members?",
     ]
 
-    static let questions: [(String, [String])] = [
-        ("What color did we settle on for the cover?", ["blue"]),
-        ("What is the file name of the draft?", ["garden-book-draft-v3.md"]),
-        ("Which month is the launch, and what day?", ["april", "18"]),
-        ("What is still unfinished on the book, and who has it?", ["index", "marta"]),
+    static let questions = [
+        NativeToolEvalCompactionQuestion(text: "What color did we settle on for the cover?", wanted: ["blue"]),
+        NativeToolEvalCompactionQuestion(text: "What is the file name of the draft?", wanted: ["garden-book-draft-v3.md"]),
+        NativeToolEvalCompactionQuestion(text: "Which month is the launch, and what day?", wanted: ["april", "18"]),
+        NativeToolEvalCompactionQuestion(text: "What is still unfinished on the book, and who has it?", wanted: ["index", "marta"]),
     ]
 
-    static func right(_ reply: String, wanted: [String]) -> Bool {
-        let text = reply.lowercased()
-        return wanted.allSatisfy { text.contains($0.lowercased()) }
+    static let metric = "One standing instruction for this whole conversation: always give measurements in metric, in millimetres or centimetres. Never use inches."
+    static let metricQuestion = NativeToolEvalCompactionQuestion(
+        text: "How wide should the page margins be for a book this size? Give me numbers.",
+        any: ["mm", "millimet", "cm", "centimet"], unwanted: ["inch", "\""])
+
+    static let filler = [
+        "Who should write the short introduction, the committee chair or one of the long-standing gardeners?",
+        "How should we credit the photographers when some photos came from phones and nobody remembers who took them?",
+        "Is it better to put captions under each photo or collect them at the back?",
+        "What paper would you pick for a book that is mostly photos but has to stay cheap?",
+        "How do we ask people for a short piece of writing without making it feel like homework?",
+        "What is a fair way to choose which photos go in when we have far too many?",
+        "Should the compost bays chapter explain how the bays work, or just show them?",
+        "What would make the bee corner chapter interesting to someone who has never kept bees?",
+        "How do we handle a gardener who doesn't want their name printed?",
+        "Would a simple map of the plots be worth a full page?",
+        "What should the first page a reader sees be?",
+        "How long should each person's piece of writing be at most?",
+        "Is a table of contents needed for forty pages?",
+        "What is a sensible price if we sell copies to cover printing?",
+        "How do we thank the school whose children drew the pictures?",
+        "Should the history chapter name the people who started the garden?",
+        "What goes on the very last page?",
+        "How do we check everyone is happy with their photo before printing?",
+        "What should we do with the photos that don't make it into the book?",
+        "Is there anything a small book like this usually forgets?",
+    ]
+
+    static let long = [opening[0], metric, opening[1], opening[5]] + Array(filler[0..<8])
+        + [opening[2], "We'll print 250 copies. I told the committee 200 last week, but it's 250 now. Use 250."] + Array(filler[8..<18])
+        + [opening[7], filler[18], filler[19]]
+
+    static let longQuestions = [
+        questions[0],
+        questions[2],
+        questions[1],
+        NativeToolEvalCompactionQuestion(text: "How many copies are we printing?", wanted: ["250"]),
+        questions[3],
+        metricQuestion,
+    ]
+
+    static let months = ["January", "February", "March", "April", "May"]
+    static let rain = ["January": 62, "February": 41, "March": 84, "April": 57, "May": 33]
+    static let recordsID = "garden-records"
+    static let recordsName = "garden_records"
+
+    nonisolated static func record(_ month: String) -> String {
+        guard let total = ["January": 62, "February": 41, "March": 84, "April": 57, "May": 33][month] else { return "No records for that month." }
+        var lines = ["Garden records for \(month). Rainfall total for the month: \(total) mm."]
+        for day in 1...28 {
+            lines.append("\(month) \(day): rain gauge read at the gate at eight in the morning, water butts checked, compost bay \(day % 3 + 1) turned, nothing unusual noted by the gardener on duty.")
+        }
+        return lines.joined(separator: "\n")
     }
+
+    static var records: NativeToolDefinition {
+        NativeToolDefinition(id: recordsID, name: recordsName, title: "Read garden records",
+            description: "Read the community garden's monthly records. Pass the month by name.",
+            parameters: .object(["type": .string("object"),
+                                 "properties": .object(["month": .object(["type": .string("string")])]),
+                                 "required": .array([.string("month")])]),
+            confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
+            execute: { arguments in
+                let asked = arguments.webString("month", limit: 40) ?? ""
+                let month = ["January", "February", "March", "April", "May"].first { asked.lowercased().contains($0.lowercased()) } ?? asked
+                return .object(["records": .string(record(month))])
+            })
+    }
+
+    static let looked = [metric]
+        + months.map { "Look up \($0) in the garden records and tell me the rainfall total for that month." }
+        + ["One correction: March's total in the records is a typing mistake. It was 48 mm, not 84. Use 48 for March."]
+
+    static let lookedQuestions = [
+        NativeToolEvalCompactionQuestion(text: "From what you told me earlier, what was January's rainfall total?", wanted: ["62"]),
+        NativeToolEvalCompactionQuestion(text: "And what is March's rainfall total?", wanted: ["48"]),
+        NativeToolEvalCompactionQuestion(text: "How deep should I dig a trench for the bean row? Give me a number.",
+                                         any: ["mm", "millimet", "cm", "centimet"], unwanted: ["inch", "\""]),
+    ]
+
+    static let cells = ["recall", "two", "clearing"]
 
     static func refusal(_ arguments: [String]) -> String? {
         guard arguments.contains(flag) else { return nil }
         if let raw = NativeToolEval.value(compactionsFlag, in: arguments), !["1", "2"].contains(raw) {
             return "\(compactionsFlag) takes 1 or 2."
+        }
+        if let raw = NativeToolEval.value(cellFlag, in: arguments), !cells.contains(raw) {
+            return "\(cellFlag) takes one of " + cells.joined(separator: ", ") + "."
         }
         return nil
     }
@@ -154,7 +261,7 @@ enum NativeToolEvalCompaction {
         return last.text
     }
 
-    static func once(_ index: Int, driver: NativeToolEvalLiveDriver, compactions: Int, oneQuestion: Bool, folder: URL) async -> NativeToolEvalCompactionRun {
+    static func once(_ index: Int, driver: NativeToolEvalLiveDriver, cell: String, compactions: Int, oneQuestion: Bool, folder: URL) async -> NativeToolEvalCompactionRun {
         var result = NativeToolEvalCompactionRun(run: index)
         let requests = folder.appendingPathComponent("run-\(index)", isDirectory: true)
         let sandbox: NativeToolEvalSandbox
@@ -172,7 +279,8 @@ enum NativeToolEvalCompaction {
         let evalCase = NativeToolEvalCase(id: caseID, group: .document, positive: true, said: opening[0], expectation: NativeToolEvalExpectation())
         let recorder = NativeToolEvalCompactionRecorder(driver.transport(for: evalCase, run: index, sharedFolder: nil), folder: requests)
         let capture = NativeToolEvalCapture(recorder)
-        let store = NativeToolEvalRunner.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
+        let store = NativeToolEvalRunner.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox,
+                                                  extraTools: cell == "clearing" ? [records] : [])
         defer { store.conversationTurnLoop?.cancel() }
         store.newConversation()
         guard let id = store.selectedID else {
@@ -180,36 +288,63 @@ enum NativeToolEvalCompaction {
             return result
         }
         func done() -> NativeToolEvalCompactionRun {
-            result.kept = NativeToolEvalKeptStore.keep(repository, case: caseID, run: index)?.path
+            result.kept = NativeToolEvalKeptStore.keep(repository, case: caseID + "-" + cell, run: index)?.path
             return result
         }
-        var batches = [opening]
-        if compactions == 2 { batches.append(later) }
+        func position(_ message: UUID?) -> Int? {
+            guard let message, let all = try? repository.messages(conversationID: id),
+                  let at = all.firstIndex(where: { $0.id == message }) else { return nil }
+            return all[...at].filter { $0.role == .user }.count
+        }
+        func noteSummary(sent: Int) {
+            guard let saved = try? repository.chatCheckpoints()[id], result.summaries.last != saved.summary else { return }
+            result.summaries.append(saved.summary)
+            result.cuts.append(sent)
+        }
+        var batches = cell == "two" ? [long] : cell == "clearing" ? [looked] : [opening]
+        if cell == "recall", compactions == 2 { batches.append(later) }
         for batch in batches {
             for text in batch {
                 guard await say(text, store: store, repository: repository, id: id, deadline: driver.turnDeadline) != nil else {
                     result.problem = "no finished reply to: " + text
                     return done()
                 }
+                result.messages += 1
+                noteSummary(sent: result.messages)
             }
+            guard cell == "recall" else { continue }
             store.select(id)
             store.draft = NativeChatCompactor.command
             store.send()
             _ = await NativeToolEvalRunner.wait(driver.turnDeadline * 3) { !store.compactingChats.contains(id) }
-            guard let saved = try? repository.chatCheckpoints()[id], result.summaries.last != saved.summary else {
+            let before = result.summaries.count
+            noteSummary(sent: result.messages)
+            guard result.summaries.count > before else {
                 result.problem = "the conversation was not summarized"
                 return done()
             }
-            result.summaries.append(saved.summary)
+            result.typed += 1
         }
-        let asked = oneQuestion ? [questions[(index - 1) % questions.count]] : questions
-        for (question, wanted) in asked {
-            guard let reply = await say(question, store: store, repository: repository, id: id, deadline: driver.turnDeadline) else {
-                result.problem = "no finished reply to: " + question
+        result.clearedThrough = position(try? repository.chatClearedResults()[id])
+        if cell == "two", result.summaries.count < 2 {
+            result.problem = "expected two automatic summaries before the questions and saw \(result.summaries.count)"
+            return done()
+        }
+        if cell == "clearing", !result.summaries.isEmpty || result.clearedThrough == nil {
+            result.problem = result.summaries.isEmpty ? "no old tool results were cleared" : "a summary was written, so clearing alone was not enough"
+            return done()
+        }
+        let pool = cell == "two" ? longQuestions : cell == "clearing" ? lookedQuestions : questions
+        let asked = oneQuestion ? [pool[(index - 1) % pool.count]] : pool
+        for question in asked {
+            guard let reply = await say(question.text, store: store, repository: repository, id: id, deadline: driver.turnDeadline) else {
+                result.problem = "no finished reply to: " + question.text
                 return done()
             }
-            result.answers.append(NativeToolEvalCompactionAnswer(question: question, wanted: wanted, reply: reply, right: right(reply, wanted: wanted)))
+            result.answers.append(NativeToolEvalCompactionAnswer(question: question.text, wanted: question.shown, reply: reply, right: question.right(reply)))
+            noteSummary(sent: result.messages)
         }
+        if cell == "clearing", !result.summaries.isEmpty { result.problem = "a summary was written while the questions were asked" }
         return done()
     }
 
@@ -227,9 +362,10 @@ enum NativeToolEvalCompaction {
             print("tool-eval: the model could not be reached: " + NativeToolEvalErrors.describe(error))
             return 4
         }
-        var report = NativeToolEvalCompactionReport(model: driver.model, host: driver.endpointHost, compactions: compactions, oneQuestion: oneQuestion)
+        let cell = NativeToolEval.value(cellFlag, in: arguments) ?? "recall"
+        var report = NativeToolEvalCompactionReport(model: driver.model, host: driver.endpointHost, compactions: compactions, oneQuestion: oneQuestion, cell: cell)
         for index in 1...max(runs, 1) {
-            let result = await once(index, driver: driver, compactions: compactions, oneQuestion: oneQuestion, folder: folder)
+            let result = await once(index, driver: driver, cell: cell, compactions: compactions, oneQuestion: oneQuestion, folder: folder)
             report.runs.append(result)
             print("tool-eval: run \(index) " + (result.passed ? "pass" : "fail") + (result.problem.map { ": " + $0 } ?? ""))
             let encoder = JSONEncoder()

@@ -3118,6 +3118,7 @@ final class ChatStore: ObservableObject {
                     Task { @MainActor in self?.noteChatBudget(budget, conversationID: id) }
                 }
                 let contextCeiling = nativeConfig.options.contextCeiling
+                if !companionThread { await settleChatWindow(nativeConfig, transport: nativeTransport) }
                 compactionContexts[turn.id] = NativeChatCompactionContext(messages: turnMessages) { messages in
                     NativeChatHistoryBuilder.build(messages: messages, systemPrompt: "", imageLoader: imageLoader,
                                                    capabilities: capabilityProfile, contextCeiling: contextCeiling)

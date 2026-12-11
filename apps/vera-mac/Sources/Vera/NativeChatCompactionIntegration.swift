@@ -124,6 +124,7 @@ extension ChatStore {
         let cleared = NativeChatCompactor.clearing(context.messages, through: chatClearedResults[id])
         let held = chatCheckpoint(id)
         guard let plan = NativeChatCompactor.plan(messages: cleared, after: held, keepTurns: wanted.keepTurns, keepBytes: wanted.keepBytes),
+              plan.summarized.reduce(0, { $0 + NativeChatCompactor.bytes($1) }) >= wanted.leastBytes,
               let local = repository as? LocalChatRepository, let model = compactionModel() else { return changed }
         let previous = NativeChatCompactor.tail(after: held, in: cleared) == nil ? nil : held?.summary
         setTurnStatus(NativeChatCompactor.working, turn: turn)
@@ -142,6 +143,17 @@ extension ChatStore {
         guard (try? local.saveChatCheckpoint(checkpoint)) != nil else { return changed }
         chatCheckpoints[id] = checkpoint
         return rebuilt()
+    }
+
+    func settleChatWindow(_ config: NativeChatConfig, transport: (any NativeChatTransport)?) async {
+        guard NativeModelContext.window(base: config.baseURL, model: config.model, ceiling: nil) == nil else { return }
+        let lookup = Task { @MainActor in await NativeModelContext.shared.prepare(config, transport: transport) }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await lookup.value }
+            group.addTask { try? await Task.sleep(for: .seconds(NativeResourcePolicy.contextLookupSeconds)) }
+            await group.next()
+            group.cancelAll()
+        }
     }
 
     func noteChatBudget(_ budget: NativeChatBudget, conversationID: String) {
