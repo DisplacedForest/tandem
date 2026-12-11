@@ -94,6 +94,7 @@ enum NativeTaskDeliverySelftest {
         try await racingRepositories()
         try lines()
         try failed()
+        try companionFailureKeepsSources()
         try companion()
         try titles()
         try await document()
@@ -927,6 +928,40 @@ enum NativeTaskDeliverySelftest {
         let occurrences = arrived.components(separatedBy: "I ran out of room").count - 1
         try require(arrived.hasPrefix(opening) && occurrences == 1 && !arrived.contains("**Quiet reading spaces**"),
                     "A result that opens with its own ran-out-of-room sentence arrives as it is")
+    }
+
+    static func companionFailureKeepsSources() throws {
+        func failedInThread(saved: [[String: Any]]) throws -> (origin: Message?, arrived: Message?) {
+            let repository = try memoryRepository()
+            let thread = Conversation(id: UUID().uuidString, title: "Companion", messages: [], updatedAt: start,
+                                      originType: ChatStore.veraThreadOriginType, originID: ChatStore.veraThreadOriginID)
+            try repository.saveConversation(thread)
+            let work = try work(repository, workerType: "companion", conversationID: thread.id)
+            _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "running", checkpoint: ["sources": saved]))
+            let result: [String: Any] = ["kind": "companion_report", "query": work.reference.request.objective, "title": "Compare quiet reading spaces",
+                                         "report": "", "summary": "", "sources": saved]
+            _ = try save(repository, work, try snapshot(work.reference, remote: work.remote, state: "failed", result: result,
+                                                        checkpoint: ["failure_reason": NativeDSHWorker.notFinishedReason, "sources": saved]))
+            let posted = try repository.deliverTaskMessages(id: work.reference.id)
+            try require(posted.count == 1, "The failed work delivers once into the companion's conversation")
+            return (try replyMessage(repository, work), posted.first?.message)
+        }
+        let kept = try failedInThread(saved: [sources[0], sources[1]])
+        let shown = card(kept.arrived)
+        try require(!hasCard(kept.origin) && kept.arrived?.text == "" && shown?.status == .failed
+                    && shown?.sources.map(\.url) == [sources[0]["url"] as? String, sources[1]["url"] as? String].compactMap { $0 },
+                    "Companion work that saved sources and couldn't write anything arrives as its card, with the sources reachable: \(shown?.sources.count ?? 0)")
+        try require(kept.arrived.map(TranscriptVisibility.shows) == true && kept.arrived.map(NativeTaskDelivery.arrivesAsCard) == true,
+                    "That card is drawn in the companion's conversation")
+        let words = [shown?.milestone ?? "", shown?.statusTitle ?? ""]
+        try require(shown?.milestone == NativeTaskProjection.couldNotFinish && shown?.statusTitle == "Couldn't finish"
+                    && words.allSatisfy { line in [NativeDSHWorker.notFinishedReason, NativeTaskState.failed.rawValue].allSatisfy { !line.lowercased().contains($0) } }
+                    && words.allSatisfy { !$0.contains("I ") && !$0.contains("I'") },
+                    "The card says only that the work couldn't finish, in the app's own words: \(words)")
+        let bare = try failedInThread(saved: [])
+        try require(!hasCard(bare.origin) && bare.arrived?.text == "" && !hasCard(bare.arrived)
+                    && bare.arrived.map(TranscriptVisibility.shows) == false && bare.arrived?.delivery?.unseen == NativeTaskProjection.couldNotFinish,
+                    "The same failure with no saved sources leaves no bubble and no card, as before")
     }
 
     static func companion() throws {

@@ -178,7 +178,7 @@ enum NativeTaskDelivery {
     }
 
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
-                              scheduleChat: Bool = false, now: Date = Date()) -> Message? {
+                              scheduleChat: Bool = false, originCardKept: Bool = true, now: Date = Date()) -> Message? {
         guard snapshot.state.isTerminal, snapshot.state != .canceled,
               (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot)) != nil else { return nil }
         let id = reference.id.uuidString
@@ -202,7 +202,7 @@ enum NativeTaskDelivery {
             var message = delivered(text: words, kind: NativeDeliveredMessage.result,
                                     delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
                                                                      title: requestTitle ?? "", finished: false, unseen: status), now: now)
-            if words.isEmpty, scheduleChat { message.displayBlocks = [.taskCard(card)] }
+            if words.isEmpty, scheduleChat || (!originCardKept && !card.sources.isEmpty) { message.displayBlocks = [.taskCard(card)] }
             return message
         }
         guard let result = snapshot.result else { return nil }
@@ -562,8 +562,9 @@ extension LocalChatRepository {
                     arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
                 let scheduleChat = try scheduled && String.fetchOne(db, sql: "SELECT origin_type FROM conversations WHERE id = ?",
                     arguments: [conversationID]) == ChatStore.scheduleOriginType
-                guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,
-                                                                   scheduled: scheduled, scheduleChat: scheduleChat, now: now) else { return [] }
+                let startedHere = try NativeTaskDelivery.startedInOrdinaryChat(db, reference: reference)
+                guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: scheduled,
+                                                                   scheduleChat: scheduleChat, originCardKept: startedHere, now: now) else { return [] }
                 message = built
                 kind = NativeDeliveredMessage.result
             } else {
