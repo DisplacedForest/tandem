@@ -788,10 +788,10 @@ enum NativeCompanionWorker {
         done.pending = nil
         let effects = checkpoint.effects.map { ["title": cut($0.title, scalars: noteScalars), "outcome": $0.outcome] }
         let resultLimit = checkpoint.dsh == true ? NativeTaskStore.maximumResultBytes : NativeTaskStore.maximumJSONBytes
-        var room = checkpoint.dsh == true ? text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 } : reportScalars
+        var room = text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 }
         var lean = false
         while true {
-            let share = checkpoint.dsh == true ? room : room / (2 * max(1, notices.count))
+            let share = checkpoint.dsh == true || notices.isEmpty ? room : max(room / (2 * notices.count), min(room, NativeResourcePolicy.companionStepScalars))
             let tail = notices.map { fittedReport($0, scalars: share) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             let body = tail.isEmpty ? fittedReport(text, scalars: room)
                 : fittedReport(text, scalars: room - tail.unicodeScalars.count - 2) + "\n\n" + tail
@@ -818,7 +818,7 @@ enum NativeCompanionWorker {
             if data.count > resultLimit {
                 if checkpoint.dsh == true { throw NativeDSHFailure(code: "report_limit") }
                 if room > NativeResourcePolicy.companionShortestReportScalars {
-                    room /= 2
+                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - (data.count - resultLimit) - NativeResourcePolicy.companionShortestReportScalars / 4)
                     continue
                 }
                 if !lean {
