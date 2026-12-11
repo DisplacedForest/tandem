@@ -443,10 +443,10 @@ extension ChatStore {
     }
 
     func cancelToolRun(_ messageID: UUID) {
-        stopAnswer(messageID, reason: "Canceled.", toolCanceled: true)
+        stopAnswer(messageID, reason: ReplyStatus.canceled, toolCanceled: true)
     }
 
-    func stopAnswer(_ messageID: UUID, reason: String = "Stopped.", toolCanceled: Bool = false) {
+    func stopAnswer(_ messageID: UUID, reason: String = ReplyStatus.stopped, toolCanceled: Bool = false) {
         reloadConversationTurns()
         dropComposerCapture(messageID)
         guard let turn = conversationTurns.first(where: { $0.assistantMessageID == messageID }),
@@ -457,8 +457,8 @@ extension ChatStore {
         if let settled = turnExecutions[turn.id]?.settlesTo { message.text = settled }
         message.state = .interrupted
         message.failure = reason
-        if reason == "Stopped.", turn.mayHaveEffect {
-            message.failure = "Stopped. An action already sent may have completed; check it before trying again."
+        if reason == ReplyStatus.stopped, turn.mayHaveEffect {
+            message.failure = ReplyStatus.stoppedAfterAction
         }
         for index in message.toolActivities.indices where message.toolActivities[index].state == .pending {
             let canceled = toolCanceled || message.toolActivities[index].isCancelableRun

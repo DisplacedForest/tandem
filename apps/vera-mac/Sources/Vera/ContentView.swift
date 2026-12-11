@@ -1026,7 +1026,7 @@ struct MessageRow: View {
         } else if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
-                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {
+                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion, !ReplyStatus.statusOnly(message) {
                     CompanionAvatar(size: ConversationMetrics.replyAvatarSize)
                         .environment(\.companionLiveState, .ready)
                         .padding(.top, 4)
@@ -1076,7 +1076,7 @@ struct MessageRow: View {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
                                 if nativeActions, message.toolActivities.contains(where: { $0.state == .pending }) {
-                                    Button("Stop") { store.stopAnswer(message.id, reason: "Stopped.") }
+                                    Button("Stop") { store.stopAnswer(message.id, reason: ReplyStatus.stopped) }
                                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                                 }
                             }
@@ -1110,13 +1110,13 @@ struct MessageRow: View {
                     }
                     if nativeActions && store.isQueuedAnswer(message.id) {
                         NativeAnswerControls(status: "Waiting to answer", canStop: true, stopLabel: "Cancel",
-                                             onStop: { store.stopAnswer(message.id, reason: "Canceled.") })
+                                             onStop: { store.stopAnswer(message.id, reason: ReplyStatus.canceled) })
                     } else if nativeActions, let note = store.answerNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                     } else if nativeActions, let status = store.replyStatus(message.id) {
                         if message.toolActivities.contains(where: { $0.state == .pending }) {
                             if companionThread, NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) == nil {
-                                Text("Working on your request.").font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
+                                Text(NativeTaskTranscript.workingRequest).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                             }
                         } else {
                             Text(status).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
@@ -1124,11 +1124,17 @@ struct MessageRow: View {
                     }
                     if nativeActions && message.state == .interrupted {
                         if let note = message.interruptionNote {
-                            Label { Text(companionThread ? SavedWording.spoken(note) : note) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
-                                .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            if ReplyStatus.stoppedByPerson(message.failure) {
+                                Text(note).font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            } else {
+                                Label { Text(note) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                                    .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            }
                         }
-                        Button("Retry answer") { store.retryAnswer(message.id) }
-                            .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                        if ReplyStatus.offersRetry(message) {
+                            Button("Retry") { store.retryAnswer(message.id) }
+                                .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                        }
                     }
                     AssistantBody(message: drawn, section: .actions, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                 }

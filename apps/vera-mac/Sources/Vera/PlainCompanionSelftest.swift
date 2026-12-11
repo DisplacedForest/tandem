@@ -28,7 +28,7 @@ extension SelfTest {
         failed.state = .failed
         failed.result = "{\"error\":\"The service is unavailable. Try again later.\"}"
         try require(NativeTaskTranscript.companionStatus(in: Message(role: .assistant, text: "", toolActivities: [failed]), awaitingDecision: false)
-                    == "I couldn't finish that request.", "An empty failed reply never disappears")
+                    == NativeTaskTranscript.unfinishedRequest, "An empty failed reply never disappears")
         try require(NativeToolActivityChip.failureSummary(failed) == "The service is unavailable. Try again later.",
                     "An ordinary failed call keeps its actionable error visible")
         var canceled = finished
@@ -43,7 +43,7 @@ extension SelfTest {
         try require(NativeTaskTranscript.visibleBlocks(in: withBlocks, companionThread: false).count == 2, "Normal chat keeps its command outcome")
         let commandFailure = Message(role: .assistant, text: "", displayBlocks: [command])
         try require(NativeTaskTranscript.showsCompanionMessage(commandFailure, awaitingDecision: false)
-                    && NativeTaskTranscript.companionStatus(in: commandFailure, awaitingDecision: false) == "I couldn't finish that request.",
+                    && NativeTaskTranscript.companionStatus(in: commandFailure, awaitingDecision: false) == NativeTaskTranscript.unfinishedRequest,
                     "A failed hidden command panel retains a truthful visible outcome")
         let lockQuestion = CompanionPermissionText.question(service: "Door service", action: "doors__lock_door")
         let unlockQuestion = CompanionPermissionText.question(service: "Door service", action: "doors__unlock_door")

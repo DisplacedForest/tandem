@@ -789,7 +789,7 @@ extension SelfTest {
         try await chatLedgerSettle(stopping)
         let stoppedReply = stopping.selected?.messages.first { $0.id == stopMessage }
         let stoppedRows = try chatLedgerRows(stopLedger, stopTurn, "garden_log")
-        try require(stopLog.count("ran") == 0 && stoppedReply?.failure == "Stopped." && stoppedReply?.state == .interrupted
+        try require(stopLog.count("ran") == 0 && stoppedReply?.failure == ReplyStatus.stopped && stoppedReply?.state == .interrupted
                     && stopping.turnConfirmations.isEmpty && stoppedRows.count == 1 && stoppedRows[0].state == .proposed,
                     "Stopping with a card open reads as before and leaves the row proposed, not declined: \(stoppedRows.map(\.state))")
         approving.conversationTurnLoop?.cancel()
