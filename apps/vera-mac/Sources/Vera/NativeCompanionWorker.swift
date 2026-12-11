@@ -780,6 +780,13 @@ enum NativeCompanionWorker {
         return body
     }
 
+    static func savedWidth(_ scalar: Unicode.Scalar) -> Int {
+        switch scalar {
+        case "\"", "\\", "/", "\n", "\r", "\t", "\u{08}", "\u{0C}": return 2
+        default: return scalar.value < 0x20 ? 6 : UTF8.width(scalar)
+        }
+    }
+
     static func report(_ checkpoint: NativeCompanionCheckpoint, assignment: String, text: String, keep: Bool? = nil,
                        summary shown: String? = nil, why: NativeRuleWhy? = nil, stop: NativeTaskStop? = nil,
                        notices: [String] = [], usedNoTool: Bool = false, inReply: Bool = false) throws -> NativeTaskStepResult {
@@ -788,13 +795,13 @@ enum NativeCompanionWorker {
         done.pending = nil
         let effects = checkpoint.effects.map { ["title": cut($0.title, scalars: noteScalars), "outcome": $0.outcome] }
         let resultLimit = checkpoint.dsh == true ? NativeTaskStore.maximumResultBytes : NativeTaskStore.maximumJSONBytes
-        var room = checkpoint.dsh == true ? text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 } : reportScalars
+        var room = text.unicodeScalars.count + notices.reduce(0) { $0 + $1.unicodeScalars.count + 2 }
         var lean = false
         while true {
-            let share = checkpoint.dsh == true ? room : room / (2 * max(1, notices.count))
+            let share = checkpoint.dsh == true || notices.isEmpty ? room : max(room / (2 * notices.count), min(room, NativeResourcePolicy.companionStepScalars))
             let tail = notices.map { fittedReport($0, scalars: share) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
-            let body = tail.isEmpty ? fittedReport(text, scalars: room)
-                : fittedReport(text, scalars: room - tail.unicodeScalars.count - 2) + "\n\n" + tail
+            let main = fittedReport(text, scalars: tail.isEmpty ? room : room - tail.unicodeScalars.count - 2)
+            let body = tail.isEmpty ? main : main + "\n\n" + tail
             let firstParagraph = shown.map(CompanionSavedText.sanitized)
                 ?? body.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#") } ?? body
             let summary = cut(String(firstParagraph.replacingOccurrences(of: "\n", with: " ").prefix(summaryCharacters)), scalars: summaryCharacters)
@@ -818,7 +825,14 @@ enum NativeCompanionWorker {
             if data.count > resultLimit {
                 if checkpoint.dsh == true { throw NativeDSHFailure(code: "report_limit") }
                 if room > NativeResourcePolicy.companionShortestReportScalars {
-                    room /= 2
+                    var over = data.count - resultLimit + NativeResourcePolicy.companionShortestReportScalars / 16
+                    var dropped = 0
+                    for scalar in main.unicodeScalars.reversed() {
+                        guard over > 0 else { break }
+                        over -= savedWidth(scalar)
+                        dropped += 1
+                    }
+                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - max(dropped, 1))
                     continue
                 }
                 if !lean {
