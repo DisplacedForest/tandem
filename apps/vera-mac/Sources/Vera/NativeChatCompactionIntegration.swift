@@ -183,8 +183,19 @@ extension ChatStore {
             guard let decision = compactionPolicy.decide(.init(used: budget.used + answer, compactRoom: budget.compactRoom, room: budget.room,
                                                                idleSeconds: now.timeIntervalSince(conversation.updatedAt))) else { continue }
             lastChatBudgets[id] = nil
-            clearOldToolResults(settledMessages(conversation), conversationID: id)
-            compactChat(id, keep: nil, decision: decision)
+            let settled = settledMessages(conversation)
+            func size() -> Int {
+                NativeChatCompactor.clearing(settled, through: chatClearedResults[id]).reduce(0) { $0 + NativeChatCompactor.bytes($1) }
+            }
+            let before = size()
+            guard clearOldToolResults(settled, conversationID: id) else {
+                compactChat(id, keep: nil, decision: decision)
+                continue
+            }
+            let freed = max(0, before - size())
+            guard let still = compactionPolicy.decide(.init(used: budget.used + answer - freed, compactRoom: budget.compactRoom, room: budget.room,
+                                                            idleSeconds: now.timeIntervalSince(conversation.updatedAt))) else { continue }
+            compactChat(id, keep: nil, decision: still)
         }
     }
 
