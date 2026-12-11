@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -57,6 +58,46 @@ extension SelfTest {
         let missingHistory = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil, artifactPersistenceEnabled: false)
         try require(missingHistory.companionOpeningError?.contains("Reopen Tandem") == true,
                     "Missing history has a recovery action instead of a permanent spinner")
+        try runCompanionTranscriptScrolling()
         print("companion transcript continuity: PASS")
     }
+
+    @MainActor
+    static func runCompanionTranscriptScrolling() throws {
+        let require = NativeTaskFixture.require
+        let defaults = MemoryPreferences()
+        let messages = (0..<6).map { _ in UUID() }
+        let continuity = CompanionTranscriptContinuity(defaults: defaults)
+        var publishes = 0
+        let watch = continuity.objectWillChange.sink { _ in publishes += 1 }
+        defer { watch.cancel() }
+        _ = continuity.begin(conversationID: "scrolling", messages: messages)
+        continuity.finishRestoring(conversationID: "scrolling")
+        continuity.scrollPhaseChanged(.interacting)
+        continuity.observe(visible: [messages[1], messages[2]], ordered: messages, conversationID: "scrolling")
+        continuity.observe(visible: [messages[1], messages[2]], ordered: messages, conversationID: "scrolling")
+        try require(defaults.writes == 1, "The same position set twice is written once, wrote \(defaults.writes)")
+        let before = defaults.writes
+        var distinct = 0
+        var last: UUID?
+        for tick in 0..<120 {
+            let first = messages[2 + tick / 40]
+            let visible = Array(messages[messages.firstIndex(of: first)!...].prefix(2 + tick % 2))
+            if first != last { distinct += 1; last = first }
+            continuity.observe(visible: visible, ordered: messages, conversationID: "scrolling")
+        }
+        try require(defaults.writes - before <= distinct,
+                    "120 visibility changes write at most once per distinct position, wrote \(defaults.writes - before) for \(distinct)")
+        continuity.observe(nearBottom: false, conversationID: "scrolling")
+        continuity.observe(nearBottom: false, conversationID: "scrolling")
+        continuity.follows(false, conversationID: "scrolling")
+        try require(publishes == 0, "Scrolling never republishes the conversation pane, published \(publishes) times")
+        let relaunched = CompanionTranscriptContinuity(defaults: defaults)
+        let reopened = relaunched.objectWillChange.sink { _ in publishes += 1 }
+        defer { reopened.cancel() }
+        try require(relaunched.begin(conversationID: "scrolling", messages: messages) == messages[4],
+                    "Relaunch restores the last saved reading position")
+        try require(publishes == 0, "Restoring on open does not publish either")
+    }
 }
+

@@ -86,6 +86,55 @@ extension SelfTest {
         try require(source.input.pointerTime == 42, "Tracker uses its injected clock")
         source.activate(false)
         try require(source.input.pointer == nil, "Deactivation discards pointer position")
-        print("  companion attention OK (coordinates, springs, handoff, cooldown, voice priority, motion reset, eye containment, clock)")
+        try runCompanionFigureScrolling()
+        print("  companion attention OK (coordinates, springs, handoff, cooldown, voice priority, motion reset, eye containment, clock, scrolling)")
+    }
+
+    static func runCompanionFigureScrolling() throws {
+        let require = NativeTaskFixture.require
+        for size: CGFloat in [22, ConversationMetrics.replyAvatarSize, 36, 48, 56, 76] {
+            try require(CompanionAvatarView.frameInterval(size: size) == 1.0 / 30, "Conversation-size figures draw at 30 frames a second")
+        }
+        for size: CGFloat in [160, 220] {
+            try require(CompanionAvatarView.frameInterval(size: size) == nil, "Large single figures keep the display rate")
+        }
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        let capped = Array(CompanionAvatarView.schedule(size: ConversationMetrics.replyAvatarSize, paused: false)
+            .entries(from: start, mode: .normal).prefix(31))
+        let spacing = zip(capped, capped.dropFirst()).map { $1.timeIntervalSince($0) }
+        try require(!spacing.isEmpty && spacing.allSatisfy { $0 >= 1.0 / 30 - 0.0001 },
+                    "A reply figure's schedule never ticks faster than 30 frames a second")
+        let still = Array(CompanionAvatarView.schedule(size: ConversationMetrics.replyAvatarSize, paused: true)
+            .entries(from: start, mode: .normal).prefix(3))
+        try require(still.count <= 1, "A paused figure does not tick")
+
+        let frame = CGRect(x: 100, y: 200, width: 48, height: 48)
+        let input = CompanionAttentionInput(pointer: CGPoint(x: 400, y: 500), pointerTime: 0, active: true)
+        var fast = CompanionAttentionMotion()
+        var slow = CompanionAttentionMotion()
+        for tick in 0...240 { fast.step(now: Double(tick) / 120, input: input, frame: frame, state: .ready, enabled: true, random: { 0.5 }) }
+        for tick in 0...60 { slow.step(now: Double(tick) / 30, input: input, frame: frame, state: .ready, enabled: true, random: { 0.5 }) }
+        try require(abs(fast.gaze.x - slow.gaze.x) < 0.01 && abs(fast.gaze.y - slow.gaze.y) < 0.01 && abs(fast.lean - slow.lean) < 0.01,
+                    "Gaze lands in the same place at 30 frames a second as at the display rate")
+
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let document = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 3000))
+        scroll.documentView = document
+        window.contentView = scroll
+        let figure = CompanionAttentionFrameView(frame: CGRect(x: 40, y: 1000, width: 24, height: 24))
+        document.addSubview(figure)
+        let attention = CompanionAttentionFrame()
+        attention.view = figure
+        let before = attention.frame
+        let ticks = 200
+        for tick in 1...ticks {
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: CGFloat(tick) * 3))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try require(attention.frame == figure.convert(figure.bounds, to: nil), "The figure reads its current place in the window when it draws")
+        }
+        try require(abs(attention.frame.minY - before.minY) >= 500, "Scrolling moved the figure within the window")
+        try require(figure.subviews.isEmpty && attention.view === figure, "The figure holds its place without a reporter of its own")
+        window.contentView = nil
     }
 }
