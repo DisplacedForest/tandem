@@ -283,6 +283,7 @@ enum NativeWholeMessageFixture {
                               nativeEnabledToolIDs: Set(definitions.map(\.id)), nativeToolRegistry: NativeToolRegistry(definitions: definitions),
                               artifactPersistenceEnabled: false)
         store.requestAuthorization = authorization
+        store.compactionPolicy = .off
         store.newConversation()
         var cards = 0
         func finished(_ count: Int) -> Bool {

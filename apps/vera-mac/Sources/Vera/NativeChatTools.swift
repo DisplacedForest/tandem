@@ -745,12 +745,20 @@ struct NativeToolLoop: Sendable {
     typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Int)
     var system: SystemRefresh?
     var measured: (@Sendable (NativeChatBudget) -> Void)?
+    typealias Compaction = @Sendable (_ history: [NativeChatMessage], _ measure: @Sendable ([NativeChatMessage]) -> NativeChatBudget) async throws -> [NativeChatMessage]?
+    var compaction: Compaction?
     var refusalPlaces = RulePlaces()
     var companion = false
 
     func inCompanionThread(_ value: Bool) -> NativeToolLoop {
         var loop = self
         loop.companion = value
+        return loop
+    }
+
+    func compacting(_ compaction: @escaping Compaction) -> NativeToolLoop {
+        var loop = self
+        loop.compaction = compaction
         return loop
     }
 
@@ -914,6 +922,13 @@ struct NativeToolLoop: Sendable {
                         while true {
                             let refreshed = try await current(history, base: &systemBase)
                             history = NativeToolResultBudget.fitted(refreshed.history, budget: budget(refreshed.history, schemas: schemas, rules: refreshed.rules, window: served))
+                            if let compaction {
+                                let ruleBytes = refreshed.rules
+                                let shorter = try await compaction(history) { budget($0, schemas: schemas, rules: ruleBytes, window: served) }
+                                if let shorter {
+                                    history = NativeToolResultBudget.fitted(shorter, budget: budget(shorter, schemas: schemas, rules: ruleBytes, window: served))
+                                }
+                            }
                             let fit = try fitRoom(history, schemas: schemas, rules: refreshed.rules, window: served)
                             history = fit.history
                             measured?(fit.budget)
