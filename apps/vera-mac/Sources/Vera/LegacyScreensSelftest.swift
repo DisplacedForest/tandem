@@ -8,7 +8,8 @@ enum LegacyScreensSelftest {
         try checkLegacyConfigLoadsUntouched()
         try checkOnboardingSteps()
         try checkSavedPulseMessageStaysReadable()
-        print("  legacy screens OK (no server check at launch, legacy config untouched, onboarding steps, saved Pulse messages)")
+        try checkSavedGroundingStillLoads()
+        print("  legacy screens OK (no server check at launch, legacy config untouched, onboarding steps, saved Pulse messages, saved grounding)")
     }
 
     static func checkLaunchMakesNoServerCheck() throws {
@@ -114,6 +115,28 @@ enum LegacyScreensSelftest {
         }
         try require(loaded.contentType == .pulseCard && loaded.pulse?.title == card.title && loaded.pulse?.body == card.body
                     && loaded.sources.map(\.url) == ["https://a.example/one"], "A Pulse card saved in a chat still opens as its card")
+    }
+
+    static func checkSavedGroundingStillLoads() throws {
+        let require = NativeTaskFixture.require
+        let selection = ["papers", "garden notes"]
+        let encoded = KnowledgeGrounding.encodeSelection(selection)
+        try require(encoded != nil && KnowledgeGrounding.decodeSelection(encoded) == selection, "A grounding selection round-trips")
+        try require(KnowledgeGrounding.encodeSelection([]) == nil && KnowledgeGrounding.decodeSelection(nil).isEmpty
+                    && KnowledgeGrounding.decodeSelection("not json").isEmpty, "An empty or unreadable selection loads as none")
+        guard let runRoot = AppLocations.headlessRoot else { throw NativeTaskFixture.Failure.assertion("This check runs inside a headless run") }
+        let scratch = runRoot.appendingPathComponent("legacy-grounding-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let repository = try LocalChatRepository(url: scratch.appendingPathComponent("chats.sqlite"))
+        var grounded = Conversation(id: "grounded-chat", title: "Grounded", messages: [], updatedAt: Date())
+        grounded.grounding = selection
+        try repository.saveConversation(grounded)
+        try repository.saveConversation(Conversation(id: "plain-chat", title: "Plain", messages: [], updatedAt: Date()))
+        let loaded = try repository.listConversations()
+        try require(loaded.first(where: { $0.id == "grounded-chat" })?.grounding == selection,
+                    "A conversation saved with a grounding selection loads with it intact")
+        try require(loaded.first(where: { $0.id == "plain-chat" })?.grounding == [], "A conversation without one loads with none")
     }
 
     static func fingerprint(_ root: URL) throws -> [String: String] {
