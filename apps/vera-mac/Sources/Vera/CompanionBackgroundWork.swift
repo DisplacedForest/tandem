@@ -25,6 +25,13 @@ struct CompanionCurrentWork: Equatable, Sendable {
         reference.request.scheduleID != nil ? NativeSchedule.companionWorkerType : reference.createRequest.workerType
     }
 
+    static let stoppingLead = "Stopping"
+
+    static func stopping(title: String) -> String {
+        let subject = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return subject.isEmpty ? stoppingLead : "\(stoppingLead) \(subject)"
+    }
+
     static func words(workerType: String, phase: String?, title: String) -> String {
         let subject = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead: String
@@ -114,7 +121,7 @@ extension ChatStore {
             if display.card.status == .needsInput {
                 work.needsAnswer += 1
                 waiting.append(.task(reference))
-            } else if display.card.status == .working {
+            } else if display.card.status == .working || display.card.status == .stopping {
                 work.running += 1
                 let started = messages.first { $0.id == reference.origin.userMessageID }?.createdAt
                     ?? runStart[reference.id] ?? .distantPast
@@ -122,7 +129,9 @@ extension ChatStore {
                 let phase = reference.snapshot?.checkpoint.phase
                 take(started, index, carded: type == "document" && reference.origin.conversationID == threadID,
                      CompanionCurrentWork(kind: CompanionCurrentWork.kind(workerType: type, phase: phase),
-                                                          words: CompanionCurrentWork.words(workerType: type, phase: phase, title: display.card.title)))
+                                                          words: display.card.status == .stopping
+                                                              ? CompanionCurrentWork.stopping(title: display.card.title)
+                                                              : CompanionCurrentWork.words(workerType: type, phase: phase, title: display.card.title)))
             }
         }
         for (index, run) in runs.enumerated() {

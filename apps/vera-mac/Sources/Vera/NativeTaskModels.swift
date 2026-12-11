@@ -7,6 +7,7 @@ enum NativeTaskError: Error, LocalizedError, Equatable, Sendable {
     case engineChanged
     case invalidResponse
     case persistenceUnavailable
+    case replyStopped
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +16,7 @@ enum NativeTaskError: Error, LocalizedError, Equatable, Sendable {
         case .engineChanged: return "This was started while work ran somewhere else. Set Runs back in Settings, Services to carry on, or stop it."
         case .invalidResponse: return "The reply couldn't be read."
         case .persistenceUnavailable: return "The research request couldn't be saved locally."
+        case .replyStopped: return "Nothing was started, because the person stopped this reply."
         }
     }
 }
@@ -603,6 +605,7 @@ struct NativeTaskOrigin: Codable, Equatable, Hashable, Sendable {
     let userMessageID: UUID
     let assistantMessageID: UUID
     var index: Int? = nil
+    var onItsOwn: Bool? = nil
 }
 
 enum NativeTaskDeliveryState: String, Codable, Equatable, Hashable, Sendable {

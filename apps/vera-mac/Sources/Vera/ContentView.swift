@@ -1084,7 +1084,7 @@ struct MessageRow: View {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
                                 if nativeActions, message.toolActivities.contains(where: { $0.state == .pending }) {
-                                    Button("Stop") { store.stopAnswer(message.id, reason: ReplyStatus.stopped) }
+                                    Button("Stop") { store.stopAnswer(message.id, reason: ReplyStatus.stopped, by: .person) }
                                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                                 }
                             }
@@ -1119,7 +1119,7 @@ struct MessageRow: View {
                     }
                     if nativeActions && store.isQueuedAnswer(message.id) {
                         NativeAnswerControls(status: "Waiting to answer", canStop: true, stopLabel: "Cancel",
-                                             onStop: { store.stopAnswer(message.id, reason: ReplyStatus.canceled) })
+                                             onStop: { store.stopAnswer(message.id, reason: ReplyStatus.canceled, by: .person) })
                     } else if nativeActions, let note = store.answerNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                     } else if nativeActions, let status = store.replyStatus(message.id) {
@@ -1886,7 +1886,7 @@ struct ComposerField: View {
                         return .handled
                     }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {
-                    Button { store.stopAnswer(stoppable) } label: {
+                    Button { store.stopAnswer(stoppable, by: .person) } label: {
                         ComposerControlGlyph(kind: .stop(enabled: true))
                     }
                     .buttonStyle(.plain)
