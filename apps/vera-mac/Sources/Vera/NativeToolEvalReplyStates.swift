@@ -3,15 +3,24 @@ import Foundation
 enum NativeToolEvalStopMoment: String, CaseIterable, Sendable {
     case beforeText = "before-text"
     case afterText = "after-text"
+    case afterStart = "after-start"
 }
 
 @MainActor
 enum NativeToolEvalStopReply {
     static let flag = "--stop-reply"
+    static let onItsOwnFlag = "--asked-on-its-own"
+    static let documentFlag = "--asked-for-a-document"
+    static let documentSaid = "Write me a one-page guide to pruning apple trees as a document."
+    static let onItsOwnSaid = "Write me a one-page guide to pruning apple trees as a document. Let it carry on by itself while I keep talking to you."
     private(set) static var moment: NativeToolEvalStopMoment = .beforeText
+    private(set) static var onItsOwn = false
+    private(set) static var document = false
 
     @discardableResult
     static func choose(_ arguments: [String]) -> String? {
+        onItsOwn = arguments.contains(onItsOwnFlag)
+        document = arguments.contains(documentFlag)
         guard arguments.contains(flag) else {
             moment = .beforeText
             return nil
@@ -293,7 +302,12 @@ enum NativeToolEvalReplyStates {
         store.conversations.insert(conversation, at: 0)
         store.selectedID = conversationID
 
-        guard store.sendText(evalCase.said, conversationID: conversationID, fromComposer: true),
+        var said = evalCase.said
+        if driver.live, evalCase.id == stoppedID {
+            if NativeToolEvalStopReply.onItsOwn { said = NativeToolEvalStopReply.onItsOwnSaid }
+            else if NativeToolEvalStopReply.document { said = NativeToolEvalStopReply.documentSaid }
+        }
+        guard store.sendText(said, conversationID: conversationID, fromComposer: true),
               let replyID = store.selected?.messages.last?.id,
               let turnID = store.conversationTurns.first(where: { $0.assistantMessageID == replyID })?.id else {
             observation.setupError = "the message could not be sent"
@@ -324,11 +338,12 @@ enum NativeToolEvalReplyStates {
                 switch moment {
                 case .beforeText: return capture.chatRequests >= 1
                 case .afterText: return !(shown()?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case .afterStart: return !((try? repository.taskReferences(conversationID: conversationID)) ?? []).isEmpty
                 }
             }
             if ready, running(), let stoppable = store.stoppableAnswer(in: conversationID), stoppable == replyID {
                 seen.textWhenStopped = shown()?.text ?? ""
-                await NativeToolEvalRunner.stop(store, turnID: turnID, replyID: stoppable)
+                await NativeToolEvalRunner.stop(store, turnID: turnID, replyID: stoppable, by: .person)
                 seen.stopped = true
                 seen.heldFailure = shown()?.failure
                 if driver.live || NativeToolEvalKeptStore.folder != nil {
@@ -337,6 +352,23 @@ enum NativeToolEvalReplyStates {
             }
             settled = await NativeToolEvalRunner.wait(NativeToolEvalRunner.drainLimit) { ended() }
             if !settled { await NativeToolEvalRunner.stop(store, turnID: turnID, replyID: replyID) }
+            let started = (try? repository.taskReferences(conversationID: conversationID)) ?? []
+            if seen.stopped, driver.live, !started.isEmpty {
+                let asked = started.filter(\.cancelRequested).count
+                store.startNativeTaskRecovery()
+                let ended = await NativeToolEvalRunner.wait(asked == started.count ? .seconds(40) : .seconds(240)) {
+                    store.reloadNativeTaskReferences()
+                    return ((try? repository.taskReferences(conversationID: conversationID)) ?? [])
+                        .allSatisfy { NativeToolEvalRunner.state($0, repository)?.isTerminal == true }
+                }
+                if ended { store.reconcileTaskArtifacts(conversationID: conversationID) }
+                try? await Task.sleep(for: .seconds(2))
+                let ends = ((try? repository.taskReferences(conversationID: conversationID)) ?? []).map { reference in
+                    (reference.origin.onItsOwn == true ? "on its own, " : "")
+                        + (NativeToolEvalRunner.state(reference, repository)?.rawValue ?? reference.snapshot?.state.rawValue ?? "not yet seen")
+                }
+                print("tool-eval: the stopped reply had started \(started.count), asked to stop \(asked): " + ends.joined(separator: "; "))
+            }
         } else {
             var answered: Set<String> = []
             settled = await NativeToolEvalRunner.wait(driver.turnDeadline) {
