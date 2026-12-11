@@ -115,6 +115,7 @@ enum NativeWholeMessageFixture {
         try await typedLookedUp()
         try await retriedNote()
         try await confirmationTooLarge()
+        try await nothingToAllow()
         try await fittedReplacement()
         try await handOffLeavesOutWords()
         try await carriedWordsCountBinding()
@@ -833,6 +834,37 @@ enum NativeWholeMessageFixture {
             try require(harness.store.checkNote(sent.reply.id) == NativeRefusalList.tooLongNote,
                         "The line under the reply says the message was too large: \(kind)")
             if kind == "stop" { await talk.finish(harness) } else { await aside.finishAside(harness, released) }
+        }
+    }
+
+    @MainActor
+    static func nothingToAllow() async throws {
+        let require = NativeTaskFixture.require
+        let talk = CompanionTalkControlFixture.self
+        let ask = "Write a page on seed saving here in the chat, and do not look at the garden."
+        for place in [NativeTaskTools.inReply, NativeTaskTools.asDocument] {
+            let harness = try await talk.harness(name: nil) { user, messages, _ in
+                if CompanionAskedWorkTransport.answered(messages) || user != ask { return CompanionAskedWorkTransport.say("Seeds keep best dry.") }
+                return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, [
+                    "worker_type": .string("document"), "objective": .string("A page on seed saving"), NativeTaskTools.placeKey: .string(place)])])
+            }
+            harness.store.requestAuthorization = { messages in
+                NativeRequestAuthorizer.asksRestrictions(messages) ? NativeRequestAuthorizer.refusalsReply(gardenRefused)
+                    : NativeRequestAuthorizer.refusalCheckReply(.unclear)
+            }
+            let count = try harness.repository.taskReferences(conversationID: nil).count
+            let sent = try await sendDeclining(harness, ask)
+            let row = sent.reply.toolActivities.first { $0.name == NativeTaskTools.toolName }
+            let unchanged = try harness.repository.taskReferences(conversationID: nil).count == count
+            if place == NativeTaskTools.inReply {
+                try require(sent.cards == 0 && row?.confirmationRequired == false && row?.state == .succeeded
+                            && (row?.result ?? "").contains("\"started\":false") && unchanged && sent.reply.text == "Seeds keep best dry.",
+                            "A document call for something wanted in the reply starts nothing, so nobody is asked to allow it: \(sent.cards) \(String(describing: row))")
+            } else {
+                try require(sent.cards == 1 && row?.confirmationRequired == true && row?.state != .succeeded && unchanged,
+                            "The same call for a document still asks first when the check can't tell: \(sent.cards) \(String(describing: row))")
+            }
+            await talk.finish(harness)
         }
     }
 

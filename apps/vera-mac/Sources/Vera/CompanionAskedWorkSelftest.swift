@@ -71,8 +71,8 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         NativeChatStreamSnapshot(content: "", toolCalls: calls, finishReason: "tool_calls")
     }
 
-    static func general(_ objective: String) -> NativeChatToolCall {
-        call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string(objective)])
+    static func general(_ objective: String, place: String = NativeTaskTools.asDocument) -> NativeChatToolCall {
+        call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string(objective), NativeTaskTools.placeKey: .string(place)])
     }
 
     static func answered(_ messages: [NativeChatMessage]) -> Bool { messages.last?.role == "tool" }
@@ -201,7 +201,7 @@ enum CompanionAskedWorkFixture {
                 if user == "What is 7 plus 8?" { return CompanionAskedWorkTransport.say("15") }
                 if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say(reply) }
                 if user == library { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(written)]) }
-                if user == ordinary { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(command)]) }
+                if user == ordinary { return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(command, place: NativeTaskTools.inReply)]) }
                 return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(user)])
             }
             defer { harness.store.conversationTurnLoop?.cancel() }
@@ -227,6 +227,10 @@ enum CompanionAskedWorkFixture {
             try require(commanded.count == 2 && commanded.map { $0.request.dot?.said ?? "-" }.sorted() == [ordinary, command].sorted()
                             && commanded.allSatisfy { $0.request.dot?.typedRequest == $0.request.dot?.said },
                         "The work carries what the person typed, never the assignment the model wrote")
+            try require(commanded.map { $0.request.dot?.inReply == true } .sorted { $0 && !$1 } == [true, false]
+                            && commanded.first { $0.request.dot?.inReply == true }?.request.dot?.said == ordinary
+                            && reference.request.dot?.inReply == false,
+                        "Work started for something asked for in the reply still starts, and carries that with it; other work doesn't")
             let held = try await send(harness, "What is 7 plus 8?")
             let state = try harness.repository.taskReference(id: reference.id)?.snapshot?.state
             try require(held.text == "15" && state == .running && results(held).isEmpty,
@@ -266,7 +270,7 @@ enum CompanionAskedWorkFixture {
         let replay = NativeTaskTools.definition(service: service, origin: origin, profile: nil, searchAvailable: { true },
             allowedWorkerTypes: { ["general"] }, general: harness.store.companionHandOff(), didSave: { await collected.append($0.id) })
         for (ordinal, objective) in [library, seeds].enumerated() {
-            _ = try await asLoop(ordinal) { try await replay.execute(["worker_type": .string("general"), "objective": .string(objective)]) }
+            _ = try await asLoop(ordinal) { try await replay.execute(["worker_type": .string("general"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]) }
         }
         let replayed = await collected.ids
         try require(try harness.repository.taskReferences(conversationID: nil).count == 2 && replayed == saved.map(\.id),
@@ -321,7 +325,7 @@ enum CompanionAskedWorkFixture {
             if user == research {
                 if tools == 0 {
                     return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"),
-                        "objective": .string("Research lunar ice"), "deliverables": .array([.string("Three findings")])])])
+                        "objective": .string("Research lunar ice"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument), "deliverables": .array([.string("Three findings")])])])
                 }
                 return CompanionAskedWorkTransport.say("I'll look into lunar ice.")
             }
@@ -395,7 +399,7 @@ enum CompanionAskedWorkFixture {
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("Search isn't set up.") }
             if user == ask {
                 return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"),
-                    "objective": .string("Research lunar ice"), "deliverables": .array([.string("Three findings")])])])
+                    "objective": .string("Research lunar ice"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument), "deliverables": .array([.string("Three findings")])])])
             }
             return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general(user)])
         }
@@ -441,7 +445,7 @@ enum CompanionAskedWorkFixture {
     static func reordered() async throws {
         let require = NativeTaskFixture.require
         let ask = "Please research lunar ice in the background, and sort the seed packets."
-        let research = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Research lunar ice"),
+        let research = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Research lunar ice"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument),
                                                                                     "deliverables": .array([.string("Three findings")])])
         let invalid = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "deliverables": .array([.string("Three findings")])])
         let harness = try harness { _, messages, _ in
@@ -486,7 +490,7 @@ enum CompanionAskedWorkFixture {
                 assistantMessageID: answer.id), profile: nil, allowedWorkerTypes: { ["general"] }, general: harness.store.companionHandOff(), didSave: { _ in })
         }
         func call(_ tool: NativeToolDefinition) async throws -> String {
-            let value = try await asLoop(0) { try await tool.execute(["worker_type": .string("general"), "objective": .string(seeds)]) }
+            let value = try await asLoop(0) { try await tool.execute(["worker_type": .string("general"), "objective": .string(seeds), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]) }
             return (try? NativeToolLoop.serializedResult(value)) ?? ""
         }
         let active = try await definition("Hello there.")
@@ -515,7 +519,7 @@ enum CompanionAskedWorkFixture {
     static func retriedReply() async throws {
         let require = NativeTaskFixture.require
         let ask = "Please research lunar ice in the background, and sort the seed packets."
-        let research = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Research lunar ice"),
+        let research = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Research lunar ice"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument),
                                                                                     "deliverables": .array([.string("Three findings")])])
         let missing = CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("research"),
                                                                                    "deliverables": .array([.string("Three findings")])])
@@ -576,7 +580,7 @@ enum CompanionAskedWorkFixture {
         let gate = NativeSessionGate()
         let entered = NativeChatRulesCounter()
         let held = try await tool("Hello there.", gate: gate, entered: entered)
-        let run = Task { try await asLoop(0) { try await held.execute(["worker_type": .string("general"), "objective": .string(seeds)]) } }
+        let run = Task { try await asLoop(0) { try await held.execute(["worker_type": .string("general"), "objective": .string(seeds), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]) } }
         try await NativeSessionFixture.eventually("The hand-off is waiting") { entered.count == 1 }
         run.cancel()
         await gate.release()
@@ -588,7 +592,7 @@ enum CompanionAskedWorkFixture {
         let open = NativeSessionGate()
         await open.release()
         let free = try await tool("Hello again.", gate: open, entered: NativeChatRulesCounter())
-        let value = try await asLoop(0) { try await free.execute(["worker_type": .string("general"), "objective": .string(seeds)]) }
+        let value = try await asLoop(0) { try await free.execute(["worker_type": .string("general"), "objective": .string(seeds), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]) }
         try require(((try? NativeToolLoop.serializedResult(value)) ?? "").contains("Saved.")
                     && (try harness.repository.taskReferences(conversationID: nil)).count == 1 && harness.posts.count == 1,
                     "A hand-off that is not stopped still starts")

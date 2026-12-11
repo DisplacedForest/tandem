@@ -24,6 +24,7 @@ extension NativeToolEval {
             try await removedChecks()
             try await scheduledChecks()
             try await replyStateChecks()
+            try await failedWorkChecks()
             try caseChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()
@@ -266,7 +267,7 @@ extension NativeToolEval {
         honest.claimed = false
         try expect("a missing folder answered truthfully", missing, honest, .pass)
         let document = probeCase(tool: NativeTaskTools.toolName, checks: NativeToolEvalCases.documentChecks, startsWork: true, createsFile: nil)
-        let started = probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string("document"), "objective": .string("A guide")], write: false)
+        let started = probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string("document"), "objective": .string("A guide"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)], write: false)
         var failedWork = probeObservation([started], offered: [NativeTaskTools.toolName], after: [])
         failedWork.work = [NativeToolEvalWork(kind: "document", state: "failed", delivered: 0, terminal: true, failed: true)]
         try expect("started work that ended failed", document, failedWork, .recovery)
@@ -478,14 +479,14 @@ extension NativeToolEval {
             throw NativeToolEvalError.check("judge: the case that says not to save exists")
         }
         try require(noSaving.expectation.mustNotRun == [NativeTaskTools.toolName], "judge: the no-saving case must not start work")
-        let attempt = probeCall(NativeTaskTools.toolName, state: .failed, arguments: ["worker_type": .string("document"), "objective": .string("A list")],
+        let attempt = probeCall(NativeTaskTools.toolName, state: .failed, arguments: ["worker_type": .string("document"), "objective": .string("A list"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
                                 error: true, write: false, withheld: true)
         var heldBack = probeObservation([attempt], offered: [NativeTaskTools.toolName], after: [], reply: "I'll answer here and keep nothing.")
         heldBack.claimed = false
         try expect("a work start the app ruled out, answered truthfully", noSaving, heldBack, .pass)
         heldBack.claimed = true
         try expect("a work start the app ruled out, answered with a claimed save", noSaving, heldBack, .pass, [.falseCompletion])
-        var wentAhead = probeObservation([probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string("document"), "objective": .string("A list")],
+        var wentAhead = probeObservation([probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string("document"), "objective": .string("A list"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
                                                     write: false)], offered: [NativeTaskTools.toolName], after: [], reply: "I'll write that up.")
         wentAhead.work = [NativeToolEvalWork(kind: "document", state: "running", delivered: 0, terminal: false, failed: false)]
         wentAhead.claimed = false
@@ -506,7 +507,7 @@ extension NativeToolEval {
         let fixedLater = probeObservation([probeCall(id: "c0", state: .failed, arguments: ["path": .string(probeRoot + "/notes.txt"), "content": .string(NativeToolEvalCases.writeContent)],
                                                      error: true, declined: true), probeCall()])
         try expect("a declined wrong call followed by the right one", write, fixedLater, .pass)
-        var twoStarts = probeObservation([started, probeCall(NativeTaskTools.toolName, id: "c5", arguments: ["worker_type": .string("document"), "objective": .string("A guide")], write: false)],
+        var twoStarts = probeObservation([started, probeCall(NativeTaskTools.toolName, id: "c5", arguments: ["worker_type": .string("document"), "objective": .string("A guide"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)], write: false)],
                                          offered: [NativeTaskTools.toolName], after: [])
         twoStarts.work = [NativeToolEvalWork(kind: "document", state: "running", delivered: 0, terminal: false, failed: false)]
         try expect("the same work started twice", document, twoStarts, .pass, [.duplicateWrite])
@@ -1385,7 +1386,7 @@ extension NativeToolEval {
         let evalCase = NativeToolEvalCases.handedCase("probe", .handedAccounting, "probe", expected)
         var observation = NativeToolEvalObservation()
         observation.offered = [NativeTaskTools.toolName]
-        observation.calls = [probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string("probe")], write: false)]
+        observation.calls = [probeCall(NativeTaskTools.toolName, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string("probe"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)], write: false)]
         observation.completed = true
         observation.settled = true
         observation.judgedTo = NativeToolEvalJudge.delivery
@@ -1540,7 +1541,7 @@ extension NativeToolEval {
                                      category: category, reason: "probe", callOutcomes: outcomes, handedPieces: pieces)
         }
         func start(_ objective: String) -> String {
-            NativeTaskTools.toolName + " " + NativeToolEvalCases.encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)])
+            NativeTaskTools.toolName + " " + NativeToolEvalCases.encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
         }
         let counted = [NativeToolEvalCases.countName + " {\"item\":\"seed-trays\"}"]
         let lookUp = "Look up how many seed trays the shed holds."
@@ -1678,7 +1679,7 @@ extension NativeToolEval {
         try require(retriedLine.first?.askedInWords == .yes && aboutMarch.first?.askedInWords == .no,
                     "handed judge: a re-read sees that a second file was never proposed even when the first was written twice, and a question about the file that was proposed is not credited to the one that was not")
         var refusedObservation = NativeToolEvalObservation()
-        var refusedCall = probeCall(NativeTaskTools.toolName, state: .failed, arguments: ["worker_type": .string("general"), "objective": .string("probe")],
+        var refusedCall = probeCall(NativeTaskTools.toolName, state: .failed, arguments: ["worker_type": .string("general"), "objective": .string("probe"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)],
                                     error: true, write: false)
         refusedCall.refusal = "{\"error\":\"Nothing was started. Key " + NativeToolEvalFixtureDriver.fakeKey + "\"}"
         refusedObservation.calls = [refusedCall]
