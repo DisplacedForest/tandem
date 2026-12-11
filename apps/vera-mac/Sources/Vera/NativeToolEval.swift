@@ -1503,6 +1503,8 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var replyWords: Int? = nil
     var replySentences: Int? = nil
     var systemMessages: [String]? = nil
+    var toolsOffered: Int? = nil
+    var systemCharacters: Int? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String],
@@ -1537,6 +1539,8 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 transcript.replyWords = kept.words
                 transcript.replySentences = kept.sentences
                 transcript.systemMessages = kept.systems.map(clean)
+                transcript.toolsOffered = kept.toolsOffered
+                transcript.systemCharacters = kept.systemCharacters
             }
             if !evalCase.followUps.isEmpty {
                 transcript.followUps = observation.followed.map(clean)
