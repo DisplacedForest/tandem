@@ -4,9 +4,9 @@ extension NativeToolEval {
     static func replyStateChecks() async throws {
         typealias R = NativeToolEvalReplyStates
         typealias S = NativeToolEvalStopReply
-        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID, R.offlineID]
+        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID, R.offlineID, R.inToolID, R.searchID]
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .replyStates },
-                    "reply states: the group runs only when named, with its four cases")
+                    "reply states: the group runs only when named, with its six cases")
         defer { S.choose([]) }
         try require(S.choose([]) == nil && S.moment == .beforeText, "reply states: without the flag a reply is stopped before words arrive")
         try require(S.choose([S.flag, "after-text"]) == nil && S.moment == .afterText, "reply states: the flag can stop a reply after its first words")

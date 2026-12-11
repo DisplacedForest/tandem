@@ -1022,6 +1022,14 @@ final class ConfigStore: ObservableObject {
         changeRules(store: store) { $0.set(choice, for: action) }
     }
 
+    func setCompactAt(_ tokens: Int?, store: ChatStore) {
+        var settings = nativeSettings
+        settings.compactAt = tokens.flatMap { $0 > 0 ? $0 : nil }
+        nativeSettings = settings
+        try? save()
+        store.compactAt = settings.compactAt
+    }
+
     @discardableResult
     private func changeRules(store: ChatStore, _ update: (inout NativeRules) -> Void) -> Bool {
         var settings = nativeSettings

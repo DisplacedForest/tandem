@@ -732,7 +732,6 @@ struct NativeToolLoop: Sendable {
     let registry: NativeToolRegistry
     let executionTimeout: Duration
     let maximumWebSearchCalls: Int
-    let synthesisTimeout: Duration
     let authorize: @Sendable () async -> Bool
     let willExecute: @Sendable (NativeToolActivity) async -> Bool
     let confirm: @Sendable (NativeToolActivity) async -> Bool
@@ -747,6 +746,13 @@ struct NativeToolLoop: Sendable {
     typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Int)
     var system: SystemRefresh?
     var measured: (@Sendable (NativeChatBudget) -> Void)?
+    var compactAt: NativeCompactPoint?
+
+    func compactingAt(_ point: NativeCompactPoint) -> NativeToolLoop {
+        var loop = self
+        loop.compactAt = point
+        return loop
+    }
     typealias Compaction = @Sendable (_ history: [NativeChatMessage], _ measure: @Sendable ([NativeChatMessage]) -> NativeChatBudget) async throws -> [NativeChatMessage]?
     var compaction: Compaction?
     var refusalPlaces = RulePlaces()
@@ -796,7 +802,7 @@ struct NativeToolLoop: Sendable {
     }
 
     private func budget(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int, window: NativeModelWindow?) -> NativeChatBudget {
-        NativeChatBudget.measure(history, schemas: schemas, ruleBytes: rules, window: window, outputTokens: outputTokens)
+        NativeChatBudget.measure(history, schemas: schemas, ruleBytes: rules, window: window, outputTokens: outputTokens, compactAt: compactAt?.value)
     }
 
     private func fitRoom(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int,
@@ -830,7 +836,6 @@ struct NativeToolLoop: Sendable {
         registry: NativeToolRegistry,
         executionTimeout: Duration = Self.defaultExecutionTimeout,
         maximumWebSearchCalls: Int = 2,
-        synthesisTimeout: Duration = .seconds(20),
         authorize: @escaping @Sendable () async -> Bool = { true },
         willExecute: @escaping @Sendable (NativeToolActivity) async -> Bool = { _ in true },
         confirm: @escaping @Sendable (NativeToolActivity) async -> Bool = { _ in false },
@@ -850,7 +855,6 @@ struct NativeToolLoop: Sendable {
         self.registry = registry
         self.executionTimeout = executionTimeout
         self.maximumWebSearchCalls = min(max(maximumWebSearchCalls, 0), Self.maximumCalls)
-        self.synthesisTimeout = synthesisTimeout
         self.authorize = authorize
         self.willExecute = willExecute
         self.confirm = confirm
@@ -1697,28 +1701,28 @@ struct NativeToolLoop: Sendable {
             let finalHistory = fit.history
             measured?(fit.budget)
             let used = opening
-            let answer = try await Self.bounded(timeout: synthesisTimeout) {
-                try await checkAuthorization()
-                var final = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
-                for try await snapshot in transport.stream(messages: finalHistory, model: model, tools: [], validateRequest: {
-                    try await validateModelRequest()
-                    try await unchanged(used)
-                }) {
-                    try Task.checkCancellation()
-                    guard snapshot.toolCalls.isEmpty, snapshot.content.utf8.count <= 65536 else {
-                        throw NativeToolError.failed(Self.unusableAnswerMessage)
-                    }
-                    final = NativeChatStreamSnapshot(content: NativeStrayCall.removed(snapshot.content), toolCalls: [], finishReason: snapshot.finishReason)
-                    received.set(Self.arrived("", snapshot))
-                }
+            try await checkAuthorization()
+            var final = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
+            for try await snapshot in transport.stream(messages: finalHistory, model: model, tools: [], validateRequest: {
+                try await validateModelRequest()
+                try await unchanged(used)
+            }) {
                 try Task.checkCancellation()
-                guard !final.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      final.finishReason == "stop" else {
-                    throw NativeToolError.failed(Self.incompleteAnswerMessage)
+                guard snapshot.toolCalls.isEmpty else {
+                    throw NativeToolError.failed(Self.unusableAnswerMessage)
                 }
-                return final.content
+                guard snapshot.content.utf8.count <= NativeTaskGenerationCompletion.maximumBytes else {
+                    throw NativeChatLimitError(.sizeCap)
+                }
+                final = NativeChatStreamSnapshot(content: NativeStrayCall.removed(snapshot.content), toolCalls: [], finishReason: snapshot.finishReason)
+                received.set(Self.arrived("", snapshot))
             }
-            return (Artifact.closed(answer), false, nil)
+            try Task.checkCancellation()
+            guard !final.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  final.finishReason == "stop" else {
+                throw NativeToolError.failed(Self.incompleteAnswerMessage)
+            }
+            return (Artifact.closed(final.content), false, nil)
         } catch is NativeRulePromptChanged where refreshes < NativeRulePrompt.maximumRefreshes {
             refreshes += 1
             continue
@@ -1745,7 +1749,7 @@ struct NativeToolLoop: Sendable {
     }
 
     static func stoppedReaching(_ error: Error) -> Bool {
-        error is NativeChatClient.ClientError || error is URLError
+        error is NativeChatClient.ClientError || error is URLError || error is NativeChatLimitError
     }
 
     static func correction(_ promise: NativeCompanionPromiseCheck, reply: String, content: String, record: NativeToolTurnRecord,

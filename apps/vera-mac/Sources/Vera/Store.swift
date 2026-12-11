@@ -225,6 +225,23 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
+    let compactPoint = NativeCompactPoint()
+    @Published var compactAt: Int? {
+        didSet {
+            compactPoint.value = compactAt
+            guard compactAt != oldValue else { return }
+            chatBudgets = chatBudgets.mapValues { $0.choosing(compactAt) }
+            lastChatBudgets = lastChatBudgets.mapValues { $0.choosing(compactAt) }
+        }
+    }
+    @Published var chatBudgets: [String: NativeChatBudget] = [:]
+    var chatBudgetTimes: [String: Date] = [:]
+
+    var contextReading: ChatContextReading? {
+        guard let id = selectedID, !isVeraThread(id), let budget = chatBudgets[id] else { return nil }
+        if let summarized = chatCheckpoints[id]?.createdAt, let measured = chatBudgetTimes[id], summarized > measured { return nil }
+        return ChatContextReading(budget.choosing(compactAt), chosen: compactAt)
+    }
     @Published var rulesNotice: String?
     @Published var folderStates: [String: FolderAvailability] = [:]
     var folderRefreshGeneration = 0
@@ -328,10 +345,15 @@ final class ChatStore: ObservableObject {
     var canSubmitChat: Bool { repository != nil }
     @Published var conversationTurns: [NativeConversationTurn] = []
     @Published var turnStatuses: [UUID: String] = [:]
-    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
+    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
+    let lookBackOpen = NativeChatLookBackGate()
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: String] = [:]
+    var chatClearedResults: [String: String] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
     var compactionPolicy = NativeChatCompactionPolicy.standard
     var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
     var lastChatBudgets: [String: NativeChatBudget] = [:]
@@ -2888,6 +2910,8 @@ final class ChatStore: ObservableObject {
                                            typed: typed, capture: capture, authorizer: authorizer, timeout: checkTimeout)
         let talk = talkSetup?.control
         if let talkSetup { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + talkSetup.tools) }
+        let lookBack = lookBackTool(for: turn)
+        if let lookBack { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [lookBack]) }
         let contextBase = nativeConfig.baseURL
         let contextModel = nativeConfig.model
         let contextCeiling = nativeConfig.options.contextCeiling
@@ -2916,11 +2940,13 @@ final class ChatStore: ObservableObject {
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
             .inCompanionThread(isVeraThread(turn.conversationID))
+            .compactingAt(compactPoint)
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,
                                                      grantsAvailable: !turnGrants.isEmpty, profileTool: profileTool != nil)
         if talk != nil { enabledToolIDs.insert(CompanionTalkTools.toolID) }
+        if lookBack != nil && capabilityProfile.supportsTools { enabledToolIDs.insert(NativeChatLookBack.toolID) }
         if turn.companionEvent != nil { enabledToolIDs = [] }
         let grantNote = NativeFolderTools.turnGrantNote(enabledIDs: enabledToolIDs, grants: turnGrants)
         let bridgeConfig = effectiveBridgeConfig
@@ -2942,11 +2968,6 @@ final class ChatStore: ObservableObject {
         lastRequestTrace = NativeRequestTrace.make(
             model: nativeConfig.model, streaming: nativeConfig.streaming,
             options: nativeConfig.options, timestamp: Date())
-        turnExecutions[turn.id]?.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(300)) } catch { return }
-            guard self?.turnExecutions[turn.id]?.record.attempt == turn.attempt else { return }
-            self?.stopAnswer(turn.assistantMessageID, reason: "This answer took too long and was stopped. You can ask a follow-up.")
-        }
         turnExecutions[turn.id]?.task = Task {
             let revisionKey = turn.userMessageID.uuidString
             let revisionTarget = artifactRevisionTarget(messageID: revisionKey)
