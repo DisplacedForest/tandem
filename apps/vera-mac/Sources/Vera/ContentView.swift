@@ -1895,6 +1895,12 @@ struct ComposerField: View {
                         ComposerReturn.send(to: target, current: { store.selectedID }) { submit() }
                         return .handled
                     }
+                if let reading = store.contextReading, reading.showsRing {
+                    ChatContextControl(reading: reading, status: store.selectedID.flatMap { store.summaryStatus($0) },
+                                       busy: store.selectedID.map { store.chatIsBusy($0) } ?? true,
+                                       onChoose: { config.setCompactAt($0, store: store) },
+                                       onCompact: { if let id = store.selectedID, !store.chatIsBusy(id) { _ = store.compactChat(id, keep: nil) } })
+                }
                 if let stoppable = store.selected.flatMap({ store.stoppableAnswer(in: $0.id) }) {
                     Button { store.stopAnswer(stoppable) } label: {
                         ComposerControlGlyph(kind: .stop(enabled: true))

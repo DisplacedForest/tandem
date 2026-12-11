@@ -118,6 +118,8 @@ enum NativeUnfinishedReason: Equatable, Sendable {
             self = .rulesTooLarge
         case NativeChatClient.ClientError.interrupted:
             self = .cutOff
+        case let limit as NativeChatLimitError:
+            self = limit.limit == .sizeCap ? .cutOff : .tookTooLong
         case is NativeChatClient.ClientError:
             self = .serviceError
         case let failure as URLError:
