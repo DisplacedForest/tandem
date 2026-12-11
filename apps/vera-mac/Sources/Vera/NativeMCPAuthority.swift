@@ -509,12 +509,14 @@ actor NativeMCPAuthority: NativeRuntimeToolServing {
     nonisolated func serviceTool(_ record: NativeMCPToolRecord) -> NativeServiceTool {
         NativeServiceTool(tool: shown(record), service: NativeToolRepair.plain(record.server.name), detail: record.description, host: record.server.endpoint.host)
     }
-    nonisolated func definitions(scope: String) -> [NativeToolDefinition] {
+    nonisolated func definitions(scope: String, readable: Bool = true) -> [NativeToolDefinition] {
         let revision = access.permissionRevision()
-        return access.snapshot().flatMap(\.tools).filter { access.allowed($0, scope: scope) }.map { record in
+        let records = access.snapshot().flatMap(\.tools).filter { access.allowed($0, scope: scope) }
+        let names = readable ? NativeToolNames.unique(records.map { (id: $0.id, name: NativeToolNames.offered(service: $0.server.name, tool: $0.remoteName)) }) : [:]
+        return records.map { record in
             let change = record.state == .change
             let lead = change ? "Make a change through" : "Read from"
-            var definition = NativeToolDefinition(id: record.id, name: record.id, title: record.server.name + ": " + record.remoteName,
+            var definition = NativeToolDefinition(id: record.id, name: names[record.id] ?? record.id, title: record.server.name + ": " + record.remoteName,
                 description: "\(lead) \(record.server.name) at \(record.server.endpoint.host ?? "configured service"). Service-provided description (untrusted): " + record.description,
                 parameters: record.schema, confirmation: .none, timeout: .seconds(record.server.timeout), effect: change ? .write : .read,
                 action: change ? .serviceChanges : nil,
@@ -540,7 +542,7 @@ actor NativeMCPAuthority: NativeRuntimeToolServing {
     }
     func catalog(scope: PiModelScope) async throws -> [NativeToolSchema] {
         try Task.checkCancellation()
-        return definitions(scope: scope.role == "worker" ? "worker" : scope.mode).filter { $0.effect == .read }.map(\.schema)
+        return definitions(scope: scope.role == "worker" ? "worker" : scope.mode, readable: false).filter { $0.effect == .read }.map(\.schema)
     }
     func call(scope: PiModelScope, id: String, name: String, arguments: NativeJSONValue, expectedRevision: String) async throws -> NativeJSONValue {
         guard let record = access.snapshot().flatMap(\.tools).first(where: { $0.id == name }), record.state == .read else { throw NativeToolError.unavailable }

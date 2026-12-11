@@ -1311,6 +1311,7 @@ struct NativeToolActivityChip: View {
 
     static func shownError(_ error: String, cut: Bool) -> String {
         if error == NativeToolError.unavailable.errorDescription { return unavailable }
+        if error.hasPrefix(NativeMCPAuthority.serviceFailureLead) { return NativeMCPAuthority.serviceFailureLead }
         if error.hasPrefix(SavedWording.argumentsLead) { return incomplete }
         return cut ? error + "\n" + cutShort : error
     }

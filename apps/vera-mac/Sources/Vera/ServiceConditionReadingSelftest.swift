@@ -68,7 +68,7 @@ extension ServiceConditionPickSelftest {
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
         let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
-        let transport = ServiceConditionTransport(toolID: id, arguments: "{\"name\":\"Porch, Domain is fan\",\"domain\":\"light\"}")
+        let transport = ServiceConditionTransport(toolID: manager.authority.offeredName(id), arguments: "{\"name\":\"Porch, Domain is fan\",\"domain\":\"light\"}")
         let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: try LocalChatRepository(inMemory: true),
                               nativeEnabledToolIDs: [id], nativeMCP: manager, artifactPersistenceEnabled: false)
         await store.connect()
@@ -90,9 +90,10 @@ extension ServiceConditionPickSelftest {
     static func misleadingHandedOff() async throws {
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch\u{200B}light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
+                ? NativeCompanionScriptedModel.call(offered, "{\"name\":\"Porch\u{200B}light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = harness.thread
@@ -155,9 +156,10 @@ extension ServiceConditionPickSelftest {
         let arguments = "{\"domain\":\"light\",\"name\":\"Porch, Domain is fan\"}"
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, arguments) : NativeCompanionScriptedModel.text("Finished.")
+                ? NativeCompanionScriptedModel.call(offered, arguments) : NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = harness.thread
