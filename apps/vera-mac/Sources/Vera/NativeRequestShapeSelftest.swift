@@ -77,8 +77,8 @@ final class NativeWrapUpTransport: NativeChatTransport, @unchecked Sendable {
             case .stall:
                 return AsyncThrowingStream { continuation in
                     let task = Task {
-                        try? await Task.sleep(for: .seconds(5))
-                        continuation.finish()
+                        try? await Task.sleep(for: .milliseconds(50))
+                        continuation.finish(throwing: NativeChatLimitError(.quiet, seconds: 120))
                     }
                     continuation.onTermination = { _ in task.cancel() }
                 }
@@ -174,7 +174,7 @@ extension SelfTest {
     ]
 
     nonisolated static func wrapUpDrive(_ rounds: [[NativeChatToolCall]], final: NativeWrapUpFinal, checks: Bool = false,
-                                        history: [NativeChatMessage]? = nil, synthesisTimeout: Duration = .seconds(20),
+                                        history: [NativeChatMessage]? = nil,
                                         extra: [NativeToolDefinition] = [], companion: Bool = true)
         async throws -> (final: NativeToolTurnSnapshot?, strict: NativeStrictTemplateTransport, script: NativeWrapUpTransport) {
         let script = NativeWrapUpTransport(rounds: rounds, final: final)
@@ -187,7 +187,7 @@ extension SelfTest {
             authorizer = made
             restrictions = NativeRestrictionCheck(authorizer: made, messageID: UUID(), text: wrapUpPerson, cache: NativeRequestRestrictionCache())
         }
-        let loop = NativeToolLoop(transport: strict, registry: NativeToolRegistry(definitions: definitions), synthesisTimeout: synthesisTimeout,
+        let loop = NativeToolLoop(transport: strict, registry: NativeToolRegistry(definitions: definitions),
                                   authorizer: authorizer, restrictions: restrictions).inCompanionThread(companion)
         let opening = history ?? [NativeChatMessage(role: "system", content: "You are a helpful garden assistant."),
                                   NativeChatMessage(role: "user", content: wrapUpPerson)]
@@ -304,19 +304,21 @@ extension SelfTest {
 
     private static func wrapUpFallback() async throws -> String {
         let require = NativeTaskFixture.require
-        let cases: [(NativeWrapUpFinal, String?, Duration)] = [
-            (.fail(NativeChatClient.ClientError.http(500, NativeStrictTemplateTransport.refusal)), NativeUnfinishedReason.serviceError.sentence, .seconds(20)),
-            (.fail(NativeChatClient.ClientError.interrupted), NativeUnfinishedReason.cutOff.sentence, .seconds(20)),
-            (.fail(URLError(.cannotConnectToHost)), NativeUnfinishedReason.unreachable.sentence, .seconds(20)),
-            (.fail(NativeChatClient.ClientError.server(NativeToolLoop.contextChangedMessage)), NativeToolLoop.contextChangedMessage, .seconds(20)),
-            (.empty, NativeUnfinishedReason.cutOff.sentence, .seconds(20)),
-            (.stall, NativeUnfinishedReason.tookTooLong.sentence, .milliseconds(200)),
-            (.fail(NativePreferenceStubFailure()), nil, .seconds(20)),
+        let cases: [(NativeWrapUpFinal, String?)] = [
+            (.fail(NativeChatClient.ClientError.http(500, NativeStrictTemplateTransport.refusal)), NativeUnfinishedReason.serviceError.sentence),
+            (.fail(NativeChatClient.ClientError.interrupted), NativeUnfinishedReason.cutOff.sentence),
+            (.fail(URLError(.cannotConnectToHost)), NativeUnfinishedReason.unreachable.sentence),
+            (.fail(NativeChatClient.ClientError.server(NativeToolLoop.contextChangedMessage)), NativeToolLoop.contextChangedMessage),
+            (.empty, NativeUnfinishedReason.cutOff.sentence),
+            (.stall, NativeUnfinishedReason.tookTooLong.sentence),
+            (.fail(NativeChatLimitError(.firstLine)), NativeUnfinishedReason.tookTooLong.sentence),
+            (.fail(NativeChatLimitError(.sizeCap)), NativeUnfinishedReason.cutOff.sentence),
+            (.fail(NativePreferenceStubFailure()), nil),
         ]
         let banned = ["source evidence", "model request", "template", "system message", "request",
                       NativeStrictTemplateTransport.refusal, "HTTP", "500"]
-        for (final, sentence, timeout) in cases {
-            let run = try await wrapUpDrive(wrapUpExhausting, final: final, synthesisTimeout: timeout)
+        for (final, sentence) in cases {
+            let run = try await wrapUpDrive(wrapUpExhausting, final: final)
             let text = run.final?.content ?? ""
             try require(run.final?.isPartial == true && text.hasPrefix(NativeToolLoop.unfinishedLead), "A failed final answer says the reply wasn't finished: \(text)")
             if let sentence {
@@ -333,9 +335,13 @@ extension SelfTest {
             }
             var plain: NativeToolTurnSnapshot?
             var failure: (any Error)?
-            do { plain = try await wrapUpDrive(wrapUpExhausting, final: final, synthesisTimeout: timeout, companion: false).final } catch { failure = error }
+            do { plain = try await wrapUpDrive(wrapUpExhausting, final: final, companion: false).final } catch { failure = error }
             let reached: Bool
-            if case .fail(let error) = final { reached = NativeToolLoop.stoppedReaching(error) } else { reached = false }
+            switch final {
+            case .fail(let error): reached = NativeToolLoop.stoppedReaching(error)
+            case .stall: reached = true
+            default: reached = false
+            }
             try require(reached ? failure != nil && plain == nil : failure == nil && plain?.isPartial == true && plain?.content.isEmpty == true,
                         "In an ordinary chat a failed final answer adds no words and is marked \(reached ? "failed" : "unfinished"): \(plain?.content ?? "-") \(String(describing: failure))")
         }
