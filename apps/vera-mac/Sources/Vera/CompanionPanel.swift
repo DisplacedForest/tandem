@@ -451,11 +451,13 @@ private struct CompanionMessageRow: View {
             }
         } else if failed {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Couldn't reply.")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.textPrimary)
+                if !ReplyStatus.chosenStop(message.failure) {
+                    Text("Couldn't reply.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                }
                 if let failure = message.failure, !failure.isEmpty {
-                    Text(SavedWording.current(failure))
+                    Text(ReplyStatus.shown(failure))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(3)
@@ -466,7 +468,7 @@ private struct CompanionMessageRow: View {
                         .foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Open in Tandem to see the failed reply")
+                .accessibilityLabel(ReplyStatus.chosenStop(message.failure) ? "Open in Tandem to see the stopped reply" : "Open in Tandem to see the failed reply")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if message.state == .streaming && message.text.isEmpty {

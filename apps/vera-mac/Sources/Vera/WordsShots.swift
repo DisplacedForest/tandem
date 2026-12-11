@@ -56,6 +56,9 @@ enum WordsShot {
         case "words-admission":
             size = CGSize(width: 900, height: 420)
             content = AnyView(admission())
+        case "words-stopped-replies":
+            size = CGSize(width: 900, height: 1180)
+            content = AnyView(stoppedReplies())
         default:
             FileHandle.standardError.write(Data("Unknown words view\n".utf8))
             exit(1)
@@ -321,6 +324,28 @@ enum WordsShot {
                 MessageRow(message: Message(role: .user, text: "What should I plant after the garlic comes out?"))
                 MessageRow(message: Message(role: .assistant, text: "", state: .interrupted, failure: error.localizedDescription))
             }
+        }
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    static func stoppedReplies() -> some View {
+        let ask = "Summarize the made-up Larkspur Valley rainfall table."
+        let partial = "The made-up Larkspur table lists three months of rain, with the wettest"
+        let before = Message(role: .assistant, text: "", state: .interrupted, failure: "Stopped.")
+        let stoppedPartial = Message(role: .assistant, text: partial, state: .interrupted, failure: "Stopped.")
+        let failedPartial = Message(role: .assistant, text: partial, state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater)
+        let companion = Message(role: .assistant, text: "", state: .interrupted, failure: NativeTaskWorkerFailures.noAnswerTryLater)
+        return VStack(alignment: .leading, spacing: 18) {
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: before)
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: stoppedPartial)
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: failedPartial)
+            MessageRow(message: Message(role: .user, text: ask), companionThread: true)
+            MessageRow(message: before, companionThread: true)
+            MessageRow(message: Message(role: .user, text: ask), companionThread: true)
+            MessageRow(message: companion, companionThread: true)
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

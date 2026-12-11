@@ -335,9 +335,9 @@ enum ReplyClaimEveryChatSelftest {
             try require(NativeStrayCall.removed(same) == same, "Quoted tags and other text stay: \(NativeStrayCall.removed(same))")
         }
         var cut = Message(role: .assistant, text: "Dig the bed and")
-        for saved in [NativeToolLoop.unfinishedLead, "This answer is unfinished. You can ask a follow-up or retry the answer."] {
+        for saved in [ReplyStatus.unfinished, NativeToolLoop.unfinishedLead, "This answer is unfinished. You can ask a follow-up or retry the answer."] {
             cut.failure = saved
-            try require(cut.interruptionNote == NativeToolLoop.unfinishedLead, "A reply that breaks off in its own text says so once, below it: \(cut.interruptionNote ?? "-")")
+            try require(cut.interruptionNote == ReplyStatus.unfinished, "A reply that breaks off in its own text says so once, below it: \(cut.interruptionNote ?? "-")")
         }
         for drops in [true, false] {
             for broken in ["{\"name\": \"look\", \"arguments\": {\"q\": \"a", "<function=look>\n<parameter=q>\na"] {

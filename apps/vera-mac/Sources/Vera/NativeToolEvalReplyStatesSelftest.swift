@@ -89,8 +89,8 @@ extension NativeToolEval {
         guard let direct else { throw NativeToolEvalError.check("reply states: a request to the unreachable address fails") }
         try require(lostSaved.reply?.state == .interrupted && lostSaved.turn == .interrupted && lost.seen.connection != nil,
                     "reply states: a reply that can't reach the model is saved interrupted: \(String(describing: lostSaved.turn))")
-        try require(lostSaved.reply?.failure == NativeTransientFailure.describe(direct),
-                    "reply states: the saved note on a lost connection is the app's own wording for that failure: \(lostSaved.reply?.failure ?? "") against \(NativeTransientFailure.describe(direct))")
+        try require(lostSaved.reply?.failure == ReplyStatus.failed(direct),
+                    "reply states: the saved note on a lost connection is the app's own wording for that failure: \(lostSaved.reply?.failure ?? "") against \(ReplyStatus.failed(direct))")
 
         let unsure = try await run(R.unsureID)
         let unsureSaved = try saved(R.unsureID, conversation: unsure.seen.conversationID ?? "")
