@@ -130,7 +130,6 @@ extension ChatStore {
         guard let id = UUID(uuidString: value) else { return }
         guard let repository = nativeTaskRepository, (try? repository.requestTaskCancellation(id: id)) != nil else {
             nativeTaskStopFailures.insert(id.uuidString)
-            chatConfigurationError = Self.workStopFailed
             return
         }
         nativeTaskStopFailures.remove(id.uuidString)

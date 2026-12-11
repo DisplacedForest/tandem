@@ -286,17 +286,17 @@ enum NativeWorkStopSelftest {
             let item = CompanionOverviewModel.taskItem(card: card, reference: saved, decision: nil, hasArtifact: false, date: Date())
             return ChatStore.workLine(item.line, id: item.id, failed: failed)
         }
-        try require(told == ChatStore.workStopFailed && failed.contains(reference.id.uuidString)
+        try require(told == nil && failed.contains(reference.id.uuidString)
                     && listed == ChatStore.workStopFailed && activity == ChatStore.workStopFailed,
-                    "A stop that can't be saved says so on the card, the list row and the activity row: \(listed ?? "none") \(activity ?? "none")")
+                    "A stop that can't be saved says so once, on the card, the list row and the activity row: \(listed ?? "none") \(activity ?? "none")")
         try await Task.sleep(for: .milliseconds(400))
         try require(try rig.saved(reference)?.cancelRequested == false && rig.card()?.status == .working
                     && (try rig.engineState(reference)) == "running" && !rig.harness.presses.contains(reference.id),
                     "And the work still shows as running: \(String(describing: rig.card()?.status))")
         rig.store.cancelNativeTask(reference.id.uuidString)
-        try require(rig.store.nativeTaskStopFailures.isEmpty
+        try require(rig.store.nativeTaskStopFailures.isEmpty && rig.store.chatConfigurationError == nil
                     && ChatStore.workLine("Writing", id: reference.id.uuidString, failed: rig.store.nativeTaskStopFailures) == "Writing",
-                    "A press that is saved clears the line")
+                    "A press that is saved clears the line on the work and in the chat")
         let ended = try await rig.harness.wait(seconds: 10) { try rig.engineState(reference) == "canceled" }
         try require(ended, "Pressing again stops it")
         await rig.stop()
