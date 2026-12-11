@@ -79,7 +79,7 @@ enum NativeKeptAssignmentSelftest {
         let systems = requests.map { $0.first { $0.role == "system" }?.content ?? "" }
         try require(stepped.state != .failed && requests.count == 3, "every request reaches the model: \(requests.count)")
         try require(started.value?.contains(NativeAskedRequest.keptLead) == true && started.value?.contains(quoted) == true,
-                    "each start of the worker, the first and every resume, builds the kept assignment into its instructions")
+                    "each start of the work, the first and every resume, builds the kept assignment into its instructions")
         try require(first.value?.contains(quoted) == true, "the first message still carries the assignment and its limits as before")
         try require(systems[1].contains(NativeAskedRequest.keptLead) && systems[1].contains(quoted) && systems[1].contains(CompanionTalkTools.quoted(assignment)),
                     "the summarizer's own request holds the assignment and its limits")
