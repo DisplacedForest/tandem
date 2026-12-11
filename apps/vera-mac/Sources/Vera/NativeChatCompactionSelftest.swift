@@ -59,7 +59,11 @@ enum NativeChatCompactionSelftest {
         try await failure()
         try await missingMessage()
         try await companion()
-        print("  chat compaction OK (the typed command summarizes an ordinary chat and sends nothing as a message, the line sits at the cut and every message stays, a second summary replaces the first, a failed summary saves nothing and says so, the summary survives reopening, a summary whose message is gone is dropped, the companion conversation has no command and no summary)")
+        try await automatic()
+        try await clearingAlone()
+        try await partway()
+        try await idle()
+        print("  chat compaction OK (the typed command summarizes an ordinary chat and sends nothing as a message, the line sits at the cut and every message stays, a second summary replaces the first, a failed summary saves nothing and says so, the summary survives reopening, a summary whose message is gone is dropped, the companion conversation has no command and no summary, a chat past its compaction point is summarized before the request, old tool results are cleared first and that alone can be enough, a reply in progress stays whole, an idle chat over half its point is summarized)")
     }
 
     static func words() throws {
@@ -69,11 +73,25 @@ enum NativeChatCompactionSelftest {
                     "words after the command are what to keep")
         try require(NativeChatCompactor.keepWords("/compactly") == nil && NativeChatCompactor.keepWords("please /compact") == nil
                     && NativeChatCompactor.keepWords("compact") == nil, "anything else is an ordinary message")
-        let policy = NativeChatCompactionPolicy.placeholder
-        try require(policy.decide(.init(used: 85, room: 100)) == .init(keepTurns: 2, keepBytes: 20) && policy.decide(.init(used: 84, room: 100)) == nil
-                    && policy.decide(.init(used: 1_000_000, room: nil)) == nil
-                    && policy.decide(.init(used: 90, room: 100, replying: true)) == .init(keepTurns: 1, keepBytes: 0),
-                    "the placeholder policy summarizes at 85 percent of a known room and keeps the current reply whole")
+        let policy = NativeChatCompactionPolicy.standard
+        try require(policy.decide(.init(used: 100, compactRoom: 90, room: 1000)) == .init(keepTurns: 2, keepBytes: 18)
+                    && policy.decide(.init(used: 80, compactRoom: 90, room: 1000)) == nil
+                    && policy.decide(.init(used: 100, compactRoom: 90, room: 1000, replying: true)) == .init(keepTurns: 1, keepBytes: 0),
+                    "past the compaction point the chat is compacted, and a reply in progress is kept whole")
+        try require(policy.decide(.init(used: 850, compactRoom: nil, room: 1000)) == .init(keepTurns: 2, keepBytes: 200)
+                    && policy.decide(.init(used: 849, compactRoom: nil, room: 1000)) == nil
+                    && policy.decide(.init(used: 1_000_000, compactRoom: nil, room: nil)) == nil,
+                    "with no point the backstop is 85 percent of the room, and an unknown window does nothing")
+        let idle = Double(NativeChatCompactionPolicy.idleSeconds)
+        try require(policy.decide(.init(used: 50, compactRoom: 90, room: 1000, idleSeconds: idle)) == .init(keepTurns: 1, keepBytes: 18)
+                    && policy.decide(.init(used: 50, compactRoom: 90, room: 1000, idleSeconds: idle - 1)) == nil
+                    && policy.decide(.init(used: 45, compactRoom: 90, room: 1000, idleSeconds: idle)) == nil
+                    && policy.decide(.init(used: 500, compactRoom: 90, room: 1000, idleSeconds: idle - 1)) == nil,
+                    "an idle chat over half its point is compacted, a busy or small one is left")
+        let same = NativeChatBudget.measure([], window: .reported(65_536), outputTokens: nil).compactTokens
+        try require(same != nil && same == NativeChatBudget.measure([], window: .reported(65_536).compacting(at: nil), outputTokens: nil).compactTokens
+                    && (NativeChatBudget.measure([], window: .reported(65_536).compacting(at: 500), outputTokens: nil).compactTokens ?? 0) == 500,
+                    "the point comes from the window alone, and a lower stored point wins")
     }
 
     static func exchange(_ text: String, size: Int = 0) -> [Message] {
@@ -271,5 +289,142 @@ enum NativeChatCompactionSelftest {
         guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the companion message is sent") }
         try require(!sent.messages.contains { $0.content.contains("FORCED") } && sent.messages.contains { $0.content.contains(first) },
                     "and its requests are built from the messages, with no summary")
+    }
+
+    nonisolated static let lookupName = "records_lookup"
+    nonisolated static let lookupID = "records"
+
+    nonisolated static func results(after messages: [NativeChatMessage]) -> Int {
+        guard let asked = messages.lastIndex(where: { $0.role == "user" }) else { return 0 }
+        return messages[(asked + 1)...].filter { $0.role == "tool" }.count
+    }
+
+    static func sized(summaries: CompanionTalkBox<Int>, size: CompanionTalkBox<Int>) throws -> Harness {
+        let repository = try LocalChatRepository(inMemory: true)
+        let transport = CompanionAskedWorkTransport { user, messages, _ in
+            if summaryRequest(messages) {
+                summaries.value += 1
+                return Talk.say("SUMMARY \(summaries.value)")
+            }
+            let wanted = user.hasPrefix("Look twice") ? 2 : user.hasPrefix("Look") ? 1 : 0
+            if results(after: messages) < wanted { return Talk.hand([Talk.call(lookupName, [:])]) }
+            return Talk.say("Noted.")
+        }
+        let lookup = NativeToolDefinition(id: lookupID, name: lookupName, title: "Read records",
+            description: "Read the garden records", parameters: .object(["type": .string("object")]),
+            confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true },
+            execute: { _ in .object(["page": .string(String(repeating: "r", count: size.value))]) })
+        let config = NativeChatConfig(baseURL: NativeSessionFixture.config.baseURL, apiKey: nil, model: NativeSessionFixture.config.model,
+            chatTemplateKwargs: nil, options: NativeChatRequestOptions(topLevel: [], kwargs: [], streamingOverride: nil, contextCeiling: 40_000))
+        let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository,
+            nativeEnabledToolIDs: [lookupID], nativeToolRegistry: NativeToolRegistry(definitions: [lookup]), artifactPersistenceEnabled: false)
+        return Harness(store: store, repository: repository, transport: transport, threadID: "", posts: NativeChatRulesCounter())
+    }
+
+    static func opened(_ harness: Harness) async throws -> (id: String, point: Int, spare: Int) {
+        let id = try chat(harness)
+        try await say(harness, "Hello.", in: id)
+        try await NativeSessionFixture.eventually("The first request is measured") { harness.store.lastChatBudgets[id]?.compactRoom != nil }
+        guard let budget = harness.store.lastChatBudgets[id], let point = budget.compactRoom, point - budget.used > 4_000 else {
+            throw NativeTaskFixture.Failure.assertion("The chat has a compaction point with room under it: \(String(describing: harness.store.lastChatBudgets[id]))")
+        }
+        return (id, point, point - budget.used)
+    }
+
+    static func cost(_ record: CompanionAskedWorkTransport.Record) -> Int {
+        NativeChatBudget.cost(record.messages) + NativeChatBudget.cost(record.tools)
+    }
+
+    static func automatic() async throws {
+        let summaries = CompanionTalkBox(0)
+        let harness = try sized(summaries: summaries, size: CompanionTalkBox(10))
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let chat = try await opened(harness)
+        let texts = ["a", "b", "c"].map { String(repeating: $0, count: chat.spare * 2 / 5) }
+        try await say(harness, texts[0], in: chat.id)
+        try await say(harness, texts[1], in: chat.id)
+        try require(summaries.value == 0 && harness.store.chatCheckpoint(chat.id) == nil, "under the point nothing is summarized")
+        try await say(harness, texts[2], in: chat.id)
+        let stored = try harness.repository.messages(conversationID: chat.id)
+        guard let sent = requests(harness, summaries: false).last, let first = stored.firstIndex(where: { $0.text == texts[0] }) else {
+            throw NativeTaskFixture.Failure.assertion("the third message is sent")
+        }
+        try require(summaries.value == 1 && harness.store.chatCheckpoint(chat.id)?.lastMessageID == stored[first + 1].id
+                    && (try harness.repository.chatCheckpoints()[chat.id]) != nil,
+                    "past the point the chat is summarized before the request, up to the exchange before the last one")
+        try require(sent.messages.contains { $0.content == NativeChatCompactor.summaryLead + "\n\nSUMMARY 1" }
+                    && sent.messages.contains { $0.content == texts[1] } && sent.messages.contains { $0.content == texts[2] }
+                    && !sent.messages.contains { $0.content == texts[0] } && cost(sent) <= chat.point,
+                    "the request holds the summary and the recent messages word for word, and is under the point: \(cost(sent)) of \(chat.point)")
+        try require(stored.contains { $0.text == texts[0] } && stored.last?.text == "Noted." && stored.last?.state == .complete,
+                    "every message stays and the reply arrives")
+    }
+
+    static func clearingAlone() async throws {
+        let summaries = CompanionTalkBox(0)
+        let size = CompanionTalkBox(10)
+        let harness = try sized(summaries: summaries, size: size)
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let chat = try await opened(harness)
+        size.value = chat.spare / 4
+        for index in 1...5 { try await say(harness, "Look up \(index)", in: chat.id) }
+        try await say(harness, "And now?", in: chat.id)
+        guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the last message is sent") }
+        let results = sent.messages.filter { $0.role == "tool" }.map(\.content)
+        try require(summaries.value == 0 && harness.store.chatCheckpoint(chat.id) == nil && (try harness.repository.chatCheckpoints()).isEmpty,
+                    "a chat over its point only because of old tool results is not summarized")
+        try require(results.count == 5 && results.prefix(2).allSatisfy { $0 == NativeChatCompactor.clearedResult(lookupName) }
+                    && results.suffix(3).allSatisfy { $0.count > size.value } && cost(sent) <= chat.point,
+                    "the older results are one line each, the three newest are whole, and the request is under the point: \(results.map(\.count)) \(cost(sent)) of \(chat.point)")
+        let calls = sent.messages.flatMap(\.toolCalls).map(\.id)
+        try require(calls.count == 5 && sent.messages.filter { $0.role == "tool" }.compactMap(\.toolCallID) == calls, "every result still follows its call")
+        let stored = try harness.repository.messages(conversationID: chat.id)
+        guard let conversation = harness.store.conversations.first(where: { $0.id == chat.id }) else { throw NativeTaskFixture.Failure.assertion("the chat is open") }
+        try require(stored.flatMap(\.toolActivities).compactMap(\.result).allSatisfy { $0.count > size.value }
+                    && harness.store.summaryAnchor(in: conversation, visible: conversation.messages) == nil
+                    && (try harness.repository.chatClearedResults()[chat.id]) != nil,
+                    "nothing is cleared from the saved conversation, no line is shown, and the clearing is remembered")
+    }
+
+    static func partway() async throws {
+        let summaries = CompanionTalkBox(0)
+        let size = CompanionTalkBox(10)
+        let harness = try sized(summaries: summaries, size: size)
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let chat = try await opened(harness)
+        let earlier = String(repeating: "e", count: chat.spare / 2)
+        try await say(harness, earlier, in: chat.id)
+        size.value = chat.spare / 3
+        try await say(harness, "Look twice", in: chat.id)
+        guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the reply's last request is sent") }
+        let results = sent.messages.filter { $0.role == "tool" }
+        try require(summaries.value == 1 && harness.store.chatCheckpoint(chat.id) != nil, "tool results partway through a reply can push it past the point")
+        try require(results.count == 2 && results.allSatisfy { $0.content.count > size.value } && sent.messages.flatMap(\.toolCalls).count == 2
+                    && sent.messages.contains { $0.content == "Look twice" } && !sent.messages.contains { $0.content == earlier }
+                    && sent.messages.contains { $0.content.hasPrefix(NativeChatCompactor.summaryLead) },
+                    "the current reply's calls and results stay word for word and the earlier messages are summarized")
+        let stored = try harness.repository.messages(conversationID: chat.id)
+        try require(stored.last?.text == "Noted." && stored.last?.state == .complete && stored.last?.toolActivities.count == 2, "the reply still arrives")
+    }
+
+    static func idle() async throws {
+        let summaries = CompanionTalkBox(0)
+        let harness = try sized(summaries: summaries, size: CompanionTalkBox(10))
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let chat = try await opened(harness)
+        harness.store.compactIdleChats(now: Date().addingTimeInterval(Double(NativeChatCompactionPolicy.idleSeconds) + 60))
+        try require(!harness.store.compactingChats.contains(chat.id) && summaries.value == 0, "an idle chat well under its point is left alone")
+        try await say(harness, String(repeating: "i", count: chat.spare * 3 / 5), in: chat.id)
+        try await say(harness, "One more.", in: chat.id)
+        try await NativeSessionFixture.eventually("The last request is measured") { (harness.store.lastChatBudgets[chat.id]?.used ?? 0) * 2 > chat.point }
+        harness.store.compactIdleChats()
+        try require(!harness.store.compactingChats.contains(chat.id) && summaries.value == 0, "a chat used a moment ago is left alone")
+        let before = try harness.repository.messages(conversationID: chat.id)
+        harness.store.compactIdleChats(now: Date().addingTimeInterval(Double(NativeChatCompactionPolicy.idleSeconds) + 60))
+        try await NativeSessionFixture.eventually("The idle summary settles") { !harness.store.compactingChats.contains(chat.id) && summaries.value == 1 }
+        let after = try harness.repository.messages(conversationID: chat.id)
+        try require(harness.store.chatCheckpoint(chat.id)?.summary == "SUMMARY 1" && after.map(\.id) == before.map(\.id)
+                    && harness.store.summaryStatus(chat.id) == nil,
+                    "a chat idle past the limit and over half its point is summarized with no message sent")
     }
 }

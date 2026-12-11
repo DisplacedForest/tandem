@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct NativeChatCompactionContext {
+    let messages: [Message]
+    let build: @MainActor ([Message]) -> [NativeChatMessage]
+}
+
 @MainActor
 extension ChatStore {
     func loadChatCheckpoints() {
@@ -36,8 +41,9 @@ extension ChatStore {
     }
 
     @discardableResult
-    func clearOldToolResults(_ messages: [Message], conversationID: String) -> Bool {
-        guard !isVeraThread(conversationID), let through = NativeChatCompactor.clearThrough(messages),
+    func clearOldToolResults(_ messages: [Message], conversationID: String, inFlight: Int = 0) -> Bool {
+        let keep = max(0, NativeChatCompactionPolicy.keptToolResults - inFlight)
+        guard !isVeraThread(conversationID), let through = NativeChatCompactor.clearThrough(messages, keep: keep),
               through != chatClearedResults[conversationID] else { return false }
         if let held = chatClearedResults[conversationID], let old = messages.firstIndex(where: { $0.id == held }),
            let new = messages.firstIndex(where: { $0.id == through }), new <= old { return false }
@@ -58,15 +64,17 @@ extension ChatStore {
     }
 
     @discardableResult
-    func compactChat(_ id: String, keep: String?) -> Task<Void, Never>? {
+    func compactChat(_ id: String, keep: String?, decision: NativeChatCompactionPolicy.Decision? = nil) -> Task<Void, Never>? {
         guard !isVeraThread(id), !compactingChats.contains(id),
               let conversation = conversations.first(where: { $0.id == id }) else { return nil }
-        compactionFailures.remove(id)
-        let settled = settledMessages(conversation)
+        let asked = decision == nil
+        if asked { compactionFailures.remove(id) }
+        let settled = NativeChatCompactor.clearing(settledMessages(conversation), through: chatClearedResults[id])
         let held = chatCheckpoint(id)
-        guard let plan = NativeChatCompactor.plan(messages: settled, after: held, keepTurns: 0, keepBytes: nil) else { return nil }
+        guard let plan = NativeChatCompactor.plan(messages: settled, after: held, keepTurns: decision?.keepTurns ?? 0,
+                                                  keepBytes: decision?.keepBytes) else { return nil }
         guard let local = repository as? LocalChatRepository, let model = compactionModel() else {
-            compactionFailures.insert(id)
+            if asked { compactionFailures.insert(id) }
             return nil
         }
         let previous = NativeChatCompactor.tail(after: held, in: settled) == nil ? nil : held?.summary
@@ -78,7 +86,7 @@ extension ChatStore {
             self.compactingChats.remove(id)
             guard self.conversations.contains(where: { $0.id == id }) else { return }
             guard let summary else {
-                self.compactionFailures.insert(id)
+                if asked { self.compactionFailures.insert(id) }
                 return
             }
             let checkpoint = NativeChatCheckpoint(conversationID: id, lastMessageID: plan.last, summary: summary, createdAt: Date())
@@ -86,7 +94,86 @@ extension ChatStore {
                 try local.saveChatCheckpoint(checkpoint)
                 self.chatCheckpoints[id] = checkpoint
             } catch {
-                self.compactionFailures.insert(id)
+                if asked { self.compactionFailures.insert(id) }
+            }
+        }
+    }
+
+    func compactBeforeSend(turn: NativeConversationTurn, history: [NativeChatMessage],
+                           measure: @Sendable ([NativeChatMessage]) -> NativeChatBudget) async throws -> [NativeChatMessage]? {
+        let id = turn.conversationID
+        guard !isVeraThread(id), let context = compactionContexts[turn.id],
+              let asked = context.build(context.messages).last, asked.role == "user",
+              let current = history.lastIndex(where: { $0.role == "user" && $0.content == asked.content }) else { return nil }
+        let replying = current < history.count - 1
+        func decision(_ messages: [NativeChatMessage]) -> NativeChatCompactionPolicy.Decision? {
+            let budget = measure(messages)
+            return compactionPolicy.decide(.init(used: budget.used, compactRoom: budget.compactRoom, room: budget.room, replying: replying))
+        }
+        func rebuilt() -> [NativeChatMessage] {
+            let request = summarizedRequest(context.messages, conversationID: id)
+            var result = history.first.flatMap { $0.role == "system" ? [$0] : nil } ?? []
+            if let summary = request.summary { result.append(NativeChatCompactor.summaryMessage(summary)) }
+            return result + context.build(request.messages) + history[(current + 1)...]
+        }
+        guard decision(history) != nil else { return nil }
+        var changed: [NativeChatMessage]?
+        let inFlight = history[(current + 1)...].filter { $0.role == "tool" }.count
+        if clearOldToolResults(context.messages, conversationID: id, inFlight: inFlight) { changed = rebuilt() }
+        guard let wanted = decision(changed ?? history) else { return changed }
+        let cleared = NativeChatCompactor.clearing(context.messages, through: chatClearedResults[id])
+        let held = chatCheckpoint(id)
+        guard let plan = NativeChatCompactor.plan(messages: cleared, after: held, keepTurns: wanted.keepTurns, keepBytes: wanted.keepBytes),
+              let local = repository as? LocalChatRepository, let model = compactionModel() else { return changed }
+        let previous = NativeChatCompactor.tail(after: held, in: cleared) == nil ? nil : held?.summary
+        setTurnStatus(NativeChatCompactor.working, turn: turn)
+        defer { setTurnStatus(nil, turn: turn) }
+        let summary: String
+        do {
+            summary = try await NativeChatCompactor.summarize(transport: model.transport, model: model.name, previous: previous,
+                                                              messages: plan.summarized, keep: nil)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return changed
+        }
+        try Task.checkCancellation()
+        let checkpoint = NativeChatCheckpoint(conversationID: id, lastMessageID: plan.last, summary: summary, createdAt: Date())
+        guard (try? local.saveChatCheckpoint(checkpoint)) != nil else { return changed }
+        chatCheckpoints[id] = checkpoint
+        return rebuilt()
+    }
+
+    func noteChatBudget(_ budget: NativeChatBudget, conversationID: String) {
+        guard !isVeraThread(conversationID) else { return }
+        lastChatBudgets[conversationID] = budget
+    }
+
+    func chatIsBusy(_ id: String) -> Bool {
+        guard let conversation = conversations.first(where: { $0.id == id }) else { return true }
+        if compactingChats.contains(id) { return true }
+        if conversationTurns.contains(where: { $0.conversationID == id && ($0.state == .pending || $0.state == .running) }) { return true }
+        if conversation.messages.contains(where: { $0.state == .streaming || turnConfirmations[$0.id] != nil }) { return true }
+        return nativeTaskReferences.contains { $0.origin.conversationID == id && OngoingWork.item($0).isOngoing }
+    }
+
+    func compactIdleChats(now: Date = Date()) {
+        for (id, budget) in lastChatBudgets {
+            guard !isVeraThread(id), !chatIsBusy(id), let conversation = conversations.first(where: { $0.id == id }),
+                  let decision = compactionPolicy.decide(.init(used: budget.used, compactRoom: budget.compactRoom, room: budget.room,
+                                                               idleSeconds: now.timeIntervalSince(conversation.updatedAt))) else { continue }
+            lastChatBudgets[id] = nil
+            clearOldToolResults(settledMessages(conversation), conversationID: id)
+            compactChat(id, keep: nil, decision: decision)
+        }
+    }
+
+    func startChatIdleLoop() {
+        chatIdleLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self else { return }
+                self.compactIdleChats()
             }
         }
     }

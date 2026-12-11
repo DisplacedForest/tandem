@@ -94,6 +94,7 @@ extension LocalChatRepository {
 struct NativeChatCompactionPolicy: Sendable {
     struct Input: Equatable, Sendable {
         var used: Int
+        var compactRoom: Int?
         var room: Int?
         var idleSeconds: Double? = nil
         var replying = false
@@ -106,12 +107,25 @@ struct NativeChatCompactionPolicy: Sendable {
 
     let decide: @Sendable (Input) -> Decision?
 
-    static let placeholderPercent = 85
-    static let placeholderKeptShare = 5
+    static let backstopPercent = 85
+    static let keptShareDivisor = 5
+    static let idleShareDivisor = 2
+    static let idleSecondsSetting = "VERA_COMPACT_IDLE_SECONDS"
+    static let keptToolResultsSetting = "VERA_COMPACT_KEPT_TOOL_RESULTS"
+    static let idleSeconds = NativeChatBudget.configured(idleSecondsSetting, 600, ProcessInfo.processInfo.environment)
+    static let keptToolResults = NativeChatBudget.configured(keptToolResultsSetting, 3, ProcessInfo.processInfo.environment)
 
-    static let placeholder = NativeChatCompactionPolicy { input in
-        guard let room = input.room, room > 0, input.used * 100 >= room * placeholderPercent else { return nil }
-        return input.replying ? Decision(keepTurns: 1, keepBytes: 0) : Decision(keepTurns: 2, keepBytes: room / placeholderKeptShare)
+    static let standard = NativeChatCompactionPolicy { input in
+        guard let room = input.room, room > 0 else { return nil }
+        let point = min(input.compactRoom ?? room, room)
+        let kept = point / keptShareDivisor
+        if let idle = input.idleSeconds {
+            guard input.compactRoom != nil, idle >= Double(idleSeconds), input.used * idleShareDivisor > point else { return nil }
+            return Decision(keepTurns: 1, keepBytes: kept)
+        }
+        let pastPoint = input.compactRoom != nil && input.used > point
+        guard pastPoint || input.used * 100 >= room * backstopPercent else { return nil }
+        return input.replying ? Decision(keepTurns: 1, keepBytes: 0) : Decision(keepTurns: 2, keepBytes: kept)
     }
 }
 
@@ -187,13 +201,14 @@ enum NativeChatCompactor {
         return Plan(summarized: Array(messages[start..<cut]), last: messages[cut - 1].id)
     }
 
-    static let keptToolResults = 3
-
     static func clearedResult(_ name: String) -> String {
         "[The output of \(name) was cleared to save room. Ask for it again if it is needed.]"
     }
 
-    static func clearThrough(_ messages: [Message], keep: Int = keptToolResults) -> UUID? {
+    static func clearThrough(_ messages: [Message], keep: Int = NativeChatCompactionPolicy.keptToolResults) -> UUID? {
+        guard keep > 0 else {
+            return messages.last { message in message.toolActivities.contains { $0.result != nil } }?.id
+        }
         var seen = 0
         for index in messages.indices.reversed() {
             seen += messages[index].toolActivities.filter { $0.result != nil }.count

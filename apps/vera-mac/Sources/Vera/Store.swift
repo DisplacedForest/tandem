@@ -332,6 +332,10 @@ final class ChatStore: ObservableObject {
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
     var chatClearedResults: [String: UUID] = [:]
+    var compactionPolicy = NativeChatCompactionPolicy.standard
+    var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
+    var lastChatBudgets: [String: NativeChatBudget] = [:]
+    var chatIdleLoop: Task<Void, Never>?
     @Published var turnConfirmations: [UUID: NativeToolConfirmationRequest] = [:]
     var turnConfirmationTokens: [UUID: UUID] = [:]
     var turnExecutions: [UUID: NativeTurnExecution] = [:]
@@ -453,6 +457,7 @@ final class ChatStore: ObservableObject {
         selectedID = conversations.first?.id
         prepareRuleRecords()
         loadChatCheckpoints()
+        startChatIdleLoop()
         recoverDepartedServices()
         loadArtifacts()
         if artifactPersistenceEnabled, let artifactRepository, let local = repository as? LocalChatRepository,
@@ -3107,7 +3112,17 @@ final class ChatStore: ObservableObject {
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
                     return (composeSystem(rules, stepPreferences.next()), rules?.utf8.count ?? 0)
-                }.placed(chatRulePlaces(for: id))
+                }.placed(chatRulePlaces(for: id)).compacting { [weak self] history, measure in
+                    try await self?.compactBeforeSend(turn: turn, history: history, measure: measure)
+                }.measuring { [weak self] budget in
+                    Task { @MainActor in self?.noteChatBudget(budget, conversationID: id) }
+                }
+                let contextCeiling = nativeConfig.options.contextCeiling
+                compactionContexts[turn.id] = NativeChatCompactionContext(messages: turnMessages) { messages in
+                    NativeChatHistoryBuilder.build(messages: messages, systemPrompt: "", imageLoader: imageLoader,
+                                                   capabilities: capabilityProfile, contextCeiling: contextCeiling)
+                }
+                defer { compactionContexts[turn.id] = nil }
                 let summarized = summarizedRequest(turnMessages, conversationID: id)
                 let built = NativeChatHistoryBuilder.build(
                     messages: summarized.messages, systemPrompt: systemPrompt,
