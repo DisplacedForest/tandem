@@ -65,6 +65,11 @@ enum NativeMemoryRelevanceSelftest {
         let merged = NativeMemoryRetrieval.preferTyped([low, high], typed: [count])
         try require(merged.count == 1 && merged[0].cosine == 0.6 && NativeMemoryRetrieval.relevant(merged, current: "ok", previous: nil, similarityFloor: 0.45).count == 1,
                     "notes that collapse into one current record keep the closest note's similarity")
+        var typedFound = NativeMemoryCandidate(record: count)
+        typedFound.cosine = 0.6
+        let own = NativeMemoryRetrieval.preferTyped([low, typedFound], typed: [count])
+        try require(own.count == 1 && own[0].record.id == "flock-count" && own[0].cosine == 0.6,
+                    "a current record found after the note it replaces keeps its own closer similarity")
         let stoppedQuery = NativeMemoryRetrieval.query(current: "What should I get her?", history: [], previous: "What does Ada like?")
         try require(stoppedQuery.lexicalTerms.contains("ada") && stoppedQuery.askedText == "What does Ada like?\nWhat should I get her?"
                     && NativeMemoryRetrieval.query(current: "Thanks!", history: [], previous: "").askedText == "Thanks!",

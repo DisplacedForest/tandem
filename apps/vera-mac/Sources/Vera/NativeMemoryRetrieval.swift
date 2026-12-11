@@ -256,7 +256,12 @@ enum NativeMemoryRetrieval {
                 replacement.found.append(candidate.record)
                 result.append(replacement)
             } else {
-                guard seen.insert(candidate.record.id).inserted else { continue }
+                guard seen.insert(candidate.record.id).inserted else {
+                    if let cosine = candidate.cosine, let held = result.firstIndex(where: { $0.record.id == candidate.record.id }) {
+                        result[held].cosine = max(result[held].cosine ?? cosine, cosine)
+                    }
+                    continue
+                }
                 result.append(candidate)
             }
         }
