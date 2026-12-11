@@ -1038,7 +1038,9 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
             kind = .chat
         }
         return lock.withLock {
-            logged.append(NativeToolEvalRequestRecord(index: logged.count + 1, kind: kind, toolsOffered: tools.count))
+            var record = NativeToolEvalRequestRecord(index: logged.count + 1, kind: kind, toolsOffered: tools.count)
+            if kind == .wrapUp { record.plain = messages.last?.role == "user" && messages.last?.content == NativeToolLoop.plainAnswerInstruction }
+            logged.append(record)
             return logged.count - 1
         }
     }

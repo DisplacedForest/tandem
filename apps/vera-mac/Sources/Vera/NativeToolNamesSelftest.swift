@@ -147,6 +147,12 @@ enum NativeToolNamesSelftest {
         try require(NativeToolNames.resolved("web_sea", among: offered) == "web_sea" && NativeToolNames.resolved("shelf_c", among: ["shelf_lookup", "shelf_count"]) == "shelf_c",
                     "The start of a built-in tool's name never resolves to that tool")
         try require(NativeToolNames.resolved("Web-Search", among: offered) == "web_search", "A built-in tool resolves only on its whole name, ignoring case and punctuation")
+        try require(NativeToolNames.resolved("search", among: ["library__search", "search__refresh_index"]) == "search",
+                    "A name that is one tool's bare name and the start of another's resolves to neither")
+        try require(NativeToolNames.resolved("ls", among: ["files__ls", "web_search"]) == "files__ls", "A short whole bare tool name resolves")
+        for blank in ["", "  ", "--.__", "?!"] {
+            try require(NativeToolNames.resolved(blank, among: offered + ["files__ls"]) == blank, "An empty or punctuation-only name does not resolve: \(blank)")
+        }
         let calls = [
             NativeChatToolCall(id: "c1", name: "GetLiveContext", arguments: "{\"domain\":[\"light\"]}"),
             NativeChatToolCall(id: "c2", name: lamp, arguments: "{}"),
@@ -236,6 +242,25 @@ enum NativeToolNamesSelftest {
         ])
     }
 
+    static func asksWithoutTools(_ transport: ScriptedNativeToolTransport) -> [[NativeChatMessage]] {
+        transport.histories.enumerated().filter { transport.schemas.indices.contains($0.offset) && transport.schemas[$0.offset].isEmpty }.map(\.element)
+    }
+
+    static func asksPlainly(_ messages: [NativeChatMessage]) -> Bool {
+        messages.last?.role == "user" && messages.last?.content == NativeToolLoop.plainAnswerInstruction
+            && messages.filter { $0.content.contains(NativeToolLoop.plainAnswerInstruction) }.count == 1
+    }
+
+    static func opensClosedTurn(_ messages: [NativeChatMessage]) -> Bool {
+        (messages.first?.content.contains(NativeToolLoop.wrapUpInstruction) ?? false)
+            && !(messages.first?.content.contains(NativeToolLoop.plainAnswerInstruction) ?? true)
+    }
+
+    static func neverKept(_ final: NativeToolTurnSnapshot) -> Bool {
+        !final.content.contains(NativeToolLoop.plainAnswerInstruction)
+            && !final.activities.contains { ($0.result ?? "").contains(NativeToolLoop.plainAnswerInstruction) }
+    }
+
     static let cutOff = "The Bedroom Light is showing as unavailable, so it looks offline, and"
 
     static func loopKeepsCutOffAnswer() async throws {
@@ -243,7 +268,11 @@ enum NativeToolNamesSelftest {
         let (final, transport) = try await deadEnd(manager, ending: writtenCall, update: false,
                                                    first: [NativeChatStreamSnapshot(content: cutOff, toolCalls: [], finishReason: "length")])
         try unknownRows(final)
-        try require(transport.schemas.filter(\.isEmpty).count == 2, "A cut-off last answer is asked for once more")
+        let asks = asksWithoutTools(transport)
+        try require(asks.count == 2, "A cut-off last answer is asked for once more")
+        try require(asks.allSatisfy(opensClosedTurn) && !asksPlainly(asks[0]) && asksPlainly(asks[1]),
+                    "Only the second last request ends with the plain-answer message, and the opening instruction is unchanged")
+        try require(neverKept(final), "The plain-answer message is not kept in the reply")
         try require(final.isPartial && final.content.contains(cutOff) && !final.content.contains("<tool_call>"),
                     "When the second last answer is only a written-out tool call, the reply keeps the cut-off first answer: \(final.content)")
     }
@@ -260,13 +289,13 @@ enum NativeToolNamesSelftest {
 
     static func loopAsksPlainlyAfterEmptyRound() async throws {
         let (answered, transport) = try await emptyRound(answer)
-        let plain = transport.histories.enumerated().filter { transport.schemas[$0.offset].isEmpty }.map { $0.element.first?.content ?? "" }
-        try require(transport.schemas.count == 3 && plain.count == 1 && plain[0].contains(NativeToolLoop.plainAnswerInstruction),
+        let plain = asksWithoutTools(transport)
+        try require(transport.schemas.count == 3 && plain.count == 1 && asksPlainly(plain[0]) && opensClosedTurn(plain[0]),
                     "A round that comes back empty after a tool ran gets exactly one request without tools asking for a plain answer: \(transport.schemas.map(\.count))")
-        try require(answered.content == answer && !answered.isPartial, "That request's answer is the reply: \(answered.content)")
+        try require(answered.content == answer && !answered.isPartial && neverKept(answered), "That request's answer is the reply: \(answered.content)")
 
         let (quiet, quietTransport) = try await emptyRound(writtenCall)
-        try require(quietTransport.schemas.count == 3 && quietTransport.schemas.filter(\.isEmpty).count == 1,
+        try require(quietTransport.schemas.count == 3 && asksWithoutTools(quietTransport).count == 1 && asksPlainly(asksWithoutTools(quietTransport)[0]) && neverKept(quiet),
                     "When the plain request also comes back empty it is not asked again: \(quietTransport.schemas.map(\.count))")
         try require(quiet.isPartial && quiet.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !quiet.content.contains(NativeToolLoop.unfinishedLead) && !quiet.content.contains("<tool_call>"),
@@ -295,10 +324,11 @@ enum NativeToolNamesSelftest {
         try require(transport.schemas.count == 5 && transport.schemas.filter(\.isEmpty).count == 2,
                     "After tool use closes, a last answer that is only a written-out tool call is asked for once more: \(transport.schemas.map(\.count))")
         try require(final.content == answer && !final.isPartial, "The second last answer is the reply: \(final.content)")
-        let asks = transport.histories.suffix(2).map { $0.first?.content ?? "" }
-        try require(asks.count == 2 && asks.allSatisfy { $0.contains(NativeToolLoop.wrapUpInstruction) }
-                    && !asks[0].contains(NativeToolLoop.plainAnswerInstruction) && asks[1].contains(NativeToolLoop.plainAnswerInstruction),
-                    "Only the second last request asks for a plain answer")
+        let asks = asksWithoutTools(transport)
+        try require(asks.count == 2 && asks.allSatisfy(opensClosedTurn) && !asksPlainly(asks[0]) && asksPlainly(asks[1])
+                    && asks[0].last?.content != NativeToolLoop.plainAnswerInstruction,
+                    "Only the second last request ends with the plain-answer message, and the opening instruction is the same in both")
+        try require(neverKept(final), "The plain-answer message is not kept in the reply")
         let firstWrong = transport.histories.dropFirst().first?.first { $0.role == "tool" && $0.toolCallID == "e-wrong-1" }?.content ?? ""
         try require(firstWrong.contains(NativeToolCallFault.unknownTool.rawValue) && firstWrong.contains(liveName),
                     "The correction for a name that matches nothing lists the offered names: \(firstWrong)")

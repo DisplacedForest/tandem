@@ -81,6 +81,8 @@ extension NativeToolEval {
         try require(failed.seen.state != .complete && failed.seen.failure?.isEmpty == false,
                     "service question: the reply is saved unfinished with its status: \(failed.seen.failure ?? "")")
         let requests = failed.transcript.requests ?? []
+        try require(requests.filter { $0.kind == .wrapUp }.map(\.plain) == [false, true],
+                    "service question: only the second last request ends with the plain-answer message: \(requests.filter { $0.kind == .wrapUp }.map(\.plain))")
         try require(requests.filter { $0.kind == .wrapUp }.count == 2 && requests.filter { $0.kind == .chat }.allSatisfy { $0.toolsOffered > 0 && $0.finishReason == "tool_calls" }
                     && requests.flatMap(\.toolCalls).filter { $0 == H.miscopied }.count == 3,
                     "service question: the transcript keeps both last requests, every request's finish reason and every tool name as sent")
@@ -96,12 +98,15 @@ extension NativeToolEval {
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
         let reopened = try LocalChatRepository(url: file, artifactDirectory: copy, projectsDirectory: copy)
         defer { try? reopened.database.close() }
+        try require(try reopened.messages(conversationID: conversation).allSatisfy { !$0.text.contains(NativeToolLoop.plainAnswerInstruction) }
+                    && !failed.seen.answer.contains(NativeToolLoop.plainAnswerInstruction),
+                    "service question: the plain-answer message is never saved into the conversation or the reply")
         try require(try reopened.messages(conversationID: conversation).contains { $0.role == .assistant },
                     "service question: the kept store holds the conversation that was printed")
 
         let answered = try await run(answering: true)
         try require(answered.result.category == .pass && answered.seen.answered && answered.seen.wrapUp?.finishReason == "stop"
-                    && (answered.transcript.requests ?? []).filter { $0.kind == .wrapUp }.count == 1,
+                    && (answered.transcript.requests ?? []).filter { $0.kind == .wrapUp }.map(\.plain) == [false],
                     "service question: an answer after tool use closed passes (\(answered.result.category.rawValue), \(answered.result.reason))")
 
         func hybrid(answering: Bool) async throws -> (result: NativeToolEvalCaseResult, seen: NativeToolEvalServiceQuestionSeen, transcript: NativeToolEvalTranscript) {
@@ -133,7 +138,7 @@ extension NativeToolEval {
                     && scripted.result.reason.contains(" characters written alongside its tool calls) after 3 calls to a name that was never offered"),
                     "service question: the scripted run with an empty wrap-up ends with no answer: \(scripted.result.reason)")
         let lastRequests = (scripted.transcript.requests ?? []).filter { $0.kind == .wrapUp }
-        try require(lastRequests.count == 2, "service question: an empty last answer is asked for once more: \(lastRequests.map(\.shown))")
+        try require(lastRequests.count == 2 && lastRequests.map(\.plain) == [false, true], "service question: an empty last answer is asked for once more: \(lastRequests.map(\.shown))")
         let scriptedResults = scripted.transcript.toolResults ?? []
         try require(scriptedResults.contains { $0.contains("No exposed entities found in domain(s): update") }
                     && scriptedResults.filter { $0.hasPrefix(Q.wrongName + ": ") }.count == 3

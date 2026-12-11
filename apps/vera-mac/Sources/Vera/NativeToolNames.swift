@@ -5,7 +5,6 @@ enum NativeToolNames {
     static let serviceLength = 24
     static let separator = "__"
     static let suffixLength = 6
-    static let shortestKey = 3
     static let shortestPrefix = 6
 
     static func plain(_ text: String, fallback: String) -> String {
@@ -57,17 +56,14 @@ enum NativeToolNames {
     static func resolved(_ name: String, among offered: [String]) -> String {
         guard !offered.contains(name) else { return name }
         let wanted = key(name)
-        guard wanted.count >= shortestKey else { return name }
+        guard !wanted.isEmpty else { return name }
         let same = offered.filter { key($0) == wanted }
         if same.count == 1 { return same[0] }
         guard same.isEmpty else { return name }
-        if wanted.count >= shortestPrefix {
-            let starts = offered.filter { $0.contains(separator) && key($0).hasPrefix(wanted) }
-            if starts.count == 1 { return starts[0] }
-            guard starts.isEmpty else { return name }
-        }
-        let bare = offered.filter { toolPart($0).map(key) == wanted }
-        return bare.count == 1 ? bare[0] : name
+        let service = offered.filter { $0.contains(separator) }
+        var matches = Set(service.filter { toolPart($0).map(key) == wanted })
+        if wanted.count >= shortestPrefix { matches.formUnion(service.filter { key($0).hasPrefix(wanted) }) }
+        return matches.count == 1 ? matches.first ?? name : name
     }
 
     static func resolved(_ snapshot: NativeChatStreamSnapshot, among offered: [String]) -> NativeChatStreamSnapshot {

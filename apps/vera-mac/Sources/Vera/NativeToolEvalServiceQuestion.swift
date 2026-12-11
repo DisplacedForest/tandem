@@ -24,6 +24,7 @@ struct NativeToolEvalRequestRecord: Codable, Equatable, Sendable {
     var error: String? = nil
     var ended: Ended = .running
     var seconds: Double = 0
+    var plain: Bool? = nil
 
     var carriedToolCall: Bool { !toolCalls.isEmpty }
 
