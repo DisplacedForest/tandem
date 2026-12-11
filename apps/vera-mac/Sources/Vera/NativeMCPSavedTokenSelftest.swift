@@ -348,7 +348,7 @@ enum NativeMCPSavedTokenSelftest {
         try check(answer.pi("source") == .string("http://\(home).1.4"), "A result names only the scheme and host")
         let scope = try NativeMCPAuthoritySelftest.scope(mode: "assistant")
         let shared = try await manager.authority.call(scope: scope, id: UUID().uuidString, name: name, arguments: .object([:]), expectedRevision: manager.authority.revision(scope: scope))
-        let transport = NativeMCPChatFixture(name: name, arguments: "{}")
+        let transport = NativeMCPChatFixture(name: manager.authority.offeredName(name), arguments: "{}")
         let repository = try LocalChatRepository(inMemory: true)
         let config = NativeChatConfig(baseURL: URL(string: "https://fixture.invalid/v1")!, apiKey: nil, model: "fixture", chatTemplateKwargs: nil)
         let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository, nativeTransportFactory: { _ in transport }, nativeEnabledToolIDs: [name], nativeMCP: manager, artifactPersistenceEnabled: false)

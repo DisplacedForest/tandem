@@ -524,10 +524,11 @@ enum NativeDSHSelftest {
     static func handedOffServiceSetting() async throws {
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([NativeMCPChangesSelftest.tool("post_update")], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         let turns = NativeChatRulesCounter()
         let rig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
             turns.hit()
-            return turns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"title\":\"Fix the gate\"}", id: "post-1") : .text("Posted the update.")
+            return turns.count == 1 ? NativeCompanionScriptedModel.call(offered, "{\"title\":\"Fix the gate\"}", id: "post-1") : .text("Posted the update.")
         })
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = rig.harness.thread
@@ -561,10 +562,11 @@ enum NativeDSHSelftest {
     static func handedOffServiceCondition() async throws {
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([ServiceConditionPickSelftest.tool()], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         let turns = NativeChatRulesCounter()
         let rig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
             turns.hit()
-            return turns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-1") : .text("Posted the update.")
+            return turns.count == 1 ? NativeCompanionScriptedModel.call(offered, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-1") : .text("Posted the update.")
         })
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = rig.harness.thread
@@ -600,7 +602,7 @@ enum NativeDSHSelftest {
         let olderTurns = NativeChatRulesCounter()
         let olderRig = try NativeHandedOffFixture.rig(rules: [.serviceChanges: .ask], script: { _ in
             olderTurns.hit()
-            return olderTurns.count == 1 ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-2") : .text("Posted the update.")
+            return olderTurns.count == 1 ? NativeCompanionScriptedModel.call(offered, "{\"name\":\"Porch light\",\"domain\":\"light\"}", id: "post-2") : .text("Posted the update.")
         })
         let olderThread = olderRig.harness.thread
         let olderSaved = ServiceAllowSaved()
