@@ -223,13 +223,23 @@ Research, document and companion work in the app asks the model for a streamed r
 
 Values must be positive numbers of seconds; anything else uses the default. A request that runs past any of these fails as a request that took too long. Each request logs one `native_generation_timing` line with the time to response headers, the first body byte, the first reply and the finish.
 
+A chat reply's model requests have no total time limit. Each request, including each tool round and the closing answer after tools, waits for a sign of life instead.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VERA_CHAT_CONNECT_SECONDS` | `10` | Connecting and sending the request. |
+| `VERA_CHAT_FIRST_LINE_SECONDS` | `120` | From the request being sent to the first line back of any kind. A reply that isn't streamed must start arriving in this window. |
+| `VERA_CHAT_QUIET_SECONDS` | `120` | Longest time with no line at all after the first one. Any line counts: reply text, thinking, part of a tool call, an empty event or a keep-alive. |
+
+Values must be positive numbers of seconds; anything else uses the default. A reply otherwise ends when the model finishes, when you press Stop, at the provider's own output limit, or once its reply text, thinking and tool call text together pass 4 MiB. A reply that ends early keeps the text so far and can be retried. While a chat reply is running, background calls on the same endpoint wait for it.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `INFERENCE_BACKGROUND_SLOTS` | `1` | Maximum admitted background generations per resource, from 1 to 32. |
 | `INFERENCE_BACKGROUND_SECONDS` | `20` | Total deadline for a generic background generation. |
 | `INFERENCE_RESEARCH_PLAN_SECONDS` | `30` | Internal native research planning deadline, positive and at most 90 seconds. |
 | `INFERENCE_RESEARCH_SYNTHESIS_SECONDS` | `60` | Internal native research synthesis deadline, positive and at most 90 seconds. |
-| `INFERENCE_FOREGROUND_SECONDS` | `600` | Upper bound for foreground generation. Native chat requests 120 seconds; existing API calls retain their shorter declared limits. |
+| `INFERENCE_FOREGROUND_SECONDS` | `600` | Upper bound for foreground generation. Existing API calls retain their shorter declared limits. |
 | `INFERENCE_CLEANUP_SECONDS` | `2` | Additional logical lease lifetime for transport cancellation cleanup. |
 | `INFERENCE_PENDING_SECONDS` | `10` | Pending request lifetime, refreshed only while it is still waiting. |
 | `INFERENCE_RESOURCE_GROUPS` | `{}` | Optional JSON mapping of endpoint fingerprints to a shared group name. |

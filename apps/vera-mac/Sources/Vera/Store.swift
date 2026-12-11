@@ -2960,11 +2960,6 @@ final class ChatStore: ObservableObject {
         lastRequestTrace = NativeRequestTrace.make(
             model: nativeConfig.model, streaming: nativeConfig.streaming,
             options: nativeConfig.options, timestamp: Date())
-        turnExecutions[turn.id]?.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(300)) } catch { return }
-            guard self?.turnExecutions[turn.id]?.record.attempt == turn.attempt else { return }
-            self?.stopAnswer(turn.assistantMessageID, reason: "This answer took too long and was stopped. You can ask a follow-up.")
-        }
         turnExecutions[turn.id]?.task = Task {
             let revisionKey = turn.userMessageID.uuidString
             let revisionTarget = artifactRevisionTarget(messageID: revisionKey)
