@@ -55,11 +55,17 @@ enum NativeChatKeptState {
 
 extension ChatStore {
     func keptChatState(through last: UUID, conversationID: String) -> String? {
-        guard !isVeraThread(conversationID), let local = repository as? LocalChatRepository,
+        guard let local = repository as? LocalChatRepository,
               let stored = conversations.first(where: { $0.id == conversationID })?.messages,
               let index = stored.firstIndex(where: { $0.id == last }) else { return nil }
         let replies = stored[...index].filter { $0.role == .assistant }.map(\.id.uuidString)
-        let effects = (try? NativeEffectLedgerStore(database: local.database).records(conversationID: conversationID, replies: replies)) ?? []
+        let ledger = NativeEffectLedgerStore(database: local.database)
+        var effects = (try? ledger.records(conversationID: conversationID, replies: replies)) ?? []
+        let summarized = Set(stored[...index].map(\.id))
+        for reference in nativeTaskReferences where reference.origin.conversationID == conversationID && summarized.contains(reference.origin.assistantMessageID) {
+            guard let remote = reference.remoteTaskID else { continue }
+            effects += (try? ledger.records(taskID: remote)) ?? []
+        }
         return NativeChatKeptState.block(effects: effects)
     }
 }
