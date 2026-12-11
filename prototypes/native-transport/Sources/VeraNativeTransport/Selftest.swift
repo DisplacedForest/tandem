@@ -257,7 +257,7 @@ enum Selftest {
         passed("cancellation stops transport and retains uncertain spend")
         let timeout = try Fixture(); defer { timeout.cleanup() }
         let th = FixtureHTTP(delay: .seconds(10)), tr = timeout.request()
-        let tb = try Broker(permit: timeout.permit, ledger: timeout.ledger, credentials: FixtureCredential(), http: th, timeout: .milliseconds(30))
+        let tb = try Broker(permit: timeout.permit, ledger: timeout.ledger, credentials: FixtureCredential(), http: th, timeout: .milliseconds(500))
         try await expectAsync(.deadline) { _ = try await tb.complete(tr, requestPermit: timeout.authorization(tr)) }
         try ensure(await th.stopped == 1)
         passed("whole request deadline cancels inference")

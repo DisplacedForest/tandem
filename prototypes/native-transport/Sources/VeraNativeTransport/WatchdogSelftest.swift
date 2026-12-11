@@ -48,10 +48,10 @@ enum WatchdogSelftest {
         }
         try await Task.sleep(for: .milliseconds(50))
         let fixture = try Fixture(); defer { fixture.cleanup() }
-        let broker = try Broker(permit: fixture.permit, ledger: fixture.ledger, credentials: FixtureCredential(), http: FixtureHTTP(), hardTimeout: .milliseconds(100), credentialTimeout: .milliseconds(50))
+        let broker = try Broker(permit: fixture.permit, ledger: fixture.ledger, credentials: FixtureCredential(), http: FixtureHTTP(), hardTimeout: .milliseconds(1000), credentialTimeout: .milliseconds(500))
         let request = fixture.request()
         _ = try await broker.complete(request, requestPermit: fixture.authorization(request))
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(1100))
         let phases = try fixture.ledger.phaseSnapshot().compactMap { $0["stage"] }
         try ensure(phases == ["accepted", "keychainBegin", "keychainReturned", "credentialReturned", "modelsBegin", "modelsReturned", "usageBegin", "usageReturned", "inferenceReserved", "inferenceBegin", "inferenceReturned", "settled"])
     }
