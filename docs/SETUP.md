@@ -152,7 +152,7 @@ Documents, research and companion work size every step from one policy instead o
 
 In an ordinary chat, a small ring appears in the message box once the conversation is halfway to the point where older messages get summarized. Click it to see about how much of the model's context is used, what is using it (messages, tool results, tools, instructions, your rules, the room kept for the reply) and the Compact at setting. Compact at is one setting for every chat and every model. Automatic picks the smaller of half the room the model leaves for input and 24,000 tokens, and never less than 6,000 tokens above what the instructions and tools already take. You can pick a lower or higher step, never past what the model can hold. The amounts are estimates. If the model's server doesn't report a context size, the panel says so and shows what's used without a percentage. The ring shows a chat's most recent request, so a chat you haven't sent to since opening the app shows none until you do.
 
-Long companion work can have its earlier steps summarized to make room. What the work was asked to do, and anything it was told not to do, is kept by the app and put into every request word for word, so a summary can't soften or drop it.
+Long companion work can have its earlier steps summarized to make room. What the work was asked to do, and anything it was told not to do, is kept by the app and put into every request word for word, so a summary can't soften or drop it. In an ordinary chat that has been summarized, the app also sends the list of changes it has on record from the summarized part (files written, things sent or removed), so the model doesn't depend on the summary to know what was already done. A change whose outcome isn't known is listed as unknown.
 
 When a document's brief and inputs are longer than half of the prompt room, the worker condenses them first, in parts that fit, keeping every requirement, name and number, and saves each condensed part as it goes, so a relaunch carries on where it stopped. Each pass must make the material smaller or the work pauses with Retry. The plan then has as many sections as the document needs. Every later request carries the whole plan, so if it can't fit next to the brief and inputs, the plan is asked for again with a character budget worked out from the prompt room that's left, up to twice. If a section's revision can't fit, the draft is kept and the card says it wasn't revised. Research that gathers more than one prompt holds reads its sources in batches, keeping each source's number, then writes the report from those notes, so every source can be cited.
 
@@ -223,13 +223,23 @@ Research, document and companion work in the app asks the model for a streamed r
 
 Values must be positive numbers of seconds; anything else uses the default. A request that runs past any of these fails as a request that took too long. Each request logs one `native_generation_timing` line with the time to response headers, the first body byte, the first reply and the finish.
 
+A chat reply's model requests have no total time limit. Each request, including each tool round and the closing answer after tools, waits for a sign of life instead.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VERA_CHAT_CONNECT_SECONDS` | `10` | Connecting and sending the request. |
+| `VERA_CHAT_FIRST_LINE_SECONDS` | `120` | From the request being sent to the first line back of any kind. A reply that isn't streamed must start arriving in this window. |
+| `VERA_CHAT_QUIET_SECONDS` | `120` | Longest time with no line at all after the first one. Any line counts: reply text, thinking, part of a tool call, an empty event or a keep-alive. |
+
+Values must be positive numbers of seconds; anything else uses the default. A reply otherwise ends when the model finishes, when you press Stop, at the provider's own output limit, or once its reply text, thinking and tool call text together pass 4 MiB. A reply that ends early keeps the text so far and can be retried. While a chat reply is running, background calls on the same endpoint wait for it.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `INFERENCE_BACKGROUND_SLOTS` | `1` | Maximum admitted background generations per resource, from 1 to 32. |
 | `INFERENCE_BACKGROUND_SECONDS` | `20` | Total deadline for a generic background generation. |
 | `INFERENCE_RESEARCH_PLAN_SECONDS` | `30` | Internal native research planning deadline, positive and at most 90 seconds. |
 | `INFERENCE_RESEARCH_SYNTHESIS_SECONDS` | `60` | Internal native research synthesis deadline, positive and at most 90 seconds. |
-| `INFERENCE_FOREGROUND_SECONDS` | `600` | Upper bound for foreground generation. Native chat requests 120 seconds; existing API calls retain their shorter declared limits. |
+| `INFERENCE_FOREGROUND_SECONDS` | `600` | Upper bound for foreground generation. Existing API calls retain their shorter declared limits. |
 | `INFERENCE_CLEANUP_SECONDS` | `2` | Additional logical lease lifetime for transport cancellation cleanup. |
 | `INFERENCE_PENDING_SECONDS` | `10` | Pending request lifetime, refreshed only while it is still waiting. |
 | `INFERENCE_RESOURCE_GROUPS` | `{}` | Optional JSON mapping of endpoint fingerprints to a shared group name. |

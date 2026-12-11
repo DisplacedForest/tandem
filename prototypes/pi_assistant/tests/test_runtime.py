@@ -103,12 +103,18 @@ async def test_cancel_running_terminates_worker_and_no_result(tmp_path):
         task_id = (await runtime.message(body()))['task_ids'][0]
         await approve(runtime, task_id)
         await wait_state(runtime, task_id, {'running'})
-        await asyncio.sleep(.1)
+        for _ in range(100):
+            if runtime.process.pids:
+                break
+            await asyncio.sleep(.02)
         pids = list(runtime.process.pids)
         assert pids
         runtime.store.cancel(task_id)
         await wait_state(runtime, task_id, {'canceled'})
-        await asyncio.sleep(.1)
+        for _ in range(100):
+            if not runtime.process.pids:
+                break
+            await asyncio.sleep(.02)
         assert not runtime.process.pids
         for pid in pids:
             with pytest.raises(ProcessLookupError):

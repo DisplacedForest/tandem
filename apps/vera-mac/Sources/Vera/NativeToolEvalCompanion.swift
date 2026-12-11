@@ -611,8 +611,11 @@ enum NativeToolEvalCompanion {
             return observation
         }
 
+        let timer = evalCase.longTurn ? NativeToolEvalTimer(caseID: evalCase.id, run: runIndex, conversationID: threadID) : nil
+        timer?.start(replyID: replyID, turnID: turn.id)
         var answered: [String: NativeToolEvalCards] = [:]
         let settled = await NativeToolEvalRunner.wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
+            timer?.note(store)
             for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                 let approve = plan != nil && request.name == NativeTaskTools.toolName
                 answered[request.id] = approve ? .allow : .decline
@@ -624,6 +627,8 @@ enum NativeToolEvalCompanion {
             return saved.state == .complete || saved.state == .interrupted || saved.state == .stopped
         }
         if !settled { await NativeToolEvalRunner.stop(store, turnID: turn.id, replyID: replyID) }
+        timer?.finish(repository, words: true)
+        timer?.report(live: driver.live)
         observation.settled = settled
         observation.completed = settled
         observation.cards = answered.keys.sorted().compactMap { answered[$0] }

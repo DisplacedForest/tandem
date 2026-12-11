@@ -36,7 +36,7 @@ extension ChatStore {
             dropChatCheckpoint(conversationID)
             return (cleared, nil)
         }
-        return (tail, requestSummary(checkpoint))
+        return (tail, NativeChatKeptState.joined(summary: requestSummary(checkpoint), kept: keptChatState(through: checkpoint.lastMessageID, conversationID: conversationID)))
     }
 
     @discardableResult
@@ -117,7 +117,9 @@ extension ChatStore {
             if let summary = request.summary { result.append(NativeChatCompactor.summaryMessage(summary)) }
             return result + context.build(request.messages) + history[(current + 1)...]
         }
-        let carried = chatCheckpoint(id).map { held in history.contains { $0.content == NativeChatCompactor.summaryMessage(requestSummary(held)).content } } ?? true
+        let carried = summarizedRequest(context.messages, conversationID: id).summary.map { held in
+            history.contains { $0.content == NativeChatCompactor.summaryMessage(held).content }
+        } ?? true
         var changed: [NativeChatMessage]? = carried ? nil : rebuilt()
         guard decision(changed ?? history) != nil else { return changed }
         let inFlight = history[(current + 1)...].filter { $0.role == "tool" }.count

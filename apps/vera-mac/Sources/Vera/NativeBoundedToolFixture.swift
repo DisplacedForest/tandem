@@ -178,14 +178,14 @@ enum NativeBoundedToolFixture {
             executionTimeout: .milliseconds(20)))
         try require(start.duration(to: .now) < .milliseconds(180) && timeoutFinal.activities.first?.state == .failed,
                     "Resistant executor cannot hold a timed-out turn")
-        for failure in [NativeBoundedToolTransport.Reply.failure, .resistant] {
+        for failure in [NativeBoundedToolTransport.Reply.failure, .quiet] {
             let ledger = NativeBoundedToolLedger()
             let synthesis = NativeBoundedToolTransport([.value(round([call("a", query: "first"), call("b", query: "second")])), failure])
             let began = ContinuousClock.now
             let result = try await collect(NativeToolLoop(transport: synthesis,
-                registry: NativeToolRegistry(definitions: [definition(ledger)]), synthesisTimeout: .milliseconds(20)))
+                registry: NativeToolRegistry(definitions: [definition(ledger)])))
             try require(result.isPartial && !result.content.isEmpty && synthesis.schemas.count == 2
-                && began.duration(to: .now) < .milliseconds(180), "Failed or resistant synthesis has one bounded fallback")
+                && began.duration(to: .now) < .milliseconds(180), "A failed closing answer, or one ended by the quiet limit, has one fallback")
         }
         let revoked = NativeBoundedToolLedger()
         let revokedTransport = NativeBoundedToolTransport([.value(round([call("before-stop", "action"), call("after-stop", "action")]))])
@@ -283,7 +283,7 @@ actor NativeBoundedToolLedger {
 }
 
 final class NativeBoundedToolTransport: NativeChatTransport, @unchecked Sendable {
-    enum Reply: Sendable { case value(NativeChatStreamSnapshot), failure, resistant }
+    enum Reply: Sendable { case value(NativeChatStreamSnapshot), failure, resistant, quiet }
     private let lock = NSLock()
     private var replies: [Reply]
     private var captured: [[NativeToolSchema]] = []
@@ -302,6 +302,7 @@ final class NativeBoundedToolTransport: NativeChatTransport, @unchecked Sendable
                 switch reply {
                 case .value(let value): continuation.yield(value); continuation.finish()
                 case .failure: continuation.finish(throwing: NativeToolError.failed("Synthetic model failure"))
+                case .quiet: continuation.finish(throwing: NativeChatLimitError(.quiet, seconds: 120))
                 case .resistant:
                     await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
                     continuation.yield(NativeBoundedToolFixture.round([], content: "Late text"))
