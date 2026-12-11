@@ -84,7 +84,7 @@ enum NativeMCPReportedToolsSelftest {
         let catalog = try await manager.authority.catalog(scope: scope)
         try check(catalog.count == 100, "The companion's thread is offered every read")
         try PiRuntimeTools.validate(catalog)
-        _ = try await manager.authority.call(scope: scope, id: UUID().uuidString, name: definitions[0].name, arguments: .object(["title": .string("x")]),
+        _ = try await manager.authority.call(scope: scope, id: UUID().uuidString, name: definitions[0].id, arguments: .object(["title": .string("x")]),
                                              expectedRevision: manager.authority.revision(scope: scope))
         let added = tools + [NativeMCPChangesSelftest.tool("added_later", readOnly: true)]
         await connection.set(added)

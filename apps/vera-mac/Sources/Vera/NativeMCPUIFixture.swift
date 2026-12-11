@@ -13,7 +13,7 @@ final class NativeMCPUIFixture {
         let name = server.toolID("fixture_read")
         manager = NativeMCPManager(servers: [server], oauthTransport: NativeMCPOAuthUIFixtureTransport(resource: endpoint), oauthBrowserFactory: { NativeMCPOAuthFixtureBrowser() })
         model = PiToolModelFixture(toolName: name, toolArguments: .object(["rows": .array([.object(["n": .number(1)])])]))
-        chat = NativeMCPChatFixture(name: name, arguments: "{\"rows\":[{\"n\":1}]}")
+        chat = NativeMCPChatFixture(name: NativeToolNames.offered(service: server.name, tool: "fixture_read"), arguments: "{\"rows\":[{\"n\":1}]}")
     }
     static func prepareIfRequested() throws -> NativeMCPUIFixture? {
         let environment = ProcessInfo.processInfo.environment
