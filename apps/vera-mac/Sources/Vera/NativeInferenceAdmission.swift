@@ -83,6 +83,16 @@ struct NativeInferenceAdmission: Sendable {
         return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    static let heldSeconds: Double = 86400
+
+    func holdForeground<T: Sendable>(
+        endpoint: URL, operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if let arbiter { return try await holdLocally(arbiter, endpoint: endpoint, operation: operation) }
+        return try await perform(endpoint: endpoint, priority: .foreground, requestedSeconds: Self.heldSeconds,
+                                 queueSeconds: nil, bounded: false) { _ in try await operation() }
+    }
+
     func perform<T: Sendable>(
         endpoint: URL, priority: Priority, requestedSeconds: Double, queueSeconds: Double? = nil,
         operation: @escaping @Sendable (NativeInferenceBudget) async throws -> T
@@ -91,6 +101,14 @@ struct NativeInferenceAdmission: Sendable {
             return try await performLocally(arbiter, endpoint: endpoint, priority: priority,
                                             requestedSeconds: requestedSeconds, queueSeconds: queueSeconds, operation: operation)
         }
+        return try await perform(endpoint: endpoint, priority: priority, requestedSeconds: requestedSeconds,
+                                 queueSeconds: queueSeconds, bounded: true, operation: operation)
+    }
+
+    private func perform<T: Sendable>(
+        endpoint: URL, priority: Priority, requestedSeconds: Double, queueSeconds: Double?, bounded: Bool,
+        operation: @escaping @Sendable (NativeInferenceBudget) async throws -> T
+    ) async throws -> T {
         let requestID = UUID().uuidString.lowercased()
         let body = Body(request_id: requestID, resource: try Self.resource(for: endpoint),
                         priority: priority, requested_seconds: requestedSeconds)
@@ -114,16 +132,16 @@ struct NativeInferenceAdmission: Sendable {
                     observe?("queue_wait_seconds", reply.queue_wait_seconds)
                     let cleanup = NativeInferenceCleanup { await releaseBestEffort(requestID) }
                     operationStarted = true
-                    let value = try await NativeInferenceDeadline.run(seconds: remaining, onNotStarted: { await cleanup.release() }) {
+                    let value = try await NativeInferenceDeadline.run(seconds: bounded ? remaining : nil, onNotStarted: { await cleanup.release() }) {
                         let generationStarted = ContinuousClock.now
                         defer {
                             observe?("generation_seconds", Self.seconds(generationStarted.duration(to: .now)))
                             Task { await cleanup.release() }
                         }
                         do {
-                            try budget.check()
+                            if bounded { try budget.check() } else { try Task.checkCancellation() }
                             let value = try await operation(budget)
-                            try budget.check()
+                            if bounded { try budget.check() } else { try Task.checkCancellation() }
                             return value
                         } catch {
                             await cleanup.release()
@@ -172,6 +190,29 @@ struct NativeInferenceAdmission: Sendable {
             let value = try await operation(budget)
             try budget.check()
             return value
+        }
+        await cleanup.release()
+        return value
+    }
+
+    private func holdLocally<T: Sendable>(
+        _ arbiter: NativeInferenceArbiter, endpoint: URL, operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let resource = try Self.resource(for: endpoint)
+        let queueStart = ContinuousClock.now
+        let lease = try await arbiter.acquire(resource: resource, priority: .foreground, queueSeconds: Self.heldSeconds)
+        let waited = Self.seconds(queueStart.duration(to: .now))
+        observe?("admission_seconds", waited)
+        observe?("queue_wait_seconds", waited)
+        let cleanup = NativeInferenceCleanup { await arbiter.release(lease) }
+        let value = try await NativeInferenceDeadline.run(seconds: nil, onNotStarted: { await cleanup.release() }) {
+            let generationStarted = ContinuousClock.now
+            defer {
+                observe?("generation_seconds", Self.seconds(generationStarted.duration(to: .now)))
+                Task { await cleanup.release() }
+            }
+            try Task.checkCancellation()
+            return try await operation()
         }
         await cleanup.release()
         return value
@@ -228,7 +269,7 @@ private final class NativeInferenceRace<Value: Sendable>: @unchecked Sendable {
     private var canceled = false
 
     func start(
-        _ continuation: CheckedContinuation<Value, Error>, seconds: Double,
+        _ continuation: CheckedContinuation<Value, Error>, seconds: Double?,
         body: @escaping @Sendable () async throws -> Value,
         onNotStarted: @escaping @Sendable () async -> Void
     ) {
@@ -246,11 +287,13 @@ private final class NativeInferenceRace<Value: Sendable>: @unchecked Sendable {
             do { finish(.success(try await body())) }
             catch { finish(.failure(error)) }
         }
-        let timer = Task {
-            do {
-                try await Task.sleep(for: .seconds(seconds))
-                finish(.failure(NativeInferenceAdmission.AdmissionError.deadline))
-            } catch {}
+        let timer = seconds.map { seconds in
+            Task {
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                    finish(.failure(NativeInferenceAdmission.AdmissionError.deadline))
+                } catch {}
+            }
         }
         lock.lock()
         let alreadyFinished = finished
@@ -261,7 +304,7 @@ private final class NativeInferenceRace<Value: Sendable>: @unchecked Sendable {
         lock.unlock()
         if alreadyFinished {
             operation.cancel()
-            timer.cancel()
+            timer?.cancel()
         }
     }
 
@@ -298,6 +341,17 @@ enum NativeInferenceDeadline {
     static func run<T: Sendable>(seconds: Double, onNotStarted: @escaping @Sendable () async -> Void = {}, body: @escaping @Sendable () async throws -> T) async throws -> T {
         guard seconds.isFinite, seconds > 0 else { throw NativeInferenceAdmission.AdmissionError.deadline }
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        let value = try await race(seconds: seconds, onNotStarted: onNotStarted, body: body)
+        guard ContinuousClock.now < deadline else { throw NativeInferenceAdmission.AdmissionError.deadline }
+        return value
+    }
+
+    static func run<T: Sendable>(seconds: Double?, onNotStarted: @escaping @Sendable () async -> Void = {}, body: @escaping @Sendable () async throws -> T) async throws -> T {
+        guard let seconds else { return try await race(seconds: nil, onNotStarted: onNotStarted, body: body) }
+        return try await run(seconds: seconds, onNotStarted: onNotStarted, body: body)
+    }
+
+    private static func race<T: Sendable>(seconds: Double?, onNotStarted: @escaping @Sendable () async -> Void, body: @escaping @Sendable () async throws -> T) async throws -> T {
         let race = NativeInferenceRace<T>()
         let value = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -306,7 +360,6 @@ enum NativeInferenceDeadline {
         } onCancel: {
             race.cancel()
         }
-        guard ContinuousClock.now < deadline else { throw NativeInferenceAdmission.AdmissionError.deadline }
         return value
     }
 }

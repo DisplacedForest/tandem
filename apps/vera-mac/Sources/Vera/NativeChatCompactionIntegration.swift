@@ -37,7 +37,7 @@ extension ChatStore {
             dropChatCheckpoint(conversationID)
             return (cleared, nil)
         }
-        return (tail, checkpoint.summary)
+        return (tail, NativeChatKeptState.joined(summary: checkpoint.summary, kept: keptChatState(through: checkpoint.lastMessageID, conversationID: conversationID)))
     }
 
     @discardableResult
@@ -48,6 +48,7 @@ extension ChatStore {
               let new = held.firstIndex(of: through) else { return false }
         if let before = chatClearedResults[conversationID], let old = held.firstIndex(of: before), new <= old { return false }
         chatClearedResults[conversationID] = through
+        chatBudgets[conversationID] = nil
         try? (repository as? LocalChatRepository)?.saveChatClearedResults(conversationID: conversationID, through: through)
         return true
     }
@@ -116,7 +117,9 @@ extension ChatStore {
             if let summary = request.summary { result.append(NativeChatCompactor.summaryMessage(summary)) }
             return result + context.build(request.messages) + history[(current + 1)...]
         }
-        let carried = chatCheckpoint(id).map { held in history.contains { $0.content == NativeChatCompactor.summaryMessage(held.summary).content } } ?? true
+        let carried = summarizedRequest(context.messages, conversationID: id).summary.map { held in
+            history.contains { $0.content == NativeChatCompactor.summaryMessage(held).content }
+        } ?? true
         var changed: [NativeChatMessage]? = carried ? nil : rebuilt()
         guard decision(changed ?? history) != nil else { return changed }
         let inFlight = history[(current + 1)...].filter { $0.role == "tool" }.count
@@ -146,7 +149,7 @@ extension ChatStore {
             let after = rebuilt()
             changed = after
             let budget = measure(after)
-            guard pass == 0, wanted.keepTurns > 1, budget.over, let room = budget.room, budget.used - budget.history <= room else { break }
+            guard pass == 0, wanted.keepTurns > 1, budget.over, let room = budget.room, budget.used - budget.earlier <= room else { break }
             wanted = NativeChatCompactionPolicy.Decision(keepTurns: 1, keepBytes: 0)
         }
         return changed
@@ -165,7 +168,10 @@ extension ChatStore {
 
     func noteChatBudget(_ budget: NativeChatBudget, conversationID: String) {
         guard !isVeraThread(conversationID) else { return }
+        let budget = budget.choosing(compactAt)
         lastChatBudgets[conversationID] = budget
+        chatBudgets[conversationID] = budget
+        chatBudgetTimes[conversationID] = Date()
     }
 
     func chatIsBusy(_ id: String) -> Bool {

@@ -225,6 +225,23 @@ final class ChatStore: ObservableObject {
     private var turnMemorySelections: [UUID: [NativeMemoryRanked]] = [:]
     private(set) var nativeMemorySettings: NativeMemorySettings
     private(set) var nativeRules: NativeRules
+    let compactPoint = NativeCompactPoint()
+    @Published var compactAt: Int? {
+        didSet {
+            compactPoint.value = compactAt
+            guard compactAt != oldValue else { return }
+            chatBudgets = chatBudgets.mapValues { $0.choosing(compactAt) }
+            lastChatBudgets = lastChatBudgets.mapValues { $0.choosing(compactAt) }
+        }
+    }
+    @Published var chatBudgets: [String: NativeChatBudget] = [:]
+    var chatBudgetTimes: [String: Date] = [:]
+
+    var contextReading: ChatContextReading? {
+        guard let id = selectedID, !isVeraThread(id), let budget = chatBudgets[id] else { return nil }
+        if let summarized = chatCheckpoints[id]?.createdAt, let measured = chatBudgetTimes[id], summarized > measured { return nil }
+        return ChatContextReading(budget.choosing(compactAt), chosen: compactAt)
+    }
     @Published var rulesNotice: String?
     @Published var folderStates: [String: FolderAvailability] = [:]
     var folderRefreshGeneration = 0
@@ -2916,6 +2933,7 @@ final class ChatStore: ObservableObject {
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
             .inCompanionThread(isVeraThread(turn.conversationID))
+            .compactingAt(compactPoint)
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,
@@ -2942,11 +2960,6 @@ final class ChatStore: ObservableObject {
         lastRequestTrace = NativeRequestTrace.make(
             model: nativeConfig.model, streaming: nativeConfig.streaming,
             options: nativeConfig.options, timestamp: Date())
-        turnExecutions[turn.id]?.deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(300)) } catch { return }
-            guard self?.turnExecutions[turn.id]?.record.attempt == turn.attempt else { return }
-            self?.stopAnswer(turn.assistantMessageID, reason: "This answer took too long and was stopped. You can ask a follow-up.")
-        }
         turnExecutions[turn.id]?.task = Task {
             let revisionKey = turn.userMessageID.uuidString
             let revisionTarget = artifactRevisionTarget(messageID: revisionKey)

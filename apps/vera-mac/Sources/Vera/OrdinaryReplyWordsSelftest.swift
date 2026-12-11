@@ -264,8 +264,8 @@ enum OrdinaryReplyWordsSelftest {
             }
             let closing = end.hasPrefix("closing")
             let registry = NativeToolRegistry(definitions: [look()])
-            let ordinary = NativeToolLoop(transport: script, registry: registry, synthesisTimeout: .seconds(5))
-            let result = await run(closing ? NativeToolLoop(transport: OrdinaryClosingScript(script), registry: registry, synthesisTimeout: .seconds(5)) : ordinary,
+            let ordinary = NativeToolLoop(transport: script, registry: registry)
+            let result = await run(closing ? NativeToolLoop(transport: OrdinaryClosingScript(script), registry: registry) : ordinary,
                                    tools: ["fixture-look"])
             let shown = result.last?.content ?? "-"
             let expected: String
@@ -280,7 +280,7 @@ enum OrdinaryReplyWordsSelftest {
             let failed = end == "drop" || end == "closingDrop"
             try require(failed ? result.error is NativeChatClient.ClientError : (result.error == nil && result.last?.isPartial == true),
                         "An ordinary reply that ends \(end) is marked \(failed ? "failed" : "unfinished") apart from its words: \(String(describing: result.error))")
-            let companion = await run((closing ? NativeToolLoop(transport: OrdinaryClosingScript(script), registry: registry, synthesisTimeout: .seconds(5)) : ordinary).inCompanionThread(true),
+            let companion = await run((closing ? NativeToolLoop(transport: OrdinaryClosingScript(script), registry: registry) : ordinary).inCompanionThread(true),
                                       tools: ["fixture-look"])
             let before = end == "length" ? companion.last?.content == expected : companion.last?.content.contains(NativeToolLoop.unfinishedLead) == true
             try require(companion.error == nil && companion.last?.isPartial == true && before,

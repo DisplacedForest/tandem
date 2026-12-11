@@ -389,6 +389,11 @@ enum SelfTest {
             catch { print("ASKED REQUEST SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_TOOL_NAMES_SELFTEST"] == "1" {
+            do { try await NativeToolNamesSelftest.run(); print("TOOL NAMES SELFTEST OK") }
+            catch { print("TOOL NAMES SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["TANDEM_CHAT_COMPACTION_SELFTEST"] == "1" {
             do { try await NativeChatCompactionSelftest.run(); print("CHAT COMPACTION SELFTEST OK") }
             catch { print("CHAT COMPACTION SELFTEST FAILED: \(error)"); exit(1) }
@@ -619,18 +624,22 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try NativeChatKeptStateSelftest.run() } catch { print("SELFTEST ERROR: kept after a summary \(error)"); exit(1) }
         do { try await NativeKeptAssignmentSelftest.run() } catch { print("SELFTEST ERROR: kept assignment \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
+        do { try ChatContextSelftest.run() } catch { print("SELFTEST ERROR: context panel \(error)"); exit(1) }
         do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try StoppedReplyStatusSelftest.run() } catch { print("SELFTEST ERROR: stopped reply status \(error)"); exit(1) }
+        do { try await ChatRequestLimitsSelftest.run() } catch { print("SELFTEST ERROR: chat request limits \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }
         do { try await runNativeToolExtension() } catch { print("SELFTEST ERROR: native tool extension \(error)"); exit(1) }
         do { try await runNativeToolRepair() } catch { print("SELFTEST ERROR: native tool repair \(error)"); exit(1) }
+        do { try await NativeToolNamesSelftest.run() } catch { print("SELFTEST ERROR: connected tool names \(error)"); exit(1) }
         do { try await runNativeRequestShape() } catch { print("SELFTEST ERROR: request shape \(error)"); exit(1) }
         do { try await runModelSettingsCopy() } catch { print("SELFTEST ERROR: model settings copy \(error)"); exit(1) }
         await runNativeImageTools()
@@ -5407,7 +5416,7 @@ enum SelfTestGroup {
     }
 
     static let dispatchKeys: Set<String> = [
-        "\"TANDEM_DSH_SELFTEST\"", "\"TANDEM_ASKED_REQUEST_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
+        "\"TANDEM_DSH_SELFTEST\"", "\"TANDEM_ASKED_REQUEST_SELFTEST\"", "\"TANDEM_TOOL_NAMES_SELFTEST\"","OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
         "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_OUTPUT_CHECK_SELFTEST\"", "\"VERA_COMPANION_CLAIMS_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",

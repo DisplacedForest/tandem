@@ -104,7 +104,7 @@ enum NativeMCPAuthoritySelftest {
         let assistant = try scope(), worker = try scope("worker"), focused = try scope(mode: "focused")
         for scope in [assistant, worker, focused] {
             let catalog = try await authority.catalog(scope: scope)
-            try check(catalog == [definition.schema], "Runtime catalogs diverged")
+            try check(catalog == authority.definitions(scope: "focused", readable: false).map(\.schema) && catalog.map(\.name) == [name], "Runtime catalogs diverged")
             _ = try await authority.call(scope: scope, id: UUID().uuidString, name: name, arguments: args)
         }
         await fixture.configure(delay: .milliseconds(50))
@@ -138,7 +138,7 @@ enum NativeMCPAuthoritySelftest {
         let callsBeforeStale = await fixture.count()
         try await reject { _ = try await authority.call(scope: assistant, id: UUID().uuidString, name: name, arguments: args, expectedRevision: staleRevision) }
         try check(await fixture.count() == callsBeforeStale, "Stale Pi revision executed after permission and connection changes")
-        let transport = NativeMCPChatFixture(name: name)
+        let transport = NativeMCPChatFixture(name: authority.offeredName(name))
         let repository = try LocalChatRepository(inMemory: true)
         let config = NativeChatConfig(baseURL: URL(string: "https://fixture.invalid/v1")!, apiKey: nil, model: "fixture", chatTemplateKwargs: nil)
         let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository, nativeTransportFactory: { _ in transport }, nativeEnabledToolIDs: [name], nativeMCP: manager, artifactPersistenceEnabled: false)
@@ -160,7 +160,7 @@ enum NativeMCPAuthoritySelftest {
         try check(reported.contains("Service-provided error text (untrusted): Synthetic remote failure"), "The service's own error did not reach the model with its label")
         try check(authority.access.snapshot()[0].connected, "Tool error closed a healthy connection")
         await fixture.configure()
-        let staleTransport = NativeMCPChatFixture(name: name, beforeDispatch: {
+        let staleTransport = NativeMCPChatFixture(name: authority.offeredName(name), beforeDispatch: {
             await MainActor.run { manager.setEnabled([]); manager.setEnabled([name]) }
         })
         let staleLoop = NativeToolLoop(transport: staleTransport, registry: NativeToolRegistry(definitions: authority.definitions(scope: "focused")))
