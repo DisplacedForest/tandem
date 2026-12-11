@@ -397,6 +397,12 @@ extension SelfTest {
         try require(fitted.count <= NativeTaskStore.maximumJSONBytes && shortened.utf8.count >= NativeTaskStore.maximumJSONBytes * 9 / 10
                     && huge.hasPrefix(shortened) && (open.map { shortened[$0.upperBound...].contains("]") } ?? true),
                     "An answer too big for the store is shortened only as far as it must be, and never ends inside a citation: \(fitted.count) \(shortened.utf8.count)")
+        let wideHuge = String(repeating: "\u{8A9E}", count: 100_000)
+        let wideFitted = try NativeCompanionWorker.report(checkpoint, assignment: "Check the reading room hours", text: wideHuge).result!
+        let wideShortened = try NativeTaskStore.object(wideFitted)["report"] as? String ?? ""
+        try require(wideFitted.count <= NativeTaskStore.maximumJSONBytes && wideShortened.utf8.count >= NativeTaskStore.maximumJSONBytes * 9 / 10
+                    && wideHuge.hasPrefix(wideShortened),
+                    "The same holds for an oversized answer that takes three bytes a character: \(wideFitted.count) \(wideShortened.utf8.count)")
     }
 
     private static func companionFinishRelaunch() async throws {

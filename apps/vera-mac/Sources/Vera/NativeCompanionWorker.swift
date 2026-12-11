@@ -818,7 +818,9 @@ enum NativeCompanionWorker {
             if data.count > resultLimit {
                 if checkpoint.dsh == true { throw NativeDSHFailure(code: "report_limit") }
                 if room > NativeResourcePolicy.companionShortestReportScalars {
-                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - (data.count - resultLimit) - NativeResourcePolicy.companionShortestReportScalars / 4)
+                    let each = max(1, body.utf8.count / max(1, body.unicodeScalars.count))
+                    let over = (data.count - resultLimit + each - 1) / each
+                    room = max(NativeResourcePolicy.companionShortestReportScalars, room - over - NativeResourcePolicy.companionShortestReportScalars / 16)
                     continue
                 }
                 if !lean {
