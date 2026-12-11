@@ -7,6 +7,8 @@ enum ScheduledRunChatSelftest {
         try order()
         try folding()
         try worked()
+        try manualRun()
+        try ownChat()
         try header()
         try divider()
         try failedRun()
@@ -167,6 +169,75 @@ enum ScheduledRunChatSelftest {
         for (seconds, line) in cases {
             try require(NativeScheduleClock.worked(seconds) == line, "\(seconds) reads \(line): \(NativeScheduleClock.worked(seconds))")
         }
+    }
+
+    static func result(_ reference: NativeTaskReference, text: String) -> Message {
+        var message = Message(role: .assistant, text: text, state: .complete)
+        message.contentType = .deliveredResult
+        message.delivery = NativeDeliveredMessage(referenceID: reference.id.uuidString, kind: NativeDeliveredMessage.result,
+                                                  title: "", finished: true)
+        return message
+    }
+
+    static func placeholder() -> Message {
+        var message = Message(role: .assistant, text: "", state: .complete)
+        message.contentType = .runOrigin
+        return message
+    }
+
+    static func manualRun() throws {
+        let require = NativeTaskFixture.require
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let fired = prompt()
+        let manual = prompt("")
+        let chatID = scheduleChat([]).id
+        let firedWork = try OngoingWorkFixture.reference(conversationID: chatID, title: "Tap water check", state: nil, userMessageID: fired.id)
+        let manualWork = try OngoingWorkFixture.reference(conversationID: chatID, title: "Tap water check", state: nil, userMessageID: manual.id)
+        let firedResult = result(firedWork, text: "No notices this morning.")
+        let manualResult = result(manualWork, text: "Still no notices.")
+        let chat = scheduleChat([fired, placeholder(), firedResult, manual, placeholder(), manualResult])
+        let shown = chat.messages.filter { TranscriptVisibility.shows($0, in: chat) }.map(\.id)
+        try require(shown == [fired.id, firedResult.id, manualResult.id],
+                    "A Run now reply sits under the last one with no prompt bubble or divider: \(shown.count)")
+        let store = ChatStore()
+        store.conversations = [chat]
+        store.nativeTaskReferences = [firedWork, manualWork]
+        store.scheduleRunStarts = [firedWork.id.uuidString.lowercased(): start, manualWork.id.uuidString.lowercased(): start.addingTimeInterval(3600)]
+        store.scheduleRunEnds = [firedWork.id.uuidString.lowercased(): start.addingTimeInterval(116),
+                                 manualWork.id.uuidString.lowercased(): start.addingTimeInterval(3716)]
+        try require(!store.scheduledResultManual(firedResult) && store.scheduledResultManual(manualResult), "Only the Run now reply counts as manual")
+        try require(store.scheduledResultWorked(firedResult) == 116, "A run the schedule fired keeps Worked for")
+        try require(store.scheduledResultWorked(manualResult) == nil, "A Run now reply has no Worked for")
+        try require(store.scheduledResultStart(manualResult) != nil, "A Run now reply is still found as the run's result")
+    }
+
+    static func ownChat() throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let scheduleStore = NativeScheduleStore(database: repository.database)
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
+        store.suspendsTurnScheduling = true
+        store.nativeScheduleStore = scheduleStore
+        let zone = TimeZone(identifier: "UTC")!
+        var schedule = try NativeSchedule(owner: .conversation, workerType: "research", title: "Tap water check",
+                                          instruction: "Check the water district's notices.", cadence: .daily(minuteOfDay: 7 * 60), timeZone: zone)
+        schedule.advance(after: Date(), from: nil)
+        try scheduleStore.save(schedule)
+        store.reloadSchedules()
+        guard let chatID = store.scheduleConversation(schedule) else { throw NativeTaskFixture.Failure.assertion("The schedule gets its chat") }
+        var reply = Message(role: .assistant, text: "No notices this morning.", state: .complete)
+        reply.contentType = .deliveredResult
+        try repository.saveMessage(reply, conversationID: chatID, ordinal: 0)
+        if let index = store.conversations.firstIndex(where: { $0.id == chatID }) { store.conversations[index].messages = [reply] }
+        let listed = store.sidebarGroups(search: "").flatMap(\.convos).map(\.id)
+        try require(listed.contains(chatID), "A schedule's chat appears in the chat list")
+        try require(store.sidebarGroups(search: "tap water").flatMap(\.convos).contains { $0.id == chatID }, "It's found by search like any chat")
+        store.deleteSchedule(schedule.id)
+        try require(try scheduleStore.get(schedule.id) == nil, "The schedule is gone")
+        try require(store.conversations.contains { $0.id == chatID }, "Deleting the schedule leaves its chat open in the app")
+        try require(try repository.listConversations().contains { $0.id == chatID }, "The chat stays saved")
+        try require(try repository.messages(conversationID: chatID).map(\.id) == [reply.id], "Its replies stay too")
+        try require(store.sidebarGroups(search: "").flatMap(\.convos).contains { $0.id == chatID }, "It stays in the chat list")
     }
 
     static func header() throws {
