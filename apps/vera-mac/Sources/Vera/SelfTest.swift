@@ -389,6 +389,11 @@ enum SelfTest {
             catch { print("ASKED REQUEST SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_CHAT_COMPACTION_SELFTEST"] == "1" {
+            do { try await NativeChatCompactionSelftest.run(); print("CHAT COMPACTION SELFTEST OK") }
+            catch { print("CHAT COMPACTION SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
             do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); try await OrdinaryReplyWordsSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
@@ -597,6 +602,7 @@ enum SelfTest {
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
+        do { try await NativeChatCompactionSelftest.run() } catch { print("SELFTEST ERROR: chat compaction \(error)"); exit(1) }
         do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await ReplyMatchesWhatRanSelftest.run() } catch { print("SELFTEST ERROR: replies match what ran \(error)"); exit(1) }
@@ -613,6 +619,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try await NativeKeptAssignmentSelftest.run() } catch { print("SELFTEST ERROR: kept assignment \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
         do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
@@ -5409,6 +5416,7 @@ enum SelfTestGroup {
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
+        "\"TANDEM_CHAT_COMPACTION_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {

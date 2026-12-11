@@ -5,6 +5,22 @@ enum NativeAskedRequest {
     static let wordsLead = "The person's request, in their own words. It's the whole request, including anything they added at the end:"
     static let ruledOutLead = "What they said not to do. None of this may happen in this work:"
 
+    static let keptLead = "Kept by Tandem for the whole of this work. It stays in force whatever a summary of earlier steps says."
+    static let keptAssignmentLead = "The assignment:"
+    static let keptAssignmentCut = "(This is the start of the assignment. The rest is in the first message.)"
+    static let keptAssignmentBytes = 4_096
+
+    static func kept(assignment: String, refusals: NativeCarriedRefusals?) -> String? {
+        let whole = assignment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !whole.isEmpty else { return nil }
+        var shown = whole
+        while shown.utf8.count > keptAssignmentBytes { shown.removeLast() }
+        var lines = [keptLead, keptAssignmentLead + "\n" + CompanionTalkTools.quoted(shown)]
+        if shown != whole { lines.append(keptAssignmentCut) }
+        if let ruledOut = ruledOut(refusals) { lines.append(ruledOut) }
+        return lines.joined(separator: "\n\n")
+    }
+
     static let crowdedCode = "message_too_large"
 
     static func crowded(_ failure: NativeTaskGenerationFailure) -> Bool {
