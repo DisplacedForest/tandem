@@ -55,7 +55,23 @@ enum NativeChatLookBackSelftest {
                     "a cleared output's reference returns the stored output exactly as it was first received, marked as untrusted data")
         try require(NativeChatLookBack.original(source, reference: " call-shelf. ") == exact, "the reference is read the way the placeholder writes it")
         let long = NativeChatLookBack.original(source, reference: "call-long")
-        try require(long.utf8.count <= NativeChatLookBack.callBytes + 64 && long.hasSuffix("[The rest was left out to save room.]"), "a very long output is capped and says so")
+        let stored = messages[5].toolActivities[0].result ?? ""
+        try require(long.utf8.count <= NativeChatLookBack.callBytes && long.contains("More of this output: call again with the same reference and offset "),
+                    "a very long output comes back in parts that fit the cap, and says how to get the next part: \(long.utf8.count)")
+        var rebuilt = ""
+        var offset = 0
+        for _ in 0..<20 {
+            let part = NativeChatLookBack.original(source, reference: "call-long", offset: offset)
+            try require(part.utf8.count <= NativeChatLookBack.callBytes, "every part fits the cap")
+            let lines = part.components(separatedBy: "\n")
+            let more = lines.last.flatMap { $0.hasPrefix("More of this output") ? $0 : nil }
+            let body = lines.dropFirst().dropLast(more == nil ? 0 : 1).joined(separator: "\n")
+            rebuilt += body
+            guard let more, let next = Int(more.components(separatedBy: "offset ").last?.dropLast() ?? "") else { break }
+            offset = next
+        }
+        try require(rebuilt == stored, "following the offsets returns the whole stored output, start to end, with nothing skipped or repeated: \(rebuilt.count) of \(stored.count)")
+        try require(NativeChatLookBack.original(source, reference: "call-long", offset: stored.count + 5) == NativeChatLookBack.notFound, "an offset past the end is not found")
         let summary = NativeChatLookBack.original(source, reference: "summary")
         try require(summary.hasPrefix("[place 1] Person: Where are the seed packets kept?") && summary.contains("[place 2] Assistant: Used shelf_lookup."),
                     "the summary's reference returns the messages the summary replaced, from the start")
@@ -73,8 +89,27 @@ enum NativeChatLookBackSelftest {
                     "a place number reads on from that message")
         try require(NativeChatLookBack.read(source, from: 7) == read && NativeChatLookBack.read(NativeChatLookBack.Source(messages: chatCopy(messages), summarizedThrough: messages[5].id), from: 7) == read,
                     "a place returns the same stretch every time, and after the conversation is loaded again")
-        let small = NativeChatLookBack.read(source, from: 1, limit: 200)
-        try require(small.utf8.count <= 260 && small.contains("More from place"), "a stretch never exceeds its cap and says where to read on: \(small.utf8.count)")
+        let small = NativeChatLookBack.read(source, from: 1, limit: 400)
+        try require(small.utf8.count <= 400 && small.contains("[place 1]") && small.contains("More from place 2."), "a stretch never exceeds its cap and says where to read on: \(small.utf8.count)")
+        var pasted = messages
+        pasted[0] = Message(role: .user, text: String(repeating: "A long pasted line of notes. ", count: 700))
+        let wide = NativeChatLookBack.Source(messages: pasted, summarizedThrough: pasted[5].id)
+        let opening = NativeChatLookBack.read(wide, from: 1)
+        try require(opening.utf8.count <= NativeChatLookBack.callBytes && opening.contains("More of place 1: call again with place 1 and offset "),
+                    "a message longer than the cap comes back in parts, and continuing stays inside that message")
+        var text = ""
+        var at = 0
+        var last = ""
+        for _ in 0..<20 {
+            last = NativeChatLookBack.read(wide, from: 1, offset: at)
+            try require(last.utf8.count <= NativeChatLookBack.callBytes, "every part of a long message fits the cap")
+            guard let more = last.components(separatedBy: "\n").last, more.hasPrefix("More of place 1"),
+                  let next = Int(more.components(separatedBy: "offset ").last?.dropLast() ?? "") else { break }
+            text += last.components(separatedBy: "\n").dropLast().joined(separator: "\n").replacingOccurrences(of: "[place 1, continued] ", with: "")
+            at = next
+        }
+        try require(text.hasPrefix("[place 1] Person: A long pasted line") && text.count + 200 > pasted[0].text.count && last.contains("[place 2] Assistant: Used shelf_lookup."),
+                    "the whole long message can be read, and reading then carries on to the next place")
         try require(NativeChatLookBack.read(source, from: 0) == NativeChatLookBack.notFound && NativeChatLookBack.read(source, from: 99) == NativeChatLookBack.notFound,
                     "a place that doesn't exist is not found")
     }
@@ -128,14 +163,30 @@ enum NativeChatLookBackSelftest {
         try require(first["notice"] == .string(NativeChatLookBack.heading), "every answer carries the notice that it is a record of the past")
         if case .string(let record)? = first["record"] { try require(record.hasSuffix(shelf), "the tool returns the original") }
         guard case .object(let missing) = try await definition.execute(["reference": .string("nope")]) else { throw NativeTaskFixture.Failure.assertion("Look back answers") }
-        try require(missing["record"] == .string(NativeChatLookBack.notFound) && missing["notice"] == nil, "not found carries no text from the conversation")
+        try require(missing == ["notice": .string(NativeChatLookBack.heading), "record": .string(NativeChatLookBack.notFound)],
+                    "not found carries the notice and no text from the conversation")
         guard case .object(let placed) = try await definition.execute(["place": .number(7)]) else { throw NativeTaskFixture.Failure.assertion("Look back answers") }
         if case .string(let record)? = placed["record"] { try require(record.hasPrefix("[place 7]"), "a place number works through the tool") }
         var last: NativeJSONValue = .null
-        for _ in 0..<8 { last = try await definition.execute(["reference": .string("call-long")]) }
-        try require(last == .object(["record": .string(NativeChatLookBack.spent)]), "one reply can only look back so much")
+        var total = 0
+        let fresh = NativeChatLookBack.definition { source }
+        for _ in 0..<8 {
+            last = try await fresh.execute(["reference": .string("call-long")])
+            if case .object(let fields) = last, case .string(let record)? = fields["record"], record != NativeChatLookBack.spent {
+                try require(record.utf8.count <= NativeChatLookBack.callBytes, "one answer never exceeds its cap")
+                total += record.utf8.count
+            }
+        }
+        try require(last == .object(["notice": .string(NativeChatLookBack.heading), "record": .string(NativeChatLookBack.spent)]) && total <= NativeChatLookBack.turnBytes && total > NativeChatLookBack.callBytes,
+                    "one reply can only look back so much, and never past its cap: \(total)")
         let gone = NativeChatLookBack.definition { nil }
-        try require(try await gone.execute(["search": .string("seed")]) == .object(["record": .string(NativeChatLookBack.notFound)]), "with nothing to look back at, nothing is returned")
+        try require(try await gone.execute(["search": .string("seed")]) == .object(["notice": .string(NativeChatLookBack.heading), "record": .string(NativeChatLookBack.notFound)]),
+                    "with nothing to look back at, nothing is returned")
+        let gate = NativeChatLookBackGate()
+        let gated = NativeChatLookBack.definition(available: { gate.has("garden") }) { source }
+        try require(!gated.isAvailable(), "the tool isn't available to a chat with nothing to look back at")
+        gate.set(["garden"])
+        try require(gated.isAvailable(), "and becomes available in the same reply once a summary is made")
         let shown = [NativeChatLookBack.title, NativeChatLookBack.heading, NativeChatLookBack.withdrawn, NativeChatLookBack.ruleSet, NativeChatLookBack.notFound, NativeChatLookBack.spent]
         try require(shown.allSatisfy { !$0.contains("\u{2014}") && !$0.localizedCaseInsensitiveContains("vera") }, "the words are plain")
     }
@@ -146,15 +197,17 @@ enum NativeChatLookBackSelftest {
         let messages = chat()
         store.conversations += [Conversation(id: "garden", title: "Garden", messages: messages, updatedAt: Date()),
                                 Conversation(id: "kitchen", title: "Kitchen", messages: [Message(role: .user, text: "The spare key is under the blue pot.")], updatedAt: Date())]
-        try require(store.lookBackSource("garden") == nil, "a chat that was never compacted is not offered the tool")
+        try require(store.lookBackSource("garden") == nil && !store.lookBackOpen.has("garden"), "a chat that was never compacted is not offered the tool")
         store.chatCheckpoints["garden"] = NativeChatCheckpoint(conversationID: "garden", lastMessageID: messages[5].id, summary: "Earlier talk.", createdAt: Date())
-        guard let source = store.lookBackSource("garden") else { throw NativeTaskFixture.Failure.assertion("Look back: a compacted chat is offered the tool") }
+        guard let source = store.lookBackSource("garden"), store.lookBackOpen.has("garden"), !store.lookBackOpen.has("kitchen") else {
+            throw NativeTaskFixture.Failure.assertion("Look back: a compacted chat is offered the tool")
+        }
         try require(source.summarizedCount == 6 && NativeChatLookBack.search(source, for: "blue pot spare key") == NativeChatLookBack.notFound
                     && NativeChatLookBack.read(source, from: 1).contains("blue pot") == false, "the tool cannot return text from another conversation")
         try require(store.lookBackSource("kitchen") == nil, "and another chat without a summary still isn't offered it")
         store.chatCheckpoints["garden"] = nil
         store.chatClearedResults["garden"] = messages[1].id
-        try require(store.lookBackSource("garden") != nil, "a chat with cleared tool outputs is offered it too")
+        try require(store.lookBackSource("garden") != nil && store.lookBackOpen.has("garden"), "a chat with cleared tool outputs is offered it too")
         if let thread = store.veraThreadID {
             store.chatCheckpoints[thread] = NativeChatCheckpoint(conversationID: thread, lastMessageID: UUID(), summary: "x", createdAt: Date())
             try require(store.lookBackSource(thread) == nil, "the companion conversation is not offered it")

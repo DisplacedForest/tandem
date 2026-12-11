@@ -585,6 +585,7 @@ enum SelfTest {
         do { try await runRequestRestrictions() } catch { print("SELFTEST ERROR: request restrictions \(error)"); exit(1) }
         do { try await runInstructionSpent() } catch { print("SELFTEST ERROR: instruction spent \(error)"); exit(1) }
         do { try await runHandedOffRestrictions() } catch { print("SELFTEST ERROR: handed-off restrictions \(error)"); exit(1) }
+        do { try await NativeChatLookBackSelftest.run() } catch { print("SELFTEST ERROR: look back \(error)"); exit(1) }
         do { try await runWholeMessageChecks() } catch { print("SELFTEST ERROR: whole message checks \(error)"); exit(1) }
         do { try await runRulesAdvanced() } catch { print("SELFTEST ERROR: rules advanced \(error)"); exit(1) }
         do { try await runRulesAdvancedChoices() } catch { print("SELFTEST ERROR: rules advanced choices \(error)"); exit(1) }
@@ -619,7 +620,6 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
-        do { try await NativeChatLookBackSelftest.run() } catch { print("SELFTEST ERROR: look back \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
         do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }

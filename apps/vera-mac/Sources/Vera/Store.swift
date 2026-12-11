@@ -328,10 +328,15 @@ final class ChatStore: ObservableObject {
     var canSubmitChat: Bool { repository != nil }
     @Published var conversationTurns: [NativeConversationTurn] = []
     @Published var turnStatuses: [UUID: String] = [:]
-    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
+    @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
+    let lookBackOpen = NativeChatLookBackGate()
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: UUID] = [:]
+    var chatClearedResults: [String: UUID] = [:] {
+        didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
+    }
     var compactionPolicy = NativeChatCompactionPolicy.standard
     var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
     var lastChatBudgets: [String: NativeChatBudget] = [:]
