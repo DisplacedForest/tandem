@@ -10,13 +10,18 @@ enum NativeMemoryRelevanceSelftest {
         try words()
         try floor()
         try await turns()
+        try await meaning()
     }
 
     static func words() throws {
         try require(NativeMemoryRetrieval.words("What should I get her for the birthday?") == ["birthday"], "common words and short words are not meaningful")
         try require(NativeMemoryRetrieval.words("Thanks, that's great!") == ["great"] && NativeMemoryRetrieval.words("ok do it").isEmpty && NativeMemoryRetrieval.words("!!! ???").isEmpty,
                     "a thank-you or a go-ahead has nothing to search memory with")
-        try require(NativeMemoryRetrieval.words("Ada's gift") == ["ada", "gift"], "a possessive is the same word")
+        try require(NativeMemoryRetrieval.words("Ada's gift") == ["ada", "gift"] && NativeMemoryRetrieval.words("Ada\u{2019}s gift") == ["ada", "gift"], "a possessive is the same word")
+        try require(NativeMemoryRetrieval.words("What should I get Al?") == ["al"] && NativeMemoryRetrieval.words("Tell me about Will") == ["will"]
+                    && NativeMemoryRetrieval.words("Will you do it?").isEmpty && NativeMemoryRetrieval.words("is unit 12 ready, or 7?") == ["unit", "12", "ready", "7"],
+                    "a short name, a name that is also a common word, and a number all count")
+        try require(!NativeMemoryRetrieval.sameWord("al", "als") && !NativeMemoryRetrieval.sameWord("12", "12s"), "a two-letter word or a number only matches itself")
         try require(NativeMemoryRetrieval.sameWord("keep", "keeps") && NativeMemoryRetrieval.sameWord("packed", "pack") && NativeMemoryRetrieval.sameWord("boxes", "box")
                     && NativeMemoryRetrieval.sameWord("walking", "walk") && !NativeMemoryRetrieval.sameWord("car", "card") && !NativeMemoryRetrieval.sameWord("goose", "geese"),
                     "plain variants count as the same word, and look-alikes don't")
@@ -37,6 +42,22 @@ enum NativeMemoryRelevanceSelftest {
             candidate("near", title: "Morning drink", detail: "Starts the day with an espresso", cosine: 0.52),
             candidate("far", title: "Commute", detail: "Rides a bicycle to the office", cosine: 0.31),
         ]
+        let people = [candidate("al", title: "Brother", detail: "Al likes fountain pens"), candidate("will", title: "Neighbor", detail: "Will keeps bees"),
+                      candidate("dog", title: "Family dog", detail: "Their hound Biscuit sleeps on the porch")]
+        func named(_ current: String) -> [String] { NativeMemoryRetrieval.relevant(people, current: current, previous: nil).map(\.record.id) }
+        try require(named("What should I get Al?") == ["al"] && named("Tell me about Will") == ["will"] && named("Will it rain?").isEmpty,
+                    "a question that names someone gets their memory, even a two-letter name or one that is also a common word")
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        var count = SelfTest.memoryFixtureRecord("flock-count", title: "Flock", details: ["Current count: 10"], now: now)
+        count.domainEntityID = UUID()
+        let free = NativeMemoryCandidate(record: SelfTest.memoryFixtureRecord("flock-free", title: "Flock", details: ["I have 12 chickens"], now: now))
+        let second = NativeMemoryCandidate(record: SelfTest.memoryFixtureRecord("flock-coop", title: "Flock", details: ["The coop is behind the barn"], now: now))
+        let replaced = NativeMemoryRetrieval.preferTyped([free, second], typed: [count])
+        try require(replaced.map(\.record.id) == ["flock-count"]
+                    && NativeMemoryRetrieval.relevant(replaced, current: "How many chickens do I have?", previous: nil).map(\.record.id) == ["flock-count"]
+                    && NativeMemoryRetrieval.relevant(replaced, current: "Where is the coop?", previous: nil).map(\.record.id) == ["flock-count"]
+                    && NativeMemoryRetrieval.relevant(replaced, current: "What about the tractor?", previous: nil).isEmpty,
+                    "a current record that replaced the note the search found stays, on the words of the note it replaced")
         func kept(_ current: String, _ previous: String? = nil) -> [String] {
             NativeMemoryRetrieval.relevant(ordered, current: current, previous: previous, similarityFloor: 0.45).map(\.record.id)
         }
@@ -90,5 +111,36 @@ enum NativeMemoryRelevanceSelftest {
         off.enabled = false
         let none = await store.retrieveApprovedMemory("What does Ada like?", settings: off, service: service)
         try require(none.selected.isEmpty && none.trace == nil, "with memory turned off nothing is searched")
+    }
+
+    static func meaning() async throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let repository = try LocalChatRepository(inMemory: true)
+        for record in [
+            SelfTest.memoryFixtureRecord("drink", title: "Morning drink", details: ["Starts the day with an espresso from the cafe downstairs"], now: now),
+            SelfTest.memoryFixtureRecord("dog", title: "Family dog", details: ["Their hound Biscuit sleeps on the porch"], now: now),
+        ] { try repository.saveMemory(record, decision: .accepted, note: "fixture") }
+        var settings = NativeMemorySettings.fresh
+        settings.enabled = true
+        settings.embeddingsModel = "fixture-embed"
+        settings.bankScope = "personal"
+        let service = NativeMemoryFixtureService()
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, nativeMemorySettings: settings, nativeMemoryService: service)
+        store.nativeMemoryNow = { now }
+        await store.connect()
+        try require(try await SelfTest.waitFor(seconds: 10) { store.memoryIndexingProgress == nil && (store.memoryVectorStatus?.complete ?? false) }, "the memories are indexed")
+        func history(_ texts: [(Message.Role, String)]) -> [NativeTurnHistoryMessage] { texts.map { NativeTurnHistoryMessage(Message(role: $0.0, text: $0.1)) } }
+        let asked = await store.retrieveApprovedMemory("Where do I get my coffee?", settings: settings, service: service)
+        try require(asked.trace?.mode == .fused && asked.selected.map(\.record.id) == ["drink"],
+                    "a paraphrase with no word in common is kept by meaning, and the unrelated memory is not: \(asked.trace?.summary ?? "")")
+        let earlier: [(Message.Role, String)] = [(.user, "Where do I get my coffee?"), (.assistant, "From the cafe downstairs, an espresso.")]
+        let followed = await store.retrieveApprovedMemory("Is it any good?", history: history(earlier), settings: settings, service: service)
+        try require(followed.selected.map(\.record.id) == ["drink"], "a follow-up keeps it through the message before: \(followed.trace?.summary ?? "")")
+        let later = earlier + [(.user, "Is it any good?"), (.assistant, "You have said the espresso there is the best nearby.")]
+        let thanked = await store.retrieveApprovedMemory("Thanks!", history: history(later), settings: settings, service: service)
+        try require(thanked.selected.isEmpty && thanked.trace?.query.contains("coffee") == true,
+                    "a thank-you two messages later gets none, though the older messages are still in the conversation: \(thanked.trace?.summary ?? "")")
+        let stopped = await store.retrieveApprovedMemory("Thanks!", history: history(earlier), previous: "What is the capital of France?", settings: settings, service: service)
+        try require(stopped.selected.isEmpty, "the message before is the one the person really sent, even when its reply was stopped and left out of the history")
     }
 }

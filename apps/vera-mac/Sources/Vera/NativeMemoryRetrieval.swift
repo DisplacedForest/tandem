@@ -18,11 +18,12 @@ enum NativeMemoryRetrievalLimits {
     static let framingTokens = 60
     static let defaultSimilarityFloor = 0.45
     static let similarityFloorSetting = "VERA_MEMORY_SIMILARITY_FLOOR"
-    static let defaultWordLetters = 3
+    static let defaultWordLetters = 2
+    static let variantLetters = 3
     static let wordLettersSetting = "VERA_MEMORY_WORD_LETTERS"
     static let similarityFloor = configured(similarityFloorSetting, defaultSimilarityFloor, ProcessInfo.processInfo.environment)
     static let wordLetters = NativeChatBudget.configured(wordLettersSetting, defaultWordLetters, ProcessInfo.processInfo.environment)
-    static let wordEndings = ["s", "es", "ed", "ing", "'s"]
+    static let wordEndings = ["s", "es", "ed", "ing"]
     static let commonWords: Set<String> = [
         "the", "and", "for", "are", "but", "not", "you", "your", "yours", "all", "any", "can", "could", "would", "should", "had", "has", "have",
         "her", "hers", "him", "his", "she", "they", "them", "their", "theirs", "its", "our", "ours", "was", "were", "been", "being", "will",
@@ -32,6 +33,8 @@ enum NativeMemoryRetrievalLimits {
         "few", "other", "another", "same", "too", "now", "out", "off", "one", "two", "get", "got", "let", "lets", "use", "see", "say", "said",
         "tell", "told", "ask", "asked", "know", "need", "want", "like", "make", "made", "please", "thanks", "thank", "okay", "yes", "yeah",
         "sure", "well", "still", "yet", "ever", "never", "always", "really", "thing", "things", "something", "anything", "nothing", "everything",
+        "is", "it", "to", "of", "in", "on", "at", "do", "be", "we", "he", "me", "my", "so", "no", "or", "an", "as", "by", "if", "up", "us", "am",
+        "go", "ok", "hi", "oh", "im", "i'm", "it's", "that's", "don't", "can't", "i'll", "i've", "i'd", "you're", "what's", "let's",
         "today", "tomorrow", "yesterday", "going", "come", "came", "back", "give", "gave", "take", "took", "put", "keep", "kept", "kind", "sort",
     ]
 
@@ -137,6 +140,7 @@ struct NativeMemoryCandidate: Sendable {
     var cosine: Double?
     var fused: Double = 0
     var rerank: Double?
+    var found: [NativeMemoryRecord] = []
 
     var documentText: String {
         let detail = record.details.joined(separator: "; ")
@@ -147,6 +151,12 @@ struct NativeMemoryCandidate: Sendable {
 struct NativeMemoryQuery: Equatable, Sendable {
     let current: String
     let context: [String]
+    var previous: String?
+
+    var askedText: String {
+        let earlier = previous.map { String($0.prefix(NativeMemoryRetrievalLimits.contextWindowCharacters)) }
+        return String(([earlier].compactMap { $0 } + [current]).joined(separator: "\n").suffix(NativeMemoryRetrievalLimits.queryCharacters))
+    }
 
     var semanticText: String {
         String((context + [current]).joined(separator: "\n").suffix(NativeMemoryRetrievalLimits.queryCharacters))
@@ -171,13 +181,13 @@ enum NativeMemoryRetrieval {
         text.replacingOccurrences(of: #"\[\d{1,6}\]"#, with: "", options: .regularExpression)
     }
 
-    static func query(current: String, history: [NativeTurnHistoryMessage]) -> NativeMemoryQuery {
+    static func query(current: String, history: [NativeTurnHistoryMessage], previous: String? = nil) -> NativeMemoryQuery {
         let window = history.filter { !$0.text.isEmpty }.suffix(NativeMemoryRetrievalLimits.contextWindowMessages)
         let context = window.map { message in
             let text = message.role == "assistant" ? stripCitations(message.text) : message.text
             return String(text.prefix(NativeMemoryRetrievalLimits.contextWindowCharacters))
         }
-        return NativeMemoryQuery(current: current, context: context)
+        return NativeMemoryQuery(current: current, context: context, previous: previous ?? self.previous(history))
     }
 
     static func queryText(current: String, history: [NativeTurnHistoryMessage]) -> String {
@@ -233,10 +243,14 @@ enum NativeMemoryRetrieval {
         for candidate in candidates {
             let key = subjectKey(candidate.record)
             if candidate.record.domainEntityID == nil, !key.isEmpty, let authority = typedBySubject[key] {
-                guard seen.insert(authority.id).inserted else { continue }
+                guard seen.insert(authority.id).inserted else {
+                    if let held = result.firstIndex(where: { $0.record.id == authority.id }) { result[held].found.append(candidate.record) }
+                    continue
+                }
                 var replacement = candidate
                 replacement.record = authority
                 replacement.revision = nil
+                replacement.found.append(candidate.record)
                 result.append(replacement)
             } else {
                 guard seen.insert(candidate.record.id).inserted else { continue }
@@ -268,28 +282,55 @@ enum NativeMemoryRetrieval {
         return selected
     }
 
-    static func words(_ text: String, letters: Int = NativeMemoryRetrievalLimits.wordLetters) -> Set<String> {
-        var found: Set<String> = []
-        for raw in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }) {
-            var word = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+    static func tokens(_ text: String) -> [(word: String, named: Bool)] {
+        var found: [(word: String, named: Bool)] = []
+        var opening = true
+        var raw = ""
+        func close() {
+            var word = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'\u{2019}"))
+            raw = ""
+            guard !word.isEmpty else { return }
+            let named = !opening && (word.first?.isUppercase ?? false) && word.dropFirst().contains { $0.isLowercase }
+            opening = false
+            word = word.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
             if word.hasSuffix("'s") { word.removeLast(2) }
-            guard word.count >= letters, !NativeMemoryRetrievalLimits.commonWords.contains(word) else { continue }
-            found.insert(word)
+            if !word.isEmpty { found.append((word, named)) }
         }
+        for character in text {
+            if character.isLetter || character.isNumber || character == "'" || character == "\u{2019}" {
+                raw.append(character)
+            } else {
+                close()
+                if ".!?\n".contains(character) { opening = true }
+            }
+        }
+        close()
         return found
+    }
+
+    static func counts(_ word: String, letters: Int) -> Bool {
+        word.count >= letters || word.contains { $0.isNumber }
+    }
+
+    static func words(_ text: String, letters: Int = NativeMemoryRetrievalLimits.wordLetters) -> Set<String> {
+        Set(tokens(text).filter { counts($0.word, letters: letters) && ($0.named || !NativeMemoryRetrievalLimits.commonWords.contains($0.word)) }.map(\.word))
+    }
+
+    static func held(_ records: [NativeMemoryRecord], letters: Int = NativeMemoryRetrievalLimits.wordLetters) -> Set<String> {
+        Set(records.flatMap { tokens(([$0.title, $0.summary] + $0.details).joined(separator: "\n")) }.map(\.word).filter { counts($0, letters: letters) })
     }
 
     static func sameWord(_ one: String, _ other: String) -> Bool {
         if one == other { return true }
         let (short, long) = one.count <= other.count ? (one, other) : (other, one)
-        guard long.hasPrefix(short) else { return false }
+        guard short.count >= NativeMemoryRetrievalLimits.variantLetters, long.hasPrefix(short) else { return false }
         return NativeMemoryRetrievalLimits.wordEndings.contains(String(long.dropFirst(short.count)))
     }
 
-    static func shares(_ asked: Set<String>, with record: NativeMemoryRecord) -> Bool {
+    static func shares(_ asked: Set<String>, with candidate: NativeMemoryCandidate) -> Bool {
         guard !asked.isEmpty else { return false }
-        let held = words(([record.title, record.summary] + record.details).joined(separator: " "))
-        return asked.contains { word in held.contains { sameWord(word, $0) } }
+        let kept = held([candidate.record] + candidate.found)
+        return asked.contains { word in kept.contains { sameWord(word, $0) } }
     }
 
     static func relevant(_ ordered: [NativeMemoryCandidate], current: String, previous: String?,
@@ -297,7 +338,7 @@ enum NativeMemoryRetrieval {
         let asked = words(current).union(previous.map { words($0) } ?? [])
         return ordered.filter { candidate in
             if let cosine = candidate.cosine, cosine >= similarityFloor { return true }
-            return shares(asked, with: candidate.record)
+            return shares(asked, with: candidate)
         }
     }
 
