@@ -668,3 +668,47 @@ enum CitationResolver {
         return String(text[..<end])
     }
 }
+
+extension CitationResolver {
+    static func inlineList(_ line: String) -> String? {
+        var body = Substring(line.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let first = body.first, first == "*" || first == "_" { body = body.dropFirst() }
+        let lowered = body.lowercased()
+        guard let word = ["sources", "references"].first(where: { lowered.hasPrefix($0) }) else { return nil }
+        var rest = body.dropFirst(word.count)
+        while let first = rest.first, first == "*" || first == "_" { rest = rest.dropFirst() }
+        guard rest.first == ":" else { return nil }
+        rest = rest.dropFirst()
+        while let first = rest.first, first == "*" || first == "_" || first == " " || first == "\t" { rest = rest.dropFirst() }
+        return rest.isEmpty ? nil : String(rest)
+    }
+
+    static func withoutWrittenList(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard let end = lines.lastIndex(where: { !isBlank($0) }) else { return text }
+        if let rest = inlineList(lines[end]), httpCount(rest) > 0 || rest.contains("](") {
+            return trailingTrimmed(lines[..<end].joined(separator: "\n"))
+        }
+        guard let last = headingIndices(lines).last else { return text }
+        let entries = lines[(last + 1)...].filter { !isBlank($0) }
+        guard !entries.isEmpty, entries.count <= listLimit * 2, entries.allSatisfy({ $0.utf16.count <= entryLimit }),
+              entries.allSatisfy({ entryPrefix($0) != nil || bulletRest($0) != nil }) else { return text }
+        return trailingTrimmed(lines[..<last].joined(separator: "\n"))
+    }
+
+    static func cited(_ text: String, sources: [PulseSource]) -> [PulseSource] {
+        let refs = Set(blocks(text: text, sources: sources).flatMap(\.refs))
+        return sources.filter { refs.contains($0.n) }
+    }
+
+    static func shown(_ text: String, sources: [PulseSource]) -> (body: String, listed: [PulseSource]) {
+        let body = withoutWrittenList(text)
+        let listed = cited(body, sources: sources)
+        return listed.isEmpty ? (text, []) : (body, listed)
+    }
+
+    static func oncePerSite(_ sources: [PulseSource]) -> [PulseSource] {
+        var seen: Set<String> = []
+        return sources.filter { !sourceIsLinked($0.url) || seen.insert(sourceHost($0.url).lowercased()).inserted }
+    }
+}

@@ -41,6 +41,7 @@ struct AssistantBody: View {
     private struct ReplyCitations {
         let body: String
         let sources: [PulseSource]
+        let listed: [PulseSource]
     }
 
     private func replyCitations(_ clean: String) -> ReplyCitations? { Self.replyCitations(clean, of: message) }
@@ -48,16 +49,24 @@ struct AssistantBody: View {
     private static func replyCitations(_ clean: String, of message: Message) -> ReplyCitations? {
         if message.delivery != nil { return nil }
         if !message.sources.isEmpty {
-            return ReplyCitations(body: CitationResolver.withoutMatchingList(clean, sources: message.sources), sources: message.sources)
+            let shown = CitationResolver.shown(clean, sources: message.sources)
+            guard !shown.listed.isEmpty else { return nil }
+            return ReplyCitations(body: shown.body, sources: message.sources, listed: shown.listed)
         }
         let allowRecovery = message.state != .streaming
         guard allowRecovery, let recovered = CitationResolver.recover(clean) else { return nil }
-        return ReplyCitations(body: recovered.body, sources: recovered.sources)
+        return ReplyCitations(body: recovered.body, sources: recovered.sources,
+                              listed: CitationResolver.cited(recovered.body, sources: recovered.sources))
     }
 
     static func copiedText(_ message: Message) -> String {
         let clean = ToolCallParser.parse(writtenText(message)).clean
-        return CitationResolver.exportText(clean, sources: replyCitations(clean, of: message)?.sources ?? [])
+        let cited = replyCitations(clean, of: message)
+        return CitationResolver.exportText(cited?.body ?? clean, sources: cited?.listed ?? [])
+    }
+
+    static func listedSources(_ message: Message) -> [PulseSource] {
+        replyCitations(ToolCallParser.parse(writtenText(message)).clean, of: message)?.listed ?? []
     }
 
     static func shownText(_ message: Message) -> String {
@@ -82,7 +91,7 @@ struct AssistantBody: View {
                 ForEach(VeraBlocks.segments(display)) { seg in
                     switch seg {
                     case .prose(_, let t):
-                        if let cited { CitedText(text: t, sources: cited.sources, style: .chat, allowRecovery: false) }
+                        if let cited { CitedText(text: t, sources: cited.sources, style: .chat, allowRecovery: false, oncePerSite: true) }
                         else { ProseMarkdown(text: t) }
                     case .chart(_, let spec): ChartBlockView(spec: spec)
                     case .stats(_, let cards): StatCardsView(cards: cards)
@@ -107,7 +116,7 @@ struct AssistantBody: View {
     @ViewBuilder private var extras: some View {
         let parsed = parsed
         let groups = companionThread ? [] : ToolCallParser.group(parsed.calls)
-        let sources = replyCitations(parsed.clean)?.sources ?? []
+        let sources = replyCitations(parsed.clean)?.listed ?? []
         if !groups.isEmpty || message.ask != nil || !message.artifacts.isEmpty || !sources.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(groups) { ToolGroupChip(group: $0) }

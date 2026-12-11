@@ -200,10 +200,12 @@ struct CitedText: View {
     @Environment(\.renderSafe) private var renderSafe
     let resolved: ResolvedCitations
     let style: CitationStyle
+    var oncePerSite = false
 
-    init(text: String, sources: [PulseSource], style: CitationStyle = .chat, allowRecovery: Bool = true) {
+    init(text: String, sources: [PulseSource], style: CitationStyle = .chat, allowRecovery: Bool = true, oncePerSite: Bool = false) {
         resolved = CitationResolver.resolve(text: text, sources: sources, allowRecovery: allowRecovery)
         self.style = style
+        self.oncePerSite = oncePerSite
     }
 
     init(resolved: ResolvedCitations, style: CitationStyle) {
@@ -225,7 +227,7 @@ struct CitedText: View {
                         } else {
                             VStack(alignment: .leading, spacing: 8) {
                                 markdown(block.text)
-                                CitationChipRow(refs: block.refs, sources: resolved.sources)
+                                CitationChipRow(refs: block.refs, sources: resolved.sources, oncePerSite: oncePerSite)
                             }
                         }
                     }
@@ -261,9 +263,15 @@ struct CitedText: View {
 struct CitationChipRow: View {
     let refs: [Int]
     let sources: [PulseSource]
+    var oncePerSite = false
+
+    static func chips(_ refs: [Int], sources: [PulseSource], oncePerSite: Bool) -> [PulseSource] {
+        let found = refs.compactMap { n in sources.first { $0.n == n } }
+        return oncePerSite ? CitationResolver.oncePerSite(found) : found
+    }
 
     var body: some View {
-        let chips = refs.compactMap { n in sources.first { $0.n == n } }
+        let chips = Self.chips(refs, sources: sources, oncePerSite: oncePerSite)
         if !chips.isEmpty {
             WrappingLayout(spacing: 6) {
                 ForEach(chips) { CitationChip(source: $0) }
