@@ -220,6 +220,19 @@ extension ChatStore {
         return reference.snapshot?.checkpoint.steps ?? []
     }
 
+    func scheduledResultOutcome(_ message: Message) -> NativeScheduleOutcome? {
+        guard let delivery = message.delivery, delivery.kind == NativeDeliveredMessage.result,
+              !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let id = delivery.referenceID.lowercased()
+        if let reference = nativeTaskReferences.first(where: { $0.id.uuidString.lowercased() == id }),
+           reference.snapshot?.state == .failed {
+            return .failed
+        }
+        guard let run = scheduleRuns.values.flatMap({ $0 }).first(where: { $0.taskReferenceID?.lowercased() == id }),
+              run.outcome.isSettled, run.outcome != .completed else { return nil }
+        return run.outcome
+    }
+
     func scheduledStepIcon(_ service: String?) -> String? {
         guard let service else { return nil }
         let entries = (try? IntegrationsCatalogue.loaded.get())?.entries ?? []
@@ -229,8 +242,16 @@ extension ChatStore {
         return entries.first { NativeToolRepair.plain($0.name) == service }?.icon
     }
 
+    func scheduledResultManual(_ message: Message) -> Bool {
+        guard let id = message.delivery?.referenceID.lowercased(),
+              let reference = nativeTaskReferences.first(where: { $0.id.uuidString.lowercased() == id }),
+              let conversation = conversations.first(where: { $0.id == reference.origin.conversationID }),
+              let prompt = conversation.messages.first(where: { $0.id == reference.origin.userMessageID }) else { return false }
+        return prompt.contentType == .runOrigin && prompt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func scheduledResultWorked(_ message: Message) -> TimeInterval? {
-        guard let start = scheduledResultStart(message), let referenceID = message.delivery?.referenceID else { return nil }
+        guard !scheduledResultManual(message), let start = scheduledResultStart(message), let referenceID = message.delivery?.referenceID else { return nil }
         guard let end = scheduleRunEnds[referenceID.lowercased()] else { return nil }
         return end >= start ? end.timeIntervalSince(start) : nil
     }
@@ -431,7 +452,7 @@ extension ChatStore {
         guard let conversationID = scheduleConversation(schedule) else {
             return .failed("The chat for this schedule couldn't be created.")
         }
-        var user = Message(role: .user, text: schedule.instruction)
+        var user = Message(role: .user, text: run.manual ? "" : schedule.instruction)
         user.contentType = .runOrigin
         var reply = Message(role: .assistant, text: "", state: .complete, modelID: nativeConfig.model)
         reply.contentType = .runOrigin

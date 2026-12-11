@@ -111,6 +111,7 @@ final class ChatStore: ObservableObject {
     @Published var activeArtifact: Artifact?  // the artifact shown in the Canvas panel
     @Published var showCanvas: Bool = false
     @Published var artifactLibrary: [Artifact] = []   // persisted across sessions
+    @Published var nativeTaskStopFailures: Set<String> = []
     @Published var chatConfigurationError: String? {
         didSet {
             if let error = companionConfigurationError, error.plain(name: companionName) != chatConfigurationError {
@@ -2028,6 +2029,13 @@ final class ChatStore: ObservableObject {
         for turn in conversationTurns where turn.conversationID == id {
             stopAnswer(turn.assistantMessageID)
         }
+        do {
+            try purgeConversation(id)
+        } catch {
+            discardedConversationIDs.remove(id)
+            chatConfigurationError = "The conversation couldn't be deleted: \(error.localizedDescription)"
+            return
+        }
         let idx = conversations.firstIndex { $0.id == id }
         conversations.removeAll { $0.id == id }
         drafts.removeValue(forKey: id)
@@ -2038,11 +2046,6 @@ final class ChatStore: ObservableObject {
             selectedID = nil
             draft = ""
             if let next { select(next.id) }
-        }
-        do {
-            try purgeConversation(id)
-        } catch {
-            chatConfigurationError = "The conversation couldn't be deleted: \(error.localizedDescription)"
         }
         reloadNativeMemory()
         if selectedID == nil { newConversation() }
@@ -2888,7 +2891,7 @@ final class ChatStore: ObservableObject {
             },
             authorizer: authorizer, request: trusted, restrictions: restrictions,
             effects: chatEffectHook(for: turn, definitions: turnRegistry.definitions, typed: typed),
-            contextTokens: { await NativeModelContext.room(base: contextBase, model: contextModel, ceiling: contextCeiling) },
+            window: { await NativeModelContext.window(base: contextBase, model: contextModel, ceiling: contextCeiling) },
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
@@ -3083,7 +3086,7 @@ final class ChatStore: ObservableObject {
                 let systemPrompt = composeSystem(openingRules, preferences)
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
-                    return (composeSystem(rules, stepPreferences.next()), rules != nil)
+                    return (composeSystem(rules, stepPreferences.next()), rules?.utf8.count ?? 0)
                 }.placed(chatRulePlaces(for: id))
                 let history = NativeChatHistoryBuilder.build(
                     messages: turnMessages, systemPrompt: systemPrompt,

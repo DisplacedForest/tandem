@@ -71,13 +71,11 @@ extension ChatStore {
                                       name: companionName)
             }
             let settled = settledBeforeDelivery(id)
-            let delivered = resultWasDelivered(id)
-            let unfinished = display?.card.status == .failed ? display?.card.answer : nil
-            let outcome = stopped ?? (settled && unfinished == nil ? display?.artifact?.report ?? display?.card.answer : nil)
+            let failed = display?.card.status == .failed
+            let delivered = resultWasDelivered(id) && !failed
+            let outcome = stopped ?? (settled && !failed ? display?.artifact?.report ?? display?.card.answer : nil)
                 ?? (delivered || display?.card.status == .setAside || display?.card.milestone == NativeTaskProjection.workingLine
-                    ? nil : display.map { shown -> String in
-                        [shown.card.milestoneLine.plain(name: companionName), unfinished].compactMap { $0 }.joined(separator: "\n\n")
-                    })
+                    ? nil : display.map { $0.card.milestoneLine.plain(name: companionName) })
             return CompanionActivityDetail(request: request ?? reference.request.objective, outcome: outcome,
                                            canOpen: conversation != nil, before: reference.request.dot?.carried?.request,
                                            savedPieceID: savedPieceID([display?.artifact?.id, display?.card.id].compactMap { $0 }))

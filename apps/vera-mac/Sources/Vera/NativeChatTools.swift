@@ -658,26 +658,19 @@ enum NativeChatHistoryBuilder {
         return history
     }
 
-    static let approximateCharactersPerToken = 4
-    static let approximateCharactersPerImage = 4000
-
     static func trimmed(_ history: [NativeChatMessage], ceiling: Int) -> [NativeChatMessage] {
-        let budget = ceiling * approximateCharactersPerToken
-        func cost(_ message: NativeChatMessage) -> Int {
-            message.content.count
-                + message.images.count * approximateCharactersPerImage
-                + message.toolCalls.reduce(0) { $0 + $1.name.count + $1.arguments.count }
-        }
+        let measured = NativeChatBudget.measure(history, window: .ceiling(ceiling), outputTokens: nil)
+        guard let budget = measured.windowBytes else { return history }
         var result = history
-        var total = result.reduce(0) { $0 + cost($1) }
+        var total = measured.used
         while total > budget {
             guard let index = result.firstIndex(where: { $0.role != "system" }) else { break }
             guard result.count - index > 1 else { break }
             let dropped = result.remove(at: index)
-            total -= cost(dropped)
+            total -= NativeChatBudget.cost(dropped)
             while index < result.count - 1, result[index].role != "user" {
                 let follower = result.remove(at: index)
-                total -= cost(follower)
+                total -= NativeChatBudget.cost(follower)
             }
         }
         return result
@@ -745,17 +738,24 @@ struct NativeToolLoop: Sendable {
     let restrictionCheck: NativeRestrictionCheck?
     let effects: NativeChatEffectHook?
     let systemAccess: @Sendable (String, NativeToolAccess) async -> Void
-    let contextTokens: @Sendable () async -> Int?
+    let window: @Sendable () async -> NativeModelWindow?
     let outputTokens: Int?
     let promise: NativeCompanionPromiseCheck?
-    typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Bool)
+    typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Int)
     var system: SystemRefresh?
+    var measured: (@Sendable (NativeChatBudget) -> Void)?
     var refusalPlaces = RulePlaces()
     var companion = false
 
     func inCompanionThread(_ value: Bool) -> NativeToolLoop {
         var loop = self
         loop.companion = value
+        return loop
+    }
+
+    func measuring(_ measured: @escaping @Sendable (NativeChatBudget) -> Void) -> NativeToolLoop {
+        var loop = self
+        loop.measured = measured
         return loop
     }
 
@@ -771,10 +771,10 @@ struct NativeToolLoop: Sendable {
         return loop
     }
 
-    private func current(_ history: [NativeChatMessage], base: inout String?) async throws -> (history: [NativeChatMessage], rules: Bool) {
-        guard let system, let first = history.first, first.role == "system", let opening = base else { return (history, false) }
+    private func current(_ history: [NativeChatMessage], base: inout String?) async throws -> (history: [NativeChatMessage], rules: Int) {
+        guard let system, let first = history.first, first.role == "system", let opening = base else { return (history, 0) }
         guard first.content.hasPrefix(opening) else { throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage) }
-        let fresh: (prompt: String, rules: Bool)
+        let fresh: (prompt: String, rules: Int)
         do { fresh = try await system() } catch is NativeRulePromptUnavailable {
             throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage)
         }
@@ -784,33 +784,34 @@ struct NativeToolLoop: Sendable {
         return ([replaced] + history.dropFirst(), fresh.rules)
     }
 
-    private func fitRoom(_ history: [NativeChatMessage], rules: Bool, toolBytes: Int, contextTokens: Int?) throws -> [NativeChatMessage] {
-        guard rules, let contextTokens, contextTokens > 0 else { return history }
-        let room = NativeToolResultBudget.promptRoom(contextTokens, outputTokens)
+    private func budget(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int, window: NativeModelWindow?) -> NativeChatBudget {
+        NativeChatBudget.measure(history, schemas: schemas, ruleBytes: rules, window: window, outputTokens: outputTokens)
+    }
+
+    private func fitRoom(_ history: [NativeChatMessage], schemas: [NativeToolSchema], rules: Int,
+                         window: NativeModelWindow?) throws -> (history: [NativeChatMessage], budget: NativeChatBudget) {
         var result = history
-        func total() -> Int { NativeToolResultBudget.size(result) + toolBytes }
-        while total() > room, let lastUser = result.lastIndex(where: { $0.role == "user" }),
+        var cost = budget(result, schemas: schemas, rules: rules, window: window)
+        guard rules > 0, cost.room != nil else { return (history, cost) }
+        while cost.over, let lastUser = result.lastIndex(where: { $0.role == "user" }),
               let oldest = result.firstIndex(where: { $0.role != "system" }), oldest < lastUser {
             result.remove(at: oldest)
             while oldest < result.count, result[oldest].role != "user", oldest < (result.lastIndex(where: { $0.role == "user" }) ?? 0) {
                 result.remove(at: oldest)
             }
+            cost = budget(result, schemas: schemas, rules: rules, window: window)
         }
-        guard total() <= room else { throw NativeChatClient.ClientError.server(NativeRulePrompt.tooLargeMessage) }
-        return result
+        guard !cost.over else { throw NativeChatClient.ClientError.server(NativeRulePrompt.tooLargeMessage) }
+        return (result, cost)
     }
 
     private func unchanged(_ used: String?) async throws {
         guard let system, let used else { return }
-        let fresh: (prompt: String, rules: Bool)
+        let fresh: (prompt: String, rules: Int)
         do { fresh = try await system() } catch is NativeRulePromptUnavailable {
             throw NativeChatClient.ClientError.server(NativeRulePrompt.unavailableMessage)
         }
         guard fresh.prompt == used else { throw NativeRulePromptChanged() }
-    }
-
-    private static func schemaBytes(_ schemas: [NativeToolSchema]) -> Int {
-        schemas.reduce(0) { $0 + $1.name.utf8.count + $1.description.utf8.count + ((try? $1.parameters.piData())?.count ?? 0) }
     }
 
     init(
@@ -825,13 +826,13 @@ struct NativeToolLoop: Sendable {
         request: NativeTrustedRequest? = nil,
         restrictions: NativeRestrictionCheck? = nil,
         effects: NativeChatEffectHook? = nil,
-        contextTokens: @escaping @Sendable () async -> Int? = { nil },
+        window: @escaping @Sendable () async -> NativeModelWindow? = { nil },
         outputTokens: Int? = nil,
         promise: NativeCompanionPromiseCheck? = nil,
         systemAccess: @escaping @Sendable (String, NativeToolAccess) async -> Void = { _, _ in }
     ) {
         self.promise = promise
-        self.contextTokens = contextTokens
+        self.window = window
         self.outputTokens = outputTokens
         self.transport = transport
         self.registry = registry
@@ -903,13 +904,16 @@ struct NativeToolLoop: Sendable {
                         let offered = NativeToolAdapter.carried(active, for: .chat).definitions.filter { !startedForThem || $0.id != NativeTaskTools.toolID }
                         let definitions = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
                         let schemas = offered.map(NativeToolAdapter.schema)
-                        let context = await contextTokens()
+                        let served = await window()
+                        let context = served?.tokens
                         var last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                         var refreshes = 0
                         while true {
                             let refreshed = try await current(history, base: &systemBase)
-                            history = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens, beside: Self.schemaBytes(schemas))
-                            history = try fitRoom(history, rules: refreshed.rules, toolBytes: Self.schemaBytes(schemas), contextTokens: context)
+                            history = NativeToolResultBudget.fitted(refreshed.history, budget: budget(refreshed.history, schemas: schemas, rules: refreshed.rules, window: served))
+                            let fit = try fitRoom(history, schemas: schemas, rules: refreshed.rules, window: served)
+                            history = fit.history
+                            measured?(fit.budget)
                             let used = systemBase
                             last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                             do {
@@ -1111,7 +1115,7 @@ struct NativeToolLoop: Sendable {
                             if let set = definitions[call.name]?.resultByteBudget { resultBudget = set }
                             else {
                                 resultBudget = NativeToolResultBudget.sized(contextTokens: context, outputTokens: outputTokens,
-                                                                            used: NativeToolResultBudget.size(history) + Self.schemaBytes(schemas))
+                                                                            used: NativeChatBudget.cost(history) + NativeChatBudget.cost(schemas))
                             }
                             let result: String
                             let state: NativeToolActivityState
@@ -1646,16 +1650,18 @@ struct NativeToolLoop: Sendable {
 
     private func synthesize(history: [NativeChatMessage], base: String?, model: String, activities: [NativeToolActivity],
                             record: NativeToolTurnRecord, neverRan: String = "") async throws -> (text: String, isPartial: Bool, failure: Error?) {
-        let context = await contextTokens()
+        let served = await window()
         let received = NativeReceivedText()
         var refreshes = 0
         while true {
         do {
             var opening = base
             let refreshed = try await current(history, base: &opening)
-            let fitted = NativeToolResultBudget.fitted(refreshed.history, contextTokens: context, outputTokens: outputTokens)
-            let finalHistory = try fitRoom(NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan),
-                                           rules: refreshed.rules, toolBytes: 0, contextTokens: context)
+            let fitted = NativeToolResultBudget.fitted(refreshed.history, budget: budget(refreshed.history, schemas: [], rules: refreshed.rules, window: served))
+            let fit = try fitRoom(NativeRequestShape.withOpeningInstruction(fitted, Self.wrapUpInstruction + neverRan),
+                                  schemas: [], rules: refreshed.rules, window: served)
+            let finalHistory = fit.history
+            measured?(fit.budget)
             let used = opening
             try await checkAuthorization()
             var final = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)

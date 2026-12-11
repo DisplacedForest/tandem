@@ -181,7 +181,7 @@ final class NativeTaskStore: Sendable {
         try db.execute(sql: "UPDATE native_engine_tasks SET queue_order = ? WHERE id = ?", arguments: [order, id])
     }
 
-    func create(workerType: String, payload: Data, idempotencyKey: String,
+    func create(workerType: String, payload: Data, idempotencyKey: String, stopped: Bool = false,
                 validate: ((Data) throws -> Data?)? = nil) throws -> NativeTaskRecord {
         let trimmedType = workerType.trimmingCharacters(in: .whitespaces)
         guard !trimmedType.isEmpty, workerType.utf8.count <= 80,
@@ -210,7 +210,7 @@ final class NativeTaskStore: Sendable {
                 """, arguments: [id, workerType, String(decoding: normalized, as: UTF8.self), idempotencyKey, NativeTaskState.queued.rawValue, now, now, String(decoding: body, as: UTF8.self)])
             let order = try Self.event(db, id, kind: "created", state: .queued, data: Self.emptyObject)
             try Self.setQueueOrder(db, id, order)
-            return try Self.fetch(db, id)
+            return try stopped ? Self.finishCancel(db, id) : Self.fetch(db, id)
         }
     }
 

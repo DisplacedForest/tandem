@@ -674,6 +674,10 @@ struct ChatPane: View {
                 .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
                 .accessibilityElement(children: .contain)
             }
+            if let convo = conversation, !convo.messages.isEmpty, !store.isVeraThread(convo.id), let error = store.focusedChatConfigurationError {
+                ChatNotice(text: error)
+                    .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
+            }
             if let convo = conversation, !convo.messages.isEmpty {
                 ScrollViewReader { proxy in
                     followedTranscript(convo, proxy)
@@ -1041,6 +1045,10 @@ struct MessageRow: View {
                     case .none: EmptyView()
                     }
                     AssistantBody(message: drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    if scheduleChat, !companionThread, let outcome = store.scheduledResultOutcome(message) {
+                        Label { Text(outcome.title) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                            .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                    }
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
                         switch NativeToolActivityPresentation.forActivity(activity) {
@@ -1102,7 +1110,8 @@ struct MessageRow: View {
                             ranAt: cardRanAt,
                             onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
                             canOpenDocument: { store.hasWrittenDocument(card: $0) },
-                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
+                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) },
+                            stopFailed: store.nativeTaskStopFailures)
                             .modifier(DocumentMessageActions(message: message, companionThread: companionThread))
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
@@ -2016,5 +2025,23 @@ struct ComposerField: View {
     private func removePasteMonitor() {
         if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
         pasteMonitor = nil
+    }
+}
+
+struct ChatNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(Theme.textSecondary)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
+        .frame(maxWidth: ConversationMetrics.columnWidth)
+        .padding(.horizontal, 28)
+        .accessibilityElement(children: .contain)
     }
 }

@@ -495,6 +495,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: result delivery \(error)"); exit(1) }
         do { try await NativeTaskStartTimeoutSelftest.run() }
         catch { print("SELFTEST ERROR: start timeout \(error)"); exit(1) }
+        do { try await NativeWorkStopSelftest.run() }
+        catch { print("SELFTEST ERROR: work stop \(error)"); exit(1) }
         do { try await ConversationLoadSelftest.run() } catch { print("SELFTEST ERROR: conversation load \(error)"); exit(1) }
         do { try MessageActionsSelftest.run() }
         catch { print("SELFTEST ERROR: message actions \(error)"); exit(1) }
@@ -611,6 +613,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
         do { try await NativeTaskOutcomeSelftest.run() } catch { print("SELFTEST ERROR: how work ended \(error)"); exit(1) }
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }

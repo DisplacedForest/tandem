@@ -3,6 +3,7 @@ import Foundation
 enum NativeTaskProjection {
     static let carryOnChoices: Set<String> = ["continue", "finish"]
     static let workingLine = "Working on it."
+    static let couldNotFinish = "The work couldn't finish."
 
     static func carriesOn(_ snapshot: NativeTaskSnapshot) -> Bool {
         guard snapshot.state == .needsDecision, let choices = snapshot.decision?.choices else { return false }
@@ -135,7 +136,6 @@ enum NativeTaskProjection {
             switch snapshot.checkpoint.failureReason {
             case let reason? where dot && NativeDSHWorker.failureMessages[reason] != nil:
                 card.milestone = NativeDSHWorker.failureMessages[reason] ?? NativeDSHWorker.stoppedMessage
-            case NativeDSHWorker.notFinishedReason where dot: card.milestone = NativeDSHWorker.notFinishedLine(snapshot.checkpoint.effects)
             case "input_limit" where dot: card.milestone = "The assignment and its notes are too large. Start the work again with less."
             case "input_limit" where scheduled: card.milestone = "What the schedule asks for is too large. Edit the schedule to ask for less."
             case "input_limit": card.milestone = document ? "The brief, inputs or outline are too large. Start a new document with a shorter brief." : "The research input is too large. Start a smaller research request."
@@ -154,19 +154,17 @@ enum NativeTaskProjection {
                     : "The finished result is larger than Tandem can save. The finished parts are kept."
             default:
                 if dot {
-                    card.milestone = "I couldn't finish this."
+                    card.milestone = couldNotFinish
                 } else if document {
-                    let lead = neutral ? "The work couldn't finish." : unfinishedWriting
+                    let lead = neutral ? couldNotFinish : unfinishedWriting
                     card.milestone = saved.map { "\(lead) \($0)" } ?? lead
                 } else {
-                    let lead = neutral ? "The work couldn't finish." : "Research couldn't finish."
+                    let lead = neutral ? couldNotFinish : "Research couldn't finish."
                     card.milestone = count > 0 ? "\(lead) The gathered sources are saved." : lead
                 }
             }
-            if dot, snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason,
-               let done = unfinishedReport(snapshot.result, objective: reference.request.objective, shown: card.milestone) {
-                card.answer = done.answer
-                card.sources = done.sources
+            if dot, let kept = savedSources(snapshot.result, objective: reference.request.objective) {
+                card.sources = kept
             }
         case .canceled:
             card.status = .stopped
@@ -264,18 +262,14 @@ enum NativeTaskProjection {
         return actionableReasons.contains(shown) ? shown : NativeTaskCardPresentation.keepsTryingLine
     }
 
-    static func unfinishedReport(_ result: NativeResearchTaskResult?, objective: String, shown: String) -> (answer: String, sources: [PulseSource])? {
+    static func savedSources(_ result: NativeResearchTaskResult?, objective: String) -> [PulseSource]? {
         guard let result, result.query == objective, result.kind == "companion_report",
               result.report.utf8.count <= NativeTaskStore.maximumResultBytes,
               (result.summary ?? "").unicodeScalars.count <= 2000,
               (result.title ?? "").unicodeScalars.count <= 200,
               [nil, NativeCompanionShape.answer, NativeCompanionShape.document].contains(result.shape),
-              let sources = try? displaySources(result.sources, numbered: NativeWebTools.maximumSources) else { return nil }
-        let line = shown.trimmingCharacters(in: .whitespacesAndNewlines)
-        let answer = result.report.components(separatedBy: "\n\n")
-            .filter { $0.trimmingCharacters(in: .whitespacesAndNewlines) != line }
-            .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return answer.isEmpty ? nil : (answer, sources)
+              let sources = try? displaySources(result.sources, numbered: NativeWebTools.maximumSources), !sources.isEmpty else { return nil }
+        return sources
     }
 
     static func answerDocument(_ card: NativeTaskCardPresentation) -> NativeResearchArtifact? {

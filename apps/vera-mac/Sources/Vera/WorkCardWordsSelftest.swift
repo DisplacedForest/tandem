@@ -205,47 +205,48 @@ enum WorkCardWordsSelftest {
     static func notFinishedReport() throws {
         let require = NativeTaskFixture.require
         let title = "Water the north bed"
-        let notRun = NativeDSHWorker.notFinishedLine([NativeCompanionEffectNote(title: title, outcome: "not done", reason: NativeToolRepair.notCorrected)])
+        let notRun = NativeCompanionWorker.notRunLine([NativeCompanionEffectNote(title: title, outcome: NativeToolRepair.neverRanOutcome, reason: NativeToolRepair.notCorrected)]) ?? ""
+        try require(notRun == "Not run: \(title)." && !notRun.contains(NativeToolRepair.notCorrected),
+                    "A step that didn't run is named with its short status and no reason or advice: \(notRun)")
         let done = "I watered the south bed and the herb pots."
         let checkpoint: [String: Any] = ["failure_reason": NativeDSHWorker.notFinishedReason,
-                                         "effects": [["title": title, "outcome": "not done", "reason": NativeToolRepair.notCorrected]]]
+                                         "effects": [["title": title, "outcome": NativeToolRepair.neverRanOutcome, "reason": NativeToolRepair.notCorrected]]]
         let result: [String: Any] = ["kind": "companion_report", "query": title, "title": title, "report": done + "\n\n" + notRun,
                                      "summary": done, "sources": [["n": 1, "title": "Bed notes", "url": "https://garden.example/beds"]]]
         let reference = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
                                                          result: result, checkpoint: checkpoint)
         let card = try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card
-        try require(card.status == .failed && card.milestone == notRun && card.answer == done
+        try require(card.status == .failed && card.milestone == NativeTaskProjection.couldNotFinish && card.answer == nil
                     && card.sources == [PulseSource(n: 1, title: "Bed notes", url: "https://garden.example/beds")],
-                    "Work that couldn't finish carries what got done, stays failed and keeps its Not run line once")
+                    "Work that couldn't finish says only that on its card, keeps its sources and doesn't repeat the reply: \(card.milestone)")
+        try require(!card.milestone.contains(NativeToolRepair.notCorrected) && !card.milestone.contains("Not run"),
+                    "The card never carries a step's reason")
         try require(NativeTaskProjection.answerDocument(card) == nil && card.statusTitle == "Couldn't finish",
                     "What got done is never offered as finished work")
         guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The unfinished work has a saved state") }
-        let lead = NativeCompanionWorker.stoppedShortFallback
-        let message = NativeTaskDelivery.failureText(snapshot: snapshot, workerType: "companion")
-        try require(message.hasPrefix(lead + "\n\n" + done) && message.contains(notRun),
-                    "The delivered message says first that the work couldn't finish, then what got done")
-        var opened = result
-        opened["report"] = lead + "\n\n" + notRun
-        let already = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
-                                                       result: opened, checkpoint: checkpoint)
-        let alreadyText = already.snapshot.map { NativeTaskDelivery.failureText(snapshot: $0, workerType: "companion") } ?? ""
-        try require(alreadyText.hasPrefix(lead) && alreadyText.components(separatedBy: lead).count == 2,
-                    "A report that already opens that way isn't given the line twice")
+        let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false)
+        try require(message?.text.hasPrefix(done) == true && message?.text.contains("couldn't finish") == false
+                    && message?.delivery?.finished == false && message?.delivery?.unseen?.hasPrefix(NativeTaskProjection.couldNotFinish) == true,
+                    "The delivered message is the model's own words with nothing put in front, and the outcome rides along for the model: \(message?.text ?? "-")")
         let bare = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
                                                     checkpoint: checkpoint)
         let bareCard = try NativeTaskProjection.display(reference: bare, snapshot: bare.snapshot).card
-        try require(bareCard.status == .failed && bareCard.milestone == notRun && bareCard.answer == nil && bareCard.sources.isEmpty,
-                    "A card without a saved report is unchanged")
+        try require(bareCard.status == .failed && bareCard.milestone == NativeTaskProjection.couldNotFinish && bareCard.answer == nil && bareCard.sources.isEmpty,
+                    "A card without a saved report says only that the work couldn't finish")
+        let bareMessage = bare.snapshot.flatMap { NativeTaskDelivery.resultMessage(reference: bare, snapshot: $0, scheduled: false) }
+        try require(bareMessage?.text == "" && bareMessage?.delivery?.unseen == NativeTaskProjection.couldNotFinish
+                    && bareMessage.map(TranscriptVisibility.shows) == false,
+                    "With nothing written, no words are made up: the message is hidden and only tells the model the outcome")
         let other = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
                                                      result: result, checkpoint: ["failure_reason": "execution_failed"])
         try require(try NativeTaskProjection.display(reference: other, snapshot: other.snapshot).card.answer == nil,
-                    "Only work that couldn't finish shows its report")
+                    "A card that couldn't finish never shows the report")
         var oversized = result
         oversized["report"] = String(repeating: "a", count: NativeTaskStore.maximumResultBytes + 1)
         let large = try OngoingWorkFixture.reference(conversationID: "unfinished", title: title, workerType: "companion", state: "failed",
                                                      result: oversized, checkpoint: checkpoint)
-        try require(try NativeTaskProjection.display(reference: large, snapshot: large.snapshot).card.answer == nil,
-                    "A report past the saved size is left out")
+        try require(try NativeTaskProjection.display(reference: large, snapshot: large.snapshot).card.sources.isEmpty,
+                    "Sources from a report past the saved size are left out")
     }
 
     static func stopBeforeStart() async throws {
@@ -297,8 +298,10 @@ enum WorkCardWordsSelftest {
         try require(started.remoteTaskID != nil && started.deliveryState == .accepted, "A second request starts while work can run")
         base.value = nil
         await tracker.cancel(started.id)
-        try require(try repository.taskReference(id: started.id)?.cancelRequested == false,
-                    "Work that already started somewhere keeps waiting for a place to confirm a stop, as before")
+        let asked = try repository.taskReference(id: started.id)
+        let held = try asked.map { try NativeTaskProjection.display(reference: $0, snapshot: $0.snapshot).card }
+        try require(asked?.cancelRequested == true && asked?.cancelDelivered == false && held?.status == .stopping,
+                    "A stop on work that already started is saved even with nowhere to confirm it, and it reads as stopping")
         await tracker.stop()
     }
 
