@@ -274,37 +274,20 @@ actor NativeTaskTracker {
         if await decide(reference.id, choice: "continue") { carriedOn.insert(decision.id) }
     }
 
-    private func stopBeforeStart(_ reference: NativeTaskReference) async {
-        guard configuredEngine() != reference.engine, reference.remoteTaskID == nil, reference.snapshot == nil,
-              reference.deliveryState == .pending, !reference.cancelRequested else { return }
-        actions.insert(reference.id)
-        defer { actions.remove(reference.id) }
-        guard (try? await service.requestCancellation(reference.id)) != nil else { return }
-        if let update = try? repository.projectTask(id: reference.id, snapshot: nil, cursor: 0,
-            connectionNote: nil, lease: nil, generation: nil) { await onUpdate([update]) }
-    }
-
     func cancel(_ id: UUID) async {
-        guard !actions.contains(id), let reference = try? repository.taskReference(id: id) else { return }
-        guard let lease = try? actionSession(for: reference) else {
-            await stopBeforeStart(reference)
-            return
-        }
-        actions.insert(id)
-        defer { actions.remove(id) }
+        guard (try? repository.requestTaskCancellation(id: id)) != nil,
+              let reference = try? repository.taskReference(id: id) else { return }
+        let lease = try? actionSession(for: reference)
+        let owned = actions.insert(id).inserted
+        defer { if owned { actions.remove(id) } }
         if let remote = reference.remoteTaskID { states[remote]?.invalidate() }
-        do {
-            if ((try? repository.taskProjection(id: id)) ?? nil) == nil {
-                _ = try? repository.projectTask(id: id, snapshot: nil, cursor: 0, connectionNote: nil, lease: nil, generation: nil)
-            }
-            do { _ = try repository.beginTaskRefresh(id: id, lease: lease) } catch NativeTaskError.persistenceUnavailable {}
-            _ = try repository.requestTaskCancellation(id: id)
-            if let update = try repository.projectTask(id: id, snapshot: nil, cursor: 0,
-                connectionNote: nil, lease: lease, generation: nil) { await onUpdate([update]) }
-            guard current(lease) else { return }
-            _ = try await service.requestCancellation(id)
-        } catch {}
-        if let remote = reference.remoteTaskID { states[remote]?.invalidate() }
+        defer { if let remote = reference.remoteTaskID { states[remote]?.invalidate() } }
+        if let lease { _ = try? repository.beginTaskRefresh(id: id, lease: lease) }
+        let note = lease == nil ? ((try? repository.taskProjection(id: id)) ?? nil)?.connectionNote : nil
+        if let update = try? repository.projectTask(id: id, snapshot: nil, cursor: 0,
+            connectionNote: note, lease: lease, generation: nil) { await onUpdate([update]) }
+        if let lease, !current(lease) { return }
+        _ = try? await service.requestCancellation(id)
     }
 
     func fresh(_ id: UUID) async -> NativeTaskSnapshot? {

@@ -71,12 +71,25 @@ struct NativeTaskClient: Sendable {
         }
     }
 
+    static let stoppedPath = "stopped"
+
     func create(_ reference: NativeTaskReference) async throws -> NativeTaskSnapshot {
+        try await create(reference, at: Self.collection(reference))
+    }
+
+    func createStopped(_ reference: NativeTaskReference) async throws -> NativeTaskSnapshot {
+        try await create(reference, at: Self.collection(reference).appendingPathComponent(Self.stoppedPath))
+    }
+
+    private static func collection(_ reference: NativeTaskReference) -> URL {
+        reference.engine.base.appendingPathComponent("tasks")
+    }
+
+    private func create(_ reference: NativeTaskReference, at url: URL) async throws -> NativeTaskSnapshot {
         guard try reference.createRequest.encoded() == reference.body else {
             throw NativeTaskError.invalidRequest("The saved research request no longer matches its original payload.")
         }
-        let (data, status) = try await request(
-            "POST", reference.engine.base.appendingPathComponent("tasks"), reference.body, 5)
+        let (data, status) = try await request("POST", url, reference.body, 5)
         guard (200..<300).contains(status) else { throw NativeTaskHTTPError.status(status) }
         try NativeTaskJSON.validate(data, maximumBytes: NativeTaskStore.maximumSnapshotBytes)
         guard data.count <= NativeTaskStore.maximumSnapshotBytes,

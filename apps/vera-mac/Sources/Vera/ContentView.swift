@@ -674,6 +674,10 @@ struct ChatPane: View {
                 .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
                 .accessibilityElement(children: .contain)
             }
+            if let convo = conversation, !convo.messages.isEmpty, !store.isVeraThread(convo.id), let error = store.focusedChatConfigurationError {
+                ChatNotice(text: error)
+                    .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
+            }
             if let convo = conversation, !convo.messages.isEmpty {
                 ScrollViewReader { proxy in
                     followedTranscript(convo, proxy)
@@ -1106,7 +1110,8 @@ struct MessageRow: View {
                             ranAt: cardRanAt,
                             onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
                             canOpenDocument: { store.hasWrittenDocument(card: $0) },
-                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
+                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) },
+                            stopFailed: store.nativeTaskStopFailures)
                             .modifier(DocumentMessageActions(message: message, companionThread: companionThread))
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
@@ -2020,5 +2025,23 @@ struct ComposerField: View {
     private func removePasteMonitor() {
         if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
         pasteMonitor = nil
+    }
+}
+
+struct ChatNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(Theme.textSecondary)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
+        .frame(maxWidth: ConversationMetrics.columnWidth)
+        .padding(.horizontal, 28)
+        .accessibilityElement(children: .contain)
     }
 }

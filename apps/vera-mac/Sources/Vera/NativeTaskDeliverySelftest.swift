@@ -263,8 +263,8 @@ enum NativeTaskDeliverySelftest {
             try require(writing, "The first section is being written when Stop is pressed")
             let before = await writingCalls(counter)
             if fromPanel, let row { store.stopOngoingWork(row) } else { store.cancelNativeTask(reference.id.uuidString) }
-            try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
-                        "The press from the \(fromPanel ? "panel row" : "card") holds the work at once, before the stop is saved")
+            try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == true,
+                        "The press from the \(fromPanel ? "panel row" : "card") holds the work and saves the stop at once")
             let ended = try await harness.wait(seconds: 5) { try harness.state(reference) == .canceled && card(shownReply(store, origin))?.status == .stopped }
             try require(ended, "Stop from the \(fromPanel ? "panel row" : "card") ends the work")
             try await Task.sleep(for: .milliseconds(400))
@@ -615,8 +615,8 @@ enum NativeTaskDeliverySelftest {
         try require(writing, "The first section is being written when that Stop is pressed")
         let before = await writingCalls(counter)
         if let row { store.stopOngoingWork(row) }
-        try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == false,
-                    "That press holds the work at once too, before the stop is saved")
+        try require(harness.presses.contains(reference.id) && (try repository.taskReference(id: reference.id))?.cancelRequested == true,
+                    "That press holds the work and saves the stop at once too")
         let ended = try await harness.wait(seconds: 5) { try harness.engine.store.get(remote).state == .canceled }
         let endState = try harness.engine.store.get(remote).state
         try require(ended, "Stop from the panel row ends the work whose reply was deleted: \(endState)")
