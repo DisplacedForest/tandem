@@ -18,10 +18,12 @@ enum NativeChatCompactionSelftest {
         messages.first?.content == NativeChatCompactor.instruction
     }
 
-    static func harness(summaries: CompanionTalkBox<Int>, fails: CompanionTalkBox<Bool> = CompanionTalkBox(false)) throws -> Harness {
+    static func harness(summaries: CompanionTalkBox<Int>, fails: CompanionTalkBox<Bool> = CompanionTalkBox(false),
+                        cutOff: CompanionTalkBox<Bool> = CompanionTalkBox(false)) throws -> Harness {
         try CompanionAskedWorkFixture.harness { user, messages, _ in
             if summaryRequest(messages) {
                 summaries.value += 1
+                if cutOff.value { return NativeChatStreamSnapshot(content: "Half a summ", toolCalls: [], finishReason: "length") }
                 return Talk.say(fails.value ? "  " : "SUMMARY \(summaries.value)")
             }
             return Talk.say("Noted: " + user)
@@ -168,12 +170,18 @@ enum NativeChatCompactionSelftest {
                     && request[1].content.contains("[result shortened]") && request[1].content.hasSuffix("keep this: the dates"),
                     "the summary request carries the earlier summary, the messages and what to keep")
         let through = NativeChatCompactor.clearThrough(messages)
-        try require(through == messages[2].id, "the three newest tool results stay, and older ones are marked to clear")
+        try require(through == "call-0", "the three newest tool results stay, and older ones are marked to clear")
         let clearedOnce = NativeChatCompactor.clearing(messages, through: through)
         let results = clearedOnce.flatMap(\.toolActivities).compactMap(\.result)
-        try require(results.prefix(1) == [NativeChatCompactor.clearedResult("notes_lookup")] && results.dropFirst().allSatisfy { $0.hasPrefix("rrr") }
+        try require(results.prefix(1) == [NativeChatCompactor.clearedResult("notes_lookup", id: "call-0")] && results.dropFirst().allSatisfy { $0.hasPrefix("rrr") }
                     && clearedOnce.map(\.text) == messages.map(\.text) && clearedOnce.flatMap(\.toolActivities).map(\.id) == messages.flatMap(\.toolActivities).map(\.id),
                     "an older result becomes one line naming the tool, and its call and every message stay")
+        var several = [Message(role: .user, text: "Look up five"), Message(role: .assistant, text: "Found", toolActivities: (0..<5).map { used("many-\($0)") })]
+        several.append(Message(role: .user, text: "And?"))
+        let inside = NativeChatCompactor.clearing(several, through: NativeChatCompactor.clearThrough(several))
+        try require(inside[1].toolActivities.map { $0.result?.hasPrefix("[The output of") == true } == [true, true, false, false, false]
+                    && inside[1].toolActivities.map(\.id) == several[1].toolActivities.map(\.id),
+                    "inside one reply with five results, the two oldest are cleared and the three newest stay")
         try require(NativeChatCompactor.clearing(clearedOnce, through: through) == clearedOnce && NativeChatCompactor.clearing(messages, through: nil) == messages
                     && NativeChatCompactor.clearThrough(Array(messages.suffix(5))) == nil, "clearing twice changes nothing, and three or fewer results are left alone")
         try require(NativeChatCompactor.clean("<think>hm</think>\n Kept. ") == "Kept." && NativeChatCompactor.clean(" \n") == nil,
@@ -232,7 +240,8 @@ enum NativeChatCompactionSelftest {
     static func failure() async throws {
         let summaries = CompanionTalkBox(0)
         let fails = CompanionTalkBox(true)
-        let harness = try harness(summaries: summaries, fails: fails)
+        let cutOff = CompanionTalkBox(false)
+        let harness = try harness(summaries: summaries, fails: fails, cutOff: cutOff)
         defer { harness.store.conversationTurnLoop?.cancel() }
         let id = try chat(harness)
         try await say(harness, first, in: id)
@@ -249,6 +258,11 @@ enum NativeChatCompactionSelftest {
         fails.value = false
         try await type(harness, "/compact", in: id)
         try require(try harness.repository.chatCheckpoints()[id]?.summary == "SUMMARY 2", "trying again works")
+        cutOff.value = true
+        try await say(harness, third, in: id)
+        try await type(harness, "/compact", in: id)
+        try require(try harness.repository.chatCheckpoints()[id]?.summary == "SUMMARY 2" && harness.store.summaryStatus(id)?.text == NativeChatCompactor.failed,
+                    "a summary cut off at the output limit is not saved, and the earlier one stays")
     }
 
     static func missingMessage() async throws {
@@ -384,9 +398,10 @@ enum NativeChatCompactionSelftest {
         try await say(harness, "And now?", in: chat.id)
         guard let sent = requests(harness, summaries: false).last else { throw NativeTaskFixture.Failure.assertion("the last message is sent") }
         let results = sent.messages.filter { $0.role == "tool" }.map(\.content)
+        let lines = sent.messages.filter { $0.role == "tool" }.map { NativeChatCompactor.clearedResult(lookupName, id: $0.toolCallID ?? "") }
         try require(summaries.value == 0 && harness.store.chatCheckpoint(chat.id) == nil && (try harness.repository.chatCheckpoints()).isEmpty,
                     "a chat over its point only because of old tool results is not summarized")
-        try require(results.count == 5 && results.prefix(2).allSatisfy { $0 == NativeChatCompactor.clearedResult(lookupName) }
+        try require(results.count == 5 && Array(results.prefix(2)) == Array(lines.prefix(2))
                     && results.suffix(3).allSatisfy { $0.count > size.value } && cost(sent) <= chat.point,
                     "the older results are one line each, the three newest are whole, and the request is under the point: \(results.map(\.count)) \(cost(sent)) of \(chat.point)")
         let calls = sent.messages.flatMap(\.toolCalls).map(\.id)

@@ -54,6 +54,10 @@ enum NativeChatLookBackSelftest {
         try require(exact.hasSuffix(shelf) && exact.contains("as it was first received") && exact.contains(NativeChatLookBack.untrusted),
                     "a cleared output's reference returns the stored output exactly as it was first received, marked as untrusted data")
         try require(NativeChatLookBack.original(source, reference: " call-shelf. ") == exact, "the reference is read the way the placeholder writes it")
+        let placeholder = NativeChatCompactor.clearedResult("shelf_lookup", id: "call-shelf")
+        let written = placeholder.components(separatedBy: "Reference: ").last ?? ""
+        try require(placeholder.contains("Reference: call-shelf") && NativeChatLookBack.original(source, reference: written) == exact,
+                    "the reference in a cleared output's own line resolves to the stored output")
         let long = NativeChatLookBack.original(source, reference: "call-long")
         let stored = messages[5].toolActivities[0].result ?? ""
         try require(long.utf8.count <= NativeChatLookBack.callBytes && long.contains("More of this output: call again with the same reference and offset "),
@@ -206,7 +210,7 @@ enum NativeChatLookBackSelftest {
                     && NativeChatLookBack.read(source, from: 1).contains("blue pot") == false, "the tool cannot return text from another conversation")
         try require(store.lookBackSource("kitchen") == nil, "and another chat without a summary still isn't offered it")
         store.chatCheckpoints["garden"] = nil
-        store.chatClearedResults["garden"] = messages[1].id
+        store.chatClearedResults["garden"] = "call-shelf"
         try require(store.lookBackSource("garden") != nil && store.lookBackOpen.has("garden"), "a chat with cleared tool outputs is offered it too")
         if let thread = store.veraThreadID {
             store.chatCheckpoints[thread] = NativeChatCheckpoint(conversationID: thread, lastMessageID: UUID(), summary: "x", createdAt: Date())

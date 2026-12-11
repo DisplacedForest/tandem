@@ -334,7 +334,7 @@ final class ChatStore: ObservableObject {
     let lookBackOpen = NativeChatLookBackGate()
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: UUID] = [:] {
+    var chatClearedResults: [String: String] = [:] {
         didSet { lookBackOpen.set(Set(chatCheckpoints.keys).union(chatClearedResults.keys)) }
     }
     var compactionPolicy = NativeChatCompactionPolicy.standard
