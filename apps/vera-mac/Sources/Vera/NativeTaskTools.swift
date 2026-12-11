@@ -51,6 +51,7 @@ enum NativeTaskTools {
                            allowedWorkerTypes: @escaping @Sendable () -> Set<String> = { NativeResearchTaskRequest.chatWorkerTypes },
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
                            refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
+                           onItsOwn: (@Sendable () async -> Bool)? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let ledger = NativeTaskCallLedger()
         let budget = Duration.seconds(10)
@@ -74,11 +75,11 @@ enum NativeTaskTools {
             case .accepted, .pending: message = general != nil ? startTheRest : acknowledged
             case .rejected: message = reference.lastDeliveryError ?? "This couldn't be started."
             }
-            if reference.cancelRequested || reference.snapshot?.state == .canceled {
-                return .object(["message": .string("This message's request was stopped earlier. Say so in one short sentence."), "started": .bool(false)])
-            }
             if reference.snapshot?.state == .completed {
                 return .object(["message": .string("This message's result was already sent in this conversation. Say so in one short sentence."), "started": .bool(false)])
+            }
+            if reference.cancelRequested || reference.snapshot?.state == .canceled {
+                return .object(["message": .string("This message's request was stopped earlier. Say so in one short sentence."), "started": .bool(false)])
             }
             if let state = reference.snapshot?.state, [.blocked, .needsDecision, .failed].contains(state) {
                 return .object(["message": .string("This message's request is waiting on the person. Say so in one short sentence."), "started": .bool(false)])
@@ -103,6 +104,7 @@ enum NativeTaskTools {
                                           "description": .string("For research, the question to investigate; for a document, the brief saying what to write. Any length that fits the total below.")]),
                     placeKey: .object(["type": .string("string"), "minLength": .number(1), "enum": .array([.string(inReply), .string(asDocument)]),
                                        "description": .string(placeDescription)]),
+                    NativeOnItsOwn.argument: .object(["type": .string("boolean"), "description": .string(NativeOnItsOwn.description)]),
                     "deliverables": .object(["type": .string("array"),
                         "description": .string("For research, the things the report must cover; for a document, the facts, notes or requirements to include. Any number of items of any length, or none. The objective and all items together can be about \(NativeTaskInputSize.grouped(NativeResearchTaskRequest.inputBytes)) characters. Long material is condensed in steps so the work fits the model."),
                         "items": .object(["type": .string("string")])]),
@@ -120,7 +122,7 @@ enum NativeTaskTools {
                     }
                     if earlier.unconfirmed { throw NativeTaskUnconfirmed() }
                 }
-                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables", placeKey]),
+                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables", placeKey, NativeOnItsOwn.argument]),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),
                       case .string(let objective) = arguments["objective"] else {
@@ -184,7 +186,10 @@ enum NativeTaskTools {
                 }
                 try Task.checkCancellation()
                 let sized = await NativeModelContext.reported(profile)
-                let reference = try await service.submit(origin: placed(position), request: request, profile: sized)
+                var from = placed(position)
+                if arguments[NativeOnItsOwn.argument] == .bool(true), let onItsOwn, await onItsOwn() { from.onItsOwn = true }
+                try Task.checkCancellation()
+                let reference = try await service.submit(origin: from, request: request, profile: sized)
                 ledger.recordIfAbsent(arguments, position: position, activity: NativeToolCallContext.activityID)
                 await didSave(reference)
                 return answer(reference)
