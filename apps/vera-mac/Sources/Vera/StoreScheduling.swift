@@ -116,6 +116,19 @@ extension ChatStore {
             let key = Self.checkInKey(taskReferenceID: referenceID, decision: decision)
             guard run.checkInKey != key, let schedule = schedules.first(where: { $0.id == run.scheduleID }) else { continue }
             let conversationID = schedule.isCompanionWork ? (veraThreadID ?? runConversationID) : runConversationID
+            if !schedule.isCompanionWork, conversationID == reference.origin.conversationID {
+                guard (try? local.claimScheduleCheckIn(runID: run.id, key: key, referenceID: uuid, decisionID: decision.id)) == true else { continue }
+                if let index = conversations.firstIndex(where: { $0.id == conversationID }) {
+                    conversations[index].updatedAt = Date()
+                    try? repository.saveConversation(conversations[index])
+                } else if var stored = try? repository.listConversations().first(where: { $0.id == conversationID }) {
+                    stored.updatedAt = Date()
+                    try? repository.saveConversation(stored)
+                    conversations.insert(stored, at: 0)
+                }
+                posted = true
+                continue
+            }
             guard let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot) else { continue }
             var message = Message(role: .assistant,
                                   text: schedule.checkInSentence(CompanionSavedText.plain(Self.checkInQuestion(decision.prompt, companion: conversationID == veraThreadID), name: companionName, appWritten: reference.request.workerType == "companion")),
