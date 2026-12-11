@@ -75,6 +75,10 @@ enum ChatContextSelftest {
                     && ChatContextReading(large.choosing(8_000), chosen: 8_000).chosenLabel == "8,000", "choosing a point moves the budget's point, held to the window")
         let odd = ChatContextReading(large.choosing(24_000), chosen: 24_000)
         try require(odd.choices.map(\.tokens) == [nil, 8_000, 16_000, 24_000, 32_000, 64_000, 128_000], "a saved point that isn't one of the steps is still shown as chosen")
+        let narrow = NativeChatBudget.measure([NativeChatMessage(role: "user", content: "Hi")], window: .reported(32_768), outputTokens: nil, compactAt: 64_000)
+        let held = ChatContextReading(narrow, chosen: 64_000)
+        try require(narrow.compactTokens == 32_768 && held.chosenLabel == "64,000 (32,768 with this model)" && held.choices.map(\.tokens) == [nil, 8_000, 16_000, 32_000, 64_000],
+                    "a saved point larger than this model's window is kept, and shown with the point that applies here: \(held.chosenLabel)")
         let shown = [ChatContextReading.title, ChatContextReading.pickerTitle, ChatContextReading.pickerLine, ChatContextReading.soonLine, ChatContextReading.unknownLine]
             + ChatContextReading.Kind.allCases.map(\.name) + small.choices.map(\.label)
         try require(shown.allSatisfy { !$0.localizedCaseInsensitiveContains("vera") && !$0.contains("\u{2014}") && !$0.contains("_") }, "the panel's words are plain")

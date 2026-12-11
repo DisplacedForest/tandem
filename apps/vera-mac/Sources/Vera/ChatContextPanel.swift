@@ -120,7 +120,11 @@ struct ChatContextReading: Equatable {
         var offered = Self.steps.filter { step in total.map { step <= $0 } ?? true }
         if let picked, !offered.contains(picked) { offered = (offered + [picked]).sorted() }
         choices = [Choice(tokens: nil, label: automatic.map { "Automatic (\(Self.amount($0)))" } ?? "Automatic")]
-            + offered.map { Choice(tokens: $0, label: $0.formatted(.number.grouping(.automatic))) }
+            + offered.map { step in
+                let plain = step.formatted(.number.grouping(.automatic))
+                guard let total, step > total else { return Choice(tokens: step, label: plain) }
+                return Choice(tokens: step, label: "\(plain) (\(total.formatted(.number.grouping(.automatic))) with this model)")
+            }
     }
 
     var usedLine: String {
