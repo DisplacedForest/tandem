@@ -98,6 +98,17 @@ enum ChatContextSelftest {
             try require(store.contextReading == nil && store.chatBudgets[thread] == nil, "the companion conversation gets no ring and no panel")
         }
         store.selectedID = "first"
+        try require(made.earlier == made.history + made.results && made.results > 0 && made.used - made.earlier == made.system + made.rules + made.tools + made.latest,
+                    "what a summary could still free counts tool results along with messages")
+        let outputs = (0..<5).map { index -> Message in
+            var reply = Message(role: .assistant, text: "Looked.")
+            reply.toolActivities = [NativeToolActivity(id: "call-\(index)", toolID: "shelf", name: "shelf_lookup", title: "Look up a shelf", round: 1, request: "{}",
+                                                       result: "Shelf \(index).", state: .succeeded, confirmationRequired: false)]
+            return reply
+        }
+        try require(store.clearOldToolResults(outputs, conversationID: "first") && store.contextReading == nil,
+                    "once old tool outputs are cleared the old measurement is no longer shown, with or without a summary after")
+        store.noteChatBudget(made, conversationID: "first")
         store.chatCheckpoints["first"] = NativeChatCheckpoint(conversationID: "first", lastMessageID: UUID(), summary: "Earlier talk.", createdAt: Date().addingTimeInterval(5))
         try require(store.contextReading == nil, "once older messages are summarized the old measurement is no longer shown")
         store.chatCheckpoints["first"] = nil

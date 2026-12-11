@@ -81,6 +81,7 @@ struct NativeChatBudget: Equatable, Sendable {
     let latest: Int
 
     var used: Int { system + rules + tools + history + results + latest }
+    var earlier: Int { history + results }
     var free: Int? { room.map { $0 - used } }
     var over: Bool { room.map { used > $0 } ?? false }
     var windowBytes: Int? { windowTokens.map(Self.bytes) }
