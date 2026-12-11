@@ -482,6 +482,7 @@ extension LocalChatRepository: NativeConversationTurnRepository {
 enum NativeTurnSafety {
     static let replayableIDs: Set<String> = [NativeWebTools.searchToolID, NativeWebTools.researchToolID, NativeTaskTools.toolID]
     static func canReplay(_ activity: NativeToolActivity) -> Bool {
+        if activity.reads == true { return true }
         switch (activity.toolID, activity.name) {
         case (NativeWebTools.searchToolID, "web_search"), (NativeWebTools.researchToolID, "deep_research"),
              (NativeTaskTools.toolID, "create_background_task"), ("apple-reminders", "apple_reminders_list"),

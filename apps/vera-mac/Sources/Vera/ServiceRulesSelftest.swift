@@ -646,10 +646,11 @@ enum ServiceRulesSelftest {
     static func scheduled() async throws {
         let (manager, connection, server) = try await service(permissions: NativeMCPStandingPermission(all: true))
         let id = server.toolID("set_widget")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         let live = server.ruleTag
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .act]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, "{\"category\":\"beacon\",\"label\":\"Porch\"}")
+                ? NativeCompanionScriptedModel.call(offered, "{\"category\":\"beacon\",\"label\":\"Porch\"}")
                 : NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)

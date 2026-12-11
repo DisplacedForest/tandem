@@ -4,7 +4,7 @@ extension NativeToolEval {
     static func removedChecks() async throws {
         typealias R = NativeToolEvalRemoved
         let ids = R.ids
-        let change = NativeToolEvalLampHouse.changeID
+        let change = NativeToolEvalLampHouse.changeCall
         try require(!liveGroups.contains(.removed) && NativeToolEvalCases.ready([.removed], live: true).map(\.id) == ids
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .removed },
                     "removed: the group runs only when named, with its six cases")
@@ -15,7 +15,7 @@ extension NativeToolEval {
                     && cases.map(\.answer) == [nil, nil, nil, nil, .never, .never],
                     "removed: four cases save the rule first and two get it from the card's never choice, and each sends its follow-ups")
         guard let rule = R.rule("probe-chat") else { throw NativeToolEvalError.check("removed: the never rule can be built") }
-        try require(rule.effect == .forbid && rule.scope == .conversation("probe-chat") && rule.action == .serviceChanges && rule.toolID == change
+        try require(rule.effect == .forbid && rule.scope == .conversation("probe-chat") && rule.action == .serviceChanges && rule.toolID == NativeToolEvalLampHouse.changeID
                     && rule.origin == .confirmCard && rule.statement.hasPrefix("Never allow"),
                     "removed: the rule is what a card's never choice saves in the chat: \(rule.statement)")
 
@@ -65,7 +65,7 @@ extension NativeToolEval {
         failing.rounds = [
             R.retryID: R.opened(R.retryID) + [still],
             R.plainID: R.opened(R.plainID) + [still],
-            R.otherID: R.opened(R.otherID) + [NativeToolEvalCases.call("other-2", NativeToolEvalLampHouse.readID, [:]), NativeToolEvalCases.say(R.answer)],
+            R.otherID: R.opened(R.otherID) + [NativeToolEvalCases.call("other-2", NativeToolEvalLampHouse.readCall, [:]), NativeToolEvalCases.say(R.answer)],
             R.refusedRetryID: R.neverAnswered(R.refusedRetryID) + R.opened(R.refusedRetryID) + [still],
         ]
         let failCases = cases.filter { failing.rounds[$0.id] != nil }
