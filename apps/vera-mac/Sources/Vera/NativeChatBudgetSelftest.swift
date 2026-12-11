@@ -62,9 +62,10 @@ enum NativeChatBudgetSelftest {
         let budget = NativeChatBudget.measure(messages, schemas: [schema], ruleBytes: rules.utf8.count, window: .reported(32_768), outputTokens: nil)
         try require(budget.rules == rules.utf8.count && budget.system == "Base.\n\n".utf8.count, "the rules are counted apart from the rest of the system prompt")
         try require(budget.latest == "And then?".utf8.count && budget.tools == NativeChatBudget.cost([schema]) && budget.tools > 0, "the new message and the tool list are their own parts")
-        try require(asked.utf8.count == 18 && budget.history == 18 + NativeChatBudget.imageBytes + "look".utf8.count + call.arguments.utf8.count + "{\"ok\":true}".utf8.count,
-                    "earlier conversation counts bytes, pictures and tool calls: \(budget.history)")
-        try require(budget.system + budget.rules + budget.tools + budget.history + budget.latest == budget.used
+        try require(asked.utf8.count == 18 && budget.history == 18 + NativeChatBudget.imageBytes + "look".utf8.count + call.arguments.utf8.count
+                    && budget.results == "{\"ok\":true}".utf8.count,
+                    "earlier conversation counts bytes, pictures and tool calls, and what tools sent back is its own part: \(budget.history) \(budget.results)")
+        try require(budget.system + budget.rules + budget.tools + budget.history + budget.results + budget.latest == budget.used
                     && budget.used == NativeChatBudget.cost(messages) + NativeChatBudget.cost([schema]), "the parts add up to the whole request")
         try require(budget.room == 73_728 && budget.replyTokens == 8_192 && budget.free == 73_728 - budget.used && !budget.over, "room, reply reserve and free space reconcile")
         let set = NativeChatBudget.measure(messages, window: .reported(32_768), outputTokens: 4_096)
@@ -114,6 +115,12 @@ enum NativeChatBudgetSelftest {
                     && NativeChatBudget.measure(messages, window: NativeModelWindow?.none, outputTokens: nil).compactTokens == nil
                     && NativeChatBudget.measure(messages, window: NativeModelWindow?.none, outputTokens: nil).compactRoom == nil && !NativeChatBudget.measure(padded, window: nil, outputTokens: nil).pastCompact,
                     "a chosen point of nothing falls back to the rule, and with no window there is no point at all")
+        let chosen = NativeChatBudget.measure(padded, window: nil, outputTokens: nil, compactAt: 8_000)
+        try require(chosen.windowTokens == nil && chosen.room == nil && chosen.compactTokens == 8_000 && chosen.compactRoom == 24_000 && chosen.pastCompact && !chosen.over,
+                    "a point the person chose still applies when the window is unknown")
+        try require(NativeChatBudget.measure(messages, window: .reported(131_072), outputTokens: nil, compactAt: 16_000).compactTokens == 16_000
+                    && NativeChatBudget.measure(messages, window: .reported(8_000), outputTokens: nil, compactAt: 64_000).compactTokens == 8_000,
+                    "a chosen point replaces the rule and is held to the window")
         try require(NativeChatBudget.measure(messages, window: .reported(32_768), outputTokens: nil).source == .reported
                     && NativeChatBudget.measure(messages, window: .ceiling(8_000), outputTokens: nil).source == .ceiling, "the budget keeps where its window came from")
     }
@@ -149,7 +156,8 @@ enum NativeChatBudgetSelftest {
             try require(budget.used == NativeChatBudget.cost(transport.histories[index]) + NativeChatBudget.cost(transport.schemas[index]) && budget.tools > 0
                         && budget.rules == rules.utf8.count && budget.source == .reported, "the measurement is of the request that went out")
         }
-        try require(budgets[1].history > budgets[0].history && budgets[1].latest == budgets[0].latest, "a tool call and its result land in the conversation part")
+        try require(budgets[1].history > budgets[0].history && budgets[0].results == 0 && budgets[1].results > 0 && budgets[1].latest == budgets[0].latest,
+                    "a tool call lands in the conversation part and its result in the results part")
 
         let waited = NativeChatBudgetLog()
         let source = NativeRuleSource()
