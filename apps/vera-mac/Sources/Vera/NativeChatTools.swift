@@ -125,6 +125,8 @@ struct NativeToolActivity: Codable, Equatable, Hashable, Identifiable, Sendable 
     var ranBecause: NativeRuleReason? = nil
     var unconfirmed: Bool? = nil
     var reads: Bool? = nil
+    var after: Int? = nil
+    var until: Date? = nil
 
     var isCancelableRun: Bool {
         state == .pending && (progress != nil || name == NativeImageTools.toolName)
