@@ -189,7 +189,7 @@ enum NativeChatLookBackSelftest {
         try require(try await gone.execute(["search": .string("seed")]) == .object(["notice": .string(NativeChatLookBack.heading), "record": .string(NativeChatLookBack.notFound)]),
                     "with nothing to look back at, nothing is returned")
         var quoted = messages
-        let rows = String(repeating: "{\"bed\":\"north\",\"note\":\"sow \\\"early\\\" peas\"}\n", count: 600)
+        let rows = String(repeating: "{\"bed\":\"north\",\"path\":\"/garden/beds/north/rows/peas\",\"note\":\"sow \\\"early\\\" peas\"}\n", count: 600)
         quoted[1].toolActivities = [activity("call-rows", result: rows)]
         let json = NativeChatLookBack.Source(messages: quoted, summarizedThrough: quoted[5].id)
         let paged = NativeChatLookBack.definition { json }
@@ -208,6 +208,8 @@ enum NativeChatLookBackSelftest {
             at = next
         }
         try require(!whole.isEmpty && rows.hasPrefix(whole), "and the pages join up to the stored output exactly")
+        try require(NativeChatLookBack.weight("a/b\"c\\d\n") + 2 == (try NativeToolLoop.serializedResult(.string("a/b\"c\\d\n"))).utf8.count,
+                    "a page is measured at exactly the size it has once written out, slashes and quotes included")
         let gate = NativeChatLookBackGate()
         let gated = NativeChatLookBack.definition(available: { gate.has("garden") }) { source }
         try require(!gated.isAvailable(), "the tool isn't available to a chat with nothing to look back at")

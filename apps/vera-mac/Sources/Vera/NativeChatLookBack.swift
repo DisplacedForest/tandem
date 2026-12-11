@@ -95,28 +95,21 @@ enum NativeChatLookBack {
     }
 
     static func weight(_ text: String) -> Int {
-        var total = 0
-        for byte in text.utf8 {
-            switch byte {
-            case 0x22, 0x5C, 0x0A, 0x0D, 0x09: total += 2
-            case 0..<0x20: total += 6
-            default: total += 1
-            }
-        }
-        return total
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]) else { return text.utf8.count * 6 }
+        return max(0, data.count - 2)
     }
 
     static func cut(_ text: String, bytes: Int) -> String {
         guard weight(text) > bytes else { return text }
-        var kept = ""
-        var used = 0
-        for character in text {
-            let cost = weight(String(character))
-            if used + cost > bytes { break }
-            kept.append(character)
-            used += cost
+        let characters = Array(text)
+        var low = 0
+        var high = characters.count
+        while low < high {
+            let middle = low + (high - low + 1) / 2
+            if weight(String(characters[..<middle])) <= bytes { low = middle }
+            else { high = middle - 1 }
         }
-        return kept
+        return String(characters[..<low])
     }
 
     static func lines(_ source: Source) -> [String?] {
