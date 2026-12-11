@@ -40,6 +40,11 @@ enum NativeChatKeptStateSelftest {
         let listed = NativeChatKeptState.block(effects: reminders) ?? ""
         try require(listed.components(separatedBy: "apple_reminders_create").count == 3 && listed.contains(NativeChatKeptState.unknownNote),
                     "two different things done with the same tool in the same place stay two entries, each with its own outcome: \(listed)")
+        let moves = [effect("move_path", nil, .uncertain, at: 90, arguments: "{\"from\":\"notes/a.txt\",\"to\":\"archive/a.txt\"}"),
+                     effect("move_path", nil, .completed, at: 95, arguments: "{\"from\":\"notes/b.txt\",\"to\":\"archive/b.txt\"}")]
+        let moved = NativeChatKeptState.block(effects: moves) ?? ""
+        try require(moved.contains("- move_path: from notes/a.txt, to archive/a.txt" + NativeChatKeptState.unknownNote) && moved.hasSuffix("- move_path: from notes/b.txt, to archive/b.txt"),
+                    "an action with no single target is named by what it was given, so two moves stay two entries with their own outcomes: \(moved)")
         try require(NativeChatKeptState.block(effects: []) == nil && NativeChatKeptState.block(effects: [effect("write_file", "a", .declined, at: 1)]) == nil,
                     "with nothing to say there is no block")
         let many = (0..<30).map { effect("write_file", "notes/file-\($0).txt", .completed, at: Double($0)) }
@@ -55,46 +60,59 @@ enum NativeChatKeptStateSelftest {
         let repository = try LocalChatRepository(inMemory: true)
         let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository)
         store.ensureVeraThread()
-        let start = Date().addingTimeInterval(-10_000)
         var messages: [Message] = []
         for (index, text) in ["Sort the seed notes by month.", "Done, I wrote march.txt.", "Now the tools list.", "Here it is.", "What's left?"].enumerated() {
-            var message = Message(role: index % 2 == 0 ? .user : .assistant, text: text)
-            message.createdAt = index < 2 ? start.addingTimeInterval(Double(index)) : Date().addingTimeInterval(1_000 + Double(index))
-            messages.append(message)
+            messages.append(Message(role: index % 2 == 0 ? .user : .assistant, text: text))
+        }
+        for id in ["garden", "kitchen"] { try repository.saveConversation(Conversation(id: id, title: id, messages: [], updatedAt: Date())) }
+        for (index, message) in messages.enumerated() { try repository.saveMessage(message, conversationID: "garden", ordinal: index) }
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        try repository.database.write { db in
+            for (turn, user, assistant) in [(first, messages[0], messages[1]), (second, messages[2], messages[3])] {
+                try db.execute(sql: """
+                    INSERT INTO native_conversation_turns (id, conversation_id, user_message_id, assistant_message_id, mode, state, created_at, record_json)
+                    VALUES (?, 'garden', ?, ?, 'chat', 'complete', 0, '{}')
+                    """, arguments: [turn, user.id.uuidString, assistant.id.uuidString])
+            }
         }
         store.conversations.append(Conversation(id: "garden", title: "Garden", messages: messages, updatedAt: Date()))
         try require(store.summarizedRequest(messages, conversationID: "garden").summary == nil, "a chat with no summary gets no block and its request is unchanged")
         store.chatCheckpoints["garden"] = NativeChatCheckpoint(conversationID: "garden", lastMessageID: messages[1].id, summary: "Earlier talk.", createdAt: Date())
         try require(store.summarizedRequest(messages, conversationID: "garden").summary == "Earlier talk.", "a summarized chat where nothing was changed sends the summary as it was")
         let ledger = NativeEffectLedgerStore(database: repository.database)
-        _ = try ledger.propose(proposal("write_file", "notes/march.txt", conversation: "garden"))
-        _ = try ledger.propose(proposal("write_file", "notes/elsewhere.txt", conversation: "kitchen"))
-        _ = try ledger.propose(proposal("write_file", "notes/pending.txt", conversation: "garden"))
+        func record(_ target: String, turn: String?, conversation: String = "garden") throws {
+            var made = proposal("write_file", target, arguments: "{\"path\":\"" + target + "\"}", conversation: conversation)
+            made.turnID = turn
+            _ = try ledger.propose(made)
+        }
+        try record("notes/march.txt", turn: first)
+        try record("notes/pending.txt", turn: first)
+        try record("notes/recent.txt", turn: second)
+        try record("notes/elsewhere.txt", turn: first, conversation: "kitchen")
+        try record("notes/loose.txt", turn: nil)
         try repository.database.write { db in
-            try db.execute(sql: "UPDATE native_effect_ledger SET state = 'completed' WHERE target IN ('notes/march.txt', 'notes/elsewhere.txt')")
+            try db.execute(sql: "UPDATE native_effect_ledger SET state = 'completed' WHERE target != 'notes/pending.txt'")
         }
         let made = store.summarizedRequest(messages, conversationID: "garden")
         try require(made.messages.map(\.id) == messages.dropFirst(2).map(\.id) && made.summary?.hasPrefix("Earlier talk.\n\n" + NativeChatKeptState.lead) == true
                     && made.summary?.contains("- write_file: notes/march.txt") == true,
                     "after a summary the request carries the summary, then the changes the app has on record, then the recent messages: \(made.summary ?? "")")
-        try require(made.summary?.contains("elsewhere.txt") == false && made.summary?.contains("pending.txt") == false,
-                    "changes from another conversation, and actions that never finished, are not listed")
+        try require(made.summary?.contains("elsewhere.txt") == false && made.summary?.contains("pending.txt") == false && made.summary?.contains("loose.txt") == false,
+                    "changes from another conversation, actions that never finished, and actions no reply here made are not listed")
+        try require(made.summary?.contains("recent.txt") == false, "a change made in a reply the model can still see is not listed")
         try require(store.chatCheckpoints["garden"]?.summary == "Earlier talk.", "the saved summary, the one a person can open, is unchanged")
-        try require(store.summarizedRequest(messages, conversationID: "garden").summary == made.summary, "the block is the same each time it is built for the same request")
-        let rebuilt = messages.map { Message(role: $0.role, text: $0.text) }.enumerated().map { index, fresh -> Message in
-            var copy = fresh
-            copy.id = messages[index].id
+        let rebuilt = messages.map { old -> Message in
+            var copy = Message(role: old.role, text: old.text)
+            copy.id = old.id
+            copy.createdAt = Date().addingTimeInterval(-50_000)
             return copy
         }
         try require(store.summarizedRequest(rebuilt, conversationID: "garden").summary == made.summary,
-                    "the cutoff comes from the stored conversation, so a request built from fresh copies of the messages lists the same changes")
-        _ = try ledger.propose(proposal("write_file", "notes/recent.txt", conversation: "garden"))
-        try repository.database.write { db in
-            try db.execute(sql: "UPDATE native_effect_ledger SET state = 'completed', created_at = ? WHERE target = 'notes/recent.txt'",
-                           arguments: [Date().addingTimeInterval(2_000).timeIntervalSince1970])
-        }
-        try require(store.summarizedRequest(messages, conversationID: "garden").summary == made.summary,
-                    "a change made after the summarized part is not listed, since the model can still see it")
+                    "which changes are listed depends on which reply made them, not on any message's time, so a queued follow-up or a rebuilt request changes nothing")
+        store.chatCheckpoints["garden"] = NativeChatCheckpoint(conversationID: "garden", lastMessageID: messages[3].id, summary: "Later talk.", createdAt: Date())
+        let wider = store.summarizedRequest(messages, conversationID: "garden").summary ?? ""
+        try require(wider.contains("notes/march.txt") && wider.contains("notes/recent.txt"), "when the summary reaches further, the changes from those replies are listed too")
         if let thread = store.veraThreadID {
             try require(store.keptChatState(through: messages[1].id, conversationID: thread) == nil, "the companion conversation gets none of this")
         }
