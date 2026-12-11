@@ -263,3 +263,10 @@ enum NativeCallTranscript {
         return output.allSatisfy(\.isWhitespace) ? "" : output
     }
 }
+
+extension NativeCallTranscript.Turn {
+    init(offered: [String], activities: [NativeToolActivity]) {
+        self.init(tools: offered, calls: activities.map { Call(name: $0.name, arguments: $0.request) },
+                  results: activities.compactMap(\.result))
+    }
+}

@@ -964,7 +964,7 @@ struct NativeToolLoop: Sendable {
                                             activities.append(activity)
                                         }
                                     }
-                                    let arrived = Self.arrived(content, snapshot)
+                                    let arrived = Self.arrived(content, snapshot, turn: NativeCallTranscript.Turn(offered: offered.map(\.name), activities: activities))
                                     await release(arrived)
                                     continuation.yield(working(arrived, activities))
                                 }
@@ -975,7 +975,7 @@ struct NativeToolLoop: Sendable {
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
-                                content = Self.arrived(content, last)
+                                content = Self.arrived(content, last, turn: NativeCallTranscript.Turn(offered: offered.map(\.name), activities: activities))
                                 let hasResults = activities.contains { $0.result != nil }
                                 Self.failPending(in: &activities, message: error.localizedDescription)
                                 if hasResults, companion {
@@ -992,7 +992,9 @@ struct NativeToolLoop: Sendable {
                         }
                         try Task.checkCancellation()
                         let whole = !last.toolCalls.isEmpty || last.finishReason == nil || last.finishReason == "stop"
-                        last = NativeChatStreamSnapshot(content: NativeStrayCall.removed(last.content, arriving: !whole), toolCalls: last.toolCalls, finishReason: last.finishReason)
+                        let written = NativeCallTranscript.Turn(offered: offered.map(\.name), activities: activities)
+                        last = NativeChatStreamSnapshot(content: NativeCallTranscript.removed(NativeStrayCall.removed(last.content, arriving: !whole), arriving: !whole, turn: written),
+                                                        toolCalls: last.toolCalls, finishReason: last.finishReason)
                         let earlier = content
                         content = Self.join(content, whole ? Artifact.closed(last.content) : Artifact.arriving(last.content))
                         if last.toolCalls.isEmpty {
@@ -1768,9 +1770,11 @@ struct NativeToolLoop: Sendable {
         }
     }
 
-    static func arrived(_ content: String, _ snapshot: NativeChatStreamSnapshot) -> String {
-        guard snapshot.toolCalls.isEmpty, snapshot.finishReason != "stop" else { return join(content, NativeStrayCall.removed(snapshot.content)) }
-        return join(content, Artifact.arriving(NativeStrayCall.removed(snapshot.content, arriving: true)))
+    static func arrived(_ content: String, _ snapshot: NativeChatStreamSnapshot, turn: NativeCallTranscript.Turn? = nil) -> String {
+        let whole = !snapshot.toolCalls.isEmpty || snapshot.finishReason == "stop"
+        let cleaned = NativeStrayCall.removed(snapshot.content, arriving: !whole)
+        let text = turn.map { NativeCallTranscript.removed(cleaned, arriving: !whole, turn: $0) } ?? cleaned
+        return join(content, whole ? text : Artifact.arriving(text))
     }
 
     static func resultFailed(_ value: NativeJSONValue, toolName: String) -> Bool {
