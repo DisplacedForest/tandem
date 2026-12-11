@@ -58,6 +58,10 @@ When a long chat's older messages are summarized, or old tool outputs are cleare
 
 A message that set one of your rules, and the reply that acknowledged it, come back as a short placeholder. If you later removed the rule, the placeholder says an instruction given there was withdrawn. So looking back can't put a removed rule in front of the model again. Everything looked up is marked as a record of the past, with the rules in force coming only from your saved rules. A chat that has never been summarized or cleared doesn't get the tool.
 
+### The companion conversation
+
+The companion conversation never ends, so its older part is summarized the same way, sooner than an ordinary chat's and with nothing shown: no marker, no status line and no panel. The model is told not to mention it. Every message stays in the app's store, and the companion can look back at the originals like any chat can. If a summary can't be made, the conversation carries on with what it had and tries again later.
+
 ## Project scope
 
 A fact proposed from a conversation that belongs to a project is tagged with that project, on the proposal and on the record once you accept it. Facts proposed from conversations outside any project carry no tag and stay shared.

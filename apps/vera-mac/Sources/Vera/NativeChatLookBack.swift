@@ -259,7 +259,7 @@ enum NativeChatLookBack {
 
 extension ChatStore {
     func lookBackSource(_ conversationID: String) -> NativeChatLookBack.Source? {
-        guard !isVeraThread(conversationID), let conversation = conversations.first(where: { $0.id == conversationID }) else { return nil }
+        guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return nil }
         let checkpoint = chatCheckpoint(conversationID)
         guard checkpoint != nil || chatClearedResults[conversationID] != nil else { return nil }
         let rules = (try? nativeRuleRecordStore?.all()) ?? []
@@ -269,7 +269,6 @@ extension ChatStore {
 
     func lookBackTool(for turn: NativeConversationTurn) -> NativeToolDefinition? {
         let id = turn.conversationID
-        guard !isVeraThread(id) else { return nil }
         let gate = lookBackOpen
         return NativeChatLookBack.definition(available: { gate.has(id) }) { [weak self] in await self?.lookBackSource(id) }
     }
