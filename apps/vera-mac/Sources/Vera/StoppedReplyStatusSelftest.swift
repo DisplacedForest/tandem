@@ -6,11 +6,14 @@ enum StoppedReplyStatusSelftest {
         ReplyStatus.stopped, ReplyStatus.stoppedAfterAction, ReplyStatus.canceled, ReplyStatus.unfinished, ReplyStatus.interrupted,
         NativeTaskTranscript.unfinishedRequest, NativeTaskTranscript.stoppedRequest, NativeTaskTranscript.workingRequest,
         NativeRefusalList.tooLongNote, CompanionHoldCopy.changedWorkCouldNotStart,
+        ReplyStatus.offline, ReplyStatus.unreachable, ReplyStatus.noAccess, ReplyStatus.modelGone, ReplyStatus.tooLong,
     ]
+    static let setupLines = [ReplyStatus.offline, ReplyStatus.unreachable, ReplyStatus.noAccess, ReplyStatus.modelGone, ReplyStatus.tooLong]
 
     static func run() throws {
         try wording()
         try statusOnlyAndPlainFailure()
+        try setupFailures()
         try retry()
         try request()
     }
@@ -64,9 +67,9 @@ enum StoppedReplyStatusSelftest {
             ReplyStatus.failed(NativeChatClient.ClientError.http(400, "too long")), ReplyStatus.failed(NativeChatClient.ClientError.noUsableModels),
         ]
         try require(lines == [NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater, ReplyStatus.keyNotAccepted,
-                              ReplyStatus.noUsageLeft, ReplyStatus.turnedDown, ReplyStatus.turnedDown]
+                              ReplyStatus.noUsageLeft, ReplyStatus.turnedDown, ReplyStatus.unreachable]
                     && lines.allSatisfy { !$0.contains("40") && !$0.lowercased().contains("endpoint") },
-                    "A lost connection reads as such, and a refused key, an empty account or a refused request each say what's wrong, with no code: \(lines)")
+                    "A lost connection reads as such, and a refused key, an empty account, a refused request or a server with no usable model each say what's wrong, with no code: \(lines)")
         let rulesTooLong = "Your saved rules and this request don't fit in this model's context, so nothing was sent."
         let more = [
             ReplyStatus.failed(NativeChatClient.ClientError.server(rulesTooLong)),
@@ -76,15 +79,73 @@ enum StoppedReplyStatusSelftest {
             ReplyStatus.failed(NativeChatClient.ClientError.http(429, "")),
             ReplyStatus.failed(NativeChatClient.ClientError.http(529, "overloaded")),
         ]
-        try require(more == [rulesTooLong, ReplyStatus.noUsageLeft, ReplyStatus.turnedDown,
+        try require(more == [rulesTooLong, ReplyStatus.noUsageLeft, ReplyStatus.noAccess,
                              NativeTaskWorkerFailures.noAnswerTryLater, NativeTaskWorkerFailures.noAnswerTryLater,
                              NativeTaskWorkerFailures.noAnswerTryLater],
-                    "The app's own lines keep their words, a code in the reply body is read like a status, a 403 is a refused request and a timeout is a connection problem: \(more)")
+                    "The app's own lines keep their words, a code in the reply body is read like a status, a 403 is a credential without access and a timeout is a connection problem: \(more)")
         try require(ReplyStatus.chosenStop(ReplyStatus.stoppedAfterAction) && !ReplyStatus.stoppedByPerson(ReplyStatus.stoppedAfterAction),
                     "A stop after an action is still the person's choice, but keeps its warning and Retry")
         var sourced = Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.stopped)
         sourced.sources = [PulseSource(n: 1, title: "Fixture source", url: "https://example.test/a")]
         try require(ReplyStatus.offersRetry(sourced) && !ReplyStatus.statusOnly(sourced), "A reply that had shown its sources counts as started")
+    }
+
+    static func setupFailures() throws {
+        let require = NativeTaskFixture.require
+        let http = { (status: Int, body: String) in ReplyStatus.failed(NativeChatClient.ClientError.http(status, body)) }
+        let streamed = { (message: String, raw: String) in ReplyStatus.failed(NativeChatClient.ClientError.provider(message, raw)) }
+        try require(ReplyStatus.failed(URLError(.notConnectedToInternet)) == ReplyStatus.offline
+                    && ReplyStatus.failed(URLError(.dataNotAllowed)) == ReplyStatus.offline,
+                    "With no network connection a failed reply says the Mac is offline")
+        let unreachable = [URLError.Code.cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .badURL, .unsupportedURL,
+                           .secureConnectionFailed, .serverCertificateUntrusted].map { ReplyStatus.failed(URLError($0)) }
+        try require(unreachable.allSatisfy { $0 == ReplyStatus.unreachable },
+                    "A host that can't be found, a refused connection, an unusable address and a failed secure connection each say the server couldn't be reached: \(unreachable)")
+        let passing = [URLError.Code.networkConnectionLost, .timedOut].map { ReplyStatus.failed(URLError($0)) }
+            + [http(408, ""), http(429, ""), http(500, ""), http(503, "context length"), http(529, "")]
+        try require(passing.allSatisfy { $0 == NativeTaskWorkerFailures.noAnswerTryLater },
+                    "A dropped connection, a timeout, a busy server and a failing server still say to try again in a moment: \(passing)")
+        try require(http(403, "") == ReplyStatus.noAccess && http(403, "{\"error\":{\"message\":\"Forbidden\"}}") == ReplyStatus.noAccess,
+                    "A 403 says the saved credential has no access to the model")
+        let missing = [
+            http(404, "{\"error\":{\"code\":\"model_not_found\",\"message\":\"The model fixture-model does not exist\"}}"),
+            http(404, "{\"error\":{\"message\":\"model 'fixture-model' not found\",\"type\":\"not_found_error\"}}"),
+            http(404, "Model fixture-model not found"),
+        ]
+        try require(missing.allSatisfy { $0 == ReplyStatus.modelGone }, "A 404 that says the model wasn't found says the model isn't available: \(missing)")
+        let wrongPlace = [http(404, ""), http(404, "Not Found"), http(404, "{\"detail\":\"Not Found\"}"), http(404, "<html><body>404 page not found</body></html>")]
+        try require(wrongPlace.allSatisfy { $0 == ReplyStatus.unreachable }, "A 404 that says nothing about a model reads as a wrong address: \(wrongPlace)")
+        let tooLongBodies = [
+            "{\"error\":{\"message\":\"Prompt is too long: 1540031 tokens > 1048576 maximum context length\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"context_length_exceeded\"}}",
+            "{\"error\":{\"code\":400,\"message\":\"the request exceeds the available context size, try increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":40000,\"n_ctx\":32768}}",
+            "{\"error\":{\"message\":\"This model's maximum context length is 32768 tokens.\",\"type\":\"invalid_request_error\",\"code\":\"context_length_exceeded\"}}",
+        ]
+        for body in tooLongBodies {
+            try require(http(400, body) == ReplyStatus.tooLong, "A too-long error that arrives as a status says the conversation is too long: \(body)")
+            try require(streamed("request failed", body) == ReplyStatus.tooLong, "A too-long error inside a streamed reply says the conversation is too long: \(body)")
+        }
+        try require(streamed("This model's maximum context length is 32768 tokens.", "{\"error\":{\"code\":\"context_length_exceeded\"}}") == ReplyStatus.tooLong
+                    && streamed("the request exceeds the available context size", "") == ReplyStatus.tooLong,
+                    "A streamed too-long error is read from its code or from its message")
+        try require(http(400, "{\"error\":{\"message\":\"Unsupported parameter: fixture_option\"}}") == ReplyStatus.turnedDown
+                    && http(400, "too long") == ReplyStatus.turnedDown && http(422, "") == ReplyStatus.turnedDown,
+                    "A refused request that is none of the five keeps its line")
+        try require(http(401, "{\"error\":{\"code\":\"context_length_exceeded\"}}") == ReplyStatus.keyNotAccepted && http(402, "context length") == ReplyStatus.noUsageLeft,
+                    "A refused credential and an empty account keep their lines whatever the body says")
+        try require(streamed("Upstream error", "{\"error\":{\"code\":\"server_error\",\"message\":\"Upstream error\"}}") == NativeTaskWorkerFailures.noAnswerTryLater,
+                    "A streamed error with a word for a code that is none of the five still says to try again in a moment")
+        for line in setupLines {
+            try require(!line.contains(where: \.isNumber) && !line.contains("{") && !line.lowercased().contains("endpoint")
+                        && !line.lowercased().contains("provider") && !line.contains("\u{2014}"),
+                        "A setup failure's line has no code, no error text and no provider or server name: \(line)")
+            let message = Message(role: .assistant, text: "", state: .interrupted, failure: line)
+            try require(ReplyStatus.offersRetry(message) && message.interruptionNote == line && !ReplyStatus.stoppedByPerson(line),
+                        "A setup failure keeps Retry and shows its line as saved: \(line)")
+        }
+        try require(setupLines.filter { $0.lowercased().contains("try again") } == [ReplyStatus.offline],
+                    "Only the offline line says to try again, and it says when")
+        try require([ReplyStatus.unreachable, ReplyStatus.noAccess, ReplyStatus.modelGone].allSatisfy { $0.contains("Settings") },
+                    "A failure whose fix is in Settings says so")
     }
 
     static func retry() throws {

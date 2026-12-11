@@ -55,6 +55,33 @@ enum NativeTransientFailure {
         }
     }
 
+    static let tooLongCodes: Set<String> = ["context_length_exceeded", "exceed_context_size_error", "context_window_exceeded"]
+    static let tooLongPhrases = ["context length", "context size", "context window", "maximum context", "exceeds the context"]
+    static let missingModelCodes: Set<String> = ["model_not_found"]
+    static let missingModelPhrases = ["not found", "does not exist", "doesn't exist", "no such model", "unknown model"]
+
+    static func named(_ detail: String) -> (codes: [String], message: String) {
+        let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ([], text.lowercased())
+        }
+        let error = (object["error"] as? [String: Any]) ?? object
+        let codes = ["code", "type"].compactMap { (error[$0] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() }
+        let message = (error["message"] as? String) ?? (object["error"] as? String) ?? (error["detail"] as? String) ?? ""
+        return (codes, message.lowercased())
+    }
+
+    static func tooLong(_ detail: String) -> Bool {
+        let found = named(detail)
+        return found.codes.contains(where: tooLongCodes.contains) || tooLongPhrases.contains(where: found.message.contains)
+    }
+
+    static func missingModel(_ detail: String) -> Bool {
+        let found = named(detail)
+        if found.codes.contains(where: missingModelCodes.contains) { return true }
+        return found.message.contains("model") && missingModelPhrases.contains(where: found.message.contains)
+    }
+
     static func reasonLine(_ detail: String) -> String {
         var text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         if let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) {

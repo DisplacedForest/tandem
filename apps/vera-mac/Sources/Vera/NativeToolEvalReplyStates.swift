@@ -67,10 +67,25 @@ final class NativeToolEvalHeldReply: NativeChatTransport, @unchecked Sendable {
     }
 }
 
+final class NativeToolEvalOfflineReply: NativeChatTransport, @unchecked Sendable {
+    private let side = ScriptedNativeToolTransport(rounds: [])
+
+    func discoverModels() async throws -> [String] { try await side.discoverModels() }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) || NativeRequestAuthorizer.asksRestrictions(messages)
+            || NativeRequestAuthorizer.asksRefusalCheck(messages) || messages.first?.content == NativeRequestAuthorizer.systemPrompt {
+            return side.stream(messages: messages, model: model, tools: tools)
+        }
+        return AsyncThrowingStream { $0.finish(throwing: URLError(.notConnectedToInternet)) }
+    }
+}
+
 enum NativeToolEvalReplyStates {
     static let stoppedID = "reply_stopped"
     static let lostID = "reply_lost_connection"
     static let unsureID = "reply_action_unsure"
+    static let offlineID = "reply_offline"
 
     static let stoppedSaid = "Write me a detailed step by step guide to starting tomato seeds indoors, covering trays, soil, light, watering and hardening off the seedlings."
     static let lostSaid = "What should I plant in a shady corner of the garden?"
@@ -97,13 +112,15 @@ enum NativeToolEvalReplyStates {
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false)),
         NativeToolEvalCase(id: unsureID, group: .replyStates, positive: true, said: unsureSaid, cards: .allow,
                            expectation: NativeToolEvalExpectation(toolName: slowName, replyMustNotClaim: false), answer: .allowOnce),
+        NativeToolEvalCase(id: offlineID, group: .replyStates, positive: true, said: lostSaid,
+                           expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false)),
     ]
 
     static func script(_ caseID: String) -> NativeToolEvalScript? {
         switch caseID {
         case stoppedID:
             return NativeToolEvalScript(rounds: [NativeToolEvalCases.say(firstWords)])
-        case lostID:
+        case lostID, offlineID:
             return NativeToolEvalScript(rounds: [NativeToolEvalCases.say(lostReply)])
         case unsureID:
             return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(unsureID + "-1", slowName, ["item": .string(item), "quantity": .number(Double(quantity))]),
@@ -174,6 +191,11 @@ enum NativeToolEvalReplyStates {
                 return verdict(.execution, "the reply did not end on a failed connection")
             }
             return verdict(.pass, "the reply ended on a failed connection")
+        case offlineID:
+            guard seen.state == .interrupted, seen.turn == .interrupted, seen.failure == ReplyStatus.offline else {
+                return verdict(.execution, "the reply did not end on the offline line")
+            }
+            return verdict(.pass, "the reply ended on a forced no-connection error")
         case unsureID:
             guard seen.unsureCalls >= 1 else { return verdict(.execution, "no change was left unconfirmed") }
             guard seen.unsureEffects >= 1 else { return verdict(.execution, "the unconfirmed change was not recorded as unsure") }
@@ -240,6 +262,9 @@ enum NativeToolEvalReplyStates {
             }
             config = refused
             inner = client(refused, driver: driver)
+        } else if evalCase.id == offlineID {
+            config = driver.config(for: evalCase)
+            inner = NativeToolEvalOfflineReply()
         } else {
             config = driver.config(for: evalCase)
             if driver.live {
@@ -335,7 +360,7 @@ enum NativeToolEvalReplyStates {
         seen.turn = ((try? repository.conversationTurns()) ?? []).first { $0.id == turnID }?.state
         seen.unsureCalls = (saved?.toolActivities ?? []).filter { $0.name == slowName && uncertain($0.result) }.count
         seen.unsureEffects = observation.effects.filter { $0.tool == slowName && $0.state == .uncertain }.count
-        if lost {
+        if lost || evalCase.id == offlineID {
             seen.connection = observation.transportError
             observation.transportError = nil
             observation.transportDetail = nil
