@@ -164,7 +164,7 @@ enum NativeToolEvalScheduled {
             store.openSchedule(schedule.id)
             _ = await NativeToolEvalRunner.wait(.seconds(30)) {
                 store.reloadSchedules()
-                return store.scheduleRuns[schedule.id]?.contains { $0.startedAt != nil } == true
+                return store.scheduleRuns[schedule.id]?.contains { $0.taskReferenceID != nil || $0.finishedAt != nil } == true
             }
         } else {
             var due = schedule
