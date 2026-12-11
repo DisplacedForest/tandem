@@ -473,6 +473,7 @@ extension ChatStore {
                 ? "{\"error\":\"Canceled by the user\"}"
                 : "{\"error\":\"Stopped before a result was confirmed\"}"
             message.toolActivities[index].progress = nil
+            message.toolActivities[index].until = message.toolActivities[index].until ?? Date()
         }
         var stoppedWork: [UUID] = []
         do {

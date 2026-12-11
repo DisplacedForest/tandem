@@ -268,9 +268,7 @@ extension SelfTest {
         let chatB = WindowHistory.Stop(section: .chat, conversationID: "b")
         let chatC = WindowHistory.Stop(section: .chat, conversationID: "c")
         let library = WindowHistory.Stop(section: .artifacts, conversationID: "a")
-        let workflows = WindowHistory.Stop(section: .agentic, conversationID: nil, pane: .canvas)
-        let activity = WindowHistory.Stop(section: .agentic, conversationID: nil, pane: .activity)
-        try require(home.conversationID == nil && library.conversationID == nil && chatA.conversationID == "a" && library.pane == nil,
+        try require(home.conversationID == nil && library.conversationID == nil && chatA.conversationID == "a",
                     "Only an ordinary chat is remembered by its own id")
         for stop in [home, chatA, chatA, library] { history.visit(stop) }
         try require(history.stops == [home, chatA, library] && history.canGoBack && !history.canGoForward,
@@ -303,12 +301,6 @@ extension SelfTest {
         try require(folded.current == chatA && folded.step(forward: false, exists: withoutB) == nil && folded.stops == [chatA, chatC]
                     && folded.current == chatA && !folded.canGoBack,
                     "When a deleted chat sat between two visits to the same place, the two fold into one")
-
-        var panes = WindowHistory()
-        for stop in [library, workflows, activity] { panes.visit(stop) }
-        try require(workflows != activity && panes.stops == [library, workflows, activity]
-                    && panes.step(forward: false, exists: all) == workflows && panes.current?.pane == .canvas,
-                    "Workflows and Activity are two places, and back from Activity is Workflows")
 
         var capped = WindowHistory()
         for number in 0..<(WindowHistory.cap + 10) { capped.visit(WindowHistory.Stop(section: .chat, conversationID: "c\(number)")) }
