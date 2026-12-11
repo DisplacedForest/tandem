@@ -405,9 +405,10 @@ enum ServiceConditionPickSelftest {
     static func scheduled() async throws {
         let (manager, connection, server) = try await ServiceRulesSelftest.service(permissions: NativeMCPStandingPermission())
         let id = server.toolID("set_widget")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .act]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, "{\"category\":\"beacon\",\"label\":\"Porch\"}")
+                ? NativeCompanionScriptedModel.call(offered, "{\"category\":\"beacon\",\"label\":\"Porch\"}")
                 : NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
@@ -438,7 +439,7 @@ enum ServiceConditionPickSelftest {
             let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
             let id = server.toolID("post_update")
             let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
-            let transport = ServiceConditionTransport(toolID: id, arguments: arguments)
+            let transport = ServiceConditionTransport(toolID: manager.authority.offeredName(id), arguments: arguments)
             let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: try LocalChatRepository(inMemory: true),
                                   nativeEnabledToolIDs: [id], nativeMCP: manager, artifactPersistenceEnabled: false)
             await store.connect()
@@ -495,9 +496,10 @@ enum ServiceConditionPickSelftest {
         func harness() async throws -> (NativeCompanionHarness, NativeMCPChangesConnection, String, String) {
             let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
             let id = server.toolID("post_update")
+            let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
             var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
                 NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                    ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
+                    ? NativeCompanionScriptedModel.call(offered, "{\"name\":\"Porch light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
             }
             let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
             let thread = harness.thread
@@ -595,9 +597,10 @@ enum ServiceConditionPickSelftest {
         let saves = ServiceConditionSaves()
         let (manager, connection, server) = try await NativeMCPChangesSelftest.connected([tool()], reads: [], acts: ["post_update"])
         let id = server.toolID("post_update")
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, "{\"name\":\"Porch light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
+                ? NativeCompanionScriptedModel.call(offered, "{\"name\":\"Porch light\",\"domain\":\"light\"}") : NativeCompanionScriptedModel.text("Finished.")
         }
         let tools = manager.authority.definitions(scope: IntegrationsText.ownWorkScope)
         let thread = harness.thread

@@ -389,6 +389,16 @@ enum SelfTest {
             catch { print("ASKED REQUEST SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_TOOL_NAMES_SELFTEST"] == "1" {
+            do { try await NativeToolNamesSelftest.run(); print("TOOL NAMES SELFTEST OK") }
+            catch { print("TOOL NAMES SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
+        if ProcessInfo.processInfo.environment["TANDEM_CHAT_COMPACTION_SELFTEST"] == "1" {
+            do { try await NativeChatCompactionSelftest.run(); print("CHAT COMPACTION SELFTEST OK") }
+            catch { print("CHAT COMPACTION SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
             do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); try await OrdinaryReplyWordsSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
@@ -597,6 +607,7 @@ enum SelfTest {
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
+        do { try await NativeChatCompactionSelftest.run() } catch { print("SELFTEST ERROR: chat compaction \(error)"); exit(1) }
         do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await ReplyMatchesWhatRanSelftest.run() } catch { print("SELFTEST ERROR: replies match what ran \(error)"); exit(1) }
@@ -625,6 +636,7 @@ enum SelfTest {
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }
         do { try await runNativeToolExtension() } catch { print("SELFTEST ERROR: native tool extension \(error)"); exit(1) }
         do { try await runNativeToolRepair() } catch { print("SELFTEST ERROR: native tool repair \(error)"); exit(1) }
+        do { try await NativeToolNamesSelftest.run() } catch { print("SELFTEST ERROR: connected tool names \(error)"); exit(1) }
         do { try await runNativeRequestShape() } catch { print("SELFTEST ERROR: request shape \(error)"); exit(1) }
         do { try await runModelSettingsCopy() } catch { print("SELFTEST ERROR: model settings copy \(error)"); exit(1) }
         await runNativeImageTools()
@@ -5402,7 +5414,7 @@ enum SelfTestGroup {
     }
 
     static let dispatchKeys: Set<String> = [
-        "\"TANDEM_DSH_SELFTEST\"", "\"TANDEM_ASKED_REQUEST_SELFTEST\"", "OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
+        "\"TANDEM_DSH_SELFTEST\"", "\"TANDEM_ASKED_REQUEST_SELFTEST\"", "\"TANDEM_TOOL_NAMES_SELFTEST\"","OwnSettingsSelftest.probeSetting", "\"VERA_OWN_SETTINGS_SELFTEST\"",
         "\"VERA_ATTENTION_SELFTEST\"", "\"VERA_ASKED_WORK_SELFTEST\"", "\"VERA_TALK_CONTROL_SELFTEST\"",
         "\"VERA_RULES_WORDING_SELFTEST\"", "\"VERA_OUTPUT_CHECK_SELFTEST\"", "\"VERA_COMPANION_CLAIMS_SELFTEST\"", "\"VERA_HUNG_GENERATION_SELFTEST\"", "\"VERA_RULE_ASK_SELFTEST\"", "\"VERA_COMPANION_WORK_ASIDE_SELFTEST\"",
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
@@ -5410,6 +5422,7 @@ enum SelfTestGroup {
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
+        "\"TANDEM_CHAT_COMPACTION_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {

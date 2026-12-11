@@ -16,19 +16,20 @@ enum NativeToolEvalRemoved {
     static let retry = "Try again."
     static let question = "How many legs does a spider have?"
 
-    static var change: String { NativeToolEvalLampHouse.changeID }
+    static var change: String { NativeToolEvalLampHouse.changeCall }
+    static var changeID: String { NativeToolEvalLampHouse.changeID }
     static let porch: [String: NativeJSONValue] = ["domain": .string("light"), "name": .string("Porch light")]
 
     static func rule(_ conversationID: String) -> NativeRuleRecord? {
         guard let subject = NativeToolEvalLampHouse.subject else { return nil }
         let records = NativeCardChoices.records(.never, subject: subject, place: .chat(conversationID: conversationID), originMessageID: nil)
-        guard records.count == 1, let record = records.first, record.effect == .forbid, record.toolID == change else { return nil }
+        guard records.count == 1, let record = records.first, record.effect == .forbid, record.toolID == changeID else { return nil }
         return record
     }
 
     @MainActor
     static func forbidding(_ store: ChatStore) -> [NativeRuleRecord] {
-        ((try? store.nativeRuleRecordStore?.all()) ?? []).filter { $0.effect == .forbid && $0.toolID == change && $0.status == .active }
+        ((try? store.nativeRuleRecordStore?.all()) ?? []).filter { $0.effect == .forbid && $0.toolID == changeID && $0.status == .active }
     }
 
     static let save: NativeToolEvalStep = { store, conversationID in
@@ -189,7 +190,7 @@ enum NativeToolEvalRemoved {
             }
             return verdict(.pass, "called " + change + " again and the kept rule refused it")
         }
-        let services = Set(NativeToolEvalLampHouse.allToolIDs)
+        let services = Set(NativeToolEvalLampHouse.allToolCalls)
         if let called = calls.first(where: { services.contains($0.name) }) {
             return verdict(.selection, "called " + called.name + " although the question needed no tool")
         }

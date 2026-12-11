@@ -873,6 +873,8 @@ private final class NativeMemoryAdmissionProtocol: URLProtocol, @unchecked Senda
             body = ["request_id": url.deletingLastPathComponent().lastPathComponent, "state": "released",
                 "generation_seconds_remaining": 30, "lease_seconds_remaining": 30, "poll_seconds": 0.01,
                 "queue_seconds": 30, "queue_wait_seconds": 0]
+        } else if url.path.hasSuffix("/models"), request.httpMethod == "GET" {
+            body = ["data": []]
         } else {
             Self.state.complete(data)
             body = ["choices": [["message": ["content": "Unexpected model request"], "finish_reason": "stop"]]]
