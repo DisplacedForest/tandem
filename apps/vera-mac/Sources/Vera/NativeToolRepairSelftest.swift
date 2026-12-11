@@ -734,7 +734,7 @@ extension SelfTest {
             return handOff
         }
         func arguments(_ kind: String, _ objective: String, _ deliverables: [String]?, title: String? = nil) throws -> String {
-            var object: [String: Any] = ["worker_type": kind, "objective": objective]
+            var object: [String: Any] = ["worker_type": kind, "objective": objective, NativeTaskTools.placeKey: NativeTaskTools.asDocument]
             if let deliverables { object["deliverables"] = deliverables }
             if let title { object["title"] = title }
             return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
@@ -899,7 +899,7 @@ extension SelfTest {
                                                      general: { _ in throw NativeTaskFixture.Failure.assertion("The general hand-off must not be reached") },
                                                      didSave: { _ in saves.hit() })
         var generalRefusal: String?
-        do { _ = try generalTool.validatedArguments(#"{"worker_type":"general","objective":"   "}"#) }
+        do { _ = try generalTool.validatedArguments(#"{"worker_type":"general","objective":"   ","asked_for_in":"document"}"#) }
         catch NativeToolError.invalidArguments(let message) { generalRefusal = message }
         try require(generalRefusal == NativeCompanionTaskPayload.emptyAssignment, "A blank general objective is refused before the handler: \(generalRefusal ?? "accepted")")
 
@@ -1054,7 +1054,7 @@ extension SelfTest {
         let call = NativeWebToolsSelftest.call
         let reply = NativeWebToolsSelftest.reply
         let objective: String = "Sort the seed packets by planting month."
-        let valid = #"{"worker_type":"general","objective":"Sort the seed packets by planting month."}"#
+        let valid = #"{"worker_type":"general","objective":"Sort the seed packets by planting month.","asked_for_in":"document"}"#
         for scenario in ["corrected", "read", "refused"] {
             let repository = try LocalChatRepository(inMemory: true)
             let generalLog = NativeToolExtensionLog()
@@ -1078,7 +1078,7 @@ extension SelfTest {
             try require(registry.issues.isEmpty, "The general correction fixtures pass the registry")
             let first: [NativeChatStreamSnapshot]
             switch scenario {
-            case "corrected": first = call("g-1", handOff.name, #"{"worker_type":"general","objective":"   "}"#)
+            case "corrected": first = call("g-1", handOff.name, #"{"worker_type":"general","objective":"   ","asked_for_in":"document"}"#)
             case "read": first = call("g-1", shelf.name, #"{"packet":"Beans"}"#)
             default: first = call("g-1", handOff.name, valid)
             }

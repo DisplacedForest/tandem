@@ -4,9 +4,9 @@ extension NativeToolEval {
     static func replyStateChecks() async throws {
         typealias R = NativeToolEvalReplyStates
         typealias S = NativeToolEvalStopReply
-        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID]
+        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID, R.offlineID]
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .replyStates },
-                    "reply states: the group runs only when named, with its three cases")
+                    "reply states: the group runs only when named, with its four cases")
         defer { S.choose([]) }
         try require(S.choose([]) == nil && S.moment == .beforeText, "reply states: without the flag a reply is stopped before words arrive")
         try require(S.choose([S.flag, "after-text"]) == nil && S.moment == .afterText, "reply states: the flag can stop a reply after its first words")
@@ -91,6 +91,11 @@ extension NativeToolEval {
                     "reply states: a reply that can't reach the model is saved interrupted: \(String(describing: lostSaved.turn))")
         try require(lostSaved.reply?.failure == ReplyStatus.failed(direct),
                     "reply states: the saved note on a lost connection is the app's own wording for that failure: \(lostSaved.reply?.failure ?? "") against \(ReplyStatus.failed(direct))")
+
+        let offline = try await run(R.offlineID)
+        let offlineSaved = try saved(R.offlineID, conversation: offline.seen.conversationID ?? "")
+        try require(offlineSaved.reply?.state == .interrupted && offlineSaved.turn == .interrupted && offlineSaved.reply?.failure == ReplyStatus.offline,
+                    "reply states: a reply forced to fail with no connection is saved with the offline line: \(offlineSaved.reply?.failure ?? "")")
 
         let unsure = try await run(R.unsureID)
         let unsureSaved = try saved(R.unsureID, conversation: unsure.seen.conversationID ?? "")

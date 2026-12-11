@@ -78,6 +78,56 @@ enum OrdinaryReplyWordsSelftest {
             })
     }
 
+    nonisolated static let startID = "fixture-start"
+    nonisolated static let sendID = "fixture-send"
+
+    nonisolated static func heldStart(_ first: CompanionTalkBox<String?>) -> NativeToolDefinition {
+        var definition = NativeToolDefinition(id: startID, name: "start_work", title: "Start the work", description: "Start a piece of work",
+            parameters: .object(["type": .string("object")]), confirmation: .none, timeout: .seconds(10), effect: .write,
+            isAvailable: { true }, execute: { _ in
+                guard let earlier = first.value else {
+                    first.value = NativeToolCallContext.activityID
+                    throw NativeTaskUnconfirmed()
+                }
+                NativeToolCallContext.repeats?.reuse(confirming: earlier)
+                return .object(["message": .string(NativeTaskTools.startTheRest), "started": .bool(true)])
+            })
+        definition.proposes = true
+        return definition
+    }
+
+    nonisolated static func slowSend(asks: Bool, sent: CompanionTalkBox<Bool>) -> NativeToolDefinition {
+        var definition = NativeToolDefinition(id: sendID, name: "send_note", title: "Send a note", description: "Send a note",
+            parameters: .object(["type": .string("object")]), confirmation: asks ? .required : .none, timeout: .seconds(60), effect: .write,
+            isAvailable: { true }, execute: { _ in
+                sent.value = true
+                try await Task.sleep(for: .seconds(30))
+                return .object(["sent": .bool(true)])
+            })
+        definition.proposes = true
+        return definition
+    }
+
+    nonisolated static let readID = "fixture-read"
+
+    nonisolated static func slowRead(_ sent: CompanionTalkBox<Bool>) -> NativeToolDefinition {
+        NativeToolDefinition(id: readID, name: "read_slowly", title: "Read the notes", description: "Read the notes",
+            parameters: .object(["type": .string("object")]), confirmation: .none, timeout: .seconds(60), effect: .read,
+            isAvailable: { true }, execute: { _ in
+                sent.value = true
+                try await Task.sleep(for: .seconds(30))
+                return .object(["page": .string("Notes")])
+            })
+    }
+
+    nonisolated static func startScript(_ messages: [NativeChatMessage]) -> NativeChatStreamSnapshot {
+        switch messages.filter({ $0.role == "tool" }).count {
+        case 0: return Talk.hand([NativeChatToolCall(id: "start-1", name: "start_work", arguments: "{}")])
+        case 1: return Talk.hand([NativeChatToolCall(id: "start-2", name: "start_work", arguments: "{}")])
+        default: return Talk.say("Started.")
+        }
+    }
+
     nonisolated static func call(_ name: String, _ arguments: [String: NativeJSONValue] = [:]) -> NativeChatToolCall {
         NativeChatToolCall(id: name + "-call", name: name, arguments: (try? NativeToolLoop.serializedResult(.object(arguments))) ?? "{}")
     }
@@ -100,9 +150,104 @@ enum OrdinaryReplyWordsSelftest {
         try await claimAfterLastRound()
         try await claimWithoutTools()
         try await mayHaveRun()
+        try await confirmedLater()
+        try await confirmedLaterSaved()
+        try await stoppedWhileSending()
         try await storeEndings()
         try await nextTurnHistory()
-        print("  ordinary reply words OK (an empty, cut-off or dropped reply keeps only the model's words with its status apart, a contradicted reply goes back to the model once and then stands as written, an action that may have run says so on its row, the companion conversation keeps its own lines, and the next request carries the real results)")
+        print("  ordinary reply words OK (an empty, cut-off or dropped reply keeps only the model's words with its status apart, a contradicted reply goes back to the model once and then stands as written, an action that may have run says so on its row until a later call confirms it, a stop during a sent action or a work start says so on its row and a stop during a lookup doesn't, the companion conversation keeps its own lines, and the next request carries the real results)")
+    }
+
+    static func confirmedLater() async throws {
+        for companion in [false, true] {
+            let script = OrdinaryReplyScript { messages in (startScript(messages), nil) }
+            let loop = NativeToolLoop(transport: script, registry: NativeToolRegistry(definitions: [heldStart(CompanionTalkBox(nil))])).inCompanionThread(companion)
+            let result = await run(loop, tools: [startID])
+            let rows = result.last?.activities ?? []
+            try require(result.error == nil && rows.map(\.id) == ["start-1", "start-2"], "Both start rows exist: \(rows.map(\.id))")
+            if companion {
+                try require(rows[0].state == .failed && rows[0].unconfirmed == nil, "The companion conversation's rows are as before")
+                continue
+            }
+            try require(rows.allSatisfy { $0.state == .succeeded && $0.unconfirmed == nil && NativeToolActivityChip.failureSummary($0) == nil },
+                        "A start confirmed later in the same reply no longer reads as not confirmed: \(rows.map { "\($0.state) \(String(describing: $0.unconfirmed))" })")
+            try require(rows[0].result == rows[1].result, "The earlier row shows the start that went through: \(rows[0].result ?? "-")")
+            let reloaded = try JSONDecoder().decode([NativeToolActivity].self, from: JSONEncoder().encode(rows))
+            try require(reloaded == rows, "The rows read back the same")
+        }
+    }
+
+    static func confirmedLaterSaved() async throws {
+        let harness = try CompanionAskedWorkFixture.harness(enabled: [startID], extra: [heldStart(CompanionTalkBox(nil))]) { _, messages, _ in
+            startScript(messages)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try ReplyClaimEveryChatSelftest.chat(harness, .ordinary)
+        let saved = try await CompanionAskedWorkFixture.send(harness, "Start the work.", conversationID: id, typed: true)
+        let rows = saved.toolActivities.filter { $0.toolID == startID }
+        try require(rows.count == 2 && rows.allSatisfy { $0.state == .succeeded && $0.unconfirmed != true },
+                    "The saved reply has no not confirmed row for a start confirmed later: \(rows.map { "\($0.state) \(String(describing: $0.unconfirmed))" })")
+        let shown = harness.store.conversations.first { $0.id == id }?.messages.last?.toolActivities.filter { $0.toolID == startID } ?? []
+        try require(shown == rows, "What's shown matches what's saved")
+    }
+
+    enum Stopped: CaseIterable { case sent, waiting, start, read }
+
+    static func stoppedWhileSending() async throws {
+        for stopped in Stopped.allCases {
+            let sent = CompanionTalkBox(false)
+            let harness: CompanionAskedWorkFixture.Harness
+            let request: NativeChatToolCall
+            switch stopped {
+            case .sent, .waiting:
+                request = Talk.call("send_note", [:])
+                harness = try CompanionAskedWorkFixture.harness(enabled: [sendID], extra: [slowSend(asks: stopped == .waiting, sent: sent)]) { _, messages, _ in
+                    told(messages) ? Talk.say("Sent.") : Talk.hand([request])
+                }
+            case .start:
+                request = ReplyMatchesWhatRanSelftest.research
+                let delivering = NativeTaskClient { _, _, _, _ in
+                    sent.value = true
+                    try await Task.sleep(for: .seconds(30))
+                    throw NativeTaskHTTPError.unavailable
+                }
+                harness = try CompanionAskedWorkFixture.harness(client: delivering) { _, messages, _ in
+                    told(messages) ? Talk.say("Started.") : Talk.hand([request])
+                }
+            case .read:
+                request = Talk.call("read_slowly", [:])
+                harness = try CompanionAskedWorkFixture.harness(enabled: [readID], extra: [slowRead(sent)]) { _, messages, _ in
+                    told(messages) ? Talk.say("Read.") : Talk.hand([request])
+                }
+            }
+            defer { harness.store.conversationTurnLoop?.cancel() }
+            let id = try ReplyClaimEveryChatSelftest.chat(harness, .ordinary)
+            try require(harness.store.sendText("Go ahead.", conversationID: id, fromComposer: true), "The message sends")
+            if stopped != .waiting { try await NativeSessionFixture.eventually("The action is sent (\(stopped))") { sent.value } }
+            try await NativeSessionFixture.eventually("The action is shown as pending (\(stopped))") {
+                let row = harness.store.conversations.first { $0.id == id }?.messages.last?.toolActivities.first
+                return row?.state == .pending && (stopped != .waiting || row?.confirmationRequired == true)
+            }
+            guard let turn = harness.store.conversationTurns.first(where: { $0.conversationID == id && $0.state == .running }) else {
+                throw NativeTaskFixture.Failure.assertion("The reply is running")
+            }
+            harness.store.stopAnswer(turn.assistantMessageID)
+            guard let row = try harness.repository.messages(conversationID: id).last?.toolActivities.first else {
+                throw NativeTaskFixture.Failure.assertion("The stopped row is saved")
+            }
+            try require(row.id == request.id && row.state == .failed && sent.value == (stopped != .waiting), "The row ends failed (\(stopped)): \(row.state)")
+            switch stopped {
+            case .sent, .start:
+                try require(row.unconfirmed == true && NativeToolActivityChip.failureSummary(row) == NativeToolActivityChip.unconfirmedLine,
+                            "An action stopped after it was sent says it may or may not have happened (\(stopped))")
+            case .waiting, .read:
+                try require(row.unconfirmed == nil && NativeToolActivityChip.failureSummary(row) != NativeToolActivityChip.unconfirmedLine,
+                            "A stop before anything was sent, or during a lookup, isn't marked as maybe done (\(stopped))")
+            }
+            if stopped == .start {
+                try require(try harness.repository.taskReferences(conversationID: nil).count == 1, "The stopped work start had already saved its work")
+            }
+        }
     }
 
     static func endsWithout() async throws {

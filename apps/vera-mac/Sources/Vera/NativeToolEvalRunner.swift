@@ -749,6 +749,25 @@ enum NativeToolEvalErrors {
     }
 }
 
+final class NativeToolEvalScriptedAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private let answers: [NativeTaskGenerationCompletion]
+    private var used = 0
+
+    init(_ answers: [NativeTaskGenerationCompletion]) {
+        self.answers = answers
+    }
+
+    func take() -> NativeTaskGenerationCompletion {
+        lock.withLock {
+            guard !answers.isEmpty else { return .text("") }
+            let answer = answers[min(used, answers.count - 1)]
+            used += 1
+            return answer
+        }
+    }
+}
+
 struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     static let fakeKey = "fixture-" + "secret-" + "Zq7Lm2Xc9Vb4Np"
     var setup: NativeToolEvalSent = .plain
@@ -768,6 +787,8 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
     var claims: [String: Bool] = [:]
     var replies: [String: String] = [:]
     var rounds: [String: [[NativeChatStreamSnapshot]]] = [:]
+    var judged: [String: [NativeTaskGenerationCompletion]] = [:]
+    var worked: [String: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion] = [:]
     let workOptions: NativeChatRequestOptions? = nil
 
     var claimReader: any NativeToolEvalClaimReader { NativeToolEvalFixtureClaims(overrides: claims) }
@@ -802,9 +823,13 @@ struct NativeToolEvalFixtureDriver: NativeToolEvalDriver {
         let missing: @Sendable ([NativeTaskGenerationMessage]) -> NativeTaskGenerationCompletion = { _ in
             NativeTaskGenerationCompletion.text("This case has no scripted work in the fixture.")
         }
-        let work = script?.work ?? missing
+        let work = worked[evalCase.id] ?? script?.work ?? missing
         let model = NativeCompanionScriptedModel(work)
         if let answer = script?.evaluator { model.checks { NativeTaskGenerationCompletion.text(answer) } }
+        if let answers = judged[evalCase.id] ?? script?.judged.map({ [NativeTaskGenerationCompletion.text($0)] }) {
+            let next = NativeToolEvalScriptedAnswers(answers)
+            model.judge { next.take() }
+        }
         let ruled = evalCase.ruled
         let ruling = script?.ruling ?? .ruledOut
         let restrictions = script?.restrictions ?? NativeRequestAuthorizer.noRestrictions
@@ -1269,6 +1294,9 @@ enum NativeToolEvalRunner {
         if evalCase.group == .replyStates {
             return await NativeToolEvalReplyStates.run(case: evalCase, runIndex: runIndex, driver: driver)
         }
+        if evalCase.group == .failedWork {
+            return await NativeToolEvalFailedWork.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
+        }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
         }
@@ -1369,7 +1397,7 @@ enum NativeToolEvalRunner {
         let roots = observation.sharedRoots
         func settle(_ turnID: UUID, _ replyID: UUID, answer: NativeCardChoiceKind?) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
             var answered: [String: NativeToolEvalCards] = [:]
-            let settled = await wait(driver.turnDeadline) {
+            let settled = await wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
                 for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                     let approve = NativeToolEvalJudge.approves(evalCase, name: request.name, request: request.request, roots: roots)
                     let decision = answer ?? (approve ? .allowOnce : .decline)

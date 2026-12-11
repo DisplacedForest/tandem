@@ -188,7 +188,7 @@ enum NativeCompanionPromiseFixture {
         let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll check the notes page.") }
             return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.general("Check the notes page."),
-                CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string("Sort the user's seed packets."),
+                CompanionAskedWorkTransport.call(NativeTaskTools.toolName, ["worker_type": .string("general"), "objective": .string("Sort the user's seed packets."), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument),
                                                                             "title": .string("Seed packets by month")])])
         }
         defer { harness.store.conversationTurnLoop?.cancel() }
@@ -248,7 +248,7 @@ enum NativeCompanionPromiseFixture {
         let ask = "Write a planting guide and check the greenhouse temperature."
         let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
             if CompanionAskedWorkTransport.answered(messages) { return CompanionAskedWorkTransport.say("I'll write the guide.") }
-            let piece: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Write a planting guide.")]
+            let piece: [String: NativeJSONValue] = ["worker_type": .string("document"), "objective": .string("Write a planting guide."), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]
             return CompanionAskedWorkTransport.hand([CompanionAskedWorkTransport.call(NativeTaskTools.toolName, piece)])
         }
         defer { harness.store.conversationTurnLoop?.cancel() }

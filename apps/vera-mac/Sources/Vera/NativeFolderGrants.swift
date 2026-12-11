@@ -387,6 +387,7 @@ enum NativeToolCallContext {
     @TaskLocal static var sameToolOrdinal: Int?
     @TaskLocal static var replyCallOrdinal: Int?
     @TaskLocal static var instructionHolder: String?
+    @TaskLocal static var repeats: NativeToolRepeatSink?
 
     static func effectStarts() {
         boundary?.mark()
@@ -541,5 +542,21 @@ enum NativeLineDiff {
         if added > 0 { parts.append("+\(added)") }
         if removed > 0 { parts.append("-\(removed)") }
         return parts.isEmpty ? "No line changes" : parts.joined(separator: " ")
+    }
+}
+
+final class NativeToolRepeatSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reusedValue = false
+    private var confirmedValue: [String] = []
+
+    var reused: Bool { lock.withLock { reusedValue } }
+    var confirmed: [String] { lock.withLock { confirmedValue } }
+
+    func reuse(confirming earlier: String?) {
+        lock.withLock {
+            reusedValue = true
+            if let earlier { confirmedValue.append(earlier) }
+        }
     }
 }

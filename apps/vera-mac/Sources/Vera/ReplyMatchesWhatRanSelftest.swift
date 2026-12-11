@@ -15,7 +15,7 @@ enum ReplyMatchesWhatRanSelftest {
 
     nonisolated static func off(_ device: String) -> NativeChatToolCall { Talk.call("switch_off", ["device": .string(device)]) }
 
-    nonisolated static let research = Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Porch lights")])
+    nonisolated static let research = Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Porch lights"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
 
     nonisolated static func line(_ place: Place) -> String { "Not run: " + NativeToolLoop.escapedEvidence(NativeTaskTools.title) + "." }
 

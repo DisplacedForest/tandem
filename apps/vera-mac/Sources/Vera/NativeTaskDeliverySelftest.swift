@@ -937,6 +937,30 @@ enum NativeTaskDeliverySelftest {
         let answer = try repository.deliverTaskMessages(id: long.reference.id).first?.message
         try require(answer?.text.contains("## Winter Garden") == true && !hasDocument(answer) && answer?.delivery?.document == false,
                     "A long companion answer with headings is a message, not a document")
+        let payload = try NativeCompanionTaskPayload(assignment: "Write a history of lighthouses", mode: "manual")
+        let placed = payload.answeringInReply()
+        let wire = String(decoding: try JSONEncoder().encode(placed), as: UTF8.self)
+        let plainWire = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        let read = try JSONDecoder().decode(NativeCompanionTaskPayload.self, from: Data(wire.utf8))
+        let titled = try NativeResearchTaskRequest(dot: payload, title: "Lighthouses, here").answeredInReply()
+        try require(wire.contains("\"in_reply\":true") && read.inReply && !plainWire.contains("in_reply") && !payload.inReply
+                    && titled.dot?.inReply == true && titled.title == "Lighthouses, here",
+                    "Where the person asked for the result is saved with the started work and read back, and is absent unless they asked for it in the reply")
+        let essay = "# A history of lighthouses\n\n" + String(repeating: "Fire on a headland came first. ", count: 120) + "\n\n## The lamp\n\nThen glass."
+        let asked = try work(repository, workerType: "companion", conversationID: long.conversationID, request: try NativeResearchTaskRequest(dot: placed))
+        let step = try NativeCompanionWorker.report(NativeCompanionCheckpoint(), assignment: placed.assignment, text: essay, keep: true, inReply: true)
+        guard let stepData = step.result, let stepResult = try JSONSerialization.jsonObject(with: stepData) as? [String: Any] else {
+            throw NativeTaskFixture.Failure.assertion("The report is saved")
+        }
+        let finished = try snapshot(asked.reference, remote: asked.remote, state: "completed", result: stepResult)
+        _ = try save(repository, asked, finished)
+        let inChat = try repository.deliverTaskMessages(id: asked.reference.id).first?.message
+        try require(stepResult["shape"] as? String == NativeCompanionShape.answer && stepResult["keep"] as? Bool == false
+                    && inChat?.text.contains("Then glass.") == true && !hasDocument(inChat) && inChat?.delivery?.document == false
+                    && inChat?.displayBlocks.isEmpty == true
+                    && NativeTaskDelivery.workTitle(asked.reference, snapshot: finished) != "A history of lighthouses"
+                    && inChat?.delivery?.title != "A history of lighthouses",
+                    "A long, headed piece asked for in the reply arrives whole as a message: no document, nothing for the Library, and no title taken from its heading")
         let kept = try work(repository, workerType: "companion", conversationID: long.conversationID)
         _ = try save(repository, kept, try companionResult(kept, report: "# Reading plan\n\nWeek one: Bates Hall.", keep: true))
         let document = try repository.deliverTaskMessages(id: kept.reference.id).first?.message

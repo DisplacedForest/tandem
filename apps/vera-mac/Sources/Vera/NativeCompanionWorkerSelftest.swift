@@ -225,9 +225,11 @@ struct NativeCompanionHarness {
         return [status, water, weeds]
     }
 
-    func create(_ assignment: String = "Water the north bed", mode: String = "manual", scheduleID: String? = nil, said: String? = nil) throws -> String {
+    func create(_ assignment: String = "Water the north bed", mode: String = "manual", scheduleID: String? = nil, said: String? = nil,
+                inReply: Bool = false) throws -> String {
         try requireSavedAllows()
-        let dot = try NativeCompanionTaskPayload(assignment: assignment, mode: mode, scheduleID: scheduleID, said: said)
+        let plain = try NativeCompanionTaskPayload(assignment: assignment, mode: mode, scheduleID: scheduleID, said: said)
+        let dot = inReply ? plain.answeringInReply() : plain
         let payload = NativeResearchTaskPayload(request: try NativeResearchTaskRequest(dot: dot))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -399,10 +401,10 @@ extension SelfTest {
     private static func companionClassification() async throws {
         let require = NativeTaskFixture.require
         func run(_ assignment: String, text: String, classifier: (@Sendable () throws -> NativeTaskGenerationCompletion)?,
-                 keep: Bool? = nil) async throws -> (shape: String?, calls: [String], checkpoint: NativeCompanionCheckpoint) {
+                 keep: Bool? = nil, inReply: Bool = false) async throws -> (shape: String?, calls: [String], checkpoint: NativeCompanionCheckpoint) {
             let harness = try NativeCompanionHarness(rules: [:], script: NativeCompanionScriptedModel.looked(text))
             if let classifier { harness.model.classifier(classifier) }
-            let id = try harness.create(assignment)
+            let id = try harness.create(assignment, inReply: inReply)
             if let keep {
                 let claimed = try harness.store.claim(workerTypes: ["companion"])!
                 var saved = NativeCompanionCheckpoint()
@@ -431,6 +433,13 @@ extension SelfTest {
         let structured = try await run("What's in the garden?", text: "# Beds\n\nThree.") { .text("{\"keep\": false}") }
         let long = try await run("What's in the garden?", text: String(repeating: "beds ", count: 400)) { .text("{\"keep\": false}") }
         try require(structured.shape == "document" && long.shape == "document", "Long or structured replies become documents regardless")
+        let essay = "# Lighthouses\n\n" + String(repeating: "beds ", count: 400)
+        let here = try await run("Write a history of lighthouses", text: essay, classifier: { .text("{\"keep\": true}") }, inReply: true)
+        try require(here.shape == "answer" && here.calls.isEmpty && here.checkpoint.keep == false,
+                    "A long, headed result the person asked for in the reply is an answer, and nothing is asked about keeping it")
+        let settled = try await run("Write a history of lighthouses", text: essay, classifier: { .text("{\"keep\": true}") }, keep: true, inReply: true)
+        try require(settled.shape == "answer" && settled.calls.isEmpty && settled.checkpoint.keep == false,
+                    "An earlier decision to keep it gives way to where the person asked for it")
     }
 
     private static func companionProactiveRefusesWrites() async throws {
