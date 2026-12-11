@@ -28,6 +28,7 @@ final class NativeSchedulerFireLog: @unchecked Sendable {
     private(set) var fired: [(schedule: String, scheduledFor: Date)] = []
     private(set) var origins: [NativeRunOrigin?] = []
     private(set) var manual: [Bool] = []
+    private(set) var opening: [Bool] = []
     var result: NativeScheduleFireResult = .started(taskReferenceID: "reference-1")
     var status: NativeScheduleTaskStatus = .active
     var overrides: [String: NativeScheduleTaskStatus] = [:]
@@ -38,6 +39,7 @@ final class NativeSchedulerFireLog: @unchecked Sendable {
         fired.append((schedule.id, run.scheduledFor))
         origins.append(Self.origin(schedule))
         manual.append(run.manual)
+        opening.append(run.opening)
         return result
     }
 
@@ -189,6 +191,7 @@ extension SelfTest {
         try require(log.count == 2 && pausedRuns.count == 4, "A disabled schedule never fires and keeps its history")
         try require(await scheduler.runNow(schedule.id) != nil && log.count == 3, "Run now fires a paused schedule on request")
         try require(log.manual == [false, false, true], "Only the run started from Run now is manual: \(log.manual)")
+        try require(log.opening == [false, false, false], "Run now isn't the opening run: \(log.opening)")
         try require(log.origins.count == 3 && log.origins.allSatisfy { $0?.scheduleID == schedule.id && $0?.unattended == true },
                     "A timed run and Run now both start work that carries the schedule and is held to read-only")
         for worker in ["research", "document", "companion"] {

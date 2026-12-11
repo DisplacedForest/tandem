@@ -40,11 +40,11 @@ struct SettingsView: View {
 
 extension SettingsTab {
     static func visible(serverConnected: Bool) -> [SettingsTab] {
-        allCases.filter { serverConnected || !($0 == .knowledge || $0 == .plugins) }
+        allCases.filter { $0 != .services && $0 != .plugins && (serverConnected || $0 != .knowledge) }
     }
 
     static func resolved(_ tab: SettingsTab, serverConnected: Bool) -> SettingsTab {
-        visible(serverConnected: serverConnected).contains(tab) ? tab : .services
+        visible(serverConnected: serverConnected).contains(tab) ? tab : .connection
     }
 
     var title: String {
