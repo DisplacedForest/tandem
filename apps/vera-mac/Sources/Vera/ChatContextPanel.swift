@@ -122,8 +122,8 @@ struct ChatContextReading: Equatable {
         choices = [Choice(tokens: nil, label: automatic.map { "Automatic (\(Self.amount($0)))" } ?? "Automatic")]
             + offered.map { step in
                 let plain = step.formatted(.number.grouping(.automatic))
-                guard let total, step > total else { return Choice(tokens: step, label: plain) }
-                return Choice(tokens: step, label: "\(plain) (\(total.formatted(.number.grouping(.automatic))) with this model)")
+                guard step == picked, let applies = budget.compactRoom.map(Self.tokens(bytes:)), applies < step else { return Choice(tokens: step, label: plain) }
+                return Choice(tokens: step, label: "\(plain) (\(applies.formatted(.number.grouping(.automatic))) with this model)")
             }
     }
 
