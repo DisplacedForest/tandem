@@ -10,6 +10,7 @@ enum ScheduledRunChatSelftest {
         try manualRun()
         try openingRun()
         try await openingScheduler()
+        try createWithoutAModel()
         try ownChat()
         try header()
         try divider()
@@ -267,6 +268,35 @@ enum ScheduledRunChatSelftest {
         try require(await scheduler.runNow(schedule.id, opening: true) == nil && log.count == 1,
                     "A second start while the first is still going is refused, so it never runs twice")
         try require(try store.get(schedule.id)?.nextRunAt == next, "The regular schedule keeps its next time")
+    }
+
+    static func createWithoutAModel() throws {
+        let require = NativeTaskFixture.require
+        let repository = try LocalChatRepository(inMemory: true)
+        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: repository, artifactPersistenceEnabled: false)
+        store.suspendsTurnScheduling = true
+        store.nativeScheduleStore = NativeScheduleStore(database: repository.database)
+        var draft = NativeScheduleDraft()
+        draft.title = "Tap water check"
+        draft.instruction = "Check the water district's notices."
+        draft.workerType = "research"
+        guard let created = store.createAndStart(draft), let chatID = created.conversationID else {
+            throw NativeTaskFixture.Failure.assertion("Create saves the schedule and gives it a chat")
+        }
+        store.openSchedule(created.id)
+        let saved = try repository.messages(conversationID: chatID)
+        try require(saved.count == 1 && saved[0].role == .user && saved[0].text == ChatStore.openingText(created)
+                    && store.selectedScheduleID == created.id && store.selectedID == chatID
+                    && store.conversations.first { $0.id == chatID }?.messages.map(\.id) == saved.map(\.id),
+                    "With nothing able to run yet, Create still opens the chat with the instructions and the schedule line: \(saved.map(\.text))")
+        var companion = NativeScheduleDraft()
+        companion.title = "Morning notes"
+        companion.instruction = "Collect the morning notes."
+        companion.owner = .dot
+        guard let other = store.createAndStart(companion) else { throw NativeTaskFixture.Failure.assertion("A companion schedule saves") }
+        store.openSchedule(other.id)
+        try require(store.selectedScheduleID == other.id && (try repository.messages(conversationID: chatID)).count == 1,
+                    "A schedule that goes to the companion is selected after Create, and no instructions message is added anywhere")
     }
 
     static func ownChat() throws {

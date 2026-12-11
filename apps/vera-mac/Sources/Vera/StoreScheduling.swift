@@ -284,13 +284,30 @@ extension ChatStore {
 
     func createAndStart(_ draft: NativeScheduleDraft) -> NativeSchedule? {
         guard let created = createSchedule(draft) else { return nil }
+        let opened = openScheduleChat(created)
+        reloadSchedules()
         if let scheduler = nativeScheduler {
             Task { [weak self] in
-                _ = await scheduler.runNow(created.id, opening: true)
+                _ = await scheduler.runNow(created.id, opening: !opened)
                 self?.reloadSchedules()
             }
         }
-        return created
+        return schedules.first { $0.id == created.id } ?? created
+    }
+
+    func openScheduleChat(_ schedule: NativeSchedule) -> Bool {
+        guard schedule.owner != .dot, let repository, let conversationID = scheduleConversation(schedule),
+              !isVeraThread(conversationID) else { return false }
+        let message = Message(role: .user, text: Self.openingText(schedule))
+        guard let ordinal = try? repository.messages(conversationID: conversationID).count,
+              (try? repository.saveMessage(message, conversationID: conversationID, ordinal: ordinal)) != nil else { return false }
+        if let index = conversations.firstIndex(where: { $0.id == conversationID }) {
+            conversations[index].messages.append(message)
+            conversations[index].updatedAt = Date()
+            conversations[index].isPersisted = true
+            try? repository.saveConversation(conversations[index])
+        }
+        return true
     }
 
     static func openingText(_ schedule: NativeSchedule) -> String {
