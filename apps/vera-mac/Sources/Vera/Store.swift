@@ -331,7 +331,7 @@ final class ChatStore: ObservableObject {
     @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: UUID] = [:]
+    var chatClearedResults: [String: String] = [:]
     var compactionPolicy = NativeChatCompactionPolicy.standard
     var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
     var lastChatBudgets: [String: NativeChatBudget] = [:]

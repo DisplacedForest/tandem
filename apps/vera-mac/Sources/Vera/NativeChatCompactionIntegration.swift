@@ -43,10 +43,10 @@ extension ChatStore {
     @discardableResult
     func clearOldToolResults(_ messages: [Message], conversationID: String, inFlight: Int = 0) -> Bool {
         let keep = max(0, NativeChatCompactionPolicy.keptToolResults - inFlight)
+        let held = NativeChatCompactor.results(messages)
         guard !isVeraThread(conversationID), let through = NativeChatCompactor.clearThrough(messages, keep: keep),
-              through != chatClearedResults[conversationID] else { return false }
-        if let held = chatClearedResults[conversationID], let old = messages.firstIndex(where: { $0.id == held }),
-           let new = messages.firstIndex(where: { $0.id == through }), new <= old { return false }
+              let new = held.firstIndex(of: through) else { return false }
+        if let before = chatClearedResults[conversationID], let old = held.firstIndex(of: before), new <= old { return false }
         chatClearedResults[conversationID] = through
         try? (repository as? LocalChatRepository)?.saveChatClearedResults(conversationID: conversationID, through: through)
         return true
@@ -116,33 +116,40 @@ extension ChatStore {
             if let summary = request.summary { result.append(NativeChatCompactor.summaryMessage(summary)) }
             return result + context.build(request.messages) + history[(current + 1)...]
         }
-        guard decision(history) != nil else { return nil }
-        var changed: [NativeChatMessage]?
+        let carried = chatCheckpoint(id).map { held in history.contains { $0.content == NativeChatCompactor.summaryMessage(held.summary).content } } ?? true
+        var changed: [NativeChatMessage]? = carried ? nil : rebuilt()
+        guard decision(changed ?? history) != nil else { return changed }
         let inFlight = history[(current + 1)...].filter { $0.role == "tool" }.count
         if clearOldToolResults(context.messages, conversationID: id, inFlight: inFlight) { changed = rebuilt() }
-        guard let wanted = decision(changed ?? history) else { return changed }
-        let cleared = NativeChatCompactor.clearing(context.messages, through: chatClearedResults[id])
-        let held = chatCheckpoint(id)
-        guard let plan = NativeChatCompactor.plan(messages: cleared, after: held, keepTurns: wanted.keepTurns, keepBytes: wanted.keepBytes),
-              plan.summarized.reduce(0, { $0 + NativeChatCompactor.bytes($1) }) >= wanted.leastBytes,
-              let local = repository as? LocalChatRepository, let model = compactionModel() else { return changed }
-        let previous = NativeChatCompactor.tail(after: held, in: cleared) == nil ? nil : held?.summary
-        setTurnStatus(NativeChatCompactor.working, turn: turn)
-        defer { setTurnStatus(nil, turn: turn) }
-        let summary: String
-        do {
-            summary = try await NativeChatCompactor.summarize(transport: model.transport, model: model.name, previous: previous,
-                                                              messages: plan.summarized, keep: nil)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return changed
+        guard var wanted = decision(changed ?? history), let local = repository as? LocalChatRepository, let model = compactionModel() else { return changed }
+        for pass in 0..<2 {
+            let cleared = NativeChatCompactor.clearing(context.messages, through: chatClearedResults[id])
+            let held = chatCheckpoint(id)
+            guard let plan = NativeChatCompactor.plan(messages: cleared, after: held, keepTurns: wanted.keepTurns, keepBytes: wanted.keepBytes),
+                  plan.summarized.reduce(0, { $0 + NativeChatCompactor.bytes($1) }) >= wanted.leastBytes else { return changed }
+            let previous = NativeChatCompactor.tail(after: held, in: cleared) == nil ? nil : held?.summary
+            setTurnStatus(NativeChatCompactor.working, turn: turn)
+            defer { setTurnStatus(nil, turn: turn) }
+            let summary: String
+            do {
+                summary = try await NativeChatCompactor.summarize(transport: model.transport, model: model.name, previous: previous,
+                                                                  messages: plan.summarized, keep: nil)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return changed
+            }
+            try Task.checkCancellation()
+            let checkpoint = NativeChatCheckpoint(conversationID: id, lastMessageID: plan.last, summary: summary, createdAt: Date())
+            guard (try? local.saveChatCheckpoint(checkpoint)) != nil else { return changed }
+            chatCheckpoints[id] = checkpoint
+            let after = rebuilt()
+            changed = after
+            let budget = measure(after)
+            guard pass == 0, wanted.keepTurns > 1, budget.over, let room = budget.room, budget.used - budget.history <= room else { break }
+            wanted = NativeChatCompactionPolicy.Decision(keepTurns: 1, keepBytes: 0)
         }
-        try Task.checkCancellation()
-        let checkpoint = NativeChatCheckpoint(conversationID: id, lastMessageID: plan.last, summary: summary, createdAt: Date())
-        guard (try? local.saveChatCheckpoint(checkpoint)) != nil else { return changed }
-        chatCheckpoints[id] = checkpoint
-        return rebuilt()
+        return changed
     }
 
     func settleChatWindow(_ config: NativeChatConfig, transport: (any NativeChatTransport)?) async {
@@ -171,8 +178,9 @@ extension ChatStore {
 
     func compactIdleChats(now: Date = Date()) {
         for (id, budget) in lastChatBudgets {
-            guard !isVeraThread(id), !chatIsBusy(id), let conversation = conversations.first(where: { $0.id == id }),
-                  let decision = compactionPolicy.decide(.init(used: budget.used, compactRoom: budget.compactRoom, room: budget.room,
+            guard !isVeraThread(id), !chatIsBusy(id), let conversation = conversations.first(where: { $0.id == id }) else { continue }
+            let answer = conversation.messages.last.flatMap { $0.role == .assistant ? $0.text.utf8.count : nil } ?? 0
+            guard let decision = compactionPolicy.decide(.init(used: budget.used + answer, compactRoom: budget.compactRoom, room: budget.room,
                                                                idleSeconds: now.timeIntervalSince(conversation.updatedAt))) else { continue }
             lastChatBudgets[id] = nil
             clearOldToolResults(settledMessages(conversation), conversationID: id)

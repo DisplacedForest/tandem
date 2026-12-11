@@ -22,13 +22,13 @@ enum NativeChatCheckpointStore {
             """)
     }
 
-    static let clearedMigration = "nativeChatClearedResultsV52"
+    static let clearedMigration = "nativeChatClearedToolResultsV53"
 
     static func migrateCleared(_ db: Database) throws {
         try db.execute(sql: """
-            CREATE TABLE native_chat_cleared_results (
+            CREATE TABLE native_chat_cleared_tool_results (
                 conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                through_message_id TEXT NOT NULL
+                through_result_id TEXT NOT NULL
             );
             """)
     }
@@ -64,23 +64,22 @@ extension LocalChatRepository {
         }
     }
 
-    func chatClearedResults() throws -> [String: UUID] {
+    func chatClearedResults() throws -> [String: String] {
         try database.read { db in
-            var found: [String: UUID] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT conversation_id, through_message_id FROM native_chat_cleared_results") {
-                guard let id = UUID(uuidString: row["through_message_id"]) else { continue }
-                found[row["conversation_id"]] = id
+            var found: [String: String] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT conversation_id, through_result_id FROM native_chat_cleared_tool_results") {
+                found[row["conversation_id"]] = row["through_result_id"]
             }
             return found
         }
     }
 
-    func saveChatClearedResults(conversationID: String, through: UUID) throws {
+    func saveChatClearedResults(conversationID: String, through: String) throws {
         try database.write { db in
             try db.execute(sql: """
-                INSERT INTO native_chat_cleared_results(conversation_id, through_message_id) VALUES (?, ?)
-                ON CONFLICT(conversation_id) DO UPDATE SET through_message_id = excluded.through_message_id
-                """, arguments: [conversationID, through.uuidString])
+                INSERT INTO native_chat_cleared_tool_results(conversation_id, through_result_id) VALUES (?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET through_result_id = excluded.through_result_id
+                """, arguments: [conversationID, through])
         }
     }
 
@@ -116,6 +115,8 @@ struct NativeChatCompactionPolicy: Sendable {
     static let keptToolResultsSetting = "VERA_COMPACT_KEPT_TOOL_RESULTS"
     static let idleSeconds = NativeChatBudget.configured(idleSecondsSetting, 600, ProcessInfo.processInfo.environment)
     static let keptToolResults = NativeChatBudget.configured(keptToolResultsSetting, 3, ProcessInfo.processInfo.environment)
+
+    static let off = NativeChatCompactionPolicy { _ in nil }
 
     static let standard = NativeChatCompactionPolicy { input in
         guard let room = input.room, room > 0 else { return nil }
@@ -158,6 +159,7 @@ enum NativeChatCompactor {
 
     enum Failure: Error, Equatable {
         case empty
+        case cutOff
         case timedOut
     }
 
@@ -205,31 +207,28 @@ enum NativeChatCompactor {
         return Plan(summarized: Array(messages[start..<cut]), last: messages[cut - 1].id)
     }
 
-    static func clearedResult(_ name: String) -> String {
-        "[The output of \(name) was cleared to save room. Ask for it again if it is needed.]"
+    static func clearedResult(_ name: String, id: String) -> String {
+        "[The output of \(name) was cleared to save room. Reference: \(id).]"
     }
 
-    static func clearThrough(_ messages: [Message], keep: Int = NativeChatCompactionPolicy.keptToolResults) -> UUID? {
-        guard keep > 0 else {
-            return messages.last { message in message.toolActivities.contains { $0.result != nil } }?.id
-        }
-        var seen = 0
-        for index in messages.indices.reversed() {
-            seen += messages[index].toolActivities.filter { $0.result != nil }.count
-            guard seen >= keep else { continue }
-            let older = messages[..<index]
-            guard older.contains(where: { message in message.toolActivities.contains { $0.result != nil } }) else { return nil }
-            return older.last?.id
-        }
-        return nil
+    static func results(_ messages: [Message]) -> [String] {
+        messages.flatMap { message in message.toolActivities.filter { $0.result != nil }.map(\.id) }
     }
 
-    static func clearing(_ messages: [Message], through: UUID?) -> [Message] {
-        guard let through, let last = messages.firstIndex(where: { $0.id == through }) else { return messages }
+    static func clearThrough(_ messages: [Message], keep: Int = NativeChatCompactionPolicy.keptToolResults) -> String? {
+        let held = results(messages)
+        guard held.count > max(keep, 0) else { return nil }
+        return held[held.count - max(keep, 0) - 1]
+    }
+
+    static func clearing(_ messages: [Message], through: String?) -> [Message] {
+        let held = results(messages)
+        guard let through, let last = held.firstIndex(of: through) else { return messages }
+        let cleared = Set(held[...last])
         var result = messages
-        for index in 0...last {
-            for item in result[index].toolActivities.indices where result[index].toolActivities[item].result != nil {
-                result[index].toolActivities[item].result = clearedResult(result[index].toolActivities[item].name)
+        for index in result.indices {
+            for item in result[index].toolActivities.indices where cleared.contains(result[index].toolActivities[item].id) {
+                result[index].toolActivities[item].result = clearedResult(result[index].toolActivities[item].name, id: result[index].toolActivities[item].id)
             }
         }
         return result
@@ -309,10 +308,13 @@ enum NativeChatCompactor {
         return try await withThrowingTaskGroup(of: String?.self) { group in
             group.addTask {
                 var latest = ""
+                var finished: String?
                 for try await snapshot in transport.stream(messages: prompt, model: model, tools: []) {
                     latest = snapshot.content
+                    finished = snapshot.finishReason ?? finished
                 }
                 try Task.checkCancellation()
+                guard finished != "length" else { throw Failure.cutOff }
                 guard let summary = clean(latest) else { throw Failure.empty }
                 return summary
             }

@@ -291,9 +291,9 @@ enum NativeToolEvalCompaction {
             result.kept = NativeToolEvalKeptStore.keep(repository, case: caseID + "-" + cell, run: index)?.path
             return result
         }
-        func position(_ message: UUID?) -> Int? {
-            guard let message, let all = try? repository.messages(conversationID: id),
-                  let at = all.firstIndex(where: { $0.id == message }) else { return nil }
+        func position(_ result: String?) -> Int? {
+            guard let result, let all = try? repository.messages(conversationID: id),
+                  let at = all.firstIndex(where: { message in message.toolActivities.contains { $0.id == result } }) else { return nil }
             return all[...at].filter { $0.role == .user }.count
         }
         func noteSummary(sent: Int) {
