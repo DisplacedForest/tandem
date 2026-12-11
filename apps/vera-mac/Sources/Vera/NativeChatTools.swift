@@ -1392,6 +1392,13 @@ struct NativeToolLoop: Sendable {
                                 } else if state == .succeeded, repeats.reused {
                                     for earlier in repeats.confirmed {
                                         turnRecord.ran(earlier, NativeToolTurnRecord.shown(definition, arguments), change: true)
+                                        if !companion, let prior = activities.firstIndex(where: { $0.id == earlier }) {
+                                            activities[prior].state = .succeeded
+                                            activities[prior].result = result
+                                            activities[prior].why = nil
+                                            activities[prior].progress = nil
+                                            activities[prior].unconfirmed = nil
+                                        }
                                     }
                                 } else if state == .succeeded, !NativeToolTurnRecord.makesChange(definition) || NativeToolTurnRecord.madeChange(definition, value) {
                                     turnRecord.ran(call.id, NativeToolTurnRecord.shown(definition, arguments), change: NativeToolTurnRecord.makesChange(definition))

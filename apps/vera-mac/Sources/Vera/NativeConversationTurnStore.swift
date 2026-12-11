@@ -40,6 +40,7 @@ final class NativeTurnExecution {
     var completing: NativeConversationTurn.State?
     var answers: [String: NativeCardAnswer] = [:]
     var deferredChoices: [String: (decision: NativeCardChoiceKind, request: NativeToolConfirmationRequest, free: [String]?)] = [:]
+    var sentActions: Set<String> = []
 
     init(_ record: NativeConversationTurn) { self.record = record }
 }
@@ -67,8 +68,9 @@ extension ChatStore {
 
     func prepareTurnDispatch(_ activity: NativeToolActivity, turn: NativeConversationTurn) async -> Bool {
         guard await turnCurrency(turn) == .current, turnAllowsDispatch(turn, activity: activity) else { return false }
-        guard await markTurnDispatchOffMain(activity, turn: turn) else { return false }
-        return turnAllowsDispatch(turn, activity: activity)
+        guard await markTurnDispatchOffMain(activity, turn: turn), turnAllowsDispatch(turn, activity: activity) else { return false }
+        if !NativeTurnSafety.canReplay(activity) { turnExecutions[turn.id]?.sentActions.insert(activity.id) }
+        return true
     }
 
     func markTurnDispatchOffMain(_ activity: NativeToolActivity, turn: NativeConversationTurn) async -> Bool {
@@ -460,8 +462,10 @@ extension ChatStore {
         if reason == ReplyStatus.stopped, turn.mayHaveEffect {
             message.failure = ReplyStatus.stoppedAfterAction
         }
+        let sent: Set<String> = isVeraThread(turn.conversationID) ? [] : turnExecutions[turn.id]?.sentActions ?? []
         for index in message.toolActivities.indices where message.toolActivities[index].state == .pending {
             let canceled = toolCanceled || message.toolActivities[index].isCancelableRun
+            if !canceled, sent.contains(message.toolActivities[index].id) { message.toolActivities[index].unconfirmed = true }
             message.toolActivities[index].state = canceled ? .canceled : .failed
             message.toolActivities[index].result = canceled
                 ? "{\"error\":\"Canceled by the user\"}"
