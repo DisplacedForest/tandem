@@ -74,6 +74,17 @@ enum ReplyStatus {
     static let keyNotAccepted = "The saved model credential was not accepted. Check it in Settings."
     static let noUsageLeft = "The model provider has no usage left."
     static let turnedDown = "The model couldn't take this request."
+    static let offline = "You're offline. Try again when you're back online."
+    static let unreachable = "Tandem couldn't reach the model server. Check that it's running and that its address in Settings is right."
+    static let noAccess = "The saved credential doesn't have access to this model. Check it in Settings, or pick another model."
+    static let modelGone = "This model isn't available any more. Pick another model in Settings."
+    static let tooLong = "This conversation is too long for this model. Start a new chat, or switch to a model that can take more."
+    static let offlineCodes: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff]
+    static let unreachableCodes: Set<URLError.Code> = [
+        .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .badURL, .unsupportedURL, .secureConnectionFailed,
+        .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+        .clientCertificateRejected, .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection,
+    ]
 
     static func failed(_ error: Error) -> String {
         let line: String
@@ -82,26 +93,35 @@ enum ReplyStatus {
             switch client {
             case .server(let detail):
                 return detail
-            case .http(let status, _):
-                line = forStatus(status)
+            case .http(let status, let detail):
+                line = forStatus(status, detail: detail)
                 kind = "http \(status)"
-            case .provider(_, let raw):
+            case .provider(let message, let raw):
                 if let status = NativeTransientFailure.providerCode(raw) {
-                    line = forStatus(status)
+                    line = forStatus(status, detail: raw)
                     kind = "provider \(status)"
+                } else if NativeTransientFailure.tooLong(raw) || NativeTransientFailure.tooLong(message) {
+                    line = tooLong
+                    kind = "provider too long"
                 } else {
                     line = NativeTaskWorkerFailures.noAnswerTryLater
                     kind = "provider"
                 }
             case .noUsableModels:
-                line = turnedDown
+                line = unreachable
                 kind = "no usable models"
             case .invalidResponse, .malformedEvent, .interrupted:
                 line = NativeTaskWorkerFailures.noAnswerTryLater
                 kind = "connection"
             }
         } else if let lost = error as? URLError {
-            line = NativeTaskWorkerFailures.noAnswerTryLater
+            if offlineCodes.contains(lost.code) {
+                line = offline
+            } else if unreachableCodes.contains(lost.code) {
+                line = unreachable
+            } else {
+                line = NativeTaskWorkerFailures.noAnswerTryLater
+            }
             kind = "network \(lost.code.rawValue)"
         } else {
             return NativeTransientFailure.describe(error)
@@ -111,10 +131,13 @@ enum ReplyStatus {
         return line
     }
 
-    static func forStatus(_ status: Int) -> String {
+    static func forStatus(_ status: Int, detail: String = "") -> String {
         if status == 401 { return keyNotAccepted }
         if status == 402 { return noUsageLeft }
         if status == 408 || status == 429 || (500...599).contains(status) { return NativeTaskWorkerFailures.noAnswerTryLater }
+        if status == 403 { return noAccess }
+        if status == 404 { return NativeTransientFailure.missingModel(detail) ? modelGone : unreachable }
+        if NativeTransientFailure.tooLong(detail) { return tooLong }
         return turnedDown
     }
 
