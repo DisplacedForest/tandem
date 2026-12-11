@@ -49,6 +49,10 @@ enum Shot {
             RealMemoryShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if LegacyScreensShot.views.contains(view) {
+            LegacyScreensShot.render(view: view, to: path, appearance: appearance)
+            return
+        }
         if view.hasPrefix(SettingsTabShot.prefix) {
             SettingsTabShot.render(view: view, to: path, appearance: appearance)
             return
@@ -1649,7 +1653,7 @@ struct OnboardingShotView: View {
                     VeraMark(size: 28)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Set up Tandem").font(.system(size: 20, weight: .semibold))
-                        Text("Connect a model. Memory and Pulse are optional and can be set up later in Settings.")
+                        Text("Connect a model. Memory is optional and can be set up later in Settings.")
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                     }
                 }

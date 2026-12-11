@@ -204,7 +204,7 @@ extension SelfTest {
         try require(SidebarDestination.integrations.glyph == .plugins && AppSection.integrations.glyph == .plugins,
                     "Plugins shows the plugins icon")
         try require(SidebarDestination.chats.glyph == .home && SidebarDestination.library.glyph == AppSection.artifacts.glyph
-                    && SidebarDestination.workflows.glyph == AppSection.agentic.glyph, "The rail and the screens agree on icons")
+                    && SidebarDestination.memory.glyph == AppSection.memory.glyph, "The rail and the screens agree on icons")
         try require(SidebarRow.optionsLabel("Compost ratios") == "Options for Compost ratios", "A chat row's options button is named for its chat")
         try require(MessageMenuAction.copy.icon == .copy && MessageMenuAction.reply.icon == MessageReplyCopy.icon,
                     "Copy and reply show their own icons in the message menu and the reply bar")

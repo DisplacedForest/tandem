@@ -456,17 +456,8 @@ struct VeraSidebar: View {
         case .library: onSelect(.artifacts)
         case .scheduled: onSelect(.scheduled)
         case .integrations: onSelect(.integrations)
-        case .pulse: onSelect(.pulse)
-        case .workflows: openAgentic(.canvas)
-        case .activity: openAgentic(.activity)
         case .memory: onSelect(.memory)
         }
-    }
-
-    private func openAgentic(_ pane: AgenticPane) {
-        store.section = .agentic
-        store.agenticPane = pane
-        store.agenticFlowID = nil
     }
 
     private var searchField: some View {
