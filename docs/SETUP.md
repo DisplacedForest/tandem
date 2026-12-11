@@ -12,7 +12,7 @@ This is the end-to-end path from nothing to a working installation: backend, cha
 | Integrations (Home Assistant, Overseerr, Unraid, SearXNG, Reddit, Embeddings) | Each unlocks a capability | No |
 | Satellite services (image, vision, coder) | Reference implementations of documented HTTP contracts | No |
 
-> **Fastest path on a Mac.** Install the Mac app and point onboarding at an OpenAI-compatible endpoint ending in `/v1`. Text chat needs nothing else. For the optional ambient tier, open Settings, Services, Engine and choose **On this Mac**. The app downloads the packaged engine for its own version, verifies it, and runs it as a background service on `127.0.0.1`.
+> **Fastest path on a Mac.** Install the Mac app and point onboarding at an OpenAI-compatible endpoint ending in `/v1`. Text chat needs nothing else.
 
 For optional cloud model evaluation, see the [OpenRouter setup and synthetic smoke test](OPENROUTER.md).
 
@@ -313,7 +313,7 @@ In the companion conversation, a long press or right click on a message brings u
 
 Settings, Models keeps the last successful discovery result, shows the active model and whether it was restored, recommended, or chosen by you, and distinguishes an empty response, unusable model entries, authentication failure, network failure, and malformed data. Refresh never clears a known selection just because discovery fails. Settings, Persona holds the prompt library: personas with one active selection, user context, and reusable prompts, each with revision history and markdown import and export. A persona sets how the assistant talks and works; it never gives the assistant a name. Ordinary chats have no name, and the companion's conversation uses the companion's name. View full prompt shows exactly what is sent, for an ordinary chat or the companion, with a link to edit each part you can change. Settings, Tools clearly separates callable tools from unavailable integrations and persists enabled choices. Apple Reminders starts disabled. Enabling it deliberately requests macOS Reminders access. Denied or unavailable tools are omitted from model requests even when their saved preference remains on.
 
-With a vera-api URL configured (Settings, Services), Settings, Knowledge manages document collections stored in the engine: create collections, add txt, md, pdf, docx, or html files, watch per-file index state, and reindex or remove files. Any chat can ground its answers on selected collections through the chip above the composer; replies cite the retrieved passages and the sources row names the collection and file behind each citation. Without a vera-api URL the Knowledge and Plugins tabs stay out of Settings and chat shows no knowledge controls. They appear as soon as you save an address or turn on the engine on this Mac.
+With a vera-api URL saved as `vera_api_base` in `config.json`, Settings, Knowledge manages document collections stored in the engine: create collections, add txt, md, pdf, docx, or html files, watch per-file index state, and reindex or remove files. Any chat can ground its answers on selected collections through the chip above the composer; replies cite the retrieved passages and the sources row names the collection and file behind each citation. Without a vera-api URL the Knowledge and Plugins tabs stay out of Settings and chat shows no knowledge controls. They appear as soon as you save an address or turn on the engine on this Mac.
 
 ### Search tab
 

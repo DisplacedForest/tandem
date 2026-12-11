@@ -48,9 +48,9 @@ extension SelfTest {
         named(.memory)
         try require(selected == .memory && events.suffix(2) == ["select memory", "open memory"], "Activating the same shortcut again keeps its section")
         selected = .model
-        named(.plugins)
+        named(.rules)
         named(.connection)
-        try require(selected == .connection && events.suffix(4) == ["select plugins", "open plugins", "select connection", "open connection"],
+        try require(selected == .connection && events.suffix(4) == ["select rules", "open rules", "select connection", "open connection"],
                     "Each named shortcut reaches its own section whatever was selected before")
         print("  settings sections OK (named section selected before open, repeat, any earlier tab)")
     }

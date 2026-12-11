@@ -14,13 +14,18 @@ enum SettingsPlainWordsSelftest {
             }
         }
 
-        let all = SettingsTab.allCases
-        try check(SettingsTab.visible(serverConnected: true) == all, "Every tab shows while a server address is set")
+        let all = SettingsTab.allCases.filter { $0 != .services && $0 != .plugins }
+        try check(SettingsTab.visible(serverConnected: true) == all, "Every tab but Services and Plugins shows while a server address is set")
         let offline = SettingsTab.visible(serverConnected: false)
-        try check(offline == all.filter { $0 != .knowledge && $0 != .plugins }, "Knowledge and Plugins hide without a server, the rest keep their order")
-        try check(SettingsTab.resolved(.knowledge, serverConnected: false) == .services, "A hidden Knowledge tab falls back to Services")
-        try check(SettingsTab.resolved(.plugins, serverConnected: false) == .services, "A hidden Plugins tab falls back to Services")
-        try check(SettingsTab.resolved(.plugins, serverConnected: true) == .plugins, "Plugins stays selected while a server is set")
+        try check(offline == all.filter { $0 != .knowledge }, "Knowledge hides without a server, the rest keep their order")
+        for connected in [false, true] {
+            let shown = SettingsTab.visible(serverConnected: connected)
+            try check(!shown.contains(.services) && !shown.contains(.plugins), "Settings never shows the Services or the old Plugins tab")
+            try check(SettingsTab.resolved(.services, serverConnected: connected) == .connection, "A link to Services opens Endpoints")
+            try check(SettingsTab.resolved(.plugins, serverConnected: connected) == .connection, "A link to the old Plugins tab opens Endpoints")
+        }
+        try check(SettingsTab.resolved(.knowledge, serverConnected: false) == .connection, "A hidden Knowledge tab falls back to Endpoints")
+        try check(SettingsTab.resolved(.knowledge, serverConnected: true) == .knowledge, "Knowledge stays selected while a server is set")
         try check(SettingsTab.resolved(.memory, serverConnected: false) == .memory, "Tabs that need no server keep their selection")
 
         for port in [8089, 49152] {
