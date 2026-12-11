@@ -389,6 +389,11 @@ enum SelfTest {
             catch { print("ASKED REQUEST SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_REPLY_STOP_SELFTEST"] == "1" {
+            do { try await NativeReplyStopSelftest.run() }
+            catch { print("REPLY STOP SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["TANDEM_TOOL_NAMES_SELFTEST"] == "1" {
             do { try await NativeToolNamesSelftest.run(); print("TOOL NAMES SELFTEST OK") }
             catch { print("TOOL NAMES SELFTEST FAILED: \(error)"); exit(1) }
@@ -507,6 +512,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: start timeout \(error)"); exit(1) }
         do { try await NativeWorkStopSelftest.run() }
         catch { print("SELFTEST ERROR: work stop \(error)"); exit(1) }
+        do { try await NativeReplyStopSelftest.run() }
+        catch { print("SELFTEST ERROR: reply stop \(error)"); exit(1) }
         do { try await ConversationLoadSelftest.run() } catch { print("SELFTEST ERROR: conversation load \(error)"); exit(1) }
         do { try MessageActionsSelftest.run() }
         catch { print("SELFTEST ERROR: message actions \(error)"); exit(1) }
@@ -5428,6 +5435,7 @@ enum SelfTestGroup {
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
+        "\"TANDEM_REPLY_STOP_SELFTEST\"",
         "\"TANDEM_CHAT_COMPACTION_SELFTEST\"",
     ]
 

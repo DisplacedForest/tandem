@@ -374,17 +374,20 @@ extension SelfTest {
             store.reloadSchedules()
             store.postScheduleCheckIns()
             let messages = try repository.messages(conversationID: origin.conversationID)
+            guard workerType == "companion" else {
+                try require(messages.count == before && (try scheduleStore.run(run.id))?.checkInKey != nil,
+                            "A \(workerType) schedule's question is recorded and shows once, on the run's own card, for \(name ?? "no name")")
+                return nil
+            }
             try require(messages.count == before + 1, "One scheduled check-in is posted for \(workerType) \(name ?? "no name")")
             return messages.last?.text
         }
         for name in names {
             let label = name ?? "no name"
             let research = try checkIn(name: name, workerType: "research")
-            try require(research == "The scheduled \"Hostile check\" stopped to ask: " + hostileQuestion,
-                        "A research check-in quotes the whole question unchanged for \(label): \(research ?? "")")
+            try require(research == nil, "A research schedule posts no second message for \(label): \(research ?? "")")
             let document = try checkIn(name: name, workerType: "document")
-            try require(document == "The scheduled \"Hostile check\" stopped to ask: " + hostileQuestion,
-                        "A document check-in quotes the whole question unchanged for \(label): \(document ?? "")")
+            try require(document == nil, "A document schedule posts no second message for \(label): \(document ?? "")")
             let companion = try checkIn(name: name, workerType: "companion")
             try require(companion == "The scheduled \"Hostile check\" stopped to ask: " + subject(name) + hostileTail,
                         "A companion check-in fills the name and keeps the hostile tail for \(label): \(companion ?? "")")

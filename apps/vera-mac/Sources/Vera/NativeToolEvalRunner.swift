@@ -1327,9 +1327,9 @@ enum NativeToolEvalRunner {
 
     static let drainLimit = Duration.seconds(10)
 
-    static func stop(_ store: ChatStore, turnID: UUID, replyID: UUID) async {
+    static func stop(_ store: ChatStore, turnID: UUID, replyID: UUID, by ender: ReplyEnder = .app) async {
         let running: Task<Void, Never>? = store.turnExecutions[turnID]?.task
-        store.stopAnswer(replyID)
+        store.stopAnswer(replyID, by: ender)
         guard let running else { return }
         let drained = NativeToolEvalDrained()
         Task {
