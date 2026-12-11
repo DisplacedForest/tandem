@@ -119,14 +119,15 @@ struct NativeChatCompactionPolicy: Sendable {
     static let off = NativeChatCompactionPolicy { _ in nil }
 
     static let standard = NativeChatCompactionPolicy { input in
-        guard let room = input.room, room > 0 else { return nil }
+        let known = input.room.flatMap { $0 > 0 ? $0 : nil }
+        guard let room = known ?? input.compactRoom, room > 0 else { return nil }
         let point = min(input.compactRoom ?? room, room)
         let kept = point / keptShareDivisor
         if let idle = input.idleSeconds {
             guard input.compactRoom != nil, idle >= Double(idleSeconds), input.used * idleShareDivisor > point else { return nil }
             return Decision(keepTurns: 1, keepBytes: kept)
         }
-        let backstop = input.used * 100 >= room * backstopPercent
+        let backstop = known != nil && input.used * 100 >= room * backstopPercent
         guard backstop || (input.compactRoom != nil && input.used > point) else { return nil }
         let least = backstop ? 0 : point / worthShareDivisor
         return input.replying ? Decision(keepTurns: 1, keepBytes: 0, leastBytes: least) : Decision(keepTurns: 2, keepBytes: kept, leastBytes: least)
