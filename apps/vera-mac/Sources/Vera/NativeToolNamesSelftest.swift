@@ -22,6 +22,8 @@ enum NativeToolNamesSelftest {
         try await loopFindsTheTool()
         try await loopAsksAgain()
         try await loopEndsQuietly()
+        try await loopKeepsCutOffAnswer()
+        try await loopAsksPlainlyAfterEmptyRound()
         try await retry()
         try rows()
         try await savedState()
@@ -219,7 +221,8 @@ enum NativeToolNamesSelftest {
         try require(NativeTurnSafety.canReplay(read) && !NativeTurnSafety.canReplay(change), "Retry is allowed after the read and not after the change")
     }
 
-    static func deadEnd(_ manager: NativeMCPManager, ending: String, update: Bool) async throws
+    static func deadEnd(_ manager: NativeMCPManager, ending: String, update: Bool,
+                        first: [NativeChatStreamSnapshot]? = nil) async throws
         -> (snapshot: NativeToolTurnSnapshot, transport: ScriptedNativeToolTransport) {
         let liveName = manager.authority.offeredName(NativeToolEvalHomeAssistant.liveContextID)
         var middle = [("e-wrong-2", wrong, "{}")]
@@ -228,9 +231,48 @@ enum NativeToolNamesSelftest {
             step([("e-read", liveName, "{}"), ("e-wrong-1", wrong, "{}")]),
             step(middle),
             step([("e-wrong-3", wrong, "{}")]),
+            first ?? say(writtenCall),
+            say(ending),
+        ])
+    }
+
+    static let cutOff = "The Bedroom Light is showing as unavailable, so it looks offline, and"
+
+    static func loopKeepsCutOffAnswer() async throws {
+        let (manager, _) = try await connected()
+        let (final, transport) = try await deadEnd(manager, ending: writtenCall, update: false,
+                                                   first: [NativeChatStreamSnapshot(content: cutOff, toolCalls: [], finishReason: "length")])
+        try unknownRows(final)
+        try require(transport.schemas.filter(\.isEmpty).count == 2, "A cut-off last answer is asked for once more")
+        try require(final.isPartial && final.content.contains(cutOff) && !final.content.contains("<tool_call>"),
+                    "When the second last answer is only a written-out tool call, the reply keeps the cut-off first answer: \(final.content)")
+    }
+
+    static func emptyRound(_ ending: String) async throws -> (snapshot: NativeToolTurnSnapshot, transport: ScriptedNativeToolTransport) {
+        let (manager, _) = try await connected()
+        let liveName = manager.authority.offeredName(NativeToolEvalHomeAssistant.liveContextID)
+        return try await loop(manager, [
+            step([("p-read", liveName, "{}")]),
             say(writtenCall),
             say(ending),
         ])
+    }
+
+    static func loopAsksPlainlyAfterEmptyRound() async throws {
+        let (answered, transport) = try await emptyRound(answer)
+        let plain = transport.histories.enumerated().filter { transport.schemas[$0.offset].isEmpty }.map { $0.element.first?.content ?? "" }
+        try require(transport.schemas.count == 3 && plain.count == 1 && plain[0].contains(NativeToolLoop.plainAnswerInstruction),
+                    "A round that comes back empty after a tool ran gets exactly one request without tools asking for a plain answer: \(transport.schemas.map(\.count))")
+        try require(answered.content == answer && !answered.isPartial, "That request's answer is the reply: \(answered.content)")
+
+        let (quiet, quietTransport) = try await emptyRound(writtenCall)
+        try require(quietTransport.schemas.count == 3 && quietTransport.schemas.filter(\.isEmpty).count == 1,
+                    "When the plain request also comes back empty it is not asked again: \(quietTransport.schemas.map(\.count))")
+        try require(quiet.isPartial && quiet.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !quiet.content.contains(NativeToolLoop.unfinishedLead) && !quiet.content.contains("<tool_call>"),
+                    "An ordinary chat that never gets an answer ends unfinished with no sentence the app wrote: \(quiet.content)")
+        try require(quiet.activities.first { $0.id == "p-read" }.map { $0.state == .succeeded && $0.result?.contains("Live Context") == true } == true,
+                    "The read keeps its result on its row")
     }
 
     static func unknownRows(_ final: NativeToolTurnSnapshot) throws {

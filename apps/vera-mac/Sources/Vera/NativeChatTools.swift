@@ -747,12 +747,20 @@ struct NativeToolLoop: Sendable {
     typealias SystemRefresh = @Sendable () async throws -> (prompt: String, rules: Int)
     var system: SystemRefresh?
     var measured: (@Sendable (NativeChatBudget) -> Void)?
+    typealias Compaction = @Sendable (_ history: [NativeChatMessage], _ measure: @Sendable ([NativeChatMessage]) -> NativeChatBudget) async throws -> [NativeChatMessage]?
+    var compaction: Compaction?
     var refusalPlaces = RulePlaces()
     var companion = false
 
     func inCompanionThread(_ value: Bool) -> NativeToolLoop {
         var loop = self
         loop.companion = value
+        return loop
+    }
+
+    func compacting(_ compaction: @escaping Compaction) -> NativeToolLoop {
+        var loop = self
+        loop.compaction = compaction
         return loop
     }
 
@@ -916,6 +924,13 @@ struct NativeToolLoop: Sendable {
                         while true {
                             let refreshed = try await current(history, base: &systemBase)
                             history = NativeToolResultBudget.fitted(refreshed.history, budget: budget(refreshed.history, schemas: schemas, rules: refreshed.rules, window: served))
+                            if let compaction {
+                                let ruleBytes = refreshed.rules
+                                let shorter = try await compaction(history) { budget($0, schemas: schemas, rules: ruleBytes, window: served) }
+                                if let shorter {
+                                    history = NativeToolResultBudget.fitted(shorter, budget: budget(shorter, schemas: schemas, rules: ruleBytes, window: served))
+                                }
+                            }
                             let fit = try fitRoom(history, schemas: schemas, rules: refreshed.rules, window: served)
                             history = fit.history
                             measured?(fit.budget)
@@ -983,6 +998,15 @@ struct NativeToolLoop: Sendable {
                         if last.toolCalls.isEmpty {
                             let empty = last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             let unfinished = empty || (last.finishReason != nil && last.finishReason != "stop")
+                            if empty, !companion, activities.contains(where: { $0.result != nil }), unsettledChange() == nil {
+                                let answer = try await synthesize(history: history, base: systemBase, model: model, activities: activities, record: turnRecord,
+                                                                  neverRan: neverRan.line, plainOnly: true)
+                                try Task.checkCancellation()
+                                continuation.yield(NativeToolTurnSnapshot(content: Self.join(content, answer.text), activities: activities, isPartial: answer.isPartial))
+                                if let failure = answer.failure { throw failure }
+                                continuation.finish()
+                                return
+                            }
                             if empty, companion { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
@@ -1656,11 +1680,12 @@ struct NativeToolLoop: Sendable {
     }
 
     private func synthesize(history: [NativeChatMessage], base: String?, model: String, activities: [NativeToolActivity],
-                            record: NativeToolTurnRecord, neverRan: String = "") async throws -> (text: String, isPartial: Bool, failure: Error?) {
+                            record: NativeToolTurnRecord, neverRan: String = "", plainOnly: Bool = false) async throws -> (text: String, isPartial: Bool, failure: Error?) {
         let served = await window()
         let received = NativeReceivedText()
         var refreshes = 0
-        var askedAgain = false
+        var askedAgain = plainOnly
+        var firstText = ""
         while true {
         do {
             var opening = base
@@ -1702,10 +1727,11 @@ struct NativeToolLoop: Sendable {
             try Task.checkCancellation()
             if !askedAgain, Self.worthAskingAgain(error) {
                 askedAgain = true
+                firstText = received.text
                 received.set("")
                 continue
             }
-            if !companion { return (received.text, true, Self.stoppedReaching(error) ? error : nil) }
+            if !companion { return (received.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? firstText : received.text, true, Self.stoppedReaching(error) ? error : nil) }
             if NativeCompanionPromiseCheck.holdsDocument(received.text) { return (received.text, true, nil) }
             return (Self.unfinished(activities, record, reason: NativeUnfinishedReason(error), kept: await promise?.kept()), true, nil)
         }
