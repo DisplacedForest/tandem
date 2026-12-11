@@ -20,7 +20,7 @@ struct CompanionAttentionTuning {
     var hoverCooldown = 5.0
     var blinkRange = 3.2...6.8
     var maximumDelta = 1.0 / 30
-    var integrationStep = 1.0 / 120
+    var integrationStep = 1.0 / 60
 }
 
 struct CompanionAttentionMotion {
@@ -88,7 +88,7 @@ struct CompanionAttentionMotion {
         }
         hovering = near
         perk = state == .ready && now - hoverStarted < 0.6 ? sin(max(0, now - hoverStarted) / 0.6 * .pi) * 1.5 : 0
-        let steps = max(1, Int((dt / tuning.integrationStep).rounded(.up)))
+        let steps = max(1, Int((dt / tuning.integrationStep).rounded()))
         let h = dt / Double(steps)
         for _ in 0..<steps {
             velocity.x += (tuning.eyeStiffness * (target.x - gaze.x) - tuning.eyeDamping * velocity.x) * h

@@ -112,10 +112,22 @@ extension SelfTest {
         let input = CompanionAttentionInput(pointer: CGPoint(x: 400, y: 500), pointerTime: 0, active: true)
         var fast = CompanionAttentionMotion()
         var slow = CompanionAttentionMotion()
-        for tick in 0...240 { fast.step(now: Double(tick) / 120, input: input, frame: frame, state: .ready, enabled: true, random: { 0.5 }) }
+        for tick in 0...120 { fast.step(now: Double(tick) / 60, input: input, frame: frame, state: .ready, enabled: true, random: { 0.5 }) }
         for tick in 0...60 { slow.step(now: Double(tick) / 30, input: input, frame: frame, state: .ready, enabled: true, random: { 0.5 }) }
-        try require(abs(fast.gaze.x - slow.gaze.x) < 0.01 && abs(fast.gaze.y - slow.gaze.y) < 0.01 && abs(fast.lean - slow.lean) < 0.01,
-                    "Gaze lands in the same place at 30 frames a second as at the display rate")
+        try require(abs(fast.gaze.x - slow.gaze.x) < 1e-9 && abs(fast.gaze.y - slow.gaze.y) < 1e-9 && abs(fast.lean - slow.lean) < 1e-9,
+                    "Gaze lands in the same place at 30 frames a second as at 60")
+        let side = CompanionAttentionInput(pointer: CGPoint(x: 100_000, y: frame.midY), pointerTime: 0, active: true)
+        try require(CompanionAttentionMotion.target(side.pointer!, frame: frame) == CGPoint(x: 6, y: 0), "The pinned target is six to the side")
+        for rate in [60.0, 120.0] {
+            var single = CompanionAttentionMotion()
+            single.step(now: 0, input: side, frame: frame, state: .ready, enabled: true, random: { 0.5 })
+            single.step(now: 1 / rate, input: side, frame: frame, state: .ready, enabled: true, random: { 0.5 })
+            let dt = min(single.tuning.maximumDelta, 1 / rate)
+            let velocity = (single.tuning.eyeStiffness * 6 - single.tuning.eyeDamping * 0) * dt
+            let lean = (single.tuning.bodyStiffness * 3 - single.tuning.bodyDamping * 0) * dt * dt
+            try require(abs(single.gaze.x - velocity * dt) < 1e-12 && single.gaze.y == 0 && abs(single.lean - lean) < 1e-12,
+                        "A full-rate frame at \(Int(rate)) a second takes one spring step, gaze \(single.gaze.x) against \(velocity * dt)")
+        }
 
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
