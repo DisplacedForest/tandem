@@ -8,9 +8,16 @@ struct NativeModelWindow: Equatable, Sendable {
 
     let tokens: Int
     let source: Source
+    var compactAt: Int? = nil
 
     static func reported(_ tokens: Int) -> NativeModelWindow { NativeModelWindow(tokens: tokens, source: .reported) }
     static func ceiling(_ tokens: Int) -> NativeModelWindow { NativeModelWindow(tokens: tokens, source: .ceiling) }
+
+    func compacting(at point: Int?) -> NativeModelWindow {
+        var window = self
+        window.compactAt = point.flatMap { $0 > 0 ? $0 : nil }
+        return window
+    }
 
     static func resolved(reported: Int?, ceiling: Int?) -> NativeModelWindow? {
         let served = reported.flatMap { $0 > 0 ? NativeModelWindow.reported($0) : nil }
@@ -29,11 +36,27 @@ struct NativeChatBudget: Equatable, Sendable {
     }
 
     static let imageBytes = 4_096
+    static let defaultCompactRoomDivisor = 2
+    static let defaultCompactMostTokens = 32_000
+    static let compactRoomDivisorSetting = "VERA_COMPACT_ROOM_DIVISOR"
+    static let compactMostTokensSetting = "VERA_COMPACT_MOST_TOKENS"
+    static let compactRoomDivisor = configured(compactRoomDivisorSetting, defaultCompactRoomDivisor, ProcessInfo.processInfo.environment)
+    static let compactMostTokens = configured(compactMostTokensSetting, defaultCompactMostTokens, ProcessInfo.processInfo.environment)
+
+    static func configured(_ name: String, _ fallback: Int, _ environment: [String: String]) -> Int {
+        guard let raw = environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines), let value = Int(raw), value > 0 else { return fallback }
+        return value
+    }
+
+    static func compactDefault(room: Int, divisor: Int = compactRoomDivisor, most: Int = compactMostTokens) -> Int {
+        max(1, min(most, room / NativeResourcePolicy.charactersPerToken / divisor))
+    }
 
     let windowTokens: Int?
     let source: Source
     let replyTokens: Int?
     let room: Int?
+    let compactTokens: Int?
     let system: Int
     let rules: Int
     let tools: Int
@@ -44,6 +67,11 @@ struct NativeChatBudget: Equatable, Sendable {
     var free: Int? { room.map { $0 - used } }
     var over: Bool { room.map { used > $0 } ?? false }
     var windowBytes: Int? { windowTokens.map(Self.bytes) }
+    var compactRoom: Int? {
+        guard let compactTokens, let room else { return nil }
+        return min(Self.bytes(tokens: compactTokens), room)
+    }
+    var pastCompact: Bool { compactRoom.map { used > $0 } ?? false }
 
     static func bytes(tokens: Int) -> Int {
         let (value, overflow) = tokens.multipliedReportingOverflow(by: NativeResourcePolicy.charactersPerToken)
@@ -87,10 +115,12 @@ struct NativeChatBudget: Equatable, Sendable {
         case .ceiling: source = .ceiling
         case nil: source = .unknown
         }
+        let fits = known.map { room($0.tokens, outputTokens) }
+        let point = known.flatMap { window in fits.map { min(window.compactAt ?? compactDefault(room: $0), window.tokens) } }
         return NativeChatBudget(
             windowTokens: known?.tokens, source: source,
             replyTokens: known.map { reply($0.tokens, outputTokens) },
-            room: known.map { room($0.tokens, outputTokens) },
+            room: fits, compactTokens: point,
             system: opening - rules, rules: rules, tools: cost(schemas),
             history: cost(messages) - opening - latest, latest: latest)
     }

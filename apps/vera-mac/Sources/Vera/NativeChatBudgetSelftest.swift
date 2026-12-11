@@ -93,6 +93,24 @@ enum NativeChatBudgetSelftest {
                     && NativeModelWindow.resolved(reported: 8_000, ceiling: 8_000) == .reported(8_000)
                     && NativeModelWindow.resolved(reported: 0, ceiling: nil) == nil && NativeModelWindow.resolved(reported: nil, ceiling: nil) == nil,
                     "the window is the smaller of what the model server reports and the ceiling, and says which")
+        let whole = NativeChatBudget.measure(messages, window: .reported(131_072), outputTokens: nil)
+        try require(whole.compactTokens == 32_000 && whole.compactRoom == 96_000 && !whole.pastCompact, "with no compaction point chosen, a large window compacts at 32,000 tokens")
+        try require(NativeChatBudget.configured("POINT", 32_000, ["POINT": " 16000 "]) == 16_000 && NativeChatBudget.configured("POINT", 32_000, [:]) == 32_000
+                    && NativeChatBudget.configured("POINT", 32_000, ["POINT": "0"]) == 32_000 && NativeChatBudget.configured("POINT", 2, ["POINT": "half"]) == 2
+                    && NativeChatBudget.compactDefault(room: 294_912, divisor: 4, most: 64_000) == 24_576 && NativeChatBudget.compactDefault(room: 294_912, divisor: 2, most: 16_000) == 16_000,
+                    "the rule's two numbers can be set from the environment, and anything that isn't a positive whole number keeps the default")
+        let modest = NativeChatBudget.measure(messages, window: .ceiling(32_768), outputTokens: nil)
+        try require(modest.compactTokens == 12_288 && modest.compactRoom == 36_864, "and a smaller window compacts at half its room, the same rule whatever the model")
+        let padded = messages + [NativeChatMessage(role: "assistant", content: String(repeating: "x", count: 30_000)), NativeChatMessage(role: "user", content: "Go on")]
+        let early = NativeChatBudget.measure(padded, window: NativeModelWindow.reported(131_072).compacting(at: 8_000), outputTokens: nil)
+        try require(early.windowTokens == 131_072 && early.room == whole.room && early.compactTokens == 8_000 && early.compactRoom == 24_000
+                    && early.pastCompact && !early.over, "a compaction point well under the window is reported beside the real window, and a request can be past it and still fit")
+        let wide = NativeChatBudget.measure(messages, window: NativeModelWindow.ceiling(4_000).compacting(at: 64_000), outputTokens: nil)
+        try require(wide.compactTokens == 4_000 && wide.compactRoom == wide.room, "a compaction point is never past the window or its room")
+        try require(NativeChatBudget.measure(messages, window: NativeModelWindow.reported(8_000).compacting(at: 0), outputTokens: nil).compactTokens == 3_000
+                    && NativeChatBudget.measure(messages, window: NativeModelWindow?.none, outputTokens: nil).compactTokens == nil
+                    && NativeChatBudget.measure(messages, window: NativeModelWindow?.none, outputTokens: nil).compactRoom == nil && !NativeChatBudget.measure(padded, window: nil, outputTokens: nil).pastCompact,
+                    "a chosen point of nothing falls back to the rule, and with no window there is no point at all")
         try require(NativeChatBudget.measure(messages, window: .reported(32_768), outputTokens: nil).source == .reported
                     && NativeChatBudget.measure(messages, window: .ceiling(8_000), outputTokens: nil).source == .ceiling, "the budget keeps where its window came from")
     }
@@ -155,22 +173,23 @@ enum NativeChatBudgetSelftest {
 
     static func wrapUp() async throws {
         let log = NativeChatBudgetLog()
-        let rounds = (0..<NativeToolLoop.maximumRounds).map { round in
-            [NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "call-\(round)", name: "look", arguments: "{\"n\":\(round)}")], finishReason: "tool_calls")]
-        } + [[NativeChatStreamSnapshot(content: "Here is what I found.", toolCalls: [], finishReason: "stop")]]
-        let transport = ScriptedNativeToolTransport(rounds: rounds)
-        let look = NativeRulePromptSelftest.definition("look") {}
-        let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [look]), window: { .ceiling(32_768) })
+        let script = NativeWrapUpTransport(rounds: SelfTest.wrapUpExhausting, final: .answer("The packets are on shelf B3."))
+        let strict = NativeStrictTemplateTransport(script)
+        let tools = SelfTest.wrapUpTools()
+        let loop = NativeToolLoop(transport: strict, registry: NativeToolRegistry(definitions: tools), window: { .ceiling(32_768) })
             .refreshing { (opening, rules.utf8.count) }.measuring { log.add($0) }
-        for try await _ in loop.stream(messages: [NativeChatMessage(role: "system", content: opening), NativeChatMessage(role: "user", content: "Keep looking")],
-                                       model: "local-model", enabledToolIDs: ["look"]) {}
+        for try await _ in loop.stream(messages: [NativeChatMessage(role: "system", content: opening),
+                                                  NativeChatMessage(role: "user", content: SelfTest.wrapUpPerson)],
+                                       model: "local-model", enabledToolIDs: Set(tools.map(\.id))) {}
         let budgets = log.budgets
-        try require(transport.histories.count == NativeToolLoop.maximumRounds + 1 && budgets.count == transport.histories.count,
-                    "the wrap-up request is measured like every round before it: \(budgets.count) of \(transport.histories.count)")
+        let requests = strict.requests
+        try require(requests.count == NativeToolLoop.maximumRounds + 1 && budgets.count == requests.count,
+                    "the wrap-up request is measured like every round before it: \(budgets.count) of \(requests.count)")
         let closing = budgets.last
-        try require(closing?.used == NativeChatBudget.cost(transport.histories.last ?? []) + NativeChatBudget.cost(transport.schemas.last ?? [])
-                    && closing?.source == .ceiling && closing?.rules == rules.utf8.count,
-                    "the wrap-up measurement counts the instruction it adds and the tools it sends")
+        try require(closing?.used == NativeChatBudget.cost(requests.last ?? []) && closing?.tools == 0 && (budgets.first?.tools ?? 0) > 0
+                    && requests.last?.first?.content.hasSuffix(NativeToolLoop.wrapUpInstruction) == true,
+                    "the wrap-up measurement counts the instruction it adds and no tools, since it sends none")
+        try require(closing?.source == .ceiling && closing?.rules == rules.utf8.count, "the wrap-up budget keeps the window's source and the rules")
     }
 
     static func pinned() async throws {
