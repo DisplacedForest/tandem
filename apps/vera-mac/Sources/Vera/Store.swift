@@ -2028,6 +2028,13 @@ final class ChatStore: ObservableObject {
         for turn in conversationTurns where turn.conversationID == id {
             stopAnswer(turn.assistantMessageID)
         }
+        do {
+            try purgeConversation(id)
+        } catch {
+            discardedConversationIDs.remove(id)
+            chatConfigurationError = "The conversation couldn't be deleted: \(error.localizedDescription)"
+            return
+        }
         let idx = conversations.firstIndex { $0.id == id }
         conversations.removeAll { $0.id == id }
         drafts.removeValue(forKey: id)
@@ -2038,11 +2045,6 @@ final class ChatStore: ObservableObject {
             selectedID = nil
             draft = ""
             if let next { select(next.id) }
-        }
-        do {
-            try purgeConversation(id)
-        } catch {
-            chatConfigurationError = "The conversation couldn't be deleted: \(error.localizedDescription)"
         }
         reloadNativeMemory()
         if selectedID == nil { newConversation() }

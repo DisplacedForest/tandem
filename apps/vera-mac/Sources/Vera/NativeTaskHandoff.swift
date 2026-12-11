@@ -92,7 +92,13 @@ actor NativeTaskHandoffService {
         defer { active.remove(id) }
         do {
             if reference.remoteTaskID == nil {
-                let snapshot = try await client.create(reference)
+                let asked = try repository.taskReference(id: id)?.cancelRequested ?? reference.cancelRequested
+                let snapshot: NativeTaskSnapshot
+                if asked && reference.engine == NativeTaskLocalEngine.identity {
+                    snapshot = try await client.createStopped(reference)
+                } else {
+                    snapshot = try await client.create(reference)
+                }
                 reference = try repository.acknowledgeTaskReference(id: id, snapshot: snapshot)
             }
             if reference.cancelRequested && !reference.cancelDelivered {

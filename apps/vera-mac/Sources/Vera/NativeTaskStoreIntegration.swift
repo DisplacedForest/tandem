@@ -120,8 +120,22 @@ extension ChatStore {
         return Set(nativeTaskReferences.filter { $0.engine == engine }.map { $0.id.uuidString })
     }
 
+    static let workStopFailed = "This couldn't be stopped. Try again."
+
     func cancelNativeTask(_ value: String) {
-        guard let id = UUID(uuidString: value), let nativeTaskTracker else { return }
+        guard let id = UUID(uuidString: value) else { return }
+        guard let repository = nativeTaskRepository, (try? repository.requestTaskCancellation(id: id)) != nil else {
+            chatConfigurationError = Self.workStopFailed
+            return
+        }
+        if let projections = repository as? any NativeTaskProjectionRepository {
+            let note = (try? projections.taskProjection(id: id))?.connectionNote
+            if let update = try? projections.projectTask(id: id, snapshot: nil, cursor: 0, connectionNote: note, lease: nil, generation: nil) {
+                applyNativeTaskUpdates([update])
+            }
+        }
+        reloadNativeTaskReferences()
+        guard let nativeTaskTracker else { return }
         let presses = nativeTaskStopPresses
         presses.insert(id)
         Task {

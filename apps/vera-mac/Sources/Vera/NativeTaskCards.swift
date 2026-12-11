@@ -283,15 +283,19 @@ struct NativeDisplayBlocksView: View {
             noted.canCancel = false
             noted.canRetry = false
             noted.choices = []
-            noted.connectionNote = NativeTaskCardPresentation.waitingLine
+            noted.connectionNote = unconfirmedLine(card)
             return (noted, true)
         }
         var saved = card
         saved.canCancel = card.notStarted == true && card.canCancel
         saved.canRetry = false
         saved.choices = []
-        saved.connectionNote = underWay ? NativeTaskCardPresentation.waitingLine : nil
+        saved.connectionNote = underWay ? unconfirmedLine(card) : nil
         return (saved, underWay)
+    }
+
+    static func unconfirmedLine(_ card: NativeTaskCardPresentation) -> String {
+        card.status == .stopping ? NativeTaskCardPresentation.stoppingBlockedLine : NativeTaskCardPresentation.waitingLine
     }
 }
 

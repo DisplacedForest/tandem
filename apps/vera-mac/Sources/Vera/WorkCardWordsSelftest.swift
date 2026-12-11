@@ -297,8 +297,10 @@ enum WorkCardWordsSelftest {
         try require(started.remoteTaskID != nil && started.deliveryState == .accepted, "A second request starts while work can run")
         base.value = nil
         await tracker.cancel(started.id)
-        try require(try repository.taskReference(id: started.id)?.cancelRequested == false,
-                    "Work that already started somewhere keeps waiting for a place to confirm a stop, as before")
+        let asked = try repository.taskReference(id: started.id)
+        let held = try asked.map { try NativeTaskProjection.display(reference: $0, snapshot: $0.snapshot).card }
+        try require(asked?.cancelRequested == true && asked?.cancelDelivered == false && held?.status == .stopping,
+                    "A stop on work that already started is saved even with nowhere to confirm it, and it reads as stopping")
         await tracker.stop()
     }
 
