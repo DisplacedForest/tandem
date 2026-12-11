@@ -97,12 +97,12 @@ enum ReplyStatus {
                 line = forStatus(status, detail: detail)
                 kind = "http \(status)"
             case .provider(let message, let raw):
-                if NativeTransientFailure.tooLong(raw) || NativeTransientFailure.tooLong(message) {
-                    line = tooLong
-                    kind = "provider too long"
-                } else if let status = NativeTransientFailure.providerCode(raw) {
+                if let status = NativeTransientFailure.providerCode(raw) {
                     line = forStatus(status, detail: raw)
                     kind = "provider \(status)"
+                } else if NativeTransientFailure.tooLong(raw) || NativeTransientFailure.tooLong(message) {
+                    line = tooLong
+                    kind = "provider too long"
                 } else {
                     line = NativeTaskWorkerFailures.noAnswerTryLater
                     kind = "provider"
@@ -135,9 +135,9 @@ enum ReplyStatus {
         if status == 401 { return keyNotAccepted }
         if status == 402 { return noUsageLeft }
         if status == 408 || status == 429 || (500...599).contains(status) { return NativeTaskWorkerFailures.noAnswerTryLater }
-        if NativeTransientFailure.tooLong(detail) { return tooLong }
         if status == 403 { return noAccess }
         if status == 404 { return NativeTransientFailure.missingModel(detail) ? modelGone : unreachable }
+        if NativeTransientFailure.tooLong(detail) { return tooLong }
         return turnedDown
     }
 

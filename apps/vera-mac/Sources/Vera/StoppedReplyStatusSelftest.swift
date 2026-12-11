@@ -113,7 +113,8 @@ enum StoppedReplyStatusSelftest {
             http(404, "Model fixture-model not found"),
         ]
         try require(missing.allSatisfy { $0 == ReplyStatus.modelGone }, "A 404 that says the model wasn't found says the model isn't available: \(missing)")
-        let wrongPlace = [http(404, ""), http(404, "Not Found"), http(404, "{\"detail\":\"Not Found\"}"), http(404, "<html><body>404 page not found</body></html>")]
+        let wrongPlace = [http(404, ""), http(404, "Not Found"), http(404, "{\"detail\":\"Not Found\"}"), http(404, "<html><body>404 page not found</body></html>"),
+                          http(404, "{\"detail\":\"Route /v1/models not found\"}")]
         try require(wrongPlace.allSatisfy { $0 == ReplyStatus.unreachable }, "A 404 that says nothing about a model reads as a wrong address: \(wrongPlace)")
         let tooLongBodies = [
             "{\"error\":{\"message\":\"Prompt is too long: 1540031 tokens > 1048576 maximum context length\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"context_length_exceeded\"}}",
@@ -127,6 +128,20 @@ enum StoppedReplyStatusSelftest {
         try require(streamed("This model's maximum context length is 32768 tokens.", "{\"error\":{\"code\":\"context_length_exceeded\"}}") == ReplyStatus.tooLong
                     && streamed("the request exceeds the available context size", "") == ReplyStatus.tooLong,
                     "A streamed too-long error is read from its code or from its message")
+        let streamedStatuses = [
+            streamed("Rate limited", "{\"error\":{\"code\":429,\"message\":\"Rate limit exceeded: this exceeds the context of your plan, maximum context length applies.\"}}"),
+            streamed("Overloaded", "{\"error\":{\"code\":503,\"message\":\"prompt is too long to schedule right now\"}}"),
+        ]
+        try require(streamedStatuses.allSatisfy { $0 == NativeTaskWorkerFailures.noAnswerTryLater }
+                    && streamed("bad key", "{\"error\":{\"code\":401,\"message\":\"maximum context length\"}}") == ReplyStatus.keyNotAccepted
+                    && streamed("no credit", "{\"error\":{\"code\":402,\"message\":\"prompt is too long\"}}") == ReplyStatus.noUsageLeft,
+                    "A streamed error that carries a status reads by that status first, as the same error does when it arrives as a status: \(streamedStatuses)")
+        try require(http(400, "{\"error\":{\"message\":\"Invalid context size: must be a positive integer.\",\"type\":\"invalid_request_error\"}}") == ReplyStatus.turnedDown
+                    && http(400, "{\"error\":{\"message\":\"Unknown option context window\"}}") == ReplyStatus.turnedDown,
+                    "An error that only mentions context is a refused request, not a conversation that is too long")
+        try require(http(403, "{\"error\":{\"message\":\"This credential cannot use the maximum context length tier.\"}}") == ReplyStatus.noAccess
+                    && http(404, "{\"error\":{\"message\":\"prompt is too long\"}}") == ReplyStatus.unreachable,
+                    "A 403 and a 404 keep their own lines whatever the body mentions")
         try require(http(400, "{\"error\":{\"message\":\"Unsupported parameter: fixture_option\"}}") == ReplyStatus.turnedDown
                     && http(400, "too long") == ReplyStatus.turnedDown && http(422, "") == ReplyStatus.turnedDown,
                     "A refused request that is none of the five keeps its line")

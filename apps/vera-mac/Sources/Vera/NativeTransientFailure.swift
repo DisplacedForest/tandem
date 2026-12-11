@@ -56,7 +56,7 @@ enum NativeTransientFailure {
     }
 
     static let tooLongCodes: Set<String> = ["context_length_exceeded", "exceed_context_size_error", "context_window_exceeded"]
-    static let tooLongPhrases = ["context length", "context size", "context window", "maximum context", "exceeds the context"]
+    static let tooLongPhrases = ["prompt is too long", "maximum context length", "exceeds the available context size", "exceeds the context"]
     static let missingModelCodes: Set<String> = ["model_not_found"]
     static let missingModelPhrases = ["not found", "does not exist", "doesn't exist", "no such model", "unknown model"]
 
@@ -79,7 +79,8 @@ enum NativeTransientFailure {
     static func missingModel(_ detail: String) -> Bool {
         let found = named(detail)
         if found.codes.contains(where: missingModelCodes.contains) { return true }
-        return found.message.contains("model") && missingModelPhrases.contains(where: found.message.contains)
+        let words = found.message.components(separatedBy: CharacterSet.letters.inverted)
+        return words.contains("model") && missingModelPhrases.contains(where: found.message.contains)
     }
 
     static func reasonLine(_ detail: String) -> String {
