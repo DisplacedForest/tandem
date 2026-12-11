@@ -66,10 +66,10 @@ extension ChatStore {
 
     var pendingProfileAvailable: Bool { currentNativeConfig != nil }
 
-    func prepareTurnDispatch(_ activity: NativeToolActivity, turn: NativeConversationTurn) async -> Bool {
+    func prepareTurnDispatch(_ activity: NativeToolActivity, turn: NativeConversationTurn, changes: Bool = false) async -> Bool {
         guard await turnCurrency(turn) == .current, turnAllowsDispatch(turn, activity: activity) else { return false }
         guard await markTurnDispatchOffMain(activity, turn: turn), turnAllowsDispatch(turn, activity: activity) else { return false }
-        if !NativeTurnSafety.canReplay(activity) { turnExecutions[turn.id]?.sentActions.insert(activity.id) }
+        if changes { turnExecutions[turn.id]?.sentActions.insert(activity.id) }
         return true
     }
 
