@@ -3181,7 +3181,8 @@ final class ChatStore: ObservableObject {
                             conversations[i].messages[replyIndex].ask = ask
                             markAnsweredAsk(conversation: i, reply: replyIndex)
                             conversations[i].messages[replyIndex].artifacts = arts
-                            conversations[i].messages[replyIndex].toolActivities = snapshot.activities
+                            conversations[i].messages[replyIndex].toolActivities = ReplyWorkModel.stamped(
+                                snapshot.activities, earlier: conversations[i].messages[replyIndex].toolActivities, text: clean, now: Date())
                             for activity in snapshot.activities {
                                 guard let image = NativeImageTools.attachment(from: activity),
                                       !conversations[i].messages[replyIndex].attachments.contains(where: { $0.fileName == image.fileName }) else { continue }

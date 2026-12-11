@@ -1053,22 +1053,23 @@ struct MessageRow: View {
                                                startsOpen: shownSteps > 0, listStartsOpen: shownSteps > 1)
                     case .none: EmptyView()
                     }
-                    AssistantBody(message: drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    let work = ReplyWorkModel.work(drawn, running: drawn.state == .streaming)
+                    if let work {
+                        ReplyWorkLine(work: work, icon: { store.scheduledStepIcon($0) }, startsOpen: shownSteps > 0, stepsStartOpen: shownSteps > 1,
+                                      onStop: nativeActions && message.toolActivities.contains(where: \.isCancelableRun) ? { store.cancelToolRun(message.id) } : nil) {
+                            AssistantBody(message: ReplyWorkModel.said($0, in: drawn), section: .bubble, companionThread: companionThread, nativeActions: false)
+                        }
+                    }
+                    AssistantBody(message: work.map { ReplyWorkModel.saying($0.answer, in: drawn) } ?? drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                     if scheduleChat, !companionThread, let outcome = store.scheduledResultOutcome(message) {
                         Label { Text(outcome.title) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
                             .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
                     }
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
-                        switch NativeToolActivityPresentation.forActivity(activity) {
-                        case .chip:
-                            NativeToolActivityChip(activity: activity, awaitingDecision: awaiting,
-                                onCancel: nativeActions && activity.isCancelableRun ? { store.cancelToolRun(message.id) } : nil)
-                        case .imagePlaceholder:
+                        if NativeToolActivityPresentation.forActivity(activity) == .imagePlaceholder {
                             ImageGenerationPlaceholder(activity: activity,
                                 onCancel: nativeActions ? { store.cancelToolRun(message.id) } : nil)
-                        case .hidden:
-                            EmptyView()
                         }
                         if let pendingConfirmation, awaiting {
                             NativeToolConfirmationBar(
