@@ -16,7 +16,7 @@ enum NativeCallTranscriptSelftest {
       "deliverables": [
         "One line per novel explaining why it works well for a group discussion, covering themes, character moral complexity, and discussion potential.",
         "A mix of well-known classics spanning different eras and styles to give the reading circle variety.",
-        "Brief but specific reasoning tied to each novel \u{2014} e.g., open-ended questions, ethical dilemmas, social commentary, or rich symbolism that generates conversation."
+        "Brief but specific reasoning tied to each novel, e.g., open-ended questions, ethical dilemmas, social commentary, or rich symbolism that generates conversation."
       ]
     }
     """
@@ -50,6 +50,8 @@ enum NativeCallTranscriptSelftest {
         try arriving()
         try shortResults()
         try angleBrackets()
+        try inlineCodeStreams()
+        try echoedPlainResult()
         try await onlyTranscript()
         try await sentenceThenTranscript()
         try await whileStreaming()
@@ -147,6 +149,41 @@ enum NativeCallTranscriptSelftest {
         }
         let partial = NativeCallTranscript.removed("```swift\nlet total = 1 + 2\n", arriving: true, turn: turn)
         try require(partial == "```swift\nlet total = 1 + 2\n", "Code unrelated to the call streams while it arrives: \(partial)")
+    }
+
+    static func inlineCodeStreams() throws {
+        for (text, from) in [("`README.md` explains how to configure the project.", 2), ("``x`` is written with two marks.", 3)] {
+            var count = 0
+            for end in text.indices {
+                count += 1
+                let prefix = String(text[...end])
+                let shown = NativeCallTranscript.removed(prefix, arriving: true, turn: turn)
+                if count >= from { try require(shown == prefix, "Inline code at the start of a line streams: \(shown)") }
+            }
+        }
+        let opener = "```json\n"
+        for end in opener.indices {
+            let shown = NativeCallTranscript.removed(String(opener[...end]), arriving: true, turn: turn)
+            try require(shown.isEmpty, "A fence opener is held while it arrives: \(shown)")
+        }
+    }
+
+    static func echoedPlainResult() throws {
+        let instruction = "Saved. Tell the person in one short sentence what was saved, then stop."
+        let message = String(decoding: try JSONSerialization.data(withJSONObject: ["message": instruction, "saved": true] as [String: Any], options: [.sortedKeys]), as: UTF8.self)
+        let saved = NativeCallTranscript.Turn(tools: ["save_note"], calls: [.init(name: "save_note", arguments: "{\"text\": \"milk\"}")], results: [message])
+        let text = "Tool Result:\n```text\n" + instruction + "\n```"
+        let slices = (0...(instruction.count - 20)).map { String(instruction.dropFirst($0).prefix(20)) }
+        for end in text.indices {
+            let shown = NativeCallTranscript.removed(String(text[...end]), arriving: true, turn: saved)
+            try require(!shown.contains("Tool Result") && !slices.contains(where: shown.contains), "An echoed plain result never shows while it arrives: \(shown)")
+        }
+        try require(NativeCallTranscript.removed(text, turn: saved).isEmpty, "An echoed plain result is removed: \(NativeCallTranscript.removed(text, turn: saved))")
+        let list = "```text\nmilk, eggs, bread\n"
+        let shown = NativeCallTranscript.removed(list, arriving: true, turn: saved)
+        try require(shown == list, "An unrelated plain block streams while it arrives: \(shown)")
+        let partial = NativeCallTranscript.removed("```text\nmilk, eg", arriving: true, turn: saved)
+        try require(partial == "```text\nmilk, eg", "An unrelated plain block streams mid-line: \(partial)")
     }
 
     static func shortResults() throws {

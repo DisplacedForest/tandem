@@ -48,9 +48,9 @@ enum NativeCallTranscript {
         let lines = split(text)
         let pieces = parse(lines)
         let names = (turn.tools + turn.calls.map(\.name)).map(normalized).filter { !$0.isEmpty }
-        let cut = arriving ? held(lines, pieces, names: names) : lines.count
-        let targets = Set((turn.calls.map(\.arguments) + turn.results).compactMap(canonical))
         let long = unmistakable(turn.results)
+        let cut = arriving ? held(lines, pieces, names: names, long: long) : lines.count
+        let targets = Set((turn.calls.map(\.arguments) + turn.results).compactMap(canonical))
         var gone = Array(repeating: false, count: lines.count)
         let visible = pieces.filter { $0.start < cut }
         var blocks = Set<Int>()
@@ -175,11 +175,14 @@ enum NativeCallTranscript {
 
     private static func couldBeFence(_ text: String) -> Bool {
         let lead = text.prefix(while: { $0 == " " })
-        guard lead.count <= 3, let first = text.dropFirst(lead.count).first else { return false }
-        return first == "`" || first == "~"
+        let rest = text.dropFirst(lead.count)
+        guard lead.count <= 3, let mark = rest.first, mark == "`" || mark == "~" else { return false }
+        let run = rest.prefix(while: { $0 == mark }).count
+        if run == rest.count { return true }
+        return run >= 3 && (mark == "~" || !rest.dropFirst(run).contains("`"))
     }
 
-    private static func held(_ lines: [Line], _ pieces: [Piece], names: [String]) -> Int {
+    private static func held(_ lines: [Line], _ pieces: [Piece], names: [String], long: [String]) -> Int {
         var cut = lines.count
         if let last = pieces.last {
             switch last {
@@ -187,19 +190,20 @@ enum NativeCallTranscript {
                 let line = lines[index]
                 if !line.ended && !line.text.isEmpty && (couldBeLabel(line.text, names: names) || couldBeFence(line.text)) { cut = index }
             case .block(let start, let end, let closed):
-                let inner = content(lines, start, end, closed).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !closed && (inner.isEmpty || ["{", "[", "\""].contains(where: inner.hasPrefix) || !lines[start].ended) { cut = start }
+                let inner = String(content(lines, start, end, closed).drop(while: \.isWhitespace))
+                let echo = long.contains { $0.hasPrefix(inner) || inner.contains($0) }
+                if !closed && (inner.isEmpty || echo || ["{", "[", "\""].contains(where: inner.hasPrefix) || !lines[start].ended) { cut = start }
             }
         }
         for (position, piece) in pieces.enumerated().reversed() {
-            guard case .line(let index) = piece, index < cut, lines[index].ended, label(lines[index].text, names: names) == false else { continue }
+            guard case .line(let index) = piece, index < cut, lines[index].ended, let named = label(lines[index].text, names: names) else { continue }
             let next = pieces[(position + 1)...].first { piece in
                 guard piece.start < cut else { return false }
                 if case .line(let other) = piece { return !lines[other].blank }
                 return true
             }
             switch next {
-            case .none: cut = index
+            case .none where !named: cut = index
             case .some(.block(_, _, let closed)) where !closed: cut = index
             default: break
             }
