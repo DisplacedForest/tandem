@@ -52,6 +52,8 @@ enum NativeCallTranscriptSelftest {
         try angleBrackets()
         try inlineCodeStreams()
         try echoedPlainResult()
+        try echoedBareInstruction()
+        try echoedNamedInstruction()
         try await onlyTranscript()
         try await sentenceThenTranscript()
         try await whileStreaming()
@@ -184,6 +186,34 @@ enum NativeCallTranscriptSelftest {
         try require(shown == list, "An unrelated plain block streams while it arrives: \(shown)")
         let partial = NativeCallTranscript.removed("```text\nmilk, eg", arriving: true, turn: saved)
         try require(partial == "```text\nmilk, eg", "An unrelated plain block streams mid-line: \(partial)")
+    }
+
+    static let longInstruction = "Started. Tell the person in one short sentence that the document is under way, then stop."
+    static let instructionTool = "start_background_work"
+
+    static func instructionTurn() throws -> NativeCallTranscript.Turn {
+        let message = String(decoding: try JSONSerialization.data(withJSONObject: ["message": longInstruction, "started": true] as [String: Any], options: [.sortedKeys]), as: UTF8.self)
+        return NativeCallTranscript.Turn(tools: [instructionTool], calls: [.init(name: instructionTool, arguments: "{\"title\": \"Notes\"}")], results: [message])
+    }
+
+    static func neverShown(_ text: String, extra: [String], label: String) throws {
+        let turn = try instructionTurn()
+        let slices = (0...(longInstruction.count - 20)).map { String(longInstruction.dropFirst($0).prefix(20)) }
+        for end in text.indices {
+            let shown = NativeCallTranscript.removed(String(text[...end]), arriving: true, turn: turn)
+            try require(!extra.contains(where: shown.contains) && !slices.contains(where: shown.contains), "\(label) never shows while it arrives: \(shown)")
+        }
+        let final = NativeCallTranscript.removed(text, turn: turn)
+        try require(final.isEmpty, "\(label) is removed: \(final)")
+    }
+
+    static func echoedBareInstruction() throws {
+        try neverShown("```text\n" + longInstruction + "\n```", extra: [], label: "A bare plain block echoing the result")
+    }
+
+    static func echoedNamedInstruction() throws {
+        try neverShown("**Tool Result: " + instructionTool + "**\n```text\n" + longInstruction + "\n```",
+                       extra: ["Tool Result", instructionTool], label: "A named result label and its plain block")
     }
 
     static func shortResults() throws {

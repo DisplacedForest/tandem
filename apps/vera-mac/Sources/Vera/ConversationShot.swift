@@ -8,9 +8,11 @@ enum ConversationShot {
         let size = NSSize(width: view.hasSuffix("narrow") ? 380 : view.hasSuffix("large") ? 1800 : 1000, height: 1000)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("conversation-shot-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil,
-                              attachmentStore: NativeAttachmentStore(directory: directory))
-        store.newConversation()
+        let real = view.hasSuffix("written-out-call-document") ? startedDocument() : nil
+        if view.hasSuffix("written-out-call-document") && real == nil { exit(1) }
+        let store = real ?? ChatStore(nativeConfig: nil, nativeTransport: nil, repository: nil,
+                                      attachmentStore: NativeAttachmentStore(directory: directory))
+        if real == nil { store.newConversation() }
         let companion = view.contains("companion")
         var messages = [
             Message(role: .user, text: "Compare the two plans and explain the tradeoffs."),
@@ -61,7 +63,8 @@ enum ConversationShot {
                 confirmationMessageID = message.id
             }
         }
-        if view.contains("written-out") {
+        if let real { messages = real.selected?.messages ?? [] }
+        if view.contains("written-out"), real == nil {
             let fixture = NativeCallTranscriptSelftest.self
             let activity = NativeToolActivity(id: "notes-call", toolID: fixture.notesID, name: fixture.notesName, title: "Read the garden notes", round: 1,
                 request: fixture.notesArguments, result: fixture.notesResult, state: .succeeded, confirmationRequired: false)
@@ -103,5 +106,49 @@ enum ConversationShot {
         guard let data = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
         do { try data.write(to: AppLocations.checkedOutput(path)); print("Rendered conversation") }
         catch { exit(1) }
+    }
+
+    static func startedDocument() -> ChatStore? {
+        let made = CompanionTalkBox<ChatStore?>(nil)
+        let finished = CompanionTalkBox(false)
+        Task {
+            do { made.value = try await documentTurn() } catch { print("The document turn didn't finish: \(error)") }
+            finished.value = true
+        }
+        let limit = Date().addingTimeInterval(30)
+        while !finished.value && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        return made.value
+    }
+
+    static func documentTurn() async throws -> ChatStore {
+        let fixture = NativeCallTranscriptSelftest.self
+        let repository = try LocalChatRepository(inMemory: true)
+        let engine = NativeTaskLocalEngine(database: repository.database, pollSeconds: 0.05, workers: { _ in
+            ["document": NativeTaskWorker(timeoutSeconds: 60) { task in NativeTaskStepResult(checkpoint: task.checkpoint) }]
+        })
+        let call = NativeChatToolCall(id: "start-call", name: fixture.name, arguments: fixture.arguments)
+        let transport = ScriptedNativeToolTransport(rounds: [[NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")],
+                                                             fixture.pieces(fixture.observed)])
+        let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
+        let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base), nativeConfig: config, nativeTransport: transport,
+                              repository: repository, nativeEnabledToolIDs: [NativeWebTools.researchToolID], nativeTaskClient: engine.client,
+                              nativeSearchAvailable: { false }, artifactPersistenceEnabled: false)
+        guard let projection = store.repository as? any NativeTaskProjectionRepository, let handoff = store.nativeTaskService else {
+            throw NativeTaskFixture.Failure.assertion("Work can be saved")
+        }
+        store.nativeTaskTracker = NativeTaskTracker(repository: projection, client: engine.client, service: handoff, transport: engine.transport,
+            configuredBase: { NativeTaskLocalEngine.identity.base }, onUpdate: { [weak store] updates in store?.applyNativeTaskUpdates(updates) })
+        store.startNativeTaskRecovery()
+        defer { store.stopNativeTaskRecovery() }
+        await store.connect()
+        store.newConversation()
+        try NativeTaskFixture.require(store.sendText("Write a document listing ten classic novels suitable for a library reading circle, with a concise line on why each one suits a group discussion.",
+                                                     fromComposer: true), "The message sends")
+        let reply = try await fixture.settled(store, replies: 1)
+        try? await NativeSessionFixture.eventually("The work's card arrives") {
+            store.selected?.messages.contains { message in message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } } } == true
+        }
+        print("Model requests: \(transport.histories.count). Reply text: \"\(reply.text)\". Steps: \(reply.toolActivities.map { "\($0.name) \($0.state)" })")
+        return store
     }
 }
