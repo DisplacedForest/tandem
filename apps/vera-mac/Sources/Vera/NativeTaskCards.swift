@@ -143,6 +143,7 @@ struct NativeTaskCardView: View {
             if value.hasSuffix(".") { value.removeLast() }
             return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        if plain(status) == plain(NativeTaskCardPresentation.Status.failed.title), plain(line) == plain(NativeTaskProjection.couldNotFinish) { return true }
         return plain(line) == plain(status)
     }
 

@@ -10,6 +10,7 @@ enum ScheduledRunChatSelftest {
         try header()
         try divider()
         try failedRun()
+        try promiseRun()
         try wording()
         try steps()
     }
@@ -206,25 +207,71 @@ enum ScheduledRunChatSelftest {
         let require = NativeTaskFixture.require
         let title = "Water the north bed"
         let done = "I watered the south bed and the herb pots."
-        let lead = NativeCompanionWorker.stoppedShortFallback
         let checkpoint: [String: Any] = ["failure_reason": NativeDSHWorker.notFinishedReason]
         let result: [String: Any] = ["kind": "companion_report", "query": title, "title": title, "report": done, "summary": done, "sources": []]
         let reference = try OngoingWorkFixture.reference(conversationID: "scheduled-run-chat", title: title, workerType: "companion", state: "failed",
                                                          result: result, checkpoint: checkpoint)
         guard let snapshot = reference.snapshot else { throw NativeTaskFixture.Failure.assertion("The failed run has a saved state") }
-        let own = NativeTaskDelivery.failureText(snapshot: snapshot, workerType: "companion", subject: title, scheduled: true, ownWords: true)
-        try require(own == done, "A failed run in its own chat shows only the model's words: \(own)")
-        let elsewhere = NativeTaskDelivery.failureText(snapshot: snapshot, workerType: "companion", subject: title, scheduled: true)
-        try require(elsewhere.hasPrefix(lead + "\n\n" + done), "Anywhere else the line in front stays as it was: \(elsewhere)")
         let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true, scheduleChat: true)
-        try require(message?.text == done && message?.delivery?.finished == false,
-                    "The delivered reply is the model's words and the run still counts as not finished")
+        try require(message?.text == done && message?.delivery?.finished == false && message?.displayBlocks.isEmpty == true,
+                    "The delivered reply in the schedule's own chat is the model's words and the run still counts as not finished")
+        let elsewhere = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true)
+        try require(elsewhere?.text == done && elsewhere?.displayBlocks.isEmpty == true,
+                    "In the companion conversation the reply is the same words, with nothing put in front: \(elsewhere?.text ?? "-")")
         let silent = try OngoingWorkFixture.reference(conversationID: "scheduled-run-chat", title: title, workerType: "companion", state: "failed",
                                                       checkpoint: checkpoint)
         guard let empty = silent.snapshot else { throw NativeTaskFixture.Failure.assertion("The silent run has a saved state") }
-        let today = NativeTaskDelivery.failureText(snapshot: empty, workerType: "companion", subject: title, scheduled: true)
-        try require(NativeTaskDelivery.failureText(snapshot: empty, workerType: "companion", subject: title, scheduled: true, ownWords: true) == today,
-                    "A failed run where the model wrote nothing stays as it is today")
+        let own = NativeTaskDelivery.resultMessage(reference: silent, snapshot: empty, scheduled: true, scheduleChat: true)
+        let card = own?.displayBlocks.compactMap { block -> NativeTaskCardPresentation? in if case .taskCard(let card) = block { card } else { nil } }.first
+        try require(own?.text == "" && card?.statusTitle == "Couldn't finish" && card?.milestone == NativeTaskProjection.couldNotFinish
+                    && own?.delivery?.unseen == NativeTaskProjection.couldNotFinish,
+                    "When the model wrote nothing, the schedule's own chat shows the run's card in its failed state and no words: \(own?.text ?? "-")")
+        let companion = NativeTaskDelivery.resultMessage(reference: silent, snapshot: empty, scheduled: true)
+        try require(companion?.text == "" && companion?.displayBlocks.isEmpty == true && companion.map(TranscriptVisibility.shows) == false
+                    && companion?.delivery?.modelWords(shown: "") == NativeTaskProjection.couldNotFinish,
+                    "In the companion conversation the same run leaves no bubble and no card, and the model is told it couldn't finish")
+    }
+
+    static func promiseRun() throws {
+        let require = NativeTaskFixture.require
+        let title = "Check the north bed"
+        let promised = "I'll look at the north bed's moisture reading and tell you whether it needs water."
+        let checkpoint: [String: Any] = ["failure_reason": NativeCompanionPromise.nothingDoneReason]
+        let result: [String: Any] = ["kind": "companion_report", "query": title, "title": title, "report": promised, "summary": promised, "sources": [],
+                                     "shape": NativeCompanionShape.answer]
+        let reference = try OngoingWorkFixture.reference(conversationID: "scheduled-run-chat", title: title, workerType: "companion", state: "failed",
+                                                         result: result, checkpoint: checkpoint)
+        guard let snapshot = reference.snapshot,
+              let message = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true, scheduleChat: true) else {
+            throw NativeTaskFixture.Failure.assertion("The promise-only run delivers a reply")
+        }
+        try require(message.text == promised && message.displayBlocks.isEmpty && message.delivery?.finished == false,
+                    "In the schedule's own chat the model's promise stays as the reply, exactly as written, with no card in its place: \(message.text)")
+        let store = ChatStore()
+        try require(store.scheduledResultOutcome(message) == nil, "With no saved run, no outcome is shown beside the reply")
+        store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
+                                                          outcome: .failed, taskReferenceID: reference.id.uuidString)]]
+        try require(store.scheduledResultOutcome(message) == .failed && store.scheduledResultOutcome(message)?.title == "Couldn't finish",
+                    "Beside the reply, the run's own outcome reads Couldn't finish")
+        store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
+                                                          outcome: .completed, taskReferenceID: reference.id.uuidString)]]
+        try require(store.scheduledResultOutcome(message) == nil, "A run that finished shows nothing extra beside its reply")
+        store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
+                                                          outcome: .failed, taskReferenceID: reference.id.uuidString)]]
+        store.scheduleRuns = [:]
+        store.nativeTaskReferences = [reference]
+        try require(store.scheduledResultOutcome(message) == .failed,
+                    "Once the run has left the schedule's recent runs, or the schedule was deleted, the reply still shows its outcome from the work's own record")
+        store.nativeTaskReferences = []
+        store.scheduleRuns = ["water": [NativeScheduleRun(scheduleID: "water", scheduledFor: Date(timeIntervalSince1970: 1_800_000_000),
+                                                          outcome: .failed, taskReferenceID: reference.id.uuidString)]]
+        var cardOnly = message
+        cardOnly.text = ""
+        try require(store.scheduledResultOutcome(cardOnly) == nil, "A run shown as its own card doesn't repeat the outcome beside it")
+        let companion = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: true)
+        try require(companion?.text == "" && companion.map(TranscriptVisibility.shows) == false
+                    && companion?.delivery?.unseen == NativeTaskProjection.couldNotFinish,
+                    "The same promise posted to the companion conversation leaves no bubble, and the model is told it couldn't finish")
     }
 
     static func wording() throws {

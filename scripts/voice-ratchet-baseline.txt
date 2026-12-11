@@ -1,6 +1,5 @@
 1 apps/vera-mac/Sources/Vera/CompanionTalkHold.swift
 1 apps/vera-mac/Sources/Vera/ContentView.swift
 1 apps/vera-mac/Sources/Vera/NativeChatTools.swift
-1 apps/vera-mac/Sources/Vera/NativeCompanionPromise.swift
-8 apps/vera-mac/Sources/Vera/NativeCompanionWorker.swift
-9 apps/vera-mac/Sources/Vera/NativeTaskDelivery.swift
+1 apps/vera-mac/Sources/Vera/NativeCompanionWorker.swift
+1 apps/vera-mac/Sources/Vera/NativeTaskDelivery.swift

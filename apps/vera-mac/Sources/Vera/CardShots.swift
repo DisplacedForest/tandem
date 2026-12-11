@@ -480,9 +480,8 @@ enum CardShot {
             let text: String
             switch variant {
             case "card-room-found":
-                text = NativeCompanionWorker.outOfRoomLead + "\n\nThe first library keeps a quiet room open all day with no booking [1]. The second has a reading room that closes an hour before the building does [2]. I didn't get to the third library's page."
-            case "card-room-list": text = NativeCompanionWorker.fallbackReport(checkpoint)
-            default: text = NativeCompanionWorker.unfinishedReport(checkpoint)
+                text = "The first library keeps a quiet room open all day with no booking [1]. The second has a reading room that closes an hour before the building does [2]. I didn't get to the third library's page."
+            default: text = ""
             }
             step = try NativeCompanionWorker.report(checkpoint, assignment: title, text: text, keep: false)
         case "card-stop-declined":
@@ -530,9 +529,11 @@ enum CardShot {
             ask = "Turn on remote login on the greenhouse Mac."
             title = "Turn on remote login on the greenhouse Mac"
         }
+        let unwritten = ["card-room-list", "card-room-unfinished"].contains(variant)
         guard let result = try? stopResult(variant, title: title),
               let reference = try? OngoingWorkFixture.reference(conversationID: threadID, title: title, workerType: "companion",
-                                                                state: "completed", result: result),
+                                                                state: unwritten ? "failed" : "completed", result: result,
+                                                                checkpoint: unwritten ? ["failure_reason": NativeDSHWorker.notFinishedReason] : [:]),
               let display = try? NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot) else { return }
         store.nativeTaskEngine.set(engineURL)
         store.nativeTaskReferences = [reference]

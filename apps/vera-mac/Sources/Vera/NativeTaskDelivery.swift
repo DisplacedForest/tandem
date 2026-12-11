@@ -111,7 +111,7 @@ enum NativeTaskDelivery {
     }
 
     static func showsCard(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?, ordinaryChat: Bool = false,
-                          shownBefore: Bool = false) -> Bool {
+                          shownBefore: Bool = false, startedHere: Bool = false) -> Bool {
         guard let snapshot else { return reference.deliveryState == .rejected || ordinaryChat }
         if (reference.cancelRequested || snapshot.cancelRequested) && !snapshot.state.isTerminal { return ordinaryChat }
         switch snapshot.state {
@@ -119,7 +119,8 @@ enum NativeTaskDelivery {
         case .completed: return snapshot.result?.stop?.drawable == true
         case .queued, .running, .paused: return ordinaryChat
         case .canceled: return ordinaryChat && shownBefore
-        case .failed, .unknown: return false
+        case .failed: return startedHere && shownBefore && unfinishedDocumentCard(reference: reference, snapshot: snapshot) == nil
+        case .unknown: return false
         }
     }
 
@@ -148,10 +149,6 @@ enum NativeTaskDelivery {
             .contains { start.hasPrefix($0) }
     }
 
-    static func unseenWords(_ sentence: String, reason: String) -> String {
-        reason.hasPrefix(NativeTaskProjection.unfinishedWriting) ? sentence : sentence + " " + reason
-    }
-
     static func arrivesAsCard(_ message: Message) -> Bool {
         message.delivery?.unseen != nil && message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } }
     }
@@ -168,27 +165,45 @@ enum NativeTaskDelivery {
         return (card, reason)
     }
 
+    static let savedSourcesLabel = "Saved sources:"
+
+    static func statusWords(_ card: NativeTaskCardPresentation) -> String {
+        let line = card.milestone.trimmingCharacters(in: .whitespacesAndNewlines)
+        var words = line.isEmpty ? card.statusTitle + "." : line
+        let saved = card.sources.filter { $0.url != "local" }
+        if !saved.isEmpty {
+            words += "\n\n" + savedSourcesLabel + "\n" + saved.map { "- " + ($0.title.isEmpty ? "Source" : $0.title) + ": " + $0.url }.joined(separator: "\n")
+        }
+        return words
+    }
+
     static func resultMessage(reference: NativeTaskReference, snapshot: NativeTaskSnapshot, scheduled: Bool,
-                              scheduleChat: Bool = false, now: Date = Date()) -> Message? {
+                              scheduleChat: Bool = false, originCardKept: Bool = true, now: Date = Date()) -> Message? {
         guard snapshot.state.isTerminal, snapshot.state != .canceled,
               (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot)) != nil else { return nil }
         let id = reference.id.uuidString
         let workerType = reference.createRequest.workerType
         let requestTitle = shownTitle(reference.request.title)
         if snapshot.state == .failed {
-            let text = failureText(snapshot: snapshot, workerType: workerType, subject: subject(reference: reference, snapshot: snapshot),
-                                   scheduled: reference.request.scheduleID != nil, ownWords: scheduleChat)
             if let unfinished = unfinishedDocumentCard(reference: reference, snapshot: snapshot) {
                 var message = delivered(text: "", kind: NativeDeliveredMessage.result,
                                         delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
                                                                          title: requestTitle ?? "", finished: false,
-                                                                         unseen: unseenWords(text, reason: unfinished.reason)), now: now)
+                                                                         unseen: unfinished.card.milestone), now: now)
                 message.displayBlocks = [.taskCard(unfinished.card)]
                 return message
             }
-            return delivered(text: text, kind: NativeDeliveredMessage.result,
-                             delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
-                                                              title: requestTitle ?? "", finished: false), now: now)
+            guard let card = (try? NativeTaskProjection.display(reference: reference, snapshot: snapshot))?.card else { return nil }
+            let status = statusWords(card)
+            let report = snapshot.result?.report.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let promise = snapshot.checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason
+            let words = report.isEmpty || (promise && !scheduleChat) ? "" : linked(report,
+                sources: (try? NativeTaskProjection.displaySources(snapshot.result?.sources ?? [])) ?? [])
+            var message = delivered(text: words, kind: NativeDeliveredMessage.result,
+                                    delivery: NativeDeliveredMessage(referenceID: id, kind: NativeDeliveredMessage.result,
+                                                                     title: requestTitle ?? "", finished: false, unseen: status), now: now)
+            if words.isEmpty, scheduleChat || (!originCardKept && !card.sources.isEmpty) { message.displayBlocks = [.taskCard(card)] }
+            return message
         }
         guard let result = snapshot.result else { return nil }
         if let stop = result.stop, stop.drawable { return nil }
@@ -246,12 +261,6 @@ enum NativeTaskDelivery {
         return message
     }
 
-    static func subject(reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String? {
-        if let title = shownTitle(reference.request.title) { return title }
-        guard reference.createRequest.workerType != "companion" else { return nil }
-        return shownTitle(snapshot?.result?.title) ?? shownTitle(reference.request.objective)
-    }
-
     static func workTitle(_ reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String {
         if let title = reference.request.title { return title }
         let kept = reference.createRequest.workerType == "companion"
@@ -275,49 +284,6 @@ enum NativeTaskDelivery {
             if let title = NativeResearchTaskRequest.shortTitle(plain.trimmingCharacters(in: .whitespaces)) { return title }
         }
         return nil
-    }
-
-    static func lowered(_ value: String) -> String {
-        guard let first = value.first else { return value }
-        let rest = value.dropFirst()
-        guard let second = rest.first, second.isLowercase || second == " " else { return value }
-        return first.lowercased() + rest
-    }
-
-    static func failureText(snapshot: NativeTaskSnapshot, workerType: String, subject: String? = nil, scheduled: Bool = false,
-                            ownWords: Bool = false) -> String {
-        if let report = snapshot.result?.report.trimmingCharacters(in: .whitespacesAndNewlines), !report.isEmpty {
-            if !ownWords && snapshot.checkpoint.failureReason == NativeCompanionPromise.nothingDoneReason { return NativeCompanionPromise.nothingDone }
-            let sources = (try? NativeTaskProjection.displaySources(snapshot.result?.sources ?? [])) ?? []
-            let lead = NativeCompanionWorker.stoppedShortFallback
-            let unfinished = !ownWords && snapshot.checkpoint.failureReason == NativeDSHWorker.notFinishedReason && !report.hasPrefix(lead)
-            return linked(unfinished ? lead + "\n\n" + report : report, sources: sources)
-        }
-        let opening: String
-        if let subject, scheduled {
-            opening = "I couldn't finish \"\(subject)\"."
-        } else if let subject {
-            opening = workerType == "document" ? "I couldn't finish the \(lowered(subject))." : "I couldn't finish looking into \(lowered(subject))."
-        } else {
-            opening = "I couldn't finish this."
-        }
-        let read = ((try? NativeTaskProjection.displaySources(snapshot.checkpoint.sources)) ?? [])
-            .filter { $0.url != "local" }
-        if !read.isEmpty {
-            return opening + " Here's what I'd read so far:\n\n"
-                + read.map { "- " + link(title: $0.title, url: $0.url) }.joined(separator: "\n")
-        }
-        if workerType == "document", snapshot.checkpoint.outline.count > 0 {
-            let written = WorkDocument.writtenSections(snapshot.checkpoint)
-            if written > 0 {
-                return opening + (scheduled ? " I'd got through \(written) of \(snapshot.checkpoint.outline.count) parts."
-                    : " I'd written \(written) of \(snapshot.checkpoint.outline.count) sections.")
-            }
-        }
-        if snapshot.checkpoint.failureReason == "request_conflict" {
-            return opening + " I couldn't pick up safely where I left off."
-        }
-        return opening
     }
 
     static func escapedTitle(_ value: String) -> String {
@@ -596,8 +562,9 @@ extension LocalChatRepository {
                     arguments: [reference.origin.userMessageID.uuidString]) == MessageContentType.runOrigin.rawValue
                 let scheduleChat = try scheduled && String.fetchOne(db, sql: "SELECT origin_type FROM conversations WHERE id = ?",
                     arguments: [conversationID]) == ChatStore.scheduleOriginType
-                guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot,
-                                                                   scheduled: scheduled, scheduleChat: scheduleChat, now: now) else { return [] }
+                let startedHere = try NativeTaskDelivery.startedInOrdinaryChat(db, reference: reference)
+                guard let built = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: scheduled,
+                                                                   scheduleChat: scheduleChat, originCardKept: startedHere, now: now) else { return [] }
                 message = built
                 kind = NativeDeliveredMessage.result
             } else {

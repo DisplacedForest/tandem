@@ -187,7 +187,6 @@ extension SelfTest {
         try await companionNoticesKeptTogether()
         try companionNoticesSurviveShrinking()
         try companionStopDetailsFit()
-        try companionUnlistedPagesCounted()
         try companionNoticesShareRoom()
         try companionLeanResult()
         try companionDecisionPromptFits()
@@ -244,8 +243,8 @@ extension SelfTest {
         try require(settled.record.state == .completed && !settled.states.contains(.needsDecision), "The resumed work completes: \(settled.states)")
         try require(companionClosingOnly(rig, after: mark), "After resuming only the closing write-up runs: \(rig.model.calls.dropFirst(mark))")
         let report = try rig.report(settled.record)["report"] as? String ?? ""
-        try require(report == NativeCompanionWorker.outOfRoomLead + "\n\nThe central reading room has forty seats.",
-                    "The closing write-up says the work ran out of room: \(report)")
+        try require(report == "The central reading room has forty seats.",
+                    "The closing write-up is the model's own words with nothing put in front: \(report)")
         try require(NativeCompanionFinishRig.answeredOnce(try rig.checkpoint(settled.record)), "Every call is answered exactly once")
         try require(try rig.asked(id) == 0, "Running out of room never asks a question")
     }
@@ -313,31 +312,25 @@ extension SelfTest {
         let result = try rig.report(ended.record)
         let report = result["report"] as? String ?? ""
         let sources = result["sources"] as? [[String: Any]] ?? []
-        try require(ended.record.state == .completed && !ended.states.contains(.needsDecision) && (try rig.asked(id)) == 0,
-                    "A closing write-up that cannot run ends the work without asking: \(ended.states)")
-        try require(report.hasPrefix("I couldn't finish the write-up. Here's what I'd saved.") && report.contains("Rain totals [1]"),
-                    "The result says the write-up could not be finished and lists what was saved: \(report)")
-        try require(report.contains("Found in a search, not read:") && !report.contains("Pages read:") && !report.contains("Pages found:"),
-                    "Pages that only turned up in a search are never listed as read: \(report)")
+        try require(ended.record.state == .failed && !ended.states.contains(.needsDecision) && (try rig.asked(id)) == 0,
+                    "A closing write-up that cannot run ends the work unfinished without asking: \(ended.states)")
+        try require(report == "", "No words are written in place of the missing write-up: \(report)")
         try require(sources.compactMap { ($0["n"] as? NSNumber)?.intValue } == [1, 2, 3]
                     && sources.compactMap { $0["url"] as? String } == ["https://weather.example/rain", "https://gauge.example/levels", "https://third.example/"],
                     "Every saved source is kept: \(sources)")
-        try require(!report.contains(CompanionSavedText.marker) && !report.contains("\u{2014}"), "The statement is plain")
 
         let empty = try NativeCompanionFinishRig(room: NativeCompanionFinishRig.tightRoom, model: .looping())
         _ = try empty.create()
         empty.model.failClosing(NativeTaskGenerationFailure(code: "input_limit"))
         let nothing = try await empty.settle()
         let nothingReport = try empty.report(nothing.record)["report"] as? String ?? ""
-        try require(nothing.record.state == .completed
-                    && nothingReport == "I couldn't finish the write-up. I hadn't read any pages yet.",
-                    "With only other tool results the result says no pages were read: \(nothingReport)")
-        try require(!nothingReport.lowercased().contains("nothing"), "The result never claims nothing was found")
+        try require(nothing.record.state == .failed && nothingReport == "",
+                    "With only other tool results the work ends unfinished and nothing is claimed: \(nothingReport)")
     }
 
     private static func companionFinishScalarLimit() async throws {
         let require = NativeTaskFixture.require
-        let lead = "I couldn't finish the write-up. Here's what I'd saved."
+        let lead = "Reading room hours"
         let title = "a" + String(repeating: "\u{0301}", count: 12000)
         let definition = NativeCompanionFinishRig.libraryTools()[0]
         let described = NativeCompanionWorker.describe(definition, ["title": .string(title)])
@@ -364,13 +357,12 @@ extension SelfTest {
             rig.model.failClosing(NativeTaskGenerationFailure(code: "request_conflict"))
             let ended = try await rig.settle()
             let report = try rig.report(ended.record)["report"] as? String ?? ""
-            try require(ended.record.state == .completed && companionClosingOnly(rig, after: 0),
-                        "The \(variant) finish saves a completed result after the closing request fails")
+            try require(ended.record.state == .failed && companionClosingOnly(rig, after: 0),
+                        "The \(variant) finish ends unfinished after the closing request fails")
             let display = try rig.display(ended.record, assignment: assignment)
-            try require(display.card.status == .completed && (display.card.answer ?? display.artifact?.report) == report,
-                        "The completed projection accepts the \(variant) saved report")
-            try require(report.unicodeScalars.count <= NativeCompanionWorker.reportScalars && report.hasPrefix(lead),
-                        "The \(variant) report fits in scalars and keeps the opening statement")
+            try require(display.card.status == .failed && display.card.milestone == NativeTaskProjection.couldNotFinish && display.card.answer == nil
+                        && report == "" && display.card.sources.map(\.url) == [source.url],
+                        "The \(variant) card says only that the work couldn't finish and keeps the saved source: \(report)")
         }
         let oversized = try companionNoticed(lead + "\n\nReading room hours [12]", notices: [String(repeating: title, count: 4)])
         try require(oversized.hasPrefix(lead) && oversized.unicodeScalars.count <= NativeCompanionWorker.reportScalars,
@@ -595,15 +587,8 @@ extension SelfTest {
         let report = result["report"] as? String ?? ""
         let listed = Set((result["sources"] as? [[String: Any]] ?? []).compactMap { ($0["n"] as? NSNumber)?.intValue })
         let cited = Set(CitationResolver.scan(report, known: Set(1...6)).refs)
-        try require(ended.record.state == .completed && !cited.isEmpty && cited.isSubset(of: listed) && !cited.contains(2),
-                    "Every number in the unfinished write-up has a matching source: cited \(cited.sorted()) listed \(listed.sorted())\n\(report)")
-        try require(report.contains("I saved 1 more page, but I can't list it here.") && !report.contains("Archive scan"),
-                    "A page that can't be listed is counted, not cited: \(report)")
-        try require(report.contains("Pages read:\n- Central reading room [1]\n- example.org [3]")
-                    && report.contains("Found in a search, not read:\n- Branch list [4]")
-                    && report.contains("Pages found:\n- Opening hours [5]\n- seats.example.org [6]"),
-                    "Read, search-only and older pages each get their own list with readable names: \(report)")
-        try require(!report.contains("http") && !report.lowercased().contains("nothing"), "No address is used as a name and nothing is overstated: \(report)")
+        try require(ended.record.state == .failed && report == "" && cited.isEmpty && listed == [1, 3, 4, 5, 6],
+                    "An unfinished write-up keeps every page that can be listed as a source and writes no words: listed \(listed.sorted())\n\(report)")
         let named = (result["sources"] as? [[String: Any]] ?? []).reduce(into: [Int: String]()) { names, source in
             if let n = (source["n"] as? NSNumber)?.intValue { names[n] = source["title"] as? String }
         }
@@ -653,23 +638,19 @@ extension SelfTest {
             let result = try rig.report(ended.record)
             let report = result["report"] as? String ?? ""
             let sources = result["sources"] as? [[String: Any]] ?? []
-            try require(ended.record.state == .completed && !ended.states.contains(.needsDecision) && (try rig.asked(id)) == 0,
+            try require(ended.record.state == (variant == "closing" ? .completed : .failed) && !ended.states.contains(.needsDecision) && (try rig.asked(id)) == 0,
                         "The \(variant) work ends once without asking: \(ended.states)")
             try require(variant == "tight" ? rig.model.calls.count == mark : companionClosingOnly(rig, after: mark),
                         "The \(variant) finish \(variant == "tight" ? "never asks for" : "asks only for") the closing write-up")
             try require(variant != "unusable" || rig.model.calls.dropFirst(mark).count == 1,
                         "An unusable closing write-up is not asked for again: \(rig.model.calls.dropFirst(mark))")
             if variant == "closing" {
-                try require(report == NativeCompanionWorker.outOfRoomLead + "\n\nTwo inches of rain fell [1]."
+                try require(report == "Two inches of rain fell [1]."
                             && sources.compactMap { $0["url"] as? String } == [moved],
-                            "A closing write-up that fits is used under the ran out of room line: \(report)")
+                            "A closing write-up that fits is used as written: \(report)")
                 continue
             }
-            try require(report.hasPrefix(NativeCompanionWorker.outOfRoomFallback),
-                        "The \(variant) finish says the work ran out of room and the write-up could not be written: \(report)")
-            try require(report.contains("Pages read:\n- Rain totals page [1]\n- River levels [2]")
-                        && report.contains("Found in a search, not read:\n- Forecast [3]"),
-                        "The \(variant) report lists the pages that were read: \(report)")
+            try require(report == "", "The \(variant) finish writes no words in place of the missing write-up: \(report)")
             try require(sources.compactMap { ($0["n"] as? NSNumber)?.intValue } == [1, 2, 3]
                         && sources.compactMap { $0["url"] as? String } == [moved, "https://gauge.example/levels", "https://third.example/"],
                         "The \(variant) result keeps the fetched pages as sources: \(sources)")
@@ -869,8 +850,8 @@ extension SelfTest {
                     "Saved ending work goes to the closing request even when a working request would fit: \(rig.model.calls.dropFirst(mark))")
         try require(final.calls == saved.calls && final.transcript.filter { $0.role == "tool" }.count == saved.transcript.filter { $0.role == "tool" }.count,
                     "No tool runs after the ending is saved")
-        try require(report == NativeCompanionWorker.outOfRoomLead + "\n\nThe central reading room has forty seats.",
-                    "The result says the work ran out of room: \(report)")
+        try require(report == "The central reading room has forty seats.",
+                    "The result is the model's closing reply as written: \(report)")
     }
 
     private static func companionResultFitsItsLimit() async throws {
@@ -980,7 +961,7 @@ extension SelfTest {
                         "The \(variant) report keeps both notices in full: \(report.unicodeScalars.suffix(400))")
             try require(report.unicodeScalars.count <= NativeCompanionWorker.reportScalars,
                         "The \(variant) report fits: \(report.unicodeScalars.count)")
-            try require(variant == "answer" ? report.hasPrefix("Garden notes") : report.hasPrefix(NativeCompanionWorker.outOfRoomLead + "\n\nGarden notes"),
+            try require(report.hasPrefix("Garden notes"),
                         "The \(variant) report keeps its opening")
         }
     }
@@ -1027,16 +1008,6 @@ extension SelfTest {
         let display = try rig.display(record, assignment: assignment)
         try require(record.state == .completed && display.card.status == .completed && display.card.stop == stop && stop.drawable,
                     "The completed projection shows the stop")
-    }
-
-    private static func companionUnlistedPagesCounted() throws {
-        let require = NativeTaskFixture.require
-        let long = "https://archive.example.org/" + String(repeating: "a", count: 1100)
-        var checkpoint = NativeCompanionCheckpoint()
-        checkpoint.sources = [NativeTaskSource(n: 1, title: "Archive scan", url: long + "1", read: true),
-                              NativeTaskSource(n: 2, title: "Archive index", url: long + "2", read: true)]
-        let sections = NativeCompanionWorker.savedMaterial(checkpoint)
-        try require(sections == ["I saved 2 more pages, but I can't list them here."], "Several unlisted pages are counted: \(sections)")
     }
 
     private static func companionNoticesShareRoom() throws {
@@ -1126,14 +1097,14 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let suffix = "The room was closed."
         let paragraph = "Reading room notes " + String(repeating: "b", count: NativeCompanionWorker.reportScalars)
-        for body in [paragraph, NativeCompanionWorker.outOfRoomLead + "\n\n" + paragraph] {
+        for body in [paragraph, "Here is what I found.\n\n" + paragraph] {
             let appended = try companionNoticed(body, notices: [suffix])
             try require(appended.hasSuffix("\n\n" + suffix) && appended.unicodeScalars.count <= NativeCompanionWorker.reportScalars,
                         "A line appended to one long paragraph is kept within the limit: \(appended.unicodeScalars.count)")
             try require(appended.hasPrefix(String(body.prefix(2000))), "The start of the long paragraph is kept")
         }
-        let led = try companionNoticed(NativeCompanionWorker.outOfRoomLead + "\n\n" + paragraph, notices: [suffix])
-        try require(led.hasPrefix(NativeCompanionWorker.outOfRoomLead + "\n\nReading room notes"), "The ran out of room line survives")
+        let led = try companionNoticed("Here is what I found.\n\n" + paragraph, notices: [suffix])
+        try require(led.hasPrefix("Here is what I found.\n\nReading room notes"), "The model's opening line survives")
     }
 }
 

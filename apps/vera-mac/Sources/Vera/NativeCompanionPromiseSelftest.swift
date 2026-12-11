@@ -105,6 +105,15 @@ enum NativeCompanionPromiseFixture {
         return (card, artifact, message?.text, ChatStore.companionTalkPhase(card.status, snapshot: snapshot), message?.delivery?.finished == true)
     }
 
+    static func deliveredMessage(_ record: NativeTaskRecord, scheduleChat: Bool = false) throws -> Message? {
+        let result: [String: Any] = try NativeTaskStore.object(record.result ?? Data())
+        let checkpoint: [String: Any] = try NativeTaskStore.object(record.checkpoint)
+        let reference = try OngoingWorkFixture.reference(conversationID: "promise", title: result["query"] as? String ?? assignment, workerType: "companion",
+                                                         state: record.state.rawValue, result: result, checkpoint: checkpoint)
+        guard let snapshot = reference.snapshot else { return nil }
+        return NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: scheduleChat, scheduleChat: scheduleChat)
+    }
+
     static func nothingShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String) throws {
         let text: String = try report(record)
         let checkpoint = try NativeDSHWorker.restored(record.checkpoint)
@@ -113,11 +122,19 @@ enum NativeCompanionPromiseFixture {
                     "\(label): nothing done ends as not finished with the model's own words as its report: \(record.state) \(text)")
         try require(try delivered(harness, record) == 1, "\(label): one result is delivered")
         let shown = try shown(record)
-        try require(shown.message == NativeCompanionPromise.nothingDone, "\(label): the companion thread gets the plain sentence, never the promise: \(shown.message ?? "-")")
+        let hidden = try deliveredMessage(record)
+        try require(shown.message == "" && hidden.map(TranscriptVisibility.shows) == false
+                    && hidden?.delivery?.unseen == NativeTaskProjection.couldNotFinish
+                    && hidden?.delivery?.modelWords(shown: hidden?.text ?? "") == NativeTaskProjection.couldNotFinish,
+                    "\(label): the companion thread gets no words written for it, and the model is told the work couldn't finish: \(shown.message ?? "-") \(hidden?.delivery?.unseen ?? "-")")
         let own = try Self.shown(record, scheduleChat: true)
-        try require(own.message == promise, "\(label): the schedule's own chat gets exactly the model's words: \(own.message ?? "-")")
-        try require(shown.card.statusTitle == "Couldn't finish" && shown.card.milestone == "I couldn't finish this.",
-                    "\(label): the card reads as not finished: \(shown.card.statusTitle) / \(shown.card.milestone)")
+        let ownMessage = try deliveredMessage(record, scheduleChat: true)
+        try require(own.message == promise && ownMessage?.displayBlocks.isEmpty == true,
+                    "\(label): the schedule's own chat gets exactly the model's words and no card: \(own.message ?? "-")")
+        try require(shown.card.statusTitle == "Couldn't finish" && shown.card.milestone == NativeTaskProjection.couldNotFinish,
+                    "\(label): the card reads as not finished with nothing more said: \(shown.card.statusTitle) / \(shown.card.milestone)")
+        try require(shown.phase == .couldNotFinish && CompanionTalkCopy.reasons[NativeCompanionPromise.nothingDoneReason] == "it ended before anything was looked up or changed",
+                    "\(label): the companion is told it couldn't finish and why: \(shown.phase.words)")
     }
 
     static func repliedShown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord, _ label: String, reply: String) throws {
@@ -357,8 +374,10 @@ enum NativeCompanionPromiseFixture {
         _ = try unscheduled.create(assignment, mode: "proactive")
         let other = try await settle(unscheduled, way)
         let otherText: String = try report(other.record)
-        try require(other.record.state == .failed && otherText == NativeCompanionPromise.nothingDone,
-                    "\(way.rawValue): work that wasn't scheduled keeps the plain sentence when it only promised: \(otherText)")
+        let otherShown = try deliveredMessage(other.record)
+        try require(other.record.state == .failed && otherText == promise && otherShown?.text == ""
+                    && otherShown?.delivery?.unseen == NativeTaskProjection.couldNotFinish,
+                    "\(way.rawValue): work that wasn't scheduled keeps the model's words in its report, and only the outcome reaches the model when it only promised: \(otherText)")
         let harness = try harness { _ in .text(promise) }
         harness.model.judge { .text(finished) }
         _ = try harness.create(assignment, mode: "scheduled", scheduleID: schedule)

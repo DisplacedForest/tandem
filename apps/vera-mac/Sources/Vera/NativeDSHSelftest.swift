@@ -50,13 +50,13 @@ enum NativeDSHSelftest {
     }
 
     static func shown(_ harness: NativeCompanionHarness, _ record: NativeTaskRecord,
-                      assignment: String = "Water the north bed") throws -> (card: NativeTaskCardPresentation, snapshot: NativeTaskSnapshot) {
+                      assignment: String = "Water the north bed") throws -> (card: NativeTaskCardPresentation, snapshot: NativeTaskSnapshot, reference: NativeTaskReference) {
         let request = try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: assignment, mode: "manual"))
         var reference = try harness.repository.prepareTaskReference(origin: NativeTaskFixture.origin(harness.repository),
             engine: NativeTaskLocalEngine.identity, request: request, profile: nil)
         reference.remoteTaskID = record.id
         let snapshot = try JSONDecoder().decode(NativeTaskSnapshot.self, from: record.snapshotJSON())
-        return (try NativeTaskProjection.display(reference: reference, snapshot: snapshot).card, snapshot)
+        return (try NativeTaskProjection.display(reference: reference, snapshot: snapshot).card, snapshot, reference)
     }
 
     static func settle(_ harness: NativeCompanionHarness) async throws -> NativeTaskRecord {
@@ -229,12 +229,12 @@ enum NativeDSHSelftest {
         let unfinishedShown = try shown(exhausted, unfinished)
         let unfinishedReport = unfinishedShown.snapshot.result?.report ?? ""
         try require(unfinished.state == .failed && exhausted.service.count("garden_status") == 0, "Work that runs out of repairs ends as not finished without running the call")
-        try require(unfinishedReport.hasPrefix("I could not check the beds.") && unfinishedReport.contains("Not run: ") && unfinishedReport.contains(NativeToolRepair.notCorrected),
-                    "The closing report keeps what the model said and names what never ran and why")
-        try require(unfinishedShown.card.status == .failed && unfinishedShown.card.milestone.hasPrefix("Not run: ")
-                    && unfinishedShown.card.milestone.contains(NativeToolRepair.notCorrected)
-                    && unfinishedShown.card.milestone == NativeCompanionWorker.notRunLine(unfinishedShown.snapshot.checkpoint.effects),
-                    "The card line is built from the recorded calls")
+        try require(unfinishedReport.hasPrefix("I could not check the beds.") && unfinishedReport.contains("Not run: ") && !unfinishedReport.contains(NativeToolRepair.notCorrected),
+                    "The closing report keeps what the model said and names what never ran, with no reason or advice")
+        try require(unfinishedShown.card.status == .failed && unfinishedShown.card.milestone == NativeTaskProjection.couldNotFinish
+                    && unfinishedShown.card.answer == nil
+                    && unfinishedShown.snapshot.checkpoint.effects.contains { $0.reason == NativeToolRepair.notCorrected },
+                    "The card says only that the work couldn't finish, while the reason stays on the saved step")
 
         let batched = try NativeCompanionHarness(rules: [.networkSends: .ask]) { messages in
             let answered = NativeCompanionScriptedModel.toolResults(messages).count
@@ -253,7 +253,7 @@ enum NativeDSHSelftest {
         let batchedRecord = try await settle(batched)
         let batchedShown = try shown(batched, batchedRecord)
         try require(batchedRecord.state == .failed && batched.service.appliedCount == 0 && batched.service.count("water_bed") == 0
-                    && batchedShown.card.milestone.hasPrefix("Not run: ")
+                    && batchedShown.card.milestone == NativeTaskProjection.couldNotFinish
                     && (batchedShown.snapshot.result?.report ?? "").hasPrefix("Nothing was watered."),
                     "A write sent beside the call that ran out of repairs is not asked about or run, and the work ends not finished")
 
@@ -314,7 +314,7 @@ enum NativeDSHSelftest {
         }
         let pickyShown = try shown(picky, pickyRecord)
         try require(pickyRecord.state == .failed && picky.service.count("water_bed") == NativeToolRepairs.maximumRepairs + 1
-                    && picky.service.appliedCount == 0 && pickyShown.card.milestone.hasPrefix("Not run: ")
+                    && picky.service.appliedCount == 0 && pickyShown.card.milestone == NativeTaskProjection.couldNotFinish
                     && (pickyShown.snapshot.result?.report ?? "").hasPrefix("No bed could be watered."),
                     "Repairs that run out while an approved step is refused still end the work as not finished")
 
@@ -326,9 +326,11 @@ enum NativeDSHSelftest {
         let fallbackShown = try shown(stubborn, fallback)
         let fallbackReport = fallbackShown.snapshot.result?.report ?? ""
         try require(fallback.state == .failed && stubborn.service.count("garden_status") == 0
-                    && fallbackReport.hasPrefix(NativeCompanionWorker.stoppedShortFallback) && fallbackReport.contains(NativeToolRepair.notCorrected)
-                    && fallbackShown.card.milestone.hasPrefix("Not run: "),
-                    "A closing turn that asks for tools again falls back to the report built from the recorded calls")
+                    && fallbackReport == "" && fallbackShown.card.milestone == NativeTaskProjection.couldNotFinish,
+                    "A closing turn that asks for tools again ends unfinished with no words made up for it")
+        let fallbackMessage = NativeTaskDelivery.resultMessage(reference: fallbackShown.reference, snapshot: fallbackShown.snapshot, scheduled: false)
+        try require(fallbackMessage?.text == "" && fallbackMessage?.delivery?.unseen == NativeTaskProjection.couldNotFinish,
+                    "Its delivered message is hidden and only tells the model the work couldn't finish")
 
         var lines: [String] = []
         for (code, message) in [("response_cut_short", NativeDSHWorker.cutShortMessage), ("response_empty", NativeDSHWorker.emptyMessage),
