@@ -1058,6 +1058,7 @@ struct NativeCompanionRun {
         lines.append("When you used web results, cite them with the bracket numbers shown on the results, like [1], right after the sentence they support. Do not list web addresses at the end; the app adds the list of sources.")
         if let preferences = NativePreferencePrompt.section(environment.preferences()) { lines.append(preferences) }
         if let rules { lines.append(rules) }
+        if let kept = NativeAskedRequest.kept(assignment: dot.assignment, refusals: dot.refusals) { lines.append(kept) }
         if let searchNote = context.searchNote { lines.append(searchNote) }
         lines.append(contentsOf: context.localAccessNotes)
         lines.append(NativeFolderTools.workFolderNote(context.sharedFolders))
