@@ -95,7 +95,10 @@ enum NativeChatBudgetSelftest {
                     && NativeModelWindow.resolved(reported: 0, ceiling: nil) == nil && NativeModelWindow.resolved(reported: nil, ceiling: nil) == nil,
                     "the window is the smaller of what the model server reports and the ceiling, and says which")
         let whole = NativeChatBudget.measure(messages, window: .reported(131_072), outputTokens: nil)
-        try require(whole.compactTokens == 32_000 && whole.compactRoom == 96_000 && !whole.pastCompact, "with no compaction point chosen, a large window compacts at 32,000 tokens")
+        try require(whole.compactTokens == 24_000 && whole.compactRoom == 72_000 && !whole.pastCompact, "with no compaction point chosen, a large window compacts at 24,000 tokens")
+        try require(NativeChatBudget.compactDefault(room: 73_728, fixed: 30_000, divisor: 2, most: 24_000, headroom: 6_000) == 16_000
+                    && NativeChatBudget.compactDefault(room: 73_728, fixed: 3_000, divisor: 2, most: 24_000, headroom: 6_000) == 12_288,
+                    "the default point sits at least a fixed margin above the fixed part of the request")
         try require(NativeChatBudget.configured("POINT", 32_000, ["POINT": " 16000 "]) == 16_000 && NativeChatBudget.configured("POINT", 32_000, [:]) == 32_000
                     && NativeChatBudget.configured("POINT", 32_000, ["POINT": "0"]) == 32_000 && NativeChatBudget.configured("POINT", 2, ["POINT": "half"]) == 2
                     && NativeChatBudget.compactDefault(room: 294_912, divisor: 4, most: 64_000) == 24_576 && NativeChatBudget.compactDefault(room: 294_912, divisor: 2, most: 16_000) == 16_000,

@@ -115,7 +115,7 @@ struct ChatContextReading: Equatable {
         }
 
         let automatic: Int? = budget.room.map { room in
-            min(NativeChatBudget.compactDefault(room: room), total ?? Int.max)
+            min(NativeChatBudget.compactDefault(room: room, fixed: budget.system + budget.rules + budget.tools), total ?? Int.max)
         }
         var offered = Self.steps.filter { step in total.map { step <= $0 } ?? true }
         if let picked, !offered.contains(picked) { offered = (offered + [picked]).sorted() }

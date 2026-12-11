@@ -932,7 +932,9 @@ struct NativeToolLoop: Sendable {
                             if let compaction {
                                 let ruleBytes = refreshed.rules
                                 let shorter = try await compaction(history) { budget($0, schemas: schemas, rules: ruleBytes, window: served) }
-                                if let shorter { history = shorter }
+                                if let shorter {
+                                    history = NativeToolResultBudget.fitted(shorter, budget: budget(shorter, schemas: schemas, rules: ruleBytes, window: served))
+                                }
                             }
                             let fit = try fitRoom(history, schemas: schemas, rules: refreshed.rules, window: served)
                             history = fit.history

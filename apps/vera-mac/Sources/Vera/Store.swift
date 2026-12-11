@@ -348,7 +348,7 @@ final class ChatStore: ObservableObject {
     @Published var chatCheckpoints: [String: NativeChatCheckpoint] = [:]
     @Published var compactingChats: Set<String> = []
     @Published var compactionFailures: Set<String> = []
-    var chatClearedResults: [String: UUID] = [:]
+    var chatClearedResults: [String: String] = [:]
     var compactionPolicy = NativeChatCompactionPolicy.standard
     var compactionContexts: [UUID: NativeChatCompactionContext] = [:]
     var lastChatBudgets: [String: NativeChatBudget] = [:]
@@ -3017,6 +3017,10 @@ final class ChatStore: ObservableObject {
                             conversations[i].messages[userIndex], conversationID: id, ordinal: userIndex)
                     }
                     setTurnStatus("Thinking…", turn: turn)
+                }
+                if !companionThread {
+                    await settleChatWindow(nativeConfig, transport: nativeTransport)
+                    try await ensureTurnCurrent(turn)
                 }
                 var turnMessages = turn.history.map(\.message)
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {

@@ -70,8 +70,8 @@ enum ChatContextSelftest {
                     "the choices never go past the window, and Automatic shows the number it resolves to: \(small.choices.map(\.label))")
         let large = NativeChatBudget.measure([NativeChatMessage(role: "user", content: "Hi")], window: .reported(131_072), outputTokens: nil)
         try require(ChatContextReading(large, chosen: nil).choices.map(\.tokens) == [nil, 8_000, 16_000, 32_000, 64_000, 128_000]
-                    && ChatContextReading(large, chosen: nil).choices[0].label == "Automatic (32,000)", "a larger window offers more steps")
-        try require(large.choosing(8_000).compactTokens == 8_000 && large.choosing(nil).compactTokens == 32_000 && large.choosing(500_000).compactTokens == 131_072
+                    && ChatContextReading(large, chosen: nil).choices[0].label == "Automatic (24,000)", "a larger window offers more steps")
+        try require(large.choosing(8_000).compactTokens == 8_000 && large.choosing(nil).compactTokens == 24_000 && large.choosing(500_000).compactTokens == 131_072
                     && ChatContextReading(large.choosing(8_000), chosen: 8_000).chosenLabel == "8,000", "choosing a point moves the budget's point, held to the window")
         let odd = ChatContextReading(large.choosing(24_000), chosen: 24_000)
         try require(odd.choices.map(\.tokens) == [nil, 8_000, 16_000, 24_000, 32_000, 64_000, 128_000], "a saved point that isn't one of the steps is still shown as chosen")
