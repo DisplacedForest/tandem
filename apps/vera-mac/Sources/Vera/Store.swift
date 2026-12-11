@@ -3034,6 +3034,7 @@ final class ChatStore: ObservableObject {
                 try await ensureTurnCurrent(turn)
                 var selectedMemories: [NativeMemoryRanked] = []
                 let retrieval = await retrieveApprovedMemory(text, history: turn.history.filter { $0.id != turn.userMessageID },
+                                                             previous: askedBefore(turn.userMessageID, conversationID: id),
                                                              settings: memorySettings, service: memoryService,
                                                              projectID: projectForConversation(id)?.id)
                 selectedMemories = retrieval.selected

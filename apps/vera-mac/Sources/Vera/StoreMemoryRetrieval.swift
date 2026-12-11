@@ -44,7 +44,7 @@ extension ChatStore {
         return Int(duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000)
     }
 
-    func retrieveApprovedMemory(_ text: String, history: [NativeTurnHistoryMessage] = [],
+    func retrieveApprovedMemory(_ text: String, history: [NativeTurnHistoryMessage] = [], previous: String? = nil,
                                 settings: NativeMemorySettings? = nil,
                                 service: (any NativeMemoryServing)? = nil,
                                 projectID: String? = nil) async -> NativeMemoryRetrievalResult {
@@ -55,8 +55,9 @@ extension ChatStore {
         let started = ContinuousClock.now
         let budget = NativeMemoryRetrievalLimits.latencyBudgetMilliseconds
         let semanticService = service ?? nativeMemoryService
-        let query = NativeMemoryRetrieval.query(current: text, history: history)
+        let query = NativeMemoryRetrieval.query(current: text, history: history, previous: previous)
         let semanticText = query.semanticText
+        let askedText = query.askedText
         let model = memoryVectorModel(semanticService, settings: settings)
         let sensitive = nativeMemorySettings.sensitiveHandling
         let scope = settings.bankScope
@@ -101,13 +102,13 @@ extension ChatStore {
                 if !status.complete {
                     trace.notes.append("Semantic recall is waiting for vectors, so this turn used local search only.")
                     if memoryIndexingProgress == nil, model == memoryVectorModel(nativeMemoryService, settings: nativeMemorySettings) { backfillMemoryVectorsIfNeeded() }
-                } else if NativeMemorySafety.containsSensitiveData(semanticText) {
+                } else if NativeMemorySafety.containsSensitiveData(askedText) {
                     trace.notes.append("The conversation window looked sensitive, so it was not sent to the memory endpoint.")
                 } else {
                     do {
                         guard settingsUnchanged() else { return abandoned() }
                         let remaining = budget - elapsedMilliseconds(since: started)
-                        let embedded = try await NativeMemoryDeadline.run(milliseconds: remaining) { try await semanticService.embed(semanticText) }
+                        let embedded = try await NativeMemoryDeadline.run(milliseconds: remaining) { try await semanticService.embed(askedText) }
                         semantic = try local.semanticMemoryCandidates(query: embedded, model: model, bankScope: scope, now: now, sensitive: sensitive)
                         semanticAvailable = true
                     } catch let error as NativeMemoryServiceError where error == .timeout {
@@ -176,6 +177,12 @@ extension ChatStore {
                 if preferred.map(\.record.id) != ordered.map(\.record.id) { trace.notes.append("Project facts ranked first.") }
                 ordered = preferred
             }
+            let about = NativeMemoryRetrieval.relevant(ordered, current: query.current, previous: query.previous)
+            if about.count < ordered.count {
+                let left = ordered.count - about.count
+                trace.notes.append("\(left) \(left == 1 ? "memory was" : "memories were") left out for not being about this message.")
+            }
+            ordered = about
             let budgeted = NativeMemoryRetrieval.budget(ordered)
             let ranked = budgeted.map { NativeMemoryRanked(record: $0.record, score: $0.rerank ?? $0.fused, revision: $0.revision) }
             let selected = try local.eligibleMemory(ranked, bankScope: nativeMemorySettings.bankScope, now: nativeMemoryNow(), sensitive: sensitive)
@@ -247,5 +254,13 @@ extension ChatStore {
             }
             reloadNativeMemory()
         }
+    }
+}
+
+extension ChatStore {
+    func askedBefore(_ messageID: UUID, conversationID: String) -> String? {
+        guard let messages = conversations.first(where: { $0.id == conversationID })?.messages,
+              let current = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
+        return messages[..<current].last { $0.role == .user && $0.contentType != .runOrigin }?.text
     }
 }

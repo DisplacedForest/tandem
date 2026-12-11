@@ -31,13 +31,16 @@ final class NativeMemoryFixtureService: NativeMemoryServing, @unchecked Sendable
         "garden": "plants", "greenhouse": "plants", "tomatoes": "plants",
     ]
 
+    static let conceptWeight = 4.0
+
     static func vector(_ text: String) -> [Double] {
         var values = Array(repeating: 0.0, count: 32)
         for raw in text.lowercased().split { !$0.isLetter && !$0.isNumber } {
-            let token = synonyms[String(raw)] ?? String(raw)
+            let concept = synonyms[String(raw)]
+            let token = concept ?? String(raw)
             var hash: UInt64 = 1_469_598_103_934_665_603
             for byte in token.utf8 { hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
-            values[Int(hash % 32)] += 1
+            values[Int(hash % 32)] += concept == nil ? 1 : conceptWeight
         }
         let norm = sqrt(values.reduce(0) { $0 + $1 * $1 })
         return norm > 0 ? values.map { $0 / norm } : values
