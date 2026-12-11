@@ -90,6 +90,11 @@ extension LocalChatRepository: NativeTaskRepository {
         guard (1...5).contains(options.subquestions), (0...4).contains(options.pagesPerQuestion) else {
             throw NativeTaskError.invalidRequest("Research limits must be bounded.")
         }
+        if origin.onItsOwn != true, let raw = try String.fetchOne(db, sql: "SELECT record_json FROM native_conversation_turns WHERE assistant_message_id = ?",
+                                                                 arguments: [origin.assistantMessageID.uuidString]),
+           (try? JSONDecoder().decode(NativeConversationTurn.self, from: Data(raw.utf8)))?.stoppedByPerson == true {
+            throw NativeTaskError.replyStopped
+        }
         let count = try Int.fetchOne(db, sql: """
             SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND
             ((id = ? AND role = 'user') OR (id = ? AND role = 'assistant'))

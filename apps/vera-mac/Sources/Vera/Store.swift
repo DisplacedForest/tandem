@@ -2757,6 +2757,9 @@ final class ChatStore: ObservableObject {
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
                         general: isVeraThread(id) ? companionHandOff(said: typed.said, restrictions: restrictions, profile: profile) : nil,
                         refusals: handOffRefusals(said: typed.said, restrictions: restrictions),
+                        onItsOwn: NativeOnItsOwn.check(said: typed.said, ask: requestAuthorization ?? nativeTransport.flatMap { transport in
+                            nativeConfig.map { NativeRequestAuthorizer.chat(transport: transport, model: $0.model) }
+                        }),
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }
