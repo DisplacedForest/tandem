@@ -46,7 +46,7 @@ enum NativeMCPIntegrationFixture {
         let manager = NativeMCPManager(servers: [configuration], enabled: [name])
         await manager.connect(configuration.id, token: authenticated ? "vera-synthetic-bearer-proof-7GkN4" : nil)
         try NativeMCPAuthoritySelftest.check(manager.servers[0].connected, "Shared SDK connection failed")
-        let transport = NativeMCPChatFixture(name: name, arguments: "{\"rows\":[{\"n\":1}]}")
+        let transport = NativeMCPChatFixture(name: manager.authority.offeredName(name), arguments: "{\"rows\":[{\"n\":1}]}")
         let repository = try LocalChatRepository(inMemory: true)
         let config = NativeChatConfig(baseURL: URL(string: "https://fixture.invalid/v1")!, apiKey: nil, model: "fixture", chatTemplateKwargs: nil)
         let store = ChatStore(nativeConfig: config, nativeTransport: transport, repository: repository, nativeEnabledToolIDs: [name], nativeMCP: manager, artifactPersistenceEnabled: false)

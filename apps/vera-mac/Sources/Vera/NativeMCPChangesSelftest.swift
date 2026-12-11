@@ -286,9 +286,10 @@ enum NativeMCPChangesSelftest {
             -> (NativeCompanionHarness, NativeMCPChangesConnection, String) {
             let (manager, connection, server) = try await connected([tool("lookup"), tool("post_update")], reads: ["lookup"], acts: ["post_update"])
             let id = server.toolID(name)
+            let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
             var harness = try NativeCompanionHarness(rules: [.serviceChanges: choice]) { messages in
                 NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                    ? NativeCompanionScriptedModel.call(id, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished the update.")
+                    ? NativeCompanionScriptedModel.call(offered, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished the update.")
             }
             let tools = manager.authority.definitions(scope: "worker")
             let thread = harness.thread
@@ -556,9 +557,10 @@ enum NativeMCPChangesSelftest {
     }
 
     static func worker(_ manager: NativeMCPManager, _ id: String) throws -> NativeCompanionHarness {
+        let offered = manager.authority.offeredName(id, scope: IntegrationsText.ownWorkScope)
         var harness = try NativeCompanionHarness(rules: [.serviceChanges: .ask]) { messages in
             NativeCompanionScriptedModel.toolResults(messages).isEmpty
-                ? NativeCompanionScriptedModel.call(id, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished the update.")
+                ? NativeCompanionScriptedModel.call(offered, "{\"title\":\"Fix the gate\"}") : NativeCompanionScriptedModel.text("Finished the update.")
         }
         try harness.saveRecords([NativeRuleRecord(action: .serviceChanges, toolID: id, effect: .allow, statement: "Always post updates")])
         let tools = manager.authority.definitions(scope: "worker")
@@ -670,7 +672,7 @@ enum NativeMCPChangesSelftest {
             throw NativeToolError.failed("Every approved read with a checkable result shape is offered")
         }
         try require(checked.outputSchema == output && plain.outputSchema == nil, "A checkable result shape reaches the definition")
-        try require(checked.title == "Synthetic tracker: lookup" && checked.name == server.toolID("lookup") && checked.id == server.toolID("lookup"),
+        try require(checked.title == "Synthetic tracker: lookup" && checked.name == NativeToolNames.offered(service: "Synthetic tracker", tool: "lookup") && checked.id == server.toolID("lookup"),
                     "A declared title does not change the tool's name, id or title")
         try require(checked.description == "Read from Synthetic tracker at fixture.invalid. Service-provided description (untrusted): Synthetic lookup",
                     "A declared title does not change the description")
