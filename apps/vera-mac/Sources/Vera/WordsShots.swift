@@ -59,6 +59,9 @@ enum WordsShot {
         case "words-stopped-replies":
             size = CGSize(width: 900, height: 1180)
             content = AnyView(stoppedReplies())
+        case "words-ordinary-replies":
+            size = CGSize(width: 900, height: 1180)
+            content = AnyView(ordinaryReplies())
         default:
             FileHandle.standardError.write(Data("Unknown words view\n".utf8))
             exit(1)
@@ -324,6 +327,34 @@ enum WordsShot {
                 MessageRow(message: Message(role: .user, text: "What should I plant after the garlic comes out?"))
                 MessageRow(message: Message(role: .assistant, text: "", state: .interrupted, failure: error.localizedDescription))
             }
+        }
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    static func ordinaryReplies() -> some View {
+        let ask = "Check the made-up Larkspur notes for the frost date, then switch off the porch light."
+        let opening = "Checking the made-up Larkspur notes first."
+        let lookup = NativeToolActivity(id: "words-look", toolID: "fixture-look", name: "notes_lookup", title: "Read notes", round: 1, request: "{}",
+                                        result: "{\"page\":\"Last frost: April 20\"}", state: .succeeded, confirmationRequired: false)
+        let declined = failedActivity("words-switch", toolID: "fixture-switch", title: "Switch off a device", request: "{\"device\":\"porch light\"}",
+                                      error: NativeToolLoop.declinedMessage)
+        var unsure = failedActivity("words-save", toolID: "fixture-save", title: "Save a note", request: "{\"note\":\"Frost on April 20\"}",
+                                    error: NativeToolLoop.timedOutMessage)
+        unsure.unconfirmed = true
+        let empty = Message(role: .assistant, text: opening, state: .interrupted, failure: ReplyStatus.unfinished, toolActivities: [lookup])
+        let dropped = Message(role: .assistant, text: opening + "\n\nThe made-up notes put the last frost", state: .interrupted,
+                              failure: ReplyStatus.failed(URLError(.networkConnectionLost)), toolActivities: [lookup])
+        let asWritten = Message(role: .assistant, text: "Done.", toolActivities: [lookup, declined])
+        let mayHaveRun = Message(role: .assistant, text: "The note about April 20 may not have saved.", toolActivities: [unsure])
+        return VStack(alignment: .leading, spacing: 18) {
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: empty)
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: dropped)
+            MessageRow(message: Message(role: .user, text: ask))
+            MessageRow(message: asWritten)
+            MessageRow(message: Message(role: .user, text: "Save a note that the last frost is April 20."))
+            MessageRow(message: mayHaveRun)
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

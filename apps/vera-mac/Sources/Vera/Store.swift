@@ -2874,9 +2874,11 @@ final class ChatStore: ObservableObject {
                 guard let self else { return false }
                 return await self.turnMemoryIsCurrent(turn)
             },
-            willExecute: { [weak self] activity in
+            willExecute: { [weak self, turnRegistry] activity in
                 guard let self else { return false }
-                return await self.prepareTurnDispatch(activity, turn: turn)
+                let changes = turnRegistry.definitions.first { $0.id == activity.toolID && $0.name == activity.name }
+                    .map(NativeToolTurnRecord.makesChange) ?? true
+                return await self.prepareTurnDispatch(activity, turn: turn, changes: changes)
             },
             confirm: { [weak self, turnRegistry] activity in
                 guard let self else { return false }
@@ -2890,6 +2892,7 @@ final class ChatStore: ObservableObject {
             outputTokens: NativeTaskConfiguration.outputLimit(nativeConfig.options),
             promise: replyClaimCheck(turn, said: text, transport: nativeTransport, model: nativeConfig.model),
             systemAccess: { [weak self] toolID, access in await self?.requestSystemAccess(for: toolID, access) })
+            .inCompanionThread(isVeraThread(turn.conversationID))
         let capabilityProfile = ModelCapabilityCatalog.resolve(
             model: nativeConfig.model, overrides: nativeCapabilityOverrides).profile
         var enabledToolIDs = baseTurnEnabledToolIDs(for: turn, supportsTools: capabilityProfile.supportsTools,

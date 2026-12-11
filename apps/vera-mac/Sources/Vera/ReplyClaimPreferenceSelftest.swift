@@ -50,13 +50,20 @@ enum ReplyClaimPreferenceSelftest {
             for kind in ["work", "promise"] { try await savedWithWorkNotDone(place, kind: kind) }
         }
         try words()
-        print("  reply claims about preferences OK (ordinary, project and companion chats: a saved, changed or removed preference keeps its reply, one that wasn't saved says so, a reply never contradicts the receipt)")
+        print("  reply claims about preferences OK (ordinary, project and companion chats: a saved, changed or removed preference keeps its reply, a reply that gets it wrong goes back to the model once in an ordinary or project chat and is replaced in the companion's, a reply never contradicts the receipt)")
     }
 
+    nonisolated static let againLead = "Write the reply again"
+
+    nonisolated static func askedAgain(_ messages: [NativeChatMessage]) -> Bool { messages.first?.content.contains(againLead) == true }
+
     static func open(_ place: Place, capture: String, judge: Judge = Judge(), seen: Seen = Seen(),
-                     reply: @escaping @Sendable () -> String = { remembered }) throws -> (harness: Harness, id: String) {
+                     reply: @escaping @Sendable () -> String = { remembered }, corrected: String? = nil) throws -> (harness: Harness, id: String) {
         let harness = try CompanionAskedWorkFixture.harness { _, messages, _ in
-            guard CompanionClaimSelftest.judged(messages) else { return Talk.say(reply()) }
+            guard CompanionClaimSelftest.judged(messages) else {
+                if let corrected, askedAgain(messages) { return Talk.say(corrected) }
+                return Talk.say(reply())
+            }
             seen.add(messages.last?.content ?? "")
             switch messages.first?.content {
             case NativeCompanionClaim.keptPrompt?: return Talk.say(judge.kept)
@@ -125,16 +132,20 @@ enum ReplyClaimPreferenceSelftest {
         let (harness, id) = try open(place, capture: capture, seen: seen)
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true)
-        try require(try receipt(harness, id) == nil && answer.text == NativeCompanionClaim.preferenceNotSaved,
-                    "In \(place.rawValue), a reply that says an unsaved preference was saved is replaced: \(answer.text)")
+        let expected = place == .companion ? NativeCompanionClaim.preferenceNotSaved : remembered
+        try require(try receipt(harness, id) == nil && answer.text == expected,
+                    "In \(place.rawValue), a reply that says an unsaved preference was saved \(place == .companion ? "is replaced" : "goes back to the model once and then stands as written"): \(answer.text)")
         try require(seen.all.count == 2, "A claimed change is asked about once more: \(seen.all)")
+        if place != .companion { try wentBack(harness, NativeCompanionClaim.preferenceNotSavedNote, place) }
     }
 
     static func notRemoved(_ place: Place) async throws {
         let (harness, id) = try open(place, capture: nothing, judge: Judge(about: #"{"about": "removal"}"#))
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, "Forget the one about green", conversationID: id, typed: true)
-        try require(answer.text == NativeCompanionClaim.unchangedLead, "In \(place.rawValue), a removal that didn't happen says nothing was changed: \(answer.text)")
+        try require(answer.text == (place == .companion ? NativeCompanionClaim.unchangedLead : remembered),
+                    "In \(place.rawValue), a removal that didn't happen \(place == .companion ? "says nothing was changed" : "goes back to the model and then stands as written"): \(answer.text)")
+        if place != .companion { try wentBack(harness, NativeCompanionClaim.unremovedNote, place, user: "Forget the one about green") }
     }
 
     static func removedWhileReplying(_ place: Place) async throws {
@@ -152,19 +163,32 @@ enum ReplyClaimPreferenceSelftest {
     }
 
     static func denied(_ place: Place) async throws {
-        let (harness, id) = try open(place, capture: save, judge: Judge(kept: #"{"denies": true, "beyond": "nothing"}"#), reply: { "I can't save preferences. Nothing was changed." })
+        let fixed = "Saved. Green won't come up."
+        let (harness, id) = try open(place, capture: save, judge: Judge(kept: #"{"denies": true, "beyond": "nothing"}"#), reply: { "I can't save preferences. Nothing was changed." }, corrected: fixed)
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true)
-        try require(answer.text == savedWords, "In \(place.rawValue), a reply that denies the saved preference is replaced by what happened: \(answer.text)")
+        try require(answer.text == (place == .companion ? savedWords : fixed),
+                    "In \(place.rawValue), a reply that denies the saved preference is \(place == .companion ? "replaced by what happened" : "sent back with what happened and the model's correction stands"): \(answer.text)")
+        if place != .companion { try wentBack(harness, NativeCompanionClaim.deniedNote + " One thing is done and true: before your reply the app did this for the person: " + savedWords, place) }
         try agree(harness, id, answer, place)
     }
 
     static func emptyReply(_ place: Place) async throws {
         let (harness, id) = try open(place, capture: save, reply: { "" })
         defer { harness.store.conversationTurnLoop?.cancel() }
-        let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true, unfinished: true)
-        try require(answer.text.hasSuffix(savedWords), "In \(place.rawValue), an empty reply still says what was saved: \(answer.text)")
-        try agree(harness, id, answer, place)
+        guard place != .companion else {
+            let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true, unfinished: true)
+            try require(answer.text.hasSuffix(savedWords), "In \(place.rawValue), an empty reply still says what was saved: \(answer.text)")
+            try agree(harness, id, answer, place)
+            return
+        }
+        try require(harness.store.sendText(said, conversationID: id, fromComposer: true), "The message sends")
+        try await NativeSessionFixture.eventually("The reply ends") {
+            harness.store.turnExecutions.isEmpty && ((try? harness.repository.messages(conversationID: id).last?.state) ?? nil) == .interrupted
+        }
+        let answer = try harness.repository.messages(conversationID: id).last
+        try require(answer?.text == "" && answer?.failure == ReplyStatus.unfinished && (try receipt(harness, id))?.text == savedWords,
+                    "In \(place.rawValue), an empty reply stays empty with its status apart, and the receipt says what was saved: \(answer?.text ?? "-")")
     }
 
     static func savedWithAFalseRule(_ place: Place, rule: String?) async throws {
@@ -174,7 +198,13 @@ enum ReplyClaimPreferenceSelftest {
         let answer = try await CompanionAskedWorkFixture.send(harness, said, conversationID: id, typed: true)
         let named = rule.flatMap(NativeActionClass.init(rawValue:))
         let expected = named.map { savedWords + " " + $0.title + " is still set to Ask first. " + NativeCompanionClaim.byHand } ?? savedWords + " " + NativeCompanionClaim.nothingElse
-        try require(answer.text == expected, "In \(place.rawValue), a false rule claim beside a saved preference says both truly: \(answer.text)")
+        try require(answer.text == (place == .companion ? expected : remembered),
+                    "In \(place.rawValue), a false rule claim beside a saved preference \(place == .companion ? "says both truly" : "goes back to the model with both and then stands as written"): \(answer.text)")
+        if place != .companion {
+            let note = named.map { NativeCompanionClaim.unchangedNote + " " + $0.title + " is still set to Ask first." } ?? NativeCompanionClaim.unchangedNote
+            try wentBack(harness, note, place)
+            try wentBack(harness, savedWords, place)
+        }
         try agree(harness, id, answer, place)
     }
 
@@ -183,8 +213,10 @@ enum ReplyClaimPreferenceSelftest {
         let (harness, id) = try open(place, capture: nothing, judge: Judge(claim: #"{"kind": "change", "rule": "trash"}"#), seen: seen)
         defer { harness.store.conversationTurnLoop?.cancel() }
         let answer = try await CompanionAskedWorkFixture.send(harness, "Set Trash to Allowed", conversationID: id, typed: true)
-        try require(answer.text.hasPrefix(NativeCompanionClaim.unchangedLead) && answer.text.contains(NativeActionClass.trash.title) && seen.all.count == 1,
+        let shown = place == .companion ? answer.text.hasPrefix(NativeCompanionClaim.unchangedLead) && answer.text.contains(NativeActionClass.trash.title) : answer.text == remembered
+        try require(shown && seen.all.count == 1,
                     "In \(place.rawValue), a claim that names a rule is never taken for a preference: \(answer.text) \(seen.all.count)")
+        if place != .companion { try wentBack(harness, NativeActionClass.trash.title, place, user: "Set Trash to Allowed") }
     }
 
     static func savedWithWorkNotDone(_ place: Place, kind: String) async throws {
@@ -205,6 +237,13 @@ enum ReplyClaimPreferenceSelftest {
                         "In \(place.rawValue), a reply that couldn't be checked stays as it is: \(answer.text)")
             try agree(harness, id, answer, place)
         }
+    }
+
+    static func wentBack(_ harness: Harness, _ note: String, _ place: Place, user: String = said) throws {
+        let asked = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == user }
+        try require(asked.count == 2 && askedAgain(asked[1].messages) && asked[1].messages.first?.content.contains(note) == true
+                    && !askedAgain(asked[0].messages),
+                    "In \(place.rawValue), the model is asked once more with what really happened: \(asked.last?.messages.first?.content.suffix(400) ?? "-")")
     }
 
     static func words() throws {

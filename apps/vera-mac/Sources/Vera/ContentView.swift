@@ -1255,6 +1255,8 @@ struct NativeToolActivityChip: View {
     static let incomplete = "The request was incomplete, so nothing ran."
     static let unavailable = "This isn't available in this chat."
     static let cutShort = "The rest of this message was cut off."
+    static let unconfirmedStatus = "Not confirmed"
+    static let unconfirmedLine = "This may or may not have happened. Check it before trying again."
     static let errorExtras: Set<String> = NativeToolRepair.hidden.union(["truncated", "truncation_reason"])
 
     static func fields(_ json: String) -> [String: NativeJSONValue]? {
@@ -1334,7 +1336,7 @@ struct NativeToolActivityChip: View {
     }
 
     static func icon(for activity: NativeToolActivity, awaitingDecision: Bool) -> InterfaceIcon {
-        if activity.why != nil { return .needsYou }
+        if activity.why != nil || activity.unconfirmed == true { return .needsYou }
         if isDeclined(activity) { return .declined }
         switch activity.state {
         case .pending: return awaitingDecision ? .needsYou : .scheduled
@@ -1348,6 +1350,7 @@ struct NativeToolActivityChip: View {
 
     private var status: String {
         if let why = activity.why { return RefusalCopy.label(why) }
+        if activity.unconfirmed == true { return Self.unconfirmedStatus }
         if declined { return "Declined" }
         switch activity.state {
         case .pending: return awaitingDecision ? "Waiting for you" : (activity.progress?.label ?? "Working")
@@ -1377,6 +1380,7 @@ struct NativeToolActivityChip: View {
     }
 
     static func failureSummary(_ activity: NativeToolActivity) -> String? {
+        if activity.unconfirmed == true, activity.why == nil { return unconfirmedLine }
         guard activity.state == .failed, activity.why == nil, !isDeclined(activity),
               let result = activity.result, let values = fields(result), case .string(let error)? = values["error"] else { return nil }
         return shownError(error, cut: values["truncated"] == .bool(true))

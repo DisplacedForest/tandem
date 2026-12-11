@@ -390,7 +390,7 @@ enum SelfTest {
             exit(0)
         }
         if ProcessInfo.processInfo.environment["VERA_COMPANION_CLAIMS_SELFTEST"] == "1" {
-            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
+            do { try await CompanionClaimSelftest.run(); try await ReplyClaimEveryChatSelftest.run(); try await ReplyClaimPreferenceSelftest.run(); try await ReplyMatchesWhatRanSelftest.run(); try await OrdinaryReplyWordsSelftest.run(); print("COMPANION CLAIMS SELFTEST OK") }
             catch { print("COMPANION CLAIMS SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
@@ -598,6 +598,7 @@ enum SelfTest {
         do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }
         do { try await ReplyMatchesWhatRanSelftest.run() } catch { print("SELFTEST ERROR: replies match what ran \(error)"); exit(1) }
+        do { try await OrdinaryReplyWordsSelftest.run() } catch { print("SELFTEST ERROR: ordinary reply words \(error)"); exit(1) }
         do { try await runHungGeneration() } catch { print("SELFTEST ERROR: hung generation \(error)"); exit(1) }
         do { try await runNativeEffectLedger() } catch { print("SELFTEST ERROR: effect ledger \(error)"); exit(1) }
         do { try await runNativeCompanionWorker() } catch { print("SELFTEST ERROR: companion worker \(error)"); exit(1) }
@@ -1392,7 +1393,8 @@ enum SelfTest {
             }
             guard service.listCalls == baselineLists,
                   limitedFinal?.activities.last?.state == .failed,
-                  limitedFinal?.content.isEmpty == false,
+                  limitedFinal?.isPartial == true,
+                  limitedFinal?.content.isEmpty == true,
                   limitedTransport.schemas.last?.isEmpty == true else {
                 print("SELFTEST ERROR: native tool executed beyond round limit"); exit(1)
             }

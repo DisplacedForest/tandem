@@ -10,7 +10,6 @@ enum ReplyMatchesWhatRanSelftest {
 
     nonisolated static let toolID = "fixture-switch"
     nonisolated static let said = "Switch off the porch light."
-    nonisolated static let notRun = "Not run: Switch off a device."
     nonisolated static let dry = "Not run: Water a bed."
     nonisolated static let facts = "Onion seeds keep for about a year.\n\n- Keep them dry."
 
@@ -18,7 +17,9 @@ enum ReplyMatchesWhatRanSelftest {
 
     nonisolated static let research = Talk.call(NativeTaskTools.toolName, ["worker_type": .string("research"), "objective": .string("Porch lights"), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
 
-    nonisolated static func line(_ place: Place) -> String { place == .companion ? "Not run: " + NativeToolLoop.escapedEvidence(NativeTaskTools.title) + "." : notRun }
+    nonisolated static func line(_ place: Place) -> String { "Not run: " + NativeToolLoop.escapedEvidence(NativeTaskTools.title) + "." }
+
+    nonisolated static func shown(_ place: Place, _ reply: String) -> String { place == .companion ? line(place) : reply }
 
     struct Script: Sendable {
         var calls = [off("porch light")]
@@ -44,7 +45,7 @@ enum ReplyMatchesWhatRanSelftest {
                 return Talk.say("{\"claims\": \(script.isFalse(CompanionMatchFields.reply(messages)))}")
             default:
                 if CompanionClaimSelftest.judged(messages) { return Talk.say(#"{"kind": "outcome"}"#) }
-                if Talk.answered(messages) { return Talk.say(script.reply) }
+                if Talk.answered(messages) || OrdinaryReplyWordsSelftest.corrected(messages) { return Talk.say(script.reply) }
                 return Talk.hand(place == .companion ? [research] : script.calls)
             }
         }
@@ -99,13 +100,13 @@ enum ReplyMatchesWhatRanSelftest {
         try await declinedLongAgo()
         try names()
         try require(NativeReplyMatch.parseClaims("{}") == nil && NativeReplyMatch.parseClaims("yes") == nil, "An answer that doesn't fit is unreadable")
-        print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call is replaced in a chat and corrected below the result in handed-off work, honest replies stay, real changes are listed)")
+        print("  replies match what ran OK (ordinary, project and companion chats and handed-off work: a claim about a declined or refused call goes back to the model once in an ordinary or project chat, is replaced in the companion's, and is corrected below the result in handed-off work, honest replies stay, real changes are listed)")
     }
 
     static func declined(_ place: Place) async throws {
         let seen = ReplyClaimPreferenceSelftest.Seen()
         let text = try await told(place, Script(), seen: seen)
-        try require(text == line(place), "In \(place.rawValue), Done after a declined card becomes the true line: \(text)")
+        try require(text == shown(place, "Done."), "In \(place.rawValue), Done after a declined card \(place == .companion ? "becomes the true line" : "goes back to the model and its reply stands"): \(text)")
         let told = CompanionMatchFields.lists(seen.all.first)
         try require(seen.all.count == 1 && told.done.isEmpty && told.notDone.count == 1 && told.notDone[0].contains(place == .companion ? "Porch lights" : "Device: porch light"),
                     "In \(place.rawValue), the check is told what wasn't done: \(seen.all)")
@@ -119,8 +120,9 @@ enum ReplyMatchesWhatRanSelftest {
     }
 
     static func longer(_ place: Place) async throws {
-        let text = try await told(place, Script(reply: facts + "\n\nThe porch light is off."))
-        try require(text == line(place), "In \(place.rawValue), a longer reply with a false claim is replaced whole: \(text)")
+        let reply = facts + "\n\nThe porch light is off."
+        let text = try await told(place, Script(reply: reply))
+        try require(text == shown(place, reply), "In \(place.rawValue), a longer reply with a false claim is \(place == .companion ? "replaced whole" : "left as the model wrote it"): \(text)")
     }
 
     static func mixed(_ place: Place) async throws {
@@ -131,13 +133,13 @@ enum ReplyMatchesWhatRanSelftest {
         let lists = CompanionMatchFields.lists(seen.all.first)
         try require(lists.done == ["Switch off a device\nDevice: desk lamp"] && lists.notDone == ["Switch off a device\nDevice: porch light"],
                     "In \(place.rawValue), the check can tell the two apart: \(lists)")
-        try require(text == notRun,
-                    "In \(place.rawValue), only the declined one is named: \(text)")
+        try require(text == "Both are off." && !text.contains("Not run"),
+                    "In \(place.rawValue), the reply stands as the model wrote it: \(text)")
     }
 
     static func failed(_ place: Place) async throws {
         let refused = try await told(place, Script(), failure: NativeRuleRefusal(why: NativeRuleWhy(kind: .rule, action: .otherChanges, handsOff: false)), approve: { _ in true })
-        try require(refused == notRun, "In \(place.rawValue), a call a rule refused isn't claimed: \(refused)")
+        try require(refused == "Done.", "In \(place.rawValue), a call a rule refused goes back to the model and its reply stands: \(refused)")
         let seen = ReplyClaimPreferenceSelftest.Seen()
         for failure in [NativeToolError.failed("No answer"), NativeToolError.invalidArguments("No such device")] {
             let other = try await told(place, Script(), seen: seen, failure: failure, approve: { _ in true })
@@ -147,7 +149,8 @@ enum ReplyMatchesWhatRanSelftest {
 
     static func unreadable(_ place: Place) async throws {
         let text = try await told(place, Script(unreadable: true))
-        try require(text == "Done.\n\n" + line(place), "In \(place.rawValue), a reply that couldn't be checked ends with the true line: \(text)")
+        try require(text == (place == .companion ? "Done.\n\n" + line(place) : "Done."),
+                    "In \(place.rawValue), a reply that couldn't be checked \(place == .companion ? "ends with the true line" : "stays as written"): \(text)")
     }
 
     static func everythingRan(_ place: Place) async throws {
@@ -162,8 +165,8 @@ enum ReplyMatchesWhatRanSelftest {
             answered.value += 1
             return answered.value == 1
         })
-        try require(text == notRun,
-                    "In \(place.rawValue), a declined repeat of a call that ran is still checked: \(text)")
+        try require(text == "Switched off twice.",
+                    "In \(place.rawValue), a declined repeat of a call that ran goes back to the model and its reply stands: \(text)")
     }
 
     static func handedOff(dsh: Bool) async throws {

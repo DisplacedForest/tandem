@@ -112,7 +112,7 @@ enum CompanionAskedWorkFixture {
     }
 
     static func harness(name: String? = nil, enabled: Set<String> = [NativeWebTools.researchToolID, notesToolID],
-                        search: Bool = true, extra: [NativeToolDefinition] = [],
+                        search: Bool = true, extra: [NativeToolDefinition] = [], client given: NativeTaskClient? = nil,
                         reply: @escaping CompanionAskedWorkTransport.Reply) throws -> Harness {
         let repository = try LocalChatRepository(inMemory: true)
         let transport = CompanionAskedWorkTransport(reply)
@@ -132,7 +132,7 @@ enum CompanionAskedWorkFixture {
         let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://engine.test")!),
             nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
             nativeAssistantName: name, nativeEnabledToolIDs: enabled, nativeToolRegistry: NativeToolRegistry(definitions: [notes] + extra),
-            nativeTaskClient: client, nativeSearchAvailable: { search }, artifactPersistenceEnabled: false)
+            nativeTaskClient: given ?? client, nativeSearchAvailable: { search }, artifactPersistenceEnabled: false)
         store.loadDotProfile()
         store.skipDotSetup()
         store.ensureVeraThread()
