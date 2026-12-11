@@ -84,6 +84,7 @@ enum CompanionWorkAsideFixture {
         try await changeWaitsForStop()
         try await changeAfterRelaunch()
         try await changeWhileCompanionPaused()
+        try await changeKeepsWhereItWasAsked()
         try await changeWithdrawnByStopping()
         try await changeRejected()
         try await withdrawnWhileAnotherStarts()
@@ -1121,6 +1122,29 @@ enum CompanionWorkAsideFixture {
         harness.store.setDotState(.active)
         try await poll("After resuming the saved change starts", seconds: 20) { try !replacements(harness).isEmpty }
         try require(try replacements(harness).count == 1, "One replacement starts")
+    }
+
+    static func changeKeepsWhereItWasAsked() async throws {
+        let released = CompanionTalkBox(false)
+        let harness = try await asideHarness(released: released) { _, _, _ in CompanionAskedWorkTransport.say("Fine.") }
+        defer { Task { await finishAside(harness, released) } }
+        guard let service = harness.store.nativeTaskService, let tracker = harness.store.nativeTaskTracker else {
+            throw NativeTaskFixture.Failure.assertion("The store runs and tracks work")
+        }
+        let old = try await service.submit(origin: try NativeTaskFixture.origin(harness.repository),
+                                           request: try ChatStore.companionRequest(Talk.libraries, said: "").answeredInReply())
+        harness.store.reloadNativeTaskReferences()
+        try require(old.request.dot?.inReply == true, "The first one was asked for in the reply")
+        try await Talk.eventually("The first one is running") { (try? Talk.engineRecord(harness, old))??.state == .running }
+        await tracker.cancel(old.id)
+        try await poll("The old one's stop is seen", seconds: 10) { try harness.repository.taskProjection(id: old.id)?.snapshot?.state == .canceled }
+        harness.store.setDotState(.paused)
+        _ = try saveChange(harness, on: old, work: "Compare quiet reading spaces at five libraries")
+        harness.store.setDotState(.active)
+        try await poll("The saved change starts", seconds: 20) { try !replacements(harness).isEmpty }
+        let fresh = try replacements(harness)
+        try require(fresh.count == 1 && fresh[0].request.dot?.inReply == true && fresh[0].request.dot?.assignment.contains("five libraries") == true,
+                    "Changed work is still wanted where the first one was asked for")
     }
 
     static func changeWithdrawnByStopping() async throws {

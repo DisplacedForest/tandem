@@ -43,6 +43,12 @@ actor NativeTaskHandoffService {
         return try await deliver(reference.id)
     }
 
+    nonisolated func recorded(_ origin: NativeTaskOrigin) throws -> NativeTaskReference? {
+        try repository.taskReferences(conversationID: origin.conversationID).first {
+            $0.origin.userMessageID == origin.userMessageID && ($0.origin.index ?? 0) == (origin.index ?? 0)
+        }
+    }
+
     func submitChange(id: UUID, change: NativeTaskPendingChange, request: NativeResearchTaskRequest,
                       profile: NativeTaskProfileBinding? = nil) async throws -> NativeTaskReference? {
         guard let base = configuredBase() else { throw NativeTaskError.invalidEngine }
@@ -86,7 +92,13 @@ actor NativeTaskHandoffService {
         defer { active.remove(id) }
         do {
             if reference.remoteTaskID == nil {
-                let snapshot = try await client.create(reference)
+                let asked = try repository.taskReference(id: id)?.cancelRequested ?? reference.cancelRequested
+                let snapshot: NativeTaskSnapshot
+                if asked && reference.engine == NativeTaskLocalEngine.identity {
+                    snapshot = try await client.createStopped(reference)
+                } else {
+                    snapshot = try await client.create(reference)
+                }
                 reference = try repository.acknowledgeTaskReference(id: id, snapshot: snapshot)
             }
             if reference.cancelRequested && !reference.cancelDelivered {

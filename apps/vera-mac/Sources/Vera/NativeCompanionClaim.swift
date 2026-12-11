@@ -124,5 +124,18 @@ enum NativeCompanionClaim {
         return (kept ?? unchangedLead) + " " + rule.title + " is still set to " + choice.title + ". " + byHand
     }
 
+    static let unchangedNote = "Your last reply said a rule, permission, setting or name was set or changed, but no tool ran, so nothing was changed. Write the reply again and say plainly that nothing was changed."
+
+    static func unchangedNote(_ rule: NativeActionClass?, choice: NativeRuleChoice?) -> String {
+        guard let rule, let choice else { return unchangedNote }
+        return unchangedNote + " " + rule.title + " is still set to " + choice.title + ". The person can change it in Settings, Rules."
+    }
+
+    static let deniedNote = "Your last reply said that something the app did for the person didn't happen or couldn't be done. Write the reply again so it matches what happened."
+
+    static let preferenceNotSavedNote = "Your last reply said a preference was saved, but no tool ran, so it wasn't saved. Write the reply again and say plainly that it wasn't saved. The person can add it in Settings, Persona."
+
+    static let unremovedNote = "Your last reply said a preference was removed or forgotten, but no tool ran, so nothing was changed. Write the reply again and say plainly that nothing was changed."
+
     static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
 }

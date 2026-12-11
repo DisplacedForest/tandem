@@ -34,9 +34,10 @@ enum NativeBoundedToolFixture {
             })
     }
 
-    static func collect(_ loop: NativeToolLoop, enabled: Set<String> = [NativeWebTools.searchToolID, NativeWebTools.researchToolID, "fixture-action"]) async throws -> NativeToolTurnSnapshot {
+    static func collect(_ loop: NativeToolLoop, enabled: Set<String> = [NativeWebTools.searchToolID, NativeWebTools.researchToolID, "fixture-action"],
+                        companion: Bool = true) async throws -> NativeToolTurnSnapshot {
         var last = NativeToolTurnSnapshot(content: "", activities: [])
-        for try await snapshot in loop.stream(messages: [NativeChatMessage(role: "user", content: "Synthetic question")],
+        for try await snapshot in loop.inCompanionThread(companion).stream(messages: [NativeChatMessage(role: "user", content: "Synthetic question")],
                                                model: "fixture", enabledToolIDs: enabled) {
             try Task.checkCancellation()
             last = snapshot
@@ -62,6 +63,13 @@ enum NativeBoundedToolFixture {
             && !final.content.contains("Unsupported fabricated result"), "Fallback escapes untrusted evidence and rejects tool-calling synthesis")
         try require(final.activities.filter { $0.state == .succeeded }.count == 2 && final.activities.last?.state == .failed,
                     "Unexecuted calls cannot appear successful")
+        let plainSearches = NativeBoundedToolLedger()
+        let plain = try await collect(NativeToolLoop(transport: NativeBoundedToolTransport([
+            .value(round([call("one", query: "different one"), call("two", query: "different two"), call("three", query: "different three")], content: "I found some leads.")),
+            .value(round([call("four")], content: "Unsupported fabricated result")),
+        ]), registry: NativeToolRegistry(definitions: [definition(plainSearches)])), companion: false)
+        try require(plain.isPartial && plain.content == "I found some leads." && !plain.content.contains(NativeToolLoop.excerptsHeading),
+                    "In an ordinary chat the fallback keeps only the model's own words and leaves the evidence on the rows: \(plain.content)")
 
         let reusedSearches = NativeBoundedToolLedger()
         let repeatedSearches = NativeBoundedToolTransport([
@@ -111,6 +119,11 @@ enum NativeBoundedToolFixture {
             registry: NativeToolRegistry(definitions: [definition(interruptedLedger)])))
         try require(interruptedFinal.isPartial && interruptedFinal.content.contains("https://source.test/fact")
             && interrupted.schemas.count == 2, "Provider failure after one result preserves usable evidence")
+        do {
+            _ = try await collect(NativeToolLoop(transport: NativeBoundedToolTransport([.value(round([call("first-search")])), .failure]),
+                registry: NativeToolRegistry(definitions: [definition(NativeBoundedToolLedger())])), companion: false)
+            throw Failure.assertion("In an ordinary chat a provider failure after a result ends the reply as failed")
+        } catch NativeToolError.failed(let detail) where detail == "Synthetic model failure" {}
 
         let actions = NativeBoundedToolLedger()
         let actionTransport = NativeBoundedToolTransport([

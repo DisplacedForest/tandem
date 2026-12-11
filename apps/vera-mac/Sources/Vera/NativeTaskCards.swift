@@ -13,6 +13,7 @@ struct NativeTaskCardView: View {
     var waiting = false
     var ranAt: Date? = nil
     var onOpen: (() -> Void)? = nil
+    var stopFailed = false
 
     var heading: String { waiting ? NativeTaskCardPresentation.waitingTitle : statusTitle ?? card.statusTitle }
     var headingIcon: InterfaceIcon { waiting ? .scheduled : card.statusIcon }
@@ -92,6 +93,11 @@ struct NativeTaskCardView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
             }
+            if stopFailed {
+                Label { Text(ChatStore.workStopFailed) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+            }
             if !card.sources.isEmpty, !(showsAnswer && card.answer != nil && card.status == .failed),
                [.stopped, .needsInput, .failed].contains(card.status) || (card.status == .completed && !card.isCompanion) {
                 SourcesRow(sources: NativeResearchReportSafety.sources(card.sources), numbered: false)
@@ -143,6 +149,7 @@ struct NativeTaskCardView: View {
             if value.hasSuffix(".") { value.removeLast() }
             return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        if plain(status) == plain(NativeTaskCardPresentation.Status.failed.title), plain(line) == plain(NativeTaskProjection.couldNotFinish) { return true }
         return plain(line) == plain(status)
     }
 
@@ -220,6 +227,7 @@ struct NativeDisplayBlocksView: View {
     var onOpenDocument: ((String) -> Void)? = nil
     var canOpenDocument: (String) -> Bool = { _ in true }
     var onOpenArtifact: ((NativeResearchArtifact) -> Void)? = nil
+    var stopFailed: Set<String> = []
     @State private var openReport: NativeResearchArtifact?
 
     var body: some View {
@@ -235,7 +243,8 @@ struct NativeDisplayBlocksView: View {
                         onDecide: connected(card) ? onDecide.map { action in { action(card.id, $0) } } : nil,
                         highlighted: highlightedTaskID == card.id,
                         companionThread: companionThread && !Self.documentCard(shown.card), waiting: shown.waiting, ranAt: ranAt(card.id),
-                        onOpen: shown.card.isDocument && (shown.card.canCancel || (shown.card.status != .completed && canOpenDocument(card.id))) ? onOpenDocument.map { action in { action(card.id) } } : nil)
+                        onOpen: shown.card.isDocument && (shown.card.canCancel || (shown.card.status != .completed && canOpenDocument(card.id))) ? onOpenDocument.map { action in { action(card.id) } } : nil,
+                        stopFailed: stopFailed.contains(card.id))
                 case .link(let link):
                     if let destination = link.destination {
                         Link(destination: destination) {
@@ -283,15 +292,19 @@ struct NativeDisplayBlocksView: View {
             noted.canCancel = false
             noted.canRetry = false
             noted.choices = []
-            noted.connectionNote = NativeTaskCardPresentation.waitingLine
+            noted.connectionNote = unconfirmedLine(card)
             return (noted, true)
         }
         var saved = card
         saved.canCancel = card.notStarted == true && card.canCancel
         saved.canRetry = false
         saved.choices = []
-        saved.connectionNote = underWay ? NativeTaskCardPresentation.waitingLine : nil
+        saved.connectionNote = underWay ? unconfirmedLine(card) : nil
         return (saved, underWay)
+    }
+
+    static func unconfirmedLine(_ card: NativeTaskCardPresentation) -> String {
+        card.status == .stopping ? NativeTaskCardPresentation.stoppingBlockedLine : NativeTaskCardPresentation.waitingLine
     }
 }
 

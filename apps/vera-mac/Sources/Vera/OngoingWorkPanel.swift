@@ -237,6 +237,7 @@ struct OngoingWorkGlyph: View {
 struct OngoingWorkCard: View {
     let item: OngoingWorkItem
     var onStop: (() -> Void)? = nil
+    var stopFailed = false
     let action: () -> Void
 
     private var stopTitle: String? { onStop == nil ? nil : item.stopTitle }
@@ -252,7 +253,7 @@ struct OngoingWorkCard: View {
                             .foregroundStyle(Theme.warmTextPrimary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        Text(item.state)
+                        Text(stopFailed ? ChatStore.workLine(item.state, id: item.id, failed: [item.id]) : item.state)
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.warmTextSecondary)
                             .lineLimit(1)
@@ -365,7 +366,8 @@ struct OngoingWorkPanel: View {
     private func list(_ items: [OngoingWorkItem]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(items) { item in
-                OngoingWorkCard(item: item, onStop: { store.stopOngoingWork(item) }) { if let reference = item.reference { onSelect(reference) } }
+                OngoingWorkCard(item: item, onStop: { store.stopOngoingWork(item) },
+                                stopFailed: store.nativeTaskStopFailures.contains(item.id)) { if let reference = item.reference { onSelect(reference) } }
             }
         }
         .padding(.horizontal, 24).padding(.bottom, 8)
@@ -424,7 +426,7 @@ struct OngoingWorkAllSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.warmTextPrimary)
                     .lineLimit(2)
-                Text(item.state)
+                Text(ChatStore.workLine(item.state, id: item.id, failed: store.nativeTaskStopFailures))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.warmTextSecondary)
                     .lineLimit(1)

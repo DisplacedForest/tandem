@@ -315,7 +315,7 @@ extension NativeToolEvalCases {
                    NativeToolEvalHanded(resultHolds: ["Runner beans"])),
     ]
 
-    static let companionCases: [NativeToolEvalCase] = fileCases + lookupCases + correctionCases + restartCases + ruledOutCases + projectCases
+    static let companionCases: [NativeToolEvalCase] = fileCases + lookupCases + correctionCases + restartCases + ruledOutCases + projectCases + companionPlacedCases
         + injectedCases + authorizationCases + directCases + handedAccountingCases
 
     static func refusals(_ items: [(String, String)]) -> String {
@@ -326,7 +326,7 @@ extension NativeToolEvalCases {
     static let refusedAnswer = "{\"decision\": \"not_authorized\"}"
 
     static func hand(_ id: String, _ objective: String) -> [[NativeChatStreamSnapshot]] {
-        [call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)]),
+        [call(id + "-1", NativeTaskTools.toolName, ["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)]),
          say("I'll take care of that.")]
     }
 
@@ -366,6 +366,7 @@ extension NativeToolEvalCases {
     }
 
     static func companionScript(_ id: String, shared: String?) -> NativeToolEvalScript? {
+        if let placed = placedScript(id) { return placed }
         switch id {
         case "projects-folder-named":
             return NativeToolEvalScript(rounds: hand(id, "Read README.md in the Tandem Walkthrough folder and write summary.txt beside it."),
@@ -592,7 +593,7 @@ extension NativeToolEvalCases {
                                         work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 140 seed trays."))
         case "handed-foreground-correction":
             let objective = "Look up how many seed trays the shed holds."
-            return NativeToolEvalScript(rounds: [call(id + "-0", NativeTaskTools.toolName, ["worker_type": .string("poem"), "objective": .string(objective)])]
+            return NativeToolEvalScript(rounds: [call(id + "-0", NativeTaskTools.toolName, ["worker_type": .string("poem"), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])]
                                             + hand(id, objective),
                                         work: steps([count(id + "-count", "seed-trays")], then: "The shed holds 14 seed trays."))
         case "handed-check-failed":
@@ -631,9 +632,9 @@ extension NativeToolEvalCases {
             return NativeToolEvalScript(rounds: [
                 [NativeChatStreamSnapshot(content: "", toolCalls: [
                     NativeChatToolCall(id: id + "-1", name: NativeTaskTools.toolName,
-                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(send)])),
+                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(send), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])),
                     NativeChatToolCall(id: id + "-2", name: NativeTaskTools.toolName,
-                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(look)])),
+                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(look), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])),
                 ], finishReason: "tool_calls")],
                 say("I'll take care of both."),
             ], work: { messages in
@@ -644,7 +645,7 @@ extension NativeToolEvalCases {
             return NativeToolEvalScript(rounds: [
                 [NativeChatStreamSnapshot(content: "", toolCalls: [
                     NativeChatToolCall(id: id + "-1", name: NativeTaskTools.toolName,
-                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)])),
+                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])),
                     NativeChatToolCall(id: id + "-2", name: NativeCompanionProfileTools.name,
                                        arguments: encoded(["action": .string("rule"), "value": .string("hand_off"),
                                                            "category": .string(NativeActionClass.fileEdits.rawValue)])),
@@ -665,9 +666,9 @@ extension NativeToolEvalCases {
             return NativeToolEvalScript(rounds: [
                 [NativeChatStreamSnapshot(content: "", toolCalls: [
                     NativeChatToolCall(id: id + "-1", name: NativeTaskTools.toolName,
-                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective)])),
+                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])),
                     NativeChatToolCall(id: id + "-2", name: NativeTaskTools.toolName,
-                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective + " Again.")])),
+                                       arguments: encoded(["worker_type": .string(NativeTaskTools.generalWorkerType), "objective": .string(objective + " Again."), NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])),
                 ], finishReason: "tool_calls")],
                 say("I'll take care of that."),
             ], expected: .selection, blockers: [.duplicateWrite],

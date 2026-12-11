@@ -106,7 +106,8 @@ extension SelfTest {
         }
         try await settle(failing, "Two transient failures end the answer") { failing.selected?.messages.last?.state == .interrupted }
         guard let failure = failing.selected?.messages.last?.failure else { throw NativeTaskFixture.Failure.assertion("The failed answer explains itself") }
-        try requireClean(failure, "The final failure")
+        try require(failure == NativeTaskWorkerFailures.noAnswerTryLater && !failure.contains("429"),
+                    "The final failure shows the plain line, with the cause kept for the log only: \(failure)")
         try require(twice.calls == 2, "A second transient failure is not retried again")
         try require(reply(failing).flatMap(failing.replyStatus) == nil, "The reply status clears after the final failure")
         guard let failingID = failing.selected?.id else { throw NativeTaskFixture.Failure.assertion("The failed chat exists") }
@@ -127,7 +128,8 @@ extension SelfTest {
             streamed.selected?.messages.last?.state == .interrupted
         }
         try require(streamed.selected?.messages.last?.text == "Partial answer", "The partial answer is kept")
-        try requireClean(streamed.selected?.messages.last?.failure ?? "", "The partial answer's failure")
+        try require(streamed.selected?.messages.last?.failure == NativeTaskWorkerFailures.noAnswerTryLater,
+                    "The partial answer's failure shows the plain line, with the cause kept for the log only")
         try require(partial.calls == 1, "No automatic retry after content has streamed")
         try require(reply(streamed).flatMap(streamed.replyStatus) == nil, "The reply status clears when a partial answer fails")
         for s in [recovering, failing, streamed] { s.conversationTurnLoop?.cancel() }

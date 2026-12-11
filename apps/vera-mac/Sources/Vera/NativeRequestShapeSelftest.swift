@@ -175,7 +175,7 @@ extension SelfTest {
 
     nonisolated static func wrapUpDrive(_ rounds: [[NativeChatToolCall]], final: NativeWrapUpFinal, checks: Bool = false,
                                         history: [NativeChatMessage]? = nil, synthesisTimeout: Duration = .seconds(20),
-                                        extra: [NativeToolDefinition] = [])
+                                        extra: [NativeToolDefinition] = [], companion: Bool = true)
         async throws -> (final: NativeToolTurnSnapshot?, strict: NativeStrictTemplateTransport, script: NativeWrapUpTransport) {
         let script = NativeWrapUpTransport(rounds: rounds, final: final)
         let strict = NativeStrictTemplateTransport(script)
@@ -188,7 +188,7 @@ extension SelfTest {
             restrictions = NativeRestrictionCheck(authorizer: made, messageID: UUID(), text: wrapUpPerson, cache: NativeRequestRestrictionCache())
         }
         let loop = NativeToolLoop(transport: strict, registry: NativeToolRegistry(definitions: definitions), synthesisTimeout: synthesisTimeout,
-                                  authorizer: authorizer, restrictions: restrictions)
+                                  authorizer: authorizer, restrictions: restrictions).inCompanionThread(companion)
         let opening = history ?? [NativeChatMessage(role: "system", content: "You are a helpful garden assistant."),
                                   NativeChatMessage(role: "user", content: wrapUpPerson)]
         var last: NativeToolTurnSnapshot?
@@ -331,6 +331,13 @@ extension SelfTest {
             for word in banned {
                 try require(!text.localizedCaseInsensitiveContains(word), "The fallback never says \(word): \(text)")
             }
+            var plain: NativeToolTurnSnapshot?
+            var failure: (any Error)?
+            do { plain = try await wrapUpDrive(wrapUpExhausting, final: final, synthesisTimeout: timeout, companion: false).final } catch { failure = error }
+            let reached: Bool
+            if case .fail(let error) = final { reached = NativeToolLoop.stoppedReaching(error) } else { reached = false }
+            try require(reached ? failure != nil && plain == nil : failure == nil && plain?.isPartial == true && plain?.content.isEmpty == true,
+                        "In an ordinary chat a failed final answer adds no words and is marked \(reached ? "failed" : "unfinished"): \(plain?.content ?? "-") \(String(describing: failure))")
         }
         let readOnly = try await wrapUpDrive([[wrapUpCall("l-1", "shelf_lookup", "Peas")], [wrapUpCall("l-2", "shelf_lookup", "Kale")],
                                               [wrapUpCall("l-3", "shelf_lookup", "Leeks")], [wrapUpCall("l-4", "shelf_lookup", "Beans")]],
@@ -491,7 +498,7 @@ extension SelfTest {
         let start = NativeTaskTools.definition(service: harness.service, origin: try NativeTaskFixture.origin(repository), profile: harness.profile,
                                                searchAvailable: { true }, didSave: { _ in })
         let run = try await wrapUpDrive([[NativeChatToolCall(id: "h-1", name: NativeTaskTools.toolName,
-                                                             arguments: "{\"worker_type\":\"research\",\"objective\":\"Which shelf holds the packets?\"}")],
+                                                             arguments: "{\"worker_type\":\"research\",\"objective\":\"Which shelf holds the packets?\",\"asked_for_in\":\"document\"}")],
                                          [wrapUpCall("l-1", "shelf_lookup", "Kale")], [wrapUpCall("l-2", "shelf_lookup", "Leeks")],
                                          [wrapUpCall("l-3", "shelf_lookup", "Beans")]],
                                         final: .fail(NativeChatClient.ClientError.http(500, NativeStrictTemplateTransport.refusal)), extra: [start])
@@ -506,7 +513,7 @@ extension SelfTest {
                                                  didSave: { _ in })
         let ask = { (id: String) in
             [NativeChatToolCall(id: id, name: NativeTaskTools.toolName,
-                                arguments: "{\"worker_type\":\"" + NativeTaskTools.generalWorkerType + "\",\"objective\":\"Water the beds \(id)\"}")]
+                                arguments: "{\"worker_type\":\"" + NativeTaskTools.generalWorkerType + "\",\"objective\":\"Water the beds \(id)\",\"asked_for_in\":\"document\"}")]
         }
         let late = try await wrapUpDrive([ask("g-1"), [wrapUpCall("l-1", "shelf_lookup", "Kale")], ask("g-3"), ask("g-4")],
                                          final: .fail(NativeChatClient.ClientError.interrupted), extra: [general])

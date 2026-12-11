@@ -93,7 +93,12 @@ extension ChatStore {
 
     func revealDeliveredResult(_ referenceID: UUID, conversationID: String) -> Bool {
         guard let messageID = deliveredMessageID(for: referenceID),
-              conversations.contains(where: { $0.id == conversationID }) else { return false }
+              let conversation = conversations.first(where: { $0.id == conversationID }) else { return false }
+        if let message = conversation.messages.first(where: { $0.id == messageID }) {
+            guard TranscriptVisibility.shows(message) else { return false }
+        } else if nativeTaskReferences.first(where: { $0.id == referenceID })?.snapshot?.state == .failed {
+            return false
+        }
         if selectedID != conversationID || !(section == .chat || section == .vera) { select(conversationID) }
         pendingHighlightMessageID = messageID
         return true

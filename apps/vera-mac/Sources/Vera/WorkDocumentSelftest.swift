@@ -341,7 +341,7 @@ enum WorkDocumentSelftest {
                   "after writing sections, what arrives is its card and no separate sentence: \(arrived?.text ?? "none")")
         let heard = arrived.map { NativeTurnHistoryMessage($0).text } ?? ""
         try check(heard.hasPrefix(NativeTaskDelivery.modelLead) && heard.hasSuffix(NativeTaskDelivery.modelTail)
-                  && heard.contains("couldn't finish") && heard.contains("2 of 3"),
+                  && heard.contains("couldn't finish") && heard.contains("2 sections of 3"),
                   "the companion is told in words that aren't shown: \(heard)")
         if let card, let arrived {
             try check(TranscriptVisibility.shows(arrived), "the card's message is drawn in the conversation")
@@ -354,8 +354,8 @@ enum WorkDocumentSelftest {
             try check(line.hasPrefix("Saved 2") && !line.contains("couldn't"), "its line says what was saved, once: \(line)")
             try check(NativeTaskDelivery.arrivesAsCard(arrived), "it draws as the same card in the companion's conversation")
             let small = CompanionPanelView.recent([arrived])
-            try check(small.count == 1 && CompanionPanelView.shownText(arrived) == "I couldn't finish the planting plan. I'd written 2 of 3 sections.",
-                      "the companion's small window says it couldn't finish, as before: \(CompanionPanelView.shownText(arrived))")
+            try check(small.count == 1 && CompanionPanelView.shownText(arrived) == "Writing couldn't finish. Saved 2 sections of 3.",
+                      "the companion's small window shows the card's own line: \(CompanionPanelView.shownText(arrived))")
             written.store.openWorkDocument(card: card.id)
             let shown = written.store.shownWorkDocument
             try check(shown?.text.contains("Sow in March.") == true && shown?.status.isEmpty == false,
@@ -371,21 +371,22 @@ enum WorkDocumentSelftest {
         try check(reasonCard?.milestone.hasPrefix(NativeDocumentWorker.progressTooLargeMessage) == true
                   && reasonCard?.milestone.hasSuffix("Saved 2 sections of 3.") == true,
                   "a card that gives a reason still says how much was saved: \(reasonCard?.milestone ?? "none")")
-        try check(reasoned?.delivery?.unseen == "I couldn't finish the planting plan. I'd written 2 of 3 sections. "
-                  + NativeDocumentWorker.progressTooLargeMessage
+        try check(reasoned?.delivery?.unseen == reasonCard?.milestone
                   && reasoned.map(CompanionPanelView.shownText) == reasoned?.delivery?.unseen,
                   "the reason on the card reaches the companion through the delivered record: \(reasoned?.delivery?.unseen ?? "none")")
         let gapped = try await ended("document", drafts: ["Bed one has lettuce.", " ", "Water at dusk."])
         let gappedHeard = gapped.told.first.map { NativeTurnHistoryMessage($0).text } ?? ""
-        try check(gappedHeard.contains("2 of 3") && !gappedHeard.contains("3 of 3"),
+        try check(gappedHeard.contains("2 sections of 3") && !gappedHeard.contains("3 sections of 3"),
                   "the companion is told the same count the card shows: \(gappedHeard)")
         for (name, other) in [("a document that couldn't finish before writing anything", try await ended("document", drafts: [])),
                               ("a document with only an empty section", try await ended("document", drafts: [" "])),
                               ("a lookup that couldn't finish", try await ended("research", drafts: []))] {
             let only = other.told.first
-            try check(other.told.count == 1 && !NativeTaskDeliverySelftest.hasCard(other.reply) && !NativeTaskDeliverySelftest.hasCard(only)
-                      && only?.text.isEmpty == false && only?.delivery?.unseen == nil,
-                      "\(name) is told once in a sentence, with no card, as before: \(other.told.count)")
+            let failedCard = NativeTaskDeliverySelftest.card(other.reply)
+            try check(other.told.count == 1 && failedCard?.status == .failed && !NativeTaskDeliverySelftest.hasCard(only)
+                      && only?.text.isEmpty == true && only.map(TranscriptVisibility.shows) == false
+                      && only?.delivery?.unseen?.contains("couldn't finish") == true,
+                      "\(name) keeps its card where it started, now failed, writes no words, and tells the model once: \(other.told.count) \(only?.text ?? "none")")
         }
     }
 

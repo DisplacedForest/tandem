@@ -674,6 +674,10 @@ struct ChatPane: View {
                 .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
                 .accessibilityElement(children: .contain)
             }
+            if let convo = conversation, !convo.messages.isEmpty, !store.isVeraThread(convo.id), let error = store.focusedChatConfigurationError {
+                ChatNotice(text: error)
+                    .padding(.top, store.pendingSourceNotice?.conversationID == conversation?.id ? 10 : ConversationTopBarMetrics.clearance)
+            }
             if let convo = conversation, !convo.messages.isEmpty {
                 ScrollViewReader { proxy in
                     followedTranscript(convo, proxy)
@@ -1026,7 +1030,7 @@ struct MessageRow: View {
         } else if !companionThread || NativeTaskTranscript.showsCompanionMessage(message, awaitingDecision: pendingConfirmation != nil) {
         HStack(alignment: .top, spacing: 10) {
             if message.role == .assistant {
-                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion {
+                if ConversationPresence.replyFigure(companionThread: companionThread) == .companion, !ReplyStatus.statusOnly(message) {
                     CompanionAvatar(size: ConversationMetrics.replyAvatarSize)
                         .environment(\.companionLiveState, .ready)
                         .padding(.top, 4)
@@ -1041,6 +1045,10 @@ struct MessageRow: View {
                     case .none: EmptyView()
                     }
                     AssistantBody(message: drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    if scheduleChat, !companionThread, let outcome = store.scheduledResultOutcome(message) {
+                        Label { Text(outcome.title) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                            .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                    }
                     ForEach(NativeTaskTranscript.visibleActivities(in: message, companionThread: companionThread)) { activity in
                         let awaiting = pendingConfirmation?.id == activity.id
                         switch NativeToolActivityPresentation.forActivity(activity) {
@@ -1076,7 +1084,7 @@ struct MessageRow: View {
                             HStack(spacing: 12) {
                                 Text(status).font(.system(size: ConversationMetrics.bodySize))
                                 if nativeActions, message.toolActivities.contains(where: { $0.state == .pending }) {
-                                    Button("Stop") { store.stopAnswer(message.id, reason: "Stopped.") }
+                                    Button("Stop") { store.stopAnswer(message.id, reason: ReplyStatus.stopped) }
                                         .buttonStyle(ConversationButtonStyle(kind: .secondary))
                                 }
                             }
@@ -1102,7 +1110,8 @@ struct MessageRow: View {
                             ranAt: cardRanAt,
                             onOpenDocument: { store.openWorkDocument(card: $0, in: revealPane) },
                             canOpenDocument: { store.hasWrittenDocument(card: $0) },
-                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) })
+                            onOpenArtifact: { store.openWorkDocument($0, in: revealPane) },
+                            stopFailed: store.nativeTaskStopFailures)
                             .modifier(DocumentMessageActions(message: message, companionThread: companionThread))
                     }
                     if nativeActions, let note = store.checkNote(message.id) {
@@ -1110,13 +1119,13 @@ struct MessageRow: View {
                     }
                     if nativeActions && store.isQueuedAnswer(message.id) {
                         NativeAnswerControls(status: "Waiting to answer", canStop: true, stopLabel: "Cancel",
-                                             onStop: { store.stopAnswer(message.id, reason: "Canceled.") })
+                                             onStop: { store.stopAnswer(message.id, reason: ReplyStatus.canceled) })
                     } else if nativeActions, let note = store.answerNote(message.id) {
                         Text(note).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                     } else if nativeActions, let status = store.replyStatus(message.id) {
                         if message.toolActivities.contains(where: { $0.state == .pending }) {
                             if companionThread, NativeTaskTranscript.companionStatus(in: message, awaitingDecision: false) == nil {
-                                Text("Working on your request.").font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
+                                Text(NativeTaskTranscript.workingRequest).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
                             }
                         } else {
                             Text(status).font(.system(size: ConversationMetrics.metaSize)).foregroundStyle(Theme.warmTextSecondary)
@@ -1124,11 +1133,17 @@ struct MessageRow: View {
                     }
                     if nativeActions && message.state == .interrupted {
                         if let note = message.interruptionNote {
-                            Label { Text(companionThread ? SavedWording.spoken(note) : note) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
-                                .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            if ReplyStatus.stoppedByPerson(message.failure) {
+                                Text(note).font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            } else {
+                                Label { Text(note) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
+                                    .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
+                            }
                         }
-                        Button("Retry answer") { store.retryAnswer(message.id) }
-                            .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                        if ReplyStatus.offersRetry(message) {
+                            Button("Retry") { store.retryAnswer(message.id) }
+                                .buttonStyle(ConversationButtonStyle(kind: .secondary))
+                        }
                     }
                     AssistantBody(message: drawn, section: .actions, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
                 }
@@ -1249,6 +1264,8 @@ struct NativeToolActivityChip: View {
     static let incomplete = "The request was incomplete, so nothing ran."
     static let unavailable = "This isn't available in this chat."
     static let cutShort = "The rest of this message was cut off."
+    static let unconfirmedStatus = "Not confirmed"
+    static let unconfirmedLine = "This may or may not have happened. Check it before trying again."
     static let errorExtras: Set<String> = NativeToolRepair.hidden.union(["truncated", "truncation_reason"])
 
     static func fields(_ json: String) -> [String: NativeJSONValue]? {
@@ -1328,7 +1345,7 @@ struct NativeToolActivityChip: View {
     }
 
     static func icon(for activity: NativeToolActivity, awaitingDecision: Bool) -> InterfaceIcon {
-        if activity.why != nil { return .needsYou }
+        if activity.why != nil || activity.unconfirmed == true { return .needsYou }
         if isDeclined(activity) { return .declined }
         switch activity.state {
         case .pending: return awaitingDecision ? .needsYou : .scheduled
@@ -1342,6 +1359,7 @@ struct NativeToolActivityChip: View {
 
     private var status: String {
         if let why = activity.why { return RefusalCopy.label(why) }
+        if activity.unconfirmed == true { return Self.unconfirmedStatus }
         if declined { return "Declined" }
         switch activity.state {
         case .pending: return awaitingDecision ? "Waiting for you" : (activity.progress?.label ?? "Working")
@@ -1371,6 +1389,7 @@ struct NativeToolActivityChip: View {
     }
 
     static func failureSummary(_ activity: NativeToolActivity) -> String? {
+        if activity.unconfirmed == true, activity.why == nil { return unconfirmedLine }
         guard activity.state == .failed, activity.why == nil, !isDeclined(activity),
               let result = activity.result, let values = fields(result), case .string(let error)? = values["error"] else { return nil }
         return shownError(error, cut: values["truncated"] == .bool(true))
@@ -2006,5 +2025,23 @@ struct ComposerField: View {
     private func removePasteMonitor() {
         if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
         pasteMonitor = nil
+    }
+}
+
+struct ChatNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(Theme.textSecondary)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
+        .frame(maxWidth: ConversationMetrics.columnWidth)
+        .padding(.horizontal, 28)
+        .accessibilityElement(children: .contain)
     }
 }
