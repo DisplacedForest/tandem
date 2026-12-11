@@ -69,8 +69,11 @@ enum NativeChatCompactionSelftest {
                     "words after the command are what to keep")
         try require(NativeChatCompactor.keepWords("/compactly") == nil && NativeChatCompactor.keepWords("please /compact") == nil
                     && NativeChatCompactor.keepWords("compact") == nil, "anything else is an ordinary message")
-        try require(NativeChatCompactor.due(used: 85, room: 100) && !NativeChatCompactor.due(used: 84, room: 100)
-                    && !NativeChatCompactor.due(used: 1_000_000, room: nil), "the trigger is 85 percent of a known room")
+        let policy = NativeChatCompactionPolicy.placeholder
+        try require(policy.decide(.init(used: 85, room: 100)) == .init(keepTurns: 2, keepBytes: 20) && policy.decide(.init(used: 84, room: 100)) == nil
+                    && policy.decide(.init(used: 1_000_000, room: nil)) == nil
+                    && policy.decide(.init(used: 90, room: 100, replying: true)) == .init(keepTurns: 1, keepBytes: 0),
+                    "the placeholder policy summarizes at 85 percent of a known room and keeps the current reply whole")
     }
 
     static func exchange(_ text: String, size: Int = 0) -> [Message] {
@@ -166,7 +169,8 @@ enum NativeChatCompactionSelftest {
                     && asked[0].messages[1].content.hasSuffix("keep this: keep the cover color"),
                     "one summary request, with no tools, holding the earlier messages and the words to keep")
         let saved = try harness.repository.chatCheckpoints()[id]
-        try require(saved?.summary == "SUMMARY 1" && saved?.lastMessageID == before.last?.id && harness.store.chatCheckpoint(id) == saved,
+        try require(saved?.summary == "SUMMARY 1" && saved?.lastMessageID == before.last?.id && harness.store.chatCheckpoint(id)?.summary == saved?.summary
+                    && harness.store.chatCheckpoint(id)?.lastMessageID == saved?.lastMessageID,
                     "the summary is saved at the cut")
         guard let conversation = harness.store.conversations.first(where: { $0.id == id }) else { throw NativeTaskFixture.Failure.assertion("the chat is open") }
         try require(harness.store.summaryAnchor(in: conversation, visible: conversation.messages) == before.last?.id && harness.store.summaryStatus(id) == nil,

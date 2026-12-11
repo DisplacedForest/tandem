@@ -107,12 +107,10 @@ struct ChatSummaryMarkerRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(NativeChatCompactor.marker)
             if open {
-                Text(checkpoint.summary)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.warmTextSecondary)
+                ProseMarkdown(text: checkpoint.summary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                    .padding(14)
                     .background(RoundedRectangle(cornerRadius: ConversationMetrics.cardRadius).fill(Theme.cardFill))
             }
         }

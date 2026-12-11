@@ -1893,6 +1893,13 @@ enum NativeToolEval {
         NativeToolEvalSavedText.hold(setup.secrets)
         let driver = NativeToolEvalLiveDriver(base: base, model: model, key: key, session: session, outputCap: cap, reasoningEffort: effort,
                                               setup: setup)
+        if arguments.contains(NativeToolEvalCompaction.flag) {
+            if let refused = NativeToolEvalCompaction.refusal(arguments) {
+                print("tool-eval: " + refused)
+                return 2
+            }
+            return await NativeToolEvalCompaction.live(driver: driver, arguments: arguments, out: out)
+        }
         if arguments.contains(NativeToolEvalQuestions.flag) {
             return await NativeToolEvalQuestions.live(driver: driver, arguments: arguments, out: out)
         }
