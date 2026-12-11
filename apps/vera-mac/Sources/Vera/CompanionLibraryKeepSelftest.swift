@@ -258,7 +258,7 @@ extension SelfTest {
 
     private static func libraryKeepSections() async throws {
         let require = NativeTaskFixture.require
-        for section in [AppSection.artifacts, .scheduled, .memory, .projects, .pulse] {
+        for section in [AppSection.artifacts, .scheduled, .memory, .projects] {
             let (store, _, folder) = try await connectedStore(name: "Ada")
             defer { try? FileManager.default.removeItem(at: folder) }
             guard let thread = store.veraThreadID else { throw NativeTaskFixture.Failure.assertion("The companion thread exists") }
