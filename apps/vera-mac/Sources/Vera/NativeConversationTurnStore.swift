@@ -28,7 +28,6 @@ struct NativeTurnScheduleRead: Sendable {
 final class NativeTurnExecution {
     let record: NativeConversationTurn
     var task: Task<Void, Never>?
-    var deadline: Task<Void, Never>?
     var continuation: CheckedContinuation<Bool, Never>?
     var finalization: (state: NativeConversationTurn.State, message: Message, ordinal: Int)?
     var checkpoint: Task<Void, Never>?
@@ -318,7 +317,6 @@ extension ChatStore {
             if saved?.state != .running || saved?.attempt != execution.record.attempt {
                 resolveTurnConfirmation(execution.record.assistantMessageID, approved: false, byPerson: false)
                 execution.task?.cancel()
-                execution.deadline?.cancel()
                 clearTurnDecisions(execution.record)
                 turnExecutions[id] = nil
                 turnStatuses[execution.record.assistantMessageID] = nil
@@ -432,7 +430,6 @@ extension ChatStore {
 
     func finishTurnExecution(_ turn: NativeConversationTurn) {
         guard let execution = turnExecutions[turn.id], execution.record.attempt == turn.attempt else { return }
-        execution.deadline?.cancel()
         execution.task = nil
         offerToStopAsking(after: turn)
         resolveTurnConfirmation(turn.assistantMessageID, approved: false, byPerson: false)
@@ -498,7 +495,6 @@ extension ChatStore {
         clearTurnDecisions(turn)
         let execution = turnExecutions.removeValue(forKey: turn.id)
         execution?.task?.cancel()
-        execution?.deadline?.cancel()
         turnStatuses[messageID] = nil
         generating = !turnExecutions.isEmpty
         for id in stoppedWork { cancelNativeTask(id.uuidString) }

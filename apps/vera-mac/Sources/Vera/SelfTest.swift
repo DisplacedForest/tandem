@@ -597,6 +597,7 @@ enum SelfTest {
         do { try await runRequestRestrictions() } catch { print("SELFTEST ERROR: request restrictions \(error)"); exit(1) }
         do { try await runInstructionSpent() } catch { print("SELFTEST ERROR: instruction spent \(error)"); exit(1) }
         do { try await runHandedOffRestrictions() } catch { print("SELFTEST ERROR: handed-off restrictions \(error)"); exit(1) }
+        do { try await NativeChatLookBackSelftest.run() } catch { print("SELFTEST ERROR: look back \(error)"); exit(1) }
         do { try await runWholeMessageChecks() } catch { print("SELFTEST ERROR: whole message checks \(error)"); exit(1) }
         do { try await runRulesAdvanced() } catch { print("SELFTEST ERROR: rules advanced \(error)"); exit(1) }
         do { try await runRulesAdvancedChoices() } catch { print("SELFTEST ERROR: rules advanced choices \(error)"); exit(1) }
@@ -631,6 +632,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try NativeChatKeptStateSelftest.run() } catch { print("SELFTEST ERROR: kept after a summary \(error)"); exit(1) }
         do { try await NativeKeptAssignmentSelftest.run() } catch { print("SELFTEST ERROR: kept assignment \(error)"); exit(1) }
         do { try await NativeChatBudgetSelftest.run() } catch { print("SELFTEST ERROR: chat request accounting \(error)"); exit(1) }
         do { try ChatContextSelftest.run() } catch { print("SELFTEST ERROR: context panel \(error)"); exit(1) }
@@ -638,6 +640,7 @@ enum SelfTest {
         do { try await PromptIdentitySelftest.run() } catch { print("SELFTEST ERROR: prompt identity \(error)"); exit(1) }
         do { try await AskPersistenceSelftest.run() } catch { print("SELFTEST ERROR: ask persistence \(error)"); exit(1) }
         do { try StoppedReplyStatusSelftest.run() } catch { print("SELFTEST ERROR: stopped reply status \(error)"); exit(1) }
+        do { try await ChatRequestLimitsSelftest.run() } catch { print("SELFTEST ERROR: chat request limits \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }

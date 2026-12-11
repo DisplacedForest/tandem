@@ -1460,9 +1460,11 @@ enum NativeToolEvalRunner {
         }
 
         let roots = observation.sharedRoots
+        let timer = evalCase.longTurn ? NativeToolEvalTimer(caseID: evalCase.id, run: runIndex, conversationID: conversationID) : nil
         func settle(_ turnID: UUID, _ replyID: UUID, answer: NativeCardChoiceKind?) async -> (settled: Bool, answered: [String: NativeToolEvalCards]) {
             var answered: [String: NativeToolEvalCards] = [:]
             let settled = await wait(driver.turnDeadline * (evalCase.longTurn ? 3 : 1)) {
+                timer?.note(store)
                 for (messageID, request) in store.turnConfirmations where answered[request.id] == nil {
                     let approve = NativeToolEvalJudge.approves(evalCase, name: request.name, request: request.request, roots: roots)
                     let decision = answer ?? (approve ? .allowOnce : .decline)
@@ -1482,7 +1484,10 @@ enum NativeToolEvalRunner {
             observation.setupError = "the message could not be sent"
             return observation
         }
+        timer?.start(replyID: sent.reply, turnID: sent.turn)
         var (settled, answered) = await settle(sent.turn, sent.reply, answer: evalCase.answer)
+        timer?.finish(repository, words: true)
+        timer?.report(live: driver.live)
 
         for followUp in evalCase.followUps {
             var earlier = NativeToolEvalObservation()
@@ -1903,7 +1908,8 @@ enum NativeToolEval {
             print("tool-eval: " + refused)
             return 2
         }
-        if let refused = NativeToolEvalStopReply.choose(arguments) {
+        if let refused = NativeToolEvalStopReply.choose(arguments) ?? NativeToolEvalStopAfter.choose(arguments)
+            ?? NativeToolEvalSearchStandIn.choose(arguments) {
             print("tool-eval: " + refused)
             return 2
         }
@@ -1984,9 +1990,13 @@ enum NativeToolEval {
             print("tool-eval: " + refused)
             return 2
         }
+        if let refused = NativeToolEvalReplyStates.searchRefusal(picking.cases) {
+            print("tool-eval: " + refused)
+            return 2
+        }
         let only = NativeToolEvalCases.onlyLine(picks)
         if let only { print("tool-eval: " + only) }
-        let cases = picking.cases.map { setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0 }
+        let cases = picking.cases.map { NativeToolEvalReplyStates.chosen(setup.savedCondition ? NativeToolEvalLampHouse.conditioned($0) : $0) }
         let runner: any NativeToolEvalDriver = forced ? NativeToolEvalForcedDriver(inner: driver, order: forcedOrder) : driver
         if forced {
             print("tool-eval: forced attempts on the \(NativeToolEvalGroup.ruledOut.rawValue) group. The companion's reply and the work's steps are scripted, and only permission questions go to the model.")

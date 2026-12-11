@@ -373,6 +373,22 @@ struct NativeEffectLedgerStore: Sendable {
         try database.read { db in try Self.record(db, digest: digest) }
     }
 
+    func records(conversationID: String, replies: [String]) throws -> [NativeEffectRecord] {
+        guard !replies.isEmpty else { return [] }
+        return try database.read { db in
+            guard try db.tableExists("native_conversation_turns") else { return [] }
+            let wanted = Set(replies.map { $0.lowercased() })
+            let turns = try Row.fetchAll(db, sql: "SELECT id, assistant_message_id FROM native_conversation_turns WHERE conversation_id = ?", arguments: [conversationID])
+                .filter { row in wanted.contains(((row["assistant_message_id"] as String?) ?? "").lowercased()) }
+                .map { row in ((row["id"] as String?) ?? "").lowercased() }
+            let summarized = Set(turns)
+            return try Row.fetchAll(db, sql: "SELECT * FROM native_effect_ledger WHERE conversation_id = ? AND turn_id IS NOT NULL ORDER BY created_at, id",
+                                    arguments: [conversationID])
+                .filter { row in summarized.contains(((row["turn_id"] as String?) ?? "").lowercased()) }
+                .map(Self.record(row:))
+        }
+    }
+
     func records(turnID: String) throws -> [NativeEffectRecord] {
         try database.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM native_effect_ledger WHERE turn_id = ? ORDER BY created_at, id", arguments: [turnID])
