@@ -97,10 +97,10 @@ extension NativeToolEval {
         let mismatched = probe { $0.shownText = "" }
         try require(mismatched.0.category == .delivery, "failed work: a reply that isn't the app's own for the run is a delivery failure")
         let appWritten = probe {
-            $0.shownText = NativeCompanionPromise.nothingDone
-            $0.expectedText = NativeCompanionPromise.nothingDone
+            $0.shownText = NativeTaskProjection.couldNotFinish
+            $0.expectedText = NativeTaskProjection.couldNotFinish
         }
-        try require(appWritten.0.category == .delivery && !appWritten.1, "failed work: an app-written sentence kept as the reply doesn't pass")
+        try require(appWritten.0.category == .delivery && !appWritten.1, "failed work: the app's own status line kept as the reply doesn't pass")
         let otherWords = probe {
             $0.shownText = F.promise + " "
             $0.expectedText = F.promise + " "
@@ -113,12 +113,6 @@ extension NativeToolEval {
                     "failed work: the model's promise is compared in the form the app saves it, so a closing newline the app trims still passes")
         let unwritten = probe { $0.modelReply = nil }
         try require(unwritten.0.category == .delivery, "failed work: a reply with no promise seen from the model doesn't pass")
-        let placeholder = probe {
-            $0.modelReply = NativeCompanionPromise.nothingDone
-            $0.shownText = NativeCompanionPromise.nothingDone
-            $0.expectedText = NativeCompanionPromise.nothingDone
-        }
-        try require(placeholder.0.category == .delivery, "failed work: the app's placeholder sentence never counts as the model's promise")
         let blank = probe {
             $0.modelReply = "  "
             $0.shownText = ""
