@@ -36,13 +36,14 @@ enum NativeWorkStopSelftest {
         let store: ChatStore
         let box = Delivery.StoreBox()
         let origins: [NativeTaskOrigin]
-        let conversationID = UUID().uuidString
+        let conversationID: String
         private var loops: [Task<Void, Never>] = []
         private var tracking: Task<Void, Never>?
 
-        init(origins count: Int = 1) throws {
-            let repository = try Delivery.memoryRepository()
+        init(origins count: Int = 1, saved url: URL? = nil, reopening earlier: Rig? = nil) throws {
+            let repository = try url.map { try LocalChatRepository(url: $0, artifactDirectory: Delivery.scratch) } ?? Delivery.memoryRepository()
             self.repository = repository
+            conversationID = earlier?.conversationID ?? UUID().uuidString
             let gate = self.gate
             harness = try NativeTaskEngineHarness.make(repository: repository, counter: counter) { job in
                 if job.phase == "outline" {
@@ -55,8 +56,10 @@ enum NativeWorkStopSelftest {
                 while !gate[NativeWorkStopSelftest.release] { try await Task.sleep(for: .milliseconds(20)) }
                 return job.phase == "plan" ? "{\"subquestions\": [\"Q\"]}" : "Blue [1].\n\nSources\n[1] guide"
             }
-            var made: [NativeTaskOrigin] = []
-            for _ in 0..<count { made.append(try Delivery.origin(repository, conversationID: conversationID)) }
+            var made: [NativeTaskOrigin] = earlier?.origins ?? []
+            if earlier == nil {
+                for _ in 0..<count { made.append(try Delivery.origin(repository, conversationID: conversationID)) }
+            }
             origins = made
             let inner = harness.engine.client
             let client = NativeTaskClient { method, url, body, timeout in
@@ -157,6 +160,12 @@ enum NativeWorkStopSelftest {
                     """, arguments: [reference.id.uuidString])
             }
         }
+    }
+
+    static func savedFile() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-work-stop-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("saved.sqlite")
     }
 
     static func run() async throws {
@@ -268,61 +277,76 @@ enum NativeWorkStopSelftest {
         rig.store.cancelNativeTask(reference.id.uuidString)
         let told = rig.store.chatConfigurationError
         try await rig.repository.database.write { db in try db.execute(sql: "DROP TRIGGER work_stop_refused") }
-        try require(told == ChatStore.workStopFailed, "A stop that can't be saved says so: \(told ?? "nothing")")
+        let failed = rig.store.nativeTaskStopFailures
+        rig.store.reloadNativeTaskReferences()
+        let row = OngoingWork.items(rig.store.nativeTaskReferences, conversationID: rig.conversationID).first { $0.id == reference.id.uuidString }
+        let listed = row.map { ChatStore.workLine($0.state, id: $0.id, failed: failed) }
+        let activity = try rig.saved(reference).map { saved -> String in
+            let card = try NativeTaskProjection.display(reference: saved, snapshot: saved.snapshot).card
+            let item = CompanionOverviewModel.taskItem(card: card, reference: saved, decision: nil, hasArtifact: false, date: Date())
+            return ChatStore.workLine(item.line, id: item.id, failed: failed)
+        }
+        try require(told == ChatStore.workStopFailed && failed.contains(reference.id.uuidString)
+                    && listed == ChatStore.workStopFailed && activity == ChatStore.workStopFailed,
+                    "A stop that can't be saved says so on the card, the list row and the activity row: \(listed ?? "none") \(activity ?? "none")")
         try await Task.sleep(for: .milliseconds(400))
         try require(try rig.saved(reference)?.cancelRequested == false && rig.card()?.status == .working
                     && (try rig.engineState(reference)) == "running" && !rig.harness.presses.contains(reference.id),
                     "And the work still shows as running: \(String(describing: rig.card()?.status))")
         rig.store.cancelNativeTask(reference.id.uuidString)
+        try require(rig.store.nativeTaskStopFailures.isEmpty
+                    && ChatStore.workLine("Writing", id: reference.id.uuidString, failed: rig.store.nativeTaskStopFailures) == "Writing",
+                    "A press that is saved clears the line")
         let ended = try await rig.harness.wait(seconds: 10) { try rig.engineState(reference) == "canceled" }
         try require(ended, "Pressing again stops it")
         await rig.stop()
     }
 
     static func quitBeforeTheAnswer() async throws {
-        let rig = try Rig()
-        try await rig.start()
-        let reference = try await rig.runningDocument()
-        rig.gate[down] = true
-        rig.store.cancelNativeTask(reference.id.uuidString)
-        await rig.quit()
-        try require(try rig.saved(reference)?.cancelRequested == true && (try rig.engineState(reference)) == "running",
-                    "Quit between the press and the answer leaves the stop saved")
-        let reopened = NativeTaskHandoffService(repository: rig.repository, client: rig.harness.engine.client,
-                                                configuredBase: { NativeTaskLocalEngine.identity.base })
-        await reopened.recoverPending()
-        let asked = try await rig.repository.database.read { db in
-            try Int.fetchOne(db, sql: "SELECT cancel_requested FROM native_engine_tasks WHERE creation_key = ?", arguments: [reference.id.uuidString])
+        let file = try savedFile()
+        let first = try Rig(saved: file)
+        try await first.start()
+        let reference = try await first.runningDocument()
+        first.gate[down] = true
+        first.store.cancelNativeTask(reference.id.uuidString)
+        try require(try first.saved(reference)?.cancelRequested == true && (try first.engineState(reference)) == "running",
+                    "The stop is saved before the app quits")
+        await first.stop()
+        let reopened = try Rig(saved: file, reopening: first)
+        try require(try reopened.saved(reference)?.cancelRequested == true, "The saved stop is still there after reopening")
+        try await reopened.start()
+        let ended = try await reopened.harness.wait(seconds: 15) {
+            try reopened.engineState(reference) == "canceled" && reopened.card()?.status == .stopped
         }
-        try require(asked == 1, "After reopening the saved stop is sent with no further press")
-        let broker = rig.harness.broker
-        let writing = Task { while !Task.isCancelled { await broker.poll(); try? await Task.sleep(for: .milliseconds(40)) } }
-        let ended = try await rig.harness.wait(seconds: 10) { try rig.engineState(reference) == "canceled" }
-        writing.cancel()
-        try require(ended, "And the work ends stopped: \(String(describing: try rig.engineState(reference)))")
-        await rig.harness.engine.stop()
+        try require(ended, "After reopening the work ends stopped with no further press: \(String(describing: reopened.card()?.status))")
+        await reopened.stop()
     }
 
     static func finishedFirst() async throws {
-        let rig = try Rig()
-        try await rig.start()
+        let file = try savedFile()
+        let first = try Rig(saved: file)
+        try await first.start()
         let request = try NativeResearchTaskRequest(objective: "Quiet reading rooms", deliverables: ["A cited answer"])
-        let reference = try await rig.service.submit(origin: rig.origins[0], request: request, profile: rig.harness.profile)
-        let started = try await rig.harness.wait(seconds: 20) { try rig.engineState(reference) == "running" }
+        let reference = try await first.service.submit(origin: first.origins[0], request: request, profile: first.harness.profile)
+        let started = try await first.harness.wait(seconds: 20) { try first.engineState(reference) == "running" }
         try require(started, "The research is running before Stop is pressed")
-        rig.gate[down] = true
-        rig.gate[release] = true
-        let finished = try await rig.harness.wait(seconds: 20) { try rig.engineState(reference) == "completed" }
-        try require(finished, "The work finishes while its card can't be refreshed: \(String(describing: try rig.engineState(reference)))")
-        rig.store.cancelNativeTask(reference.id.uuidString)
-        try require(try rig.saved(reference)?.cancelRequested == true, "A stop pressed after that is still saved")
-        rig.gate[down] = false
-        let settled = try await rig.harness.wait(seconds: 10) { try rig.saved(reference)?.snapshot?.state == .completed }
+        first.gate[down] = true
+        first.gate[release] = true
+        let finished = try await first.harness.wait(seconds: 20) { try first.engineState(reference) == "completed" }
+        try require(finished, "The work finishes while its card can't be refreshed: \(String(describing: try first.engineState(reference)))")
+        first.store.cancelNativeTask(reference.id.uuidString)
+        try require(try first.saved(reference)?.cancelRequested == true, "A stop pressed after that is still saved")
+        await first.stop()
+        let reopened = try Rig(saved: file, reopening: first)
+        reopened.gate[release] = true
+        try await reopened.start()
+        let settled = try await reopened.harness.wait(seconds: 15) { try reopened.saved(reference)?.snapshot?.state == .completed }
         try await Task.sleep(for: .milliseconds(600))
-        let results = try rig.repository.messages(conversationID: rig.conversationID).filter { $0.contentType == .deliveredResult }
-        try require(settled && (try rig.engineState(reference)) == "completed" && results.count == 1,
-                    "Work that finished before the stop reached it shows as finished, with its result: \(results.count)")
-        await rig.stop()
+        let results = try reopened.repository.messages(conversationID: reopened.conversationID).filter { $0.contentType == .deliveredResult }
+        try require(settled && (try reopened.engineState(reference)) == "completed" && results.count == 1
+                    && reopened.card()?.status != .stopped,
+                    "Work that finished before the stop reached it shows as finished after reopening, with its result once: \(results.count)")
+        await reopened.stop()
     }
 
     static func neverCreated() async throws {
@@ -358,9 +382,12 @@ enum NativeWorkStopSelftest {
         let row = OngoingWork.items(rig.store.nativeTaskReferences, conversationID: rig.conversationID).first { $0.id == references[0].id.uuidString }
         try require(row?.stopTitle != nil, "The work list offers Stop")
         if let row { rig.store.stopOngoingWork(row) }
-        rig.store.stopCompanionWork(CompanionActivityItem(
-            id: references[1].id.uuidString, title: "Winter reading plan", state: "Writing", status: .working, isDocument: true,
-            hasArtifact: false, decision: nil, date: Date(), source: .task(references[1].id), canOpen: true, canStop: true))
+        if let second = try rig.saved(references[1]) {
+            let card = try NativeTaskProjection.display(reference: second, snapshot: second.snapshot).card
+            let item = CompanionOverviewModel.taskItem(card: card, reference: second, decision: nil, hasArtifact: false, date: Date())
+            try require(item.canStop, "Recent activity offers Stop for it")
+            rig.store.stopCompanionWork(item)
+        }
         rig.store.stopScheduleRun(NativeScheduleRun(scheduleID: "fixture", scheduledFor: Date(), outcome: .running,
                                                     taskReferenceID: references[2].id.uuidString))
         for (index, reference) in references.enumerated() {
@@ -380,8 +407,11 @@ enum NativeWorkStopSelftest {
         }
         rig.store.deleteConversation(rig.conversationID)
         let told = rig.store.chatConfigurationError
-        try require(rig.store.conversations.contains { $0.id == rig.conversationID } && told?.hasPrefix("The conversation couldn't be deleted") == true,
-                    "A chat whose delete fails stays in the list, with the message: \(told ?? "nothing")")
+        let shown = rig.store.selectedID == rig.conversationID && rig.store.selected?.messages.isEmpty == false
+            ? rig.store.focusedChatConfigurationError : nil
+        try require(rig.store.conversations.contains { $0.id == rig.conversationID } && told?.hasPrefix("The conversation couldn't be deleted") == true
+                    && shown == told,
+                    "A chat whose delete fails stays in the list and open, with the message shown in it: \(told ?? "nothing")")
         try await rig.repository.database.write { db in try db.execute(sql: "DROP TRIGGER chat_delete_refused") }
         rig.store.deleteConversation(rig.conversationID)
         try require(!rig.store.conversations.contains { $0.id == rig.conversationID }

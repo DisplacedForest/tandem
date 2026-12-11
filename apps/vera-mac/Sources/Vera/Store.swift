@@ -111,6 +111,7 @@ final class ChatStore: ObservableObject {
     @Published var activeArtifact: Artifact?  // the artifact shown in the Canvas panel
     @Published var showCanvas: Bool = false
     @Published var artifactLibrary: [Artifact] = []   // persisted across sessions
+    @Published var nativeTaskStopFailures: Set<String> = []
     @Published var chatConfigurationError: String? {
         didSet {
             if let error = companionConfigurationError, error.plain(name: companionName) != chatConfigurationError {
