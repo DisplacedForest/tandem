@@ -3000,6 +3000,10 @@ final class ChatStore: ObservableObject {
                     }
                     setTurnStatus("Thinking…", turn: turn)
                 }
+                if !companionThread {
+                    await settleChatWindow(nativeConfig, transport: nativeTransport)
+                    try await ensureTurnCurrent(turn)
+                }
                 var turnMessages = turn.history.map(\.message)
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {
                     turnMessages[current].routeNote = conversations[location.conversation].messages[userIndex].routeNote
@@ -3118,7 +3122,6 @@ final class ChatStore: ObservableObject {
                     Task { @MainActor in self?.noteChatBudget(budget, conversationID: id) }
                 }
                 let contextCeiling = nativeConfig.options.contextCeiling
-                if !companionThread { await settleChatWindow(nativeConfig, transport: nativeTransport) }
                 compactionContexts[turn.id] = NativeChatCompactionContext(messages: turnMessages) { messages in
                     NativeChatHistoryBuilder.build(messages: messages, systemPrompt: "", imageLoader: imageLoader,
                                                    capabilities: capabilityProfile, contextCeiling: contextCeiling)
