@@ -48,6 +48,7 @@ extension ChatStore {
               let new = held.firstIndex(of: through) else { return false }
         if let before = chatClearedResults[conversationID], let old = held.firstIndex(of: before), new <= old { return false }
         chatClearedResults[conversationID] = through
+        chatBudgets[conversationID] = nil
         try? (repository as? LocalChatRepository)?.saveChatClearedResults(conversationID: conversationID, through: through)
         return true
     }
@@ -146,7 +147,7 @@ extension ChatStore {
             let after = rebuilt()
             changed = after
             let budget = measure(after)
-            guard pass == 0, wanted.keepTurns > 1, budget.over, let room = budget.room, budget.used - budget.history <= room else { break }
+            guard pass == 0, wanted.keepTurns > 1, budget.over, let room = budget.room, budget.used - budget.earlier <= room else { break }
             wanted = NativeChatCompactionPolicy.Decision(keepTurns: 1, keepBytes: 0)
         }
         return changed
@@ -165,7 +166,10 @@ extension ChatStore {
 
     func noteChatBudget(_ budget: NativeChatBudget, conversationID: String) {
         guard !isVeraThread(conversationID) else { return }
+        let budget = budget.choosing(compactAt)
         lastChatBudgets[conversationID] = budget
+        chatBudgets[conversationID] = budget
+        chatBudgetTimes[conversationID] = Date()
     }
 
     func chatIsBusy(_ id: String) -> Bool {
