@@ -394,6 +394,7 @@ enum ChatRequestLimitsSelftest {
             ("keep-alive comment lines", ChatLimitsWire.keepAlive, false),
             ("empty lines of data", ChatLimitsWire.opening, true),
             ("bare line breaks", ChatLimitsWire.bareLine, false),
+            ("data lines with nothing after the colon", Data("data:\n\n".utf8), false),
             ("events that add nothing", ChatLimitsWire.nothing, true),
             ("tool-call entries with no new text", ChatLimitsWire.call("call-1", "look", ""), true),
         ]

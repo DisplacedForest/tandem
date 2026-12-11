@@ -31,7 +31,7 @@ extension NativeToolEval {
         try require(W.choose([W.flag, standIn]) == nil && W.base?.absoluteString == standIn, "reply timing: a stand-in on this Mac is accepted")
         try require(W.choose([W.flag, "http://localhost:8794"]) == nil && W.choose([W.flag, "http://[::1]:8794"]) == nil,
                     "reply timing: localhost and the IPv6 loopback are accepted")
-        let elsewhere = "http://" + ["192", "168", "1", "5"].joined(separator: ".") + ":8080"
+        let elsewhere = "http://example.com:8080"
         for wrong in [[W.flag], [W.flag, "https://example.com"], [W.flag, elsewhere], [W.flag, standIn + "/?q=lighthouses"],
                       [W.flag, standIn + "/#top"], [W.flag, "http://user:secret@127.0.0.1:8794"], [W.flag, "https://127.0.0.1:8794"],
                       [W.flag, "--group"]] {

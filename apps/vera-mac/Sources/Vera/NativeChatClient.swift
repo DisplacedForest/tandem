@@ -208,7 +208,8 @@ struct ChatSSEDecoder: Sendable {
             guard line.hasPrefix("data:") else { return nil }
             return String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         }
-        return values.isEmpty ? nil : values.joined(separator: "\n")
+        let joined = values.joined(separator: "\n")
+        return joined.isEmpty ? nil : joined
     }
 }
 
