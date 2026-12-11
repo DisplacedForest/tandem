@@ -512,9 +512,11 @@ extension SelfTest {
         let insistingID = try insisting.create(mode: "scheduled", scheduleID: schedule)
         let gaveUp = try await insisting.runUntilSettled(400)
         let gaveUpReport = try insisting.result(gaveUp)["report"] as? String ?? ""
-        try require(gaveUp.state == .completed && insisting.service.count("water_bed") == 0 && (try insisting.effects(insistingID)).isEmpty,
-                    "A scheduled run that keeps asking to write finishes when it runs out of room and never waits to be told to keep going")
-        try require(gaveUpReport.components(separatedBy: "Left undone").count == 2, "Its report names the undone step once")
+        let gaveUpCheckpoint = try NativeDSHWorker.restored(gaveUp.checkpoint)
+        try require(gaveUp.state == .failed && insisting.service.count("water_bed") == 0 && (try insisting.effects(insistingID)).isEmpty,
+                    "A scheduled run that keeps asking to write ends unfinished when it runs out of room and never waits to be told to keep going")
+        try require(gaveUpReport == "" && gaveUpCheckpoint.effects.contains { $0.outcome == NativeReadOnlyRun.outcome },
+                    "With no closing reply no words are written, and the undone step stays on its saved record")
         for uncertain in [false, true] {
             let legacy = try NativeCompanionHarness(rules: [.networkSends: .ask], withReconcile: true, script: script)
             let legacyID = try legacy.create()
@@ -1419,8 +1421,8 @@ extension SelfTest {
         }
         _ = try flooding.create()
         let refused = try await flooding.runUntilSettled()
-        try require(refused.state == .completed && flooding.service.count("water_bed") == 0,
-                    "Actions too large to record are never run")
+        try require(refused.state == .failed && (try flooding.result(refused))["report"] as? String == "" && flooding.service.count("water_bed") == 0,
+                    "Actions too large to record are never run, and the work ends unfinished with no words made up for it: \(refused.state)")
     }
 
     private static func companionRemoteSuccessThenTimeout() async throws {

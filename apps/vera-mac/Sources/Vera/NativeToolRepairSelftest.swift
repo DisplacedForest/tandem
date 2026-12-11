@@ -224,7 +224,7 @@ extension SelfTest {
         let constants = [NativeToolRepair.correct, NativeToolRepair.choose, NativeToolRepair.stop, NativeToolRepair.unconfirmed,
                          NativeToolRepair.repeated, NativeToolRepair.emptyResult, NativeToolRepair.mismatchedResult,
                          NativeToolRepair.refusedTooOften, NativeToolRepair.neverRan,
-                         NativeCompanionWorker.stoppedShortFallback, NativeToolRepair.unknownStep, NativeToolRepair.notAvailable,
+                         NativeTaskProjection.couldNotFinish, NativeToolRepair.unknownStep, NativeToolRepair.notAvailable,
                          NativeToolRepair.notCorrected]
         let stems = ["ta" + "sk", "back" + "ground", "work" + "er", "ag" + "ent", "eng" + "ine", "pro" + "vider"]
         for text in constants {
@@ -233,7 +233,7 @@ extension SelfTest {
                         "The repair wording is plain: \(text)")
         }
         try require(NativeToolRepair.notCorrected.contains("\(NativeToolRepairs.maximumRepairs + 1) tries")
-                    && !NativeToolRepair.notCorrected.contains("refused") && !NativeCompanionWorker.stoppedShortFallback.contains("refused"),
+                    && !NativeToolRepair.notCorrected.contains("refused") && !NativeTaskProjection.couldNotFinish.contains("refused"),
                     "The note for a name that closed counts the tries it had")
         return "repairs count two then close each name, a valid call resets an open count, closed stays closed, unknown names share a count, problems are bounded, and the wording is plain"
     }
@@ -1600,10 +1600,10 @@ extension SelfTest {
         let (record, saved) = try await repairWorkRun(rig)
         let report = try rig.report(record)["report"] as? String ?? ""
         let notes = saved.last?.effects.filter { $0.outcome == NativeToolRepair.neverRanOutcome } ?? []
-        let line = "Not run: Measure a bed. " + NativeToolRepair.notCorrected
+        let line = "Not run: Measure a bed."
         try require(record.state == .completed && readCount.count == 3 && notes.count == 1 && report == repairClosingReply + "\n\n" + line
                     && repairFields(repairWorkResults(saved.last)["hw-3"])["closed"] == NativeJSONValue.bool(true),
-                    "In handed-off work a read refusing its input three times closes the name and the report says it never ran: \(report)")
+                    "In handed-off work a read refusing its input three times closes the name and the report names it as not run, with no reason or advice: \(report)")
         return "a handler refusing its input is counted and closes the name in both loops, a started write that refused its input is a clear no, a tool's own rule keeps its words, and schedule rules refuse before any card"
     }
 
@@ -1948,10 +1948,13 @@ extension SelfTest {
         let asked = closing.model.calls
         try require(asked.filter { $0.choice == "auto" }.count == 3 && asked.last?.attempt.hasSuffix("-finish") == true && asked.last?.choice == "none",
                     "After the name closes the work goes straight to its closing write-up: \(asked.map(\.attempt))")
-        let notRun = "Not run: " + shelf.title + ". " + NativeToolRepair.notCorrected
+        let notRun = "Not run: " + shelf.title + "."
         let closedReport = try closing.report(closed)["report"] as? String ?? ""
-        try require(closedReport == repairClosingReply + "\n\n" + notRun && !closedReport.hasPrefix(NativeCompanionWorker.outOfRoomLead),
-                    "Work stopped on a closed name reports the closing reply and then what never ran: \(closedReport)")
+        try require(closedReport == repairClosingReply + "\n\n" + notRun && !closedReport.contains(NativeToolRepair.notCorrected),
+                    "Work stopped on a closed name reports the closing reply and then only the short status of what never ran: \(closedReport)")
+        try require(closedFields["fault"] == invalid && closedFields["fix"] == NativeJSONValue.string(NativeToolRepair.stop)
+                    && closedFields["not_run"] == NativeJSONValue.bool(true),
+                    "Why the step never ran still reaches the model as that step's own result: \(closedFields)")
         let neverRanNotes = closedSaved.last?.effects.filter { $0.outcome == NativeToolRepair.neverRanOutcome } ?? []
         try require(neverRanNotes.count == 1 && neverRanNotes.first?.title == shelf.title && neverRanNotes.first?.reason == NativeToolRepair.notCorrected
                     && repairFields(repairWorkResults(closedSaved.last)["work-3b"])["closed"] == NativeJSONValue.bool(true),
@@ -1970,12 +1973,9 @@ extension SelfTest {
         _ = try silent.create(assignment)
         let (silentRecord, _) = try await repairWorkRun(silent)
         let silentReport = try silent.report(silentRecord)["report"] as? String ?? ""
-        try require(silentRecord.state == .completed && silentReport.hasPrefix(NativeCompanionWorker.stoppedShortFallback)
-                    && !silentReport.contains("ran out of room") && silentReport.components(separatedBy: notRun).count == 2
-                    && !silentReport.contains("refused") && log.all.isEmpty,
-                    "Work stopped on a closed name with no closing reply says it couldn't finish and what never ran, once: \(silentReport)")
-        try require(silentReport == NativeCompanionWorker.stoppedShortFallback + "\n\n" + notRun,
-                    "With nothing saved the fallback is the short lead and the line: \(silentReport)")
+        let silentCheckpoint = try NativeDSHWorker.restored(silentRecord.checkpoint)
+        try require(silentRecord.state == .failed && silentReport == "" && silentCheckpoint.failureReason == NativeDSHWorker.notFinishedReason && log.all.isEmpty,
+                    "Work stopped on a closed name with no closing reply ends unfinished and writes no words for the model: \(silentRecord.state) \(silentReport)")
 
         let unknownRounds = [
             [call("gone-1", "shelf_a", "{}")],
@@ -1986,11 +1986,13 @@ extension SelfTest {
         _ = try vanished.create(assignment)
         let (vanishedRecord, vanishedSaved) = try await repairWorkRun(vanished)
         let vanishedReport = try vanished.report(vanishedRecord)["report"] as? String ?? ""
-        let unknownLine = "Not run: " + NativeToolRepair.unknownStep + ". " + NativeToolRepair.notAvailable
         let unknownNotes = vanishedSaved.last?.effects.filter { $0.outcome == NativeToolRepair.neverRanOutcome } ?? []
-        try require(vanishedRecord.state == .completed && vanishedReport == NativeCompanionWorker.stoppedShortFallback + "\n\n" + unknownLine
-                    && unknownNotes.count == 1 && log.all.isEmpty,
-                    "Unknown names that close end the work with one line saying the step isn't available: \(vanishedReport)")
+        try require(vanishedRecord.state == .failed && vanishedReport == "" && unknownNotes.count == 1
+                    && unknownNotes.first?.reason == NativeToolRepair.notAvailable && log.all.isEmpty,
+                    "Unknown names that close end the work unfinished with no words written, and the reason stays on its saved note: \(vanishedReport)")
+        let unknownFields = repairFields(repairWorkResults(vanishedSaved.last)["gone-3"])
+        try require(unknownFields["not_run"] == NativeJSONValue.bool(true) && unknownFields["fix"] == NativeJSONValue.string(NativeToolRepair.stop),
+                    "The model hears that the unknown step never ran as that step's own result: \(unknownFields)")
 
         guard let midway = closedSaved.first(where: { $0.repairs?.counts["shelf_lookup"] == 2 }) else {
             throw NativeTaskFixture.Failure.assertion("A checkpoint holds two failures")

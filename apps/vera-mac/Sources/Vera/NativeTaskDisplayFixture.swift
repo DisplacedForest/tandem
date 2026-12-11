@@ -293,17 +293,25 @@ enum NativeTaskDisplayFixture {
         await stopTracker.stop()
         let retryTracker = NativeTaskTracker(repository: repository, client: client, service: service,
             configuredBase: { selection.base })
+        let away = try repository.prepareTaskReference(origin: NativeTaskFixture.origin(repository), engine: engine,
+            request: request, profile: nil)
+        let awayQueued = try snapshot(away, id: UUID().uuidString, state: "queued")
+        _ = try repository.acknowledgeTaskReference(id: away.id, snapshot: awayQueued)
+        _ = try repository.projectTask(id: away.id, snapshot: awayQueued)
         selection.set(nil)
         await retryTracker.retry(retrying.id)
-        await retryTracker.cancel(retrying.id)
+        await retryTracker.cancel(away.id)
         selection.set(URL(string: "https://other-engine.test/api")!)
         await retryTracker.retry(retrying.id)
-        await retryTracker.cancel(retrying.id)
+        await retryTracker.cancel(away.id)
         try NativeTaskFixture.require(await calls.count == 1,
                                       "Disconnected and changed-engine controls must make no network requests")
-        try NativeTaskFixture.require(try repository.pendingTaskRetries().isEmpty
+        try NativeTaskFixture.require(try repository.pendingTaskRetries().isEmpty,
+            "An unavailable Retry must not authorize a later action")
+        let awaySaved = try repository.taskReference(id: away.id)
+        try NativeTaskFixture.require(awaySaved?.cancelRequested == true && awaySaved?.cancelDelivered == false
             && repository.taskReference(id: retrying.id)?.cancelRequested == false,
-            "Unavailable controls must not authorize a later action")
+            "A Stop pressed while nothing can confirm it is saved, for that work only")
         selection.set(engine.base)
         await retryTracker.retry(retrying.id)
         await retryTracker.retry(retrying.id)
