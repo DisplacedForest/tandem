@@ -155,7 +155,7 @@ struct NativeMemoryQuery: Equatable, Sendable {
 
     var askedText: String {
         let earlier = previous.map { String($0.prefix(NativeMemoryRetrievalLimits.contextWindowCharacters)) }
-        return String(([earlier].compactMap { $0 } + [current]).joined(separator: "\n").suffix(NativeMemoryRetrievalLimits.queryCharacters))
+        return String(([earlier].compactMap { $0 }.filter { !$0.isEmpty } + [current]).joined(separator: "\n").suffix(NativeMemoryRetrievalLimits.queryCharacters))
     }
 
     var semanticText: String {
@@ -165,7 +165,7 @@ struct NativeMemoryQuery: Equatable, Sendable {
     var lexicalTerms: [String] {
         var seen: Set<String> = []
         var terms: [String] = []
-        for text in [current] + context.reversed() {
+        for text in [current] + [previous].compactMap { $0 } + context.reversed() {
             for raw in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
                 let term = String(raw)
                 guard terms.count < NativeMemoryRetrievalLimits.lexicalTerms, seen.insert(term).inserted else { continue }
@@ -244,7 +244,10 @@ enum NativeMemoryRetrieval {
             let key = subjectKey(candidate.record)
             if candidate.record.domainEntityID == nil, !key.isEmpty, let authority = typedBySubject[key] {
                 guard seen.insert(authority.id).inserted else {
-                    if let held = result.firstIndex(where: { $0.record.id == authority.id }) { result[held].found.append(candidate.record) }
+                    if let held = result.firstIndex(where: { $0.record.id == authority.id }) {
+                        result[held].found.append(candidate.record)
+                        if let cosine = candidate.cosine { result[held].cosine = max(result[held].cosine ?? cosine, cosine) }
+                    }
                     continue
                 }
                 var replacement = candidate

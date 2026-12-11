@@ -58,6 +58,17 @@ enum NativeMemoryRelevanceSelftest {
                     && NativeMemoryRetrieval.relevant(replaced, current: "Where is the coop?", previous: nil).map(\.record.id) == ["flock-count"]
                     && NativeMemoryRetrieval.relevant(replaced, current: "What about the tractor?", previous: nil).isEmpty,
                     "a current record that replaced the note the search found stays, on the words of the note it replaced")
+        var low = free
+        low.cosine = 0.3
+        var high = second
+        high.cosine = 0.6
+        let merged = NativeMemoryRetrieval.preferTyped([low, high], typed: [count])
+        try require(merged.count == 1 && merged[0].cosine == 0.6 && NativeMemoryRetrieval.relevant(merged, current: "ok", previous: nil, similarityFloor: 0.45).count == 1,
+                    "notes that collapse into one current record keep the closest note's similarity")
+        let stoppedQuery = NativeMemoryRetrieval.query(current: "What should I get her?", history: [], previous: "What does Ada like?")
+        try require(stoppedQuery.lexicalTerms.contains("ada") && stoppedQuery.askedText == "What does Ada like?\nWhat should I get her?"
+                    && NativeMemoryRetrieval.query(current: "Thanks!", history: [], previous: "").askedText == "Thanks!",
+                    "the real previous message is searched for too, and an empty one adds nothing")
         func kept(_ current: String, _ previous: String? = nil) -> [String] {
             NativeMemoryRetrieval.relevant(ordered, current: current, previous: previous, similarityFloor: 0.45).map(\.record.id)
         }
@@ -141,6 +152,10 @@ enum NativeMemoryRelevanceSelftest {
         try require(thanked.selected.isEmpty && thanked.trace?.query.contains("coffee") == true,
                     "a thank-you two messages later gets none, though the older messages are still in the conversation: \(thanked.trace?.summary ?? "")")
         let stopped = await store.retrieveApprovedMemory("Thanks!", history: history(earlier), previous: "What is the capital of France?", settings: settings, service: service)
+        let unanswered = await store.retrieveApprovedMemory("Is it any good?", previous: "Where do I get my espresso?", settings: settings, service: NativeMemoryFixtureService(model: ""))
+        try require(unanswered.selected.map(\.record.id) == ["drink"], "a follow-up after a stopped reply still finds the memory by the words of that message: \(unanswered.trace?.summary ?? "")")
+        let photo = await store.retrieveApprovedMemory("Thanks!", history: history(earlier), previous: "", settings: settings, service: NativeMemoryFixtureService(model: ""))
+        try require(photo.selected.isEmpty, "a picture sent without words is still the message before, so an older question doesn't count")
         try require(stopped.selected.isEmpty, "the message before is the one the person really sent, even when its reply was stopped and left out of the history")
     }
 }
