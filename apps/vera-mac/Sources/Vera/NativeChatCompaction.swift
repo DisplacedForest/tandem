@@ -208,7 +208,7 @@ enum NativeChatCompactor {
             guard trimmed.hasPrefix("#") else { return String(line) }
             let title = trimmed.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "*"))
-            return title.isEmpty ? "" : "**" + title + "**"
+            return title.isEmpty ? "" : "**" + title + "**\n"
         }.joined(separator: "\n")
     }
 
