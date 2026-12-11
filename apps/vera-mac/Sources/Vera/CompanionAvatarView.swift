@@ -454,7 +454,7 @@ struct CompanionAvatarView: View {
     @State private var hostVisible = false
     @State private var entered = Date()
     @State private var attention = CompanionAttentionMotion()
-    @State private var attentionFrame = CGRect.zero
+    @State private var attentionFrame = CompanionAttentionFrame()
     @Environment(\.companionAttentionInput) private var attentionInput
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.renderSafe) private var renderingShot
@@ -467,6 +467,17 @@ struct CompanionAvatarView: View {
         self.name = name
         self.renderSafe = renderSafe
         self.reduceMotion = reduceMotion
+    }
+
+    static let conversationFrameInterval: Double = 1.0 / 30
+    static let fullRateSize: CGFloat = 100
+
+    static func frameInterval(size: CGFloat) -> Double? {
+        size > fullRateSize ? nil : conversationFrameInterval
+    }
+
+    static func schedule(size: CGFloat, paused: Bool) -> AnimationTimelineSchedule {
+        .animation(minimumInterval: frameInterval(size: size), paused: paused)
     }
 
     private var paused: Bool {
@@ -485,7 +496,7 @@ struct CompanionAvatarView: View {
     var body: some View {
         let motion = CompanionMotion.of(state)
         let still = paused
-        TimelineView(.animation(minimumInterval: nil, paused: still)) { context in
+        TimelineView(Self.schedule(size: size, paused: still)) { context in
             let elapsed: Double? = still ? nil : max(0, context.date.timeIntervalSince(entered))
             CompanionFigure(appearance: appearance,
                             bodyPose: still ? motion.body.pose(at: nil) : attention.body(motion.body.pose(at: elapsed)),
@@ -494,12 +505,12 @@ struct CompanionAvatarView: View {
                             eyes: eyePose(motion: motion, elapsed: elapsed, still: still),
                             size: size, prop: CompanionProp.of(state), propPose: motion.prop.pose(at: elapsed))
                 .onChange(of: context.date) { _, _ in
-                    attention.step(now: ProcessInfo.processInfo.systemUptime, input: attentionInput, frame: attentionFrame,
+                    attention.step(now: ProcessInfo.processInfo.systemUptime, input: attentionInput, frame: attentionFrame.frame,
                                    state: state, enabled: !still, random: { Double.random(in: 0...1) })
                 }
         }
         .frame(width: size, height: size)
-        .background { if !renderSafe && !renderingShot { CompanionAttentionGeometry { attentionFrame = $0 } } }
+        .background { if !renderSafe && !renderingShot { CompanionAttentionFrameProbe(frame: attentionFrame) } }
         .background { if !renderSafe && !renderingShot { TandemHostVisibilityProbe { hostVisible = $0 } } }
         .onAppear { visible = true }
         .onDisappear { visible = false }
