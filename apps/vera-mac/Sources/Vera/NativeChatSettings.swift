@@ -85,6 +85,7 @@ struct NativeChatSettings: Codable, Equatable, Sendable {
     var visionBridge: VisionBridgeSettings
     var parameterOverrides: [String: [String: ModelParameterOverrides]]
     var rules: NativeRules = .defaults
+    var compactAt: Int? = nil
 
     static var fresh: NativeChatSettings {
         NativeChatSettings(
@@ -164,7 +165,7 @@ struct NativeChatSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case version, profiles, activeProfileID, systemPrompt, activePersonaID, enabledToolIDs
         case onboardingState, onboardingStep, memory, memoryEndpoint, capabilityOverrides, visionBridge
-        case parameterOverrides, rules
+        case parameterOverrides, rules, compactAt
     }
 
     init(
@@ -211,6 +212,7 @@ struct NativeChatSettings: Codable, Equatable, Sendable {
         parameterOverrides = try values.decodeIfPresent(
             [String: [String: ModelParameterOverrides]].self, forKey: .parameterOverrides) ?? [:]
         rules = (try? values.decodeIfPresent(NativeRules.self, forKey: .rules)) ?? .defaults
+        compactAt = (try? values.decodeIfPresent(Int.self, forKey: .compactAt)).flatMap { $0 > 0 ? $0 : nil }
     }
 
     func merging(into raw: [String: Any]) -> [String: Any] {
