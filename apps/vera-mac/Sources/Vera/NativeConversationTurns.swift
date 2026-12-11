@@ -206,6 +206,14 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                 String(decoding: try JSONEncoder().encode(turn), as: UTF8.self)])
     }
 
+    static func openRunReferences(_ conversationID: String, db: Database) throws -> Set<String> {
+        guard try db.tableExists("native_schedule_runs") else { return [] }
+        return Set(try String.fetchAll(db, sql: """
+            SELECT task_reference_id FROM native_schedule_runs
+            WHERE conversation_id = ? AND finished_at IS NULL AND task_reference_id IS NOT NULL
+            """, arguments: [conversationID]).map { $0.lowercased() })
+    }
+
     static func readTurn(_ id: UUID, db: Database) throws -> NativeConversationTurn? {
         guard let raw = try String.fetchOne(db, sql: "SELECT record_json FROM native_conversation_turns WHERE id=?",
                                            arguments: [id.uuidString]) else { return nil }
@@ -341,7 +349,11 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                 let currentRows = try Row.fetchAll(db, sql: "SELECT * FROM messages WHERE id=?",
                                                   arguments: [turn.userMessageID.uuidString])
                 guard let user = Self.decodeMessages(currentRows).first else { throw CancellationError() }
-                turn.history = NativeTurnHistoryMessage.snapshot(Self.decodeMessages(rows), current: user)
+                let open = try Self.openRunReferences(turn.conversationID, db: db)
+                let earlierMessages = Self.decodeMessages(rows).filter {
+                    $0.contentType != .deliveredLine || !open.contains($0.delivery?.referenceID.lowercased() ?? "")
+                }
+                turn.history = NativeTurnHistoryMessage.snapshot(earlierMessages, current: user)
             }
             turn.state = .running
             turn.attempt = attempt

@@ -59,7 +59,8 @@ enum ScheduledRunSendSelftest {
         try await whileWorking()
         try await whileQueued()
         try await stoppedBeside()
-        print("  scheduled run send OK (accepted while working, accepted while queued, ordinary reply, run carries on, one result, no second run, saved order, clean request, stop belongs to the run, stop belongs to a writing reply)")
+        try await afterCreateWithProgress()
+        print("  scheduled run send OK (accepted while working, accepted while queued, ordinary reply, run carries on, one result, no second run, saved order, clean request, stop belongs to the run, stop belongs to a writing reply, a created schedule's opening message and the run's progress stay out of the request)")
     }
 
     static func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") throws {
@@ -69,7 +70,7 @@ enum ScheduledRunSendSelftest {
         }
     }
 
-    static func scene(starts: Bool, open: Bool) async throws -> Scene {
+    static func scene(starts: Bool, open: Bool, opened: Bool = false) async throws -> Scene {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-run-send-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let artifacts = directory.appendingPathComponent("artifacts", isDirectory: true)
@@ -88,8 +89,12 @@ enum ScheduledRunSendSelftest {
         prompt.contentType = .runOrigin
         var reply = Message(role: .assistant, text: "", state: .complete, modelID: NativeSessionFixture.config.model)
         reply.contentType = .runOrigin
-        try repository.saveMessage(prompt, conversationID: conversation.id, ordinal: 0)
-        try repository.saveMessage(reply, conversationID: conversation.id, ordinal: 1)
+        let first = opened ? 1 : 0
+        if opened {
+            try repository.saveMessage(Message(role: .user, text: ChatStore.openingText(schedule)), conversationID: conversation.id, ordinal: 0)
+        }
+        try repository.saveMessage(prompt, conversationID: conversation.id, ordinal: first)
+        try repository.saveMessage(reply, conversationID: conversation.id, ordinal: first + 1)
 
         let transport = ScheduledRunSendTransport()
         let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
@@ -190,7 +195,7 @@ enum ScheduledRunSendSelftest {
         }
         try check(request.contains { $0.role == "user" && $0.content.contains(sent.person.text) },
                   "\(label): the request carries the person's text")
-        let carried = request.filter { $0.content.contains(instruction) }.map(\.role)
+        let carried = request.filter { $0.content.contains(instruction) }.map { $0.role + ": " + String($0.content.prefix(160)) }
         try check(carried.isEmpty, "\(label): the request leaves out the run's prompt", "found in \(carried)")
         let blank = request.filter { $0.role == "assistant" && $0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         try check(blank.isEmpty, "\(label): the request carries no empty reply from the run", "\(blank.count) empty replies")
@@ -280,6 +285,38 @@ enum ScheduledRunSendSelftest {
             try await scene.harness.start()
             try check(try await scene.harness.wait(seconds: 90) { try snapshotState(scene) == .completed }, "\(label): the run's work finishes")
             try await resultArrivesOnce(sent, in: scene, label: label)
+        } catch {
+            await finish(scene)
+            throw error
+        }
+        await finish(scene)
+    }
+
+    static func afterCreateWithProgress() async throws {
+        let label = "after create with progress"
+        let progress = "Counting the craters on Luma now."
+        let scene = try await scene(starts: true, open: false, opened: true)
+        do {
+            try check(try await scene.harness.wait(seconds: 60) { try snapshotState(scene) == .running }, "\(label): the run's work begins")
+            let line = NativeTaskDelivery.lineMessage(referenceID: scene.reference.id, text: progress, now: Date())
+            let ordinal = try scene.repository.messages(conversationID: scene.conversationID).count
+            try scene.repository.saveMessage(line, conversationID: scene.conversationID, ordinal: ordinal)
+            guard let index = scene.store.conversations.firstIndex(where: { $0.id == scene.conversationID }) else {
+                throw NativeTaskFixture.Failure.assertion("\(label): the schedule's chat is loaded")
+            }
+            scene.store.conversations[index].messages = try scene.repository.messages(conversationID: scene.conversationID)
+            let loaded = scene.store.conversations[index].messages
+            try check(loaded.first?.role == .user && loaded.first?.contentType != .runOrigin && loaded.first?.text.contains(instruction) == true,
+                      "\(label): the chat opens with the message Create saved")
+            try check(loaded.last?.contentType == .deliveredLine, "\(label): the run has said how it is getting on")
+            let sent = try send("Is the moon check still going?", in: scene, label: label)
+            try await replyFinishes(sent, in: scene, label: label)
+            try runCarriesOn(scene, label: label)
+            try requestIsClean(sent, in: scene, label: label)
+            guard let request = scene.transport.requests.first(where: { $0.last(where: { $0.role == "user" })?.content == sent.person.text }) else {
+                throw NativeTaskFixture.Failure.assertion("\(label): the person's message reaches the scripted model")
+            }
+            try check(!request.contains { $0.content.contains(progress) }, "\(label): the request leaves out the open run's progress")
         } catch {
             await finish(scene)
             throw error
