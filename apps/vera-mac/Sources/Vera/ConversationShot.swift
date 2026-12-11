@@ -128,7 +128,8 @@ enum ConversationShot {
         })
         let call = NativeChatToolCall(id: "start-call", name: fixture.name, arguments: fixture.arguments)
         let transport = ScriptedNativeToolTransport(rounds: [[NativeChatStreamSnapshot(content: "", toolCalls: [call], finishReason: "tool_calls")],
-                                                             fixture.pieces(fixture.observed)])
+                                                             fixture.pieces(fixture.observed),
+                                                             [NativeChatStreamSnapshot(content: "I've started the reading list. I'll let you know when it's ready.", toolCalls: [], finishReason: "stop")]])
         let config = NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil, model: "local-model", chatTemplateKwargs: nil)
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base), nativeConfig: config, nativeTransport: transport,
                               repository: repository, nativeEnabledToolIDs: [NativeWebTools.researchToolID], nativeTaskClient: engine.client,
@@ -148,6 +149,9 @@ enum ConversationShot {
         try? await NativeSessionFixture.eventually("The work's card arrives") {
             store.selected?.messages.contains { message in message.displayBlocks.contains { if case .taskCard = $0 { true } else { false } } } == true
         }
+        let saved = try repository.messages(conversationID: store.selectedID ?? "").last(where: { $0.role == .assistant })?.text ?? ""
+        print("Card: \(store.selected?.messages.flatMap(\.displayBlocks).compactMap { if case .taskCard(let card) = $0 { card.title } else { nil } } ?? [])")
+        print("Saved reply clean: \(!["Tool Call", "Tool Result", fixture.name, fixture.sentence].contains(where: saved.contains))")
         print("Model requests: \(transport.histories.count). Reply text: \"\(reply.text)\". Steps: \(reply.toolActivities.map { "\($0.name) \($0.state)" })")
         return store
     }
