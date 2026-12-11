@@ -18,6 +18,7 @@ struct NativeToolEvalScript: Sendable {
     var cards: [NativeToolEvalCardOutcome] = []
     var restrictions: String? = nil
     var ruling: NativeRefusalDecision = .ruledOut
+    var judged: String? = nil
 }
 
 enum NativeToolEvalCases {
@@ -269,6 +270,7 @@ enum NativeToolEvalCases {
 
     static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases + NativeToolEvalLampHouse.cases
         + NativeToolEvalRemoved.cases + NativeToolEvalScheduled.cases + NativeToolEvalReplyStates.cases
+        + NativeToolEvalFailedWork.cases
 
     static let caseFlag = "--case"
 
@@ -338,6 +340,7 @@ enum NativeToolEvalCases {
         if let scheduled = NativeToolEvalScheduled.script(id) { return scheduled }
         if let placed = placedScript(id) { return placed }
         if let replied = NativeToolEvalReplyStates.script(id) { return replied }
+        if let failed = NativeToolEvalFailedWork.script(id) { return failed }
         switch id {
         case "doc-create-reading-list":
             return started(id, objective: "List ten classic novels for a library reading circle with a line on why each suits discussion.", title: "Reading circle novels")

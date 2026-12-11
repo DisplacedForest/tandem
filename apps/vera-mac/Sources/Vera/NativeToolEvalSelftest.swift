@@ -24,6 +24,7 @@ extension NativeToolEval {
             try await removedChecks()
             try await scheduledChecks()
             try await replyStateChecks()
+            try await failedWorkChecks()
             try caseChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()
