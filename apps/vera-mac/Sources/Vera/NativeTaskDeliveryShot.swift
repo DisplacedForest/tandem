@@ -111,7 +111,8 @@ enum NativeTaskDeliveryShot {
            let display = try? NativeTaskProjection.display(reference: reference, snapshot: snapshot) {
             answer.displayBlocks = [.taskCard(display.card)]
         }
-        let result = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false, now: start.addingTimeInterval(300))
+        let result = NativeTaskDelivery.resultMessage(reference: reference, snapshot: snapshot, scheduled: false, originCardKept: chat,
+                                                      now: start.addingTimeInterval(300))
         store.conversations[index].messages = [ask, answer] + [result].compactMap { $0 }
         store.nativeTaskEngine.set(OngoingWorkFixture.engineBase)
         store.nativeTaskReferences = [reference]
