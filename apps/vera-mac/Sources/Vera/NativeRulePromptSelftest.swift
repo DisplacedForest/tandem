@@ -161,8 +161,8 @@ enum NativeRulePromptSelftest {
         try require(!without.sections.contains { $0.name == "rules" }, "without rules the context has no rules section")
         try require(with.sections.filter { $0.name != "rules" } == without.sections, "adding rules changes nothing else in the context")
         let names = with.sections.map(\.name)
-        try require(names.firstIndex(of: "rules") == names.firstIndex(of: "preferences").map { $0 + 1 }
-                    && names.firstIndex(of: "rules")! < names.firstIndex(of: "conversation")!, "rules sit after preferences and ahead of custom instructions")
+        try require(names.firstIndex(of: "rules") == names.firstIndex(of: "user").map { $0 + 1 }
+                    && names.firstIndex(of: "rules")! < names.firstIndex(of: "conversation")!, "rules sit after the user section and ahead of custom instructions")
         var long = ruled
         long.conversationInstructions = String(repeating: "Always be thorough. ", count: 4000)
         long.persona = String(repeating: "Persona text. ", count: 4000)

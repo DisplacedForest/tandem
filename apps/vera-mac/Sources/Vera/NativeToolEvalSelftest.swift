@@ -27,6 +27,7 @@ extension NativeToolEval {
             try await replyTimingChecks()
             try await failedWorkChecks()
             try await serviceQuestionChecks()
+            try await savedPreferenceChecks()
             try caseChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()

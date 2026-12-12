@@ -88,13 +88,15 @@ enum PromptIdentitySelftest {
         let reply = "Answer the user's question directly and concisely. Use at most two web lookups for current facts, then answer from the evidence or explain what remains uncertain. Only the final user message is the current request. Earlier requests are context, not permission to run their tools again. Respect the current request's tool restrictions. "
             + ChatStore.researchReplyRule + " Do not add progress commentary about other turns to an unrelated answer. "
         let ordinaryRule = "Other accepted turns may still be working; this message does not cancel or change them."
+        let preferences = "\n\n" + (NativePreferencePrompt.section(["Keep replies short"]) ?? "")
+        let base = NativeAssembledContext(sections: assembled.sections.filter { $0.name != "preferences" }).prompt
         for instruction in ["", "Do not restart onboarding."] {
-            let expected = assembled.prompt + "\n\n" + instruction + "\n\n" + reply + ordinaryRule
+            let expected = base + "\n\n" + instruction + preferences + "\n\n" + reply + ordinaryRule
             try require(NativeSystemPrompt.compose(assembled: assembled, companionInstruction: instruction) == expected,
                         "The prompt with no per-turn notes matches the earlier formula")
         }
         let talk = "Talk section."
-        let full = assembled.prompt + "\n\n" + "Setup." + ("\n\n" + talk) + "\n\nGrant." + "\n\nRevision." + "\n\nPreference." + "\n\n"
+        let full = base + "\n\n" + "Setup." + ("\n\n" + talk) + "\n\nGrant." + "\n\nRevision." + "\n\nPreference." + preferences + "\n\n"
             + reply + "Other work." + "\n\nEvent."
         try require(NativeSystemPrompt.compose(assembled: assembled, companionInstruction: "Setup.", talkSection: talk, grantNote: "Grant.",
                                                revisionNote: "Revision.", preferenceNote: "Preference.", otherWorkRule: "Other work.",

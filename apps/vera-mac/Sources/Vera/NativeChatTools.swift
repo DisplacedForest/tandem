@@ -778,6 +778,14 @@ struct NativeToolLoop: Sendable {
         return loop
     }
 
+    var beside: (@Sendable () -> [String])?
+
+    func besideRequest(_ preferences: @escaping @Sendable () -> [String]) -> NativeToolLoop {
+        var loop = self
+        loop.beside = preferences
+        return loop
+    }
+
     func refreshing(_ system: @escaping SystemRefresh) -> NativeToolLoop {
         var loop = self
         loop.system = system
@@ -937,13 +945,14 @@ struct NativeToolLoop: Sendable {
                                     history = NativeToolResultBudget.fitted(shorter, budget: budget(shorter, schemas: schemas, rules: ruleBytes, window: served))
                                 }
                             }
-                            let fit = try fitRoom(history, schemas: schemas, rules: refreshed.rules, window: served)
-                            history = fit.history
+                            let standing = beside?() ?? []
+                            let fit = try fitRoom(NativePreferenceBeside.attached(history, preferences: standing), schemas: schemas, rules: refreshed.rules, window: served)
+                            history = NativePreferenceBeside.detached(fit.history, preferences: standing)
                             measured?(fit.budget)
                             let used = systemBase
                             last = NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: nil)
                             do {
-                                for try await snapshot in transport.stream(messages: history, model: model, tools: schemas, validateRequest: {
+                                for try await snapshot in transport.stream(messages: fit.history, model: model, tools: schemas, validateRequest: {
                                     try await validateModelRequest()
                                     guard active.allSatisfy({ $0.isAvailable() }) else { throw NativeToolError.unavailable }
                                     try await unchanged(used)
@@ -1697,7 +1706,8 @@ struct NativeToolLoop: Sendable {
             var opening = base
             let refreshed = try await current(history, base: &opening)
             let fitted = NativeToolResultBudget.fitted(refreshed.history, budget: budget(refreshed.history, schemas: [], rules: refreshed.rules, window: served))
-            let asked = askedAgain ? fitted + [NativeChatMessage(role: "user", content: Self.plainAnswerInstruction)] : fitted
+            let carried = NativePreferenceBeside.attached(fitted, preferences: beside?() ?? [])
+            let asked = askedAgain ? carried + [NativeChatMessage(role: "user", content: Self.plainAnswerInstruction)] : carried
             let fit = try fitRoom(NativeRequestShape.withOpeningInstruction(asked, Self.wrapUpInstruction + neverRan),
                                   schemas: [], rules: refreshed.rules, window: served)
             let finalHistory = fit.history
