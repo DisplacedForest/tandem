@@ -6,6 +6,7 @@ enum DocumentTightenFixture {
     static let length = "one page"
     static let untightened = "# Bench guide\n\n## Layout\n\nRevised revise-0.\n\n## Tools\n\nRevised revise-1.\n"
     static let tightened = "# Bench guide\n\n## Layout\n\nShort.\n\n## Tools\n\nShorter.\n"
+    static let reworded = "# Bench guide\n\n## Bench layout\n\nShort.\n\n## Tools\n\nShorter.\n"
     static let scenarios: [String] = ["usable", "reworded", "unchanged", "empty", "wire-empty", "cut", "dropped", "reordered", "doubled", "longer", "chatty", "failed"]
 
     static func tightenReply(_ scenario: String, job: NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion {
@@ -201,7 +202,7 @@ extension SelfTest {
             let tightens = await recorder.all().filter { $0.phase == "tighten" }.count
             try require(tightens == 1, "One tightening request for the \(scenario) reply, never a second: \(tightens)")
             let report = try tightenReport(repository, reference)
-            let expected = scenario == "usable" || scenario == "reworded" ? DocumentTightenFixture.tightened : DocumentTightenFixture.untightened
+            let expected = scenario == "usable" ? DocumentTightenFixture.tightened : scenario == "reworded" ? DocumentTightenFixture.reworded : DocumentTightenFixture.untightened
             try require(report == expected, "The \(scenario) reply delivers the right document: \(report)")
             let checkpoint = try tightenCheckpoint(harness, reference)
             try require(checkpoint.tightened == true && checkpoint.tightenUsed == DocumentTightenFixture.used(scenario) && checkpoint.stopDelivers == nil,

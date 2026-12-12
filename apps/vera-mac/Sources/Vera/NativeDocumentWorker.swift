@@ -213,7 +213,7 @@ enum NativeDocumentWorker {
                     checkpoint.attempt = freshAttempt()
                     return try progress(checkpoint)
                 }
-                return try guarded(try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil), task: task, reading: payload.words != nil)
+                return try guarded(try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil, rules: identity.outputRules()), task: task, reading: payload.words != nil)
             }
             if payload.words != nil, NativeAskedRequest.crowded(failure) {
                 checkpoint = NativeDocumentCheckpoint()
@@ -516,6 +516,10 @@ enum NativeDocumentWorker {
     }
 
     static func tightenedSections(_ response: String, checkpoint: NativeDocumentCheckpoint, rules: NativeOutputRules = NativeOutputRules()) -> [String]? {
+        tightenedDocument(response, checkpoint: checkpoint, rules: rules)?.map(\.body)
+    }
+
+    static func tightenedDocument(_ response: String, checkpoint: NativeDocumentCheckpoint, rules: NativeOutputRules = NativeOutputRules()) -> [(heading: String, body: String)]? {
         let normalized = response.replacingOccurrences(of: "\r\n", with: "\n")
         var text = SectionReply.unwrapped(normalized.trimmingCharacters(in: .whitespacesAndNewlines))
         if SectionReply.opensObject(text) {
@@ -531,18 +535,22 @@ enum NativeDocumentWorker {
         while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
         if let first = lines.first, let opening = atxHeading(first), opening.level == 1, !headings[0].contains(opening.text) { lines.removeFirst() }
         var bodies: [[String]] = []
+        var shownHeadings: [String] = []
         for line in lines {
             if let shown = atxHeading(line) {
                 let next = bodies.count
                 if next < headings.count, headings[next].contains(shown.text) {
                     bodies.append([])
+                    shownHeadings.append(checkpoint.outline[next].heading)
                     continue
                 }
                 if shown.level <= 2, headings.contains(where: { $0.contains(shown.text) }) { return nil }
-                if shown.level == 2 {
+                if shown.level == 2, next < headings.count {
                     bodies.append([])
+                    shownHeadings.append(shown.written)
                     continue
                 }
+                if shown.level == 2 { return nil }
             }
             if bodies.isEmpty {
                 guard line.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
@@ -552,13 +560,13 @@ enum NativeDocumentWorker {
         }
         guard bodies.count == headings.count else { return nil }
         let sections = bodies.map { SectionReply.blankLinesTrimmed($0.joined(separator: "\n")) }
-        for (section, body) in zip(checkpoint.outline, sections) where body.isEmpty || DocumentBody.sectionEmpty(heading: section.heading, body: body) {
+        for (heading, body) in zip(shownHeadings, sections) where body.isEmpty || DocumentBody.sectionEmpty(heading: heading, body: body) {
             return nil
         }
-        return sections
+        return zip(shownHeadings, sections).map { (heading: $0, body: $1) }
     }
 
-    private static func atxHeading(_ line: String) -> (level: Int, text: String)? {
+    private static func atxHeading(_ line: String) -> (level: Int, text: String, written: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         let marks = trimmed.prefix { $0 == "#" }.count
         guard (1...6).contains(marks), trimmed.dropFirst(marks).first == " " else { return nil }
@@ -568,7 +576,7 @@ enum NativeDocumentWorker {
             let rest = shown.dropLast(closing)
             if rest.isEmpty || rest.hasSuffix(" ") { shown = String(rest) }
         }
-        return (marks, collapsed(shown).lowercased())
+        return (marks, collapsed(shown).lowercased(), collapsed(shown))
     }
 
     static func sectionNamed(_ heading: String) -> String {
@@ -1191,7 +1199,7 @@ enum NativeDocumentWorker {
                 checkpoint.phase = NativeDocumentPhase.assemble.rawValue
                 return try progress(checkpoint)
             }
-            if task.cancelRequested { return try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil) }
+            if task.cancelRequested { return try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil, rules: identity.outputRules()) }
             let documentTitle = title(for: payload, checkpoint: checkpoint)
             let rules = identity.outputRules()
             let original = assemble(title: documentTitle, checkpoint: checkpoint, rules: rules)
@@ -1199,10 +1207,10 @@ enum NativeDocumentWorker {
             checkpoint.tightenPages = measured.pages
             checkpoint.tightenWords = measured.words
             let prompt = tightenMessages(payload: payload, checkpoint: checkpoint, identity: identity, document: original)
-            guard policy.fits(prompt) else { return try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil) }
+            guard policy.fits(prompt) else { return try finishTightening(&checkpoint, payload: payload, identity: identity, sections: nil, rules: rules) }
             let response = try await call(NativeDocumentPhase.tighten.rawValue, prompt)
             return try finishTightening(&checkpoint, payload: payload, identity: identity,
-                                        sections: tightenedSections(response, checkpoint: checkpoint, rules: rules))
+                                        sections: tightenedDocument(response, checkpoint: checkpoint, rules: rules), rules: rules)
         default:
             guard checkpoint.revisions.count == checkpoint.outline.count, !checkpoint.outline.isEmpty else {
                 checkpoint.phase = checkpoint.outline.isEmpty ? NativeDocumentPhase.outline.rawValue : NativeDocumentPhase.revise.rawValue
@@ -1236,37 +1244,37 @@ enum NativeDocumentWorker {
     }
 
     private static func finishTightening(_ checkpoint: inout NativeDocumentCheckpoint, payload: NativeResearchTaskPayload, identity: NativeWorkerIdentity,
-                                         sections: [String]?) throws -> NativeTaskStepResult {
+                                         sections: [(heading: String, body: String)]?, rules: NativeOutputRules) throws -> NativeTaskStepResult {
         checkpoint.tightened = true
         checkpoint.stopDelivers = nil
         checkpoint.reaskReason = nil
         checkpoint.phase = NativeDocumentPhase.assemble.rawValue
-        var used = false
+        var tightened: NativeDocumentCheckpoint?
         if let sections, sections.count == checkpoint.outline.count {
             let documentTitle = title(for: payload, checkpoint: checkpoint)
-            let rules = identity.outputRules()
             var replaced = checkpoint
-            replaced.revisions = sections
-            used = wordCount(assemble(title: documentTitle, checkpoint: replaced, rules: rules)) <= wordCount(assemble(title: documentTitle, checkpoint: checkpoint, rules: rules))
+            replaced.revisions = sections.map(\.body)
+            for (index, section) in sections.enumerated() { replaced.outline[index].heading = section.heading }
+            if wordCount(assemble(title: documentTitle, checkpoint: replaced, rules: rules)) <= wordCount(assemble(title: documentTitle, checkpoint: checkpoint, rules: rules)) {
+                tightened = replaced
+            }
         }
-        checkpoint.tightenUsed = used
-        var result = try finished(&checkpoint, payload: payload, identity: identity, sections: used ? sections : nil)
+        checkpoint.tightenUsed = tightened != nil
+        var result = try finished(&checkpoint, payload: payload, identity: identity, tightened: tightened, rules: rules)
         result.finishesOnStop = true
         return result
     }
 
     private static func finished(_ checkpoint: inout NativeDocumentCheckpoint, payload: NativeResearchTaskPayload, identity: NativeWorkerIdentity,
-                                 sections: [String]? = nil) throws -> NativeTaskStepResult {
+                                 tightened: NativeDocumentCheckpoint? = nil, rules: NativeOutputRules? = nil) throws -> NativeTaskStepResult {
         let documentTitle = title(for: payload, checkpoint: checkpoint)
-        var written = checkpoint
-        if let sections { written.revisions = sections }
-        let markdown = assemble(title: documentTitle, checkpoint: written, rules: identity.outputRules())
+        let markdown = assemble(title: documentTitle, checkpoint: tightened ?? checkpoint, rules: rules ?? identity.outputRules())
         var fields: [String: Any] = ["kind": "document_report", "query": payload.query, "title": documentTitle, "report": markdown, "sources": []]
         if !checkpoint.unrevised.isEmpty { fields["unrevised_sections"] = checkpoint.unrevised.count }
         guard let result = try? NativeTaskStore.canonical(fields, limit: NativeTaskStore.maximumResultBytes) else {
-            if sections != nil {
+            if tightened != nil {
                 checkpoint.tightenUsed = false
-                return try finished(&checkpoint, payload: payload, identity: identity)
+                return try finished(&checkpoint, payload: payload, identity: identity, rules: rules)
             }
             let length = markdown.unicodeScalars.count
             let room = savedRoom(fields, characters: length)
