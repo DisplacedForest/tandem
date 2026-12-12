@@ -1044,10 +1044,11 @@ struct MessageRow: View {
                     if let work {
                         ReplyWorkLine(work: work, icon: { store.scheduledStepIcon($0) }, startsOpen: shownSteps > 0, stepsStartOpen: shownSteps > 1,
                                       onStop: nativeActions && message.toolActivities.contains(where: \.isCancelableRun) ? { store.cancelToolRun(message.id) } : nil) {
-                            ReplyWorkSaid(text: $0, companionThread: companionThread)
+                            ReplyWorkSaid(text: $0, companionThread: companionThread, sources: drawn.delivery == nil ? drawn.sources : [])
                         }
                     }
-                    AssistantBody(message: work.map { ReplyWorkModel.saying($0.answer, in: drawn) } ?? drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact)
+                    AssistantBody(message: work.map { ReplyWorkModel.saying($0.answer, in: drawn) } ?? drawn, section: .bubble, companionThread: companionThread, nativeActions: nativeActions, onAnswer: onAnswer, onOpenArtifact: onOpenArtifact,
+                                  whole: work == nil ? nil : drawn)
                     if scheduleChat, !companionThread, let outcome = store.scheduledResultOutcome(message) {
                         Label { Text(outcome.title) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
                             .font(.system(size: 11)).foregroundStyle(Theme.warmTextSecondary)
