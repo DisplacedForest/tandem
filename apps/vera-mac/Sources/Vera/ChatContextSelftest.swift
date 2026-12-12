@@ -119,6 +119,7 @@ enum ChatContextSelftest {
         store.chatCheckpoints["first"] = NativeChatCheckpoint(conversationID: "first", lastMessageID: UUID(), summary: "Earlier talk.", createdAt: Date().addingTimeInterval(5))
         try require(store.contextReading == nil, "once older messages are summarized the old measurement is no longer shown")
         store.chatCheckpoints["first"] = nil
+        store.noteChatBudget(ChatContextShot.budget("context-panel-half").budget, conversationID: "first")
         store.compactAt = 64_000
         try require(store.contextReading?.chosen == 64_000, "a choice is carried into the reading")
         try require(store.contextReading?.soon == false && store.contextReading?.showsRing == false, "raising the point takes effect on the chat's reading at once")

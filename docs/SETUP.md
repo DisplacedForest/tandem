@@ -115,7 +115,7 @@ Recovery distinguishes never-sent messages from requests that might already have
 
 An ordinary chat that gets long is compacted instead of losing its oldest messages. The saved conversation never changes and every message stays on screen. Only what is sent to the model changes.
 
-Before each model request the app compares the request with a compaction point. The point is the smaller of half the room the model's context leaves for input and 24,000 tokens, and never less than 6,000 tokens above the part of the request that is the same every time (the instructions and the tool list). It is worked out from the context size alone, the same way for every model. Past the point, two things happen in order:
+Before each model request the app compares the request with a compaction point. The point is the part of the request that is the same every time (the instructions and the tool list) plus room for the conversation. That room is half of what the model's context leaves for input after the fixed part, capped at 24,000 tokens. So a chat with many connected tools still gets the same room for conversation as one with none. It is worked out from the context size and the request alone, the same way for every model. Past the point, two things happen in order:
 
 1. Old tool results are cleared from what is sent. The three most recent stay word for word and each older one becomes one line naming the tool. If that brings the request under the point, nothing else happens.
 2. Otherwise the model writes one summary of the earlier part of the conversation, and the request becomes the summary plus the recent messages. A line in the conversation, "Earlier messages were summarized.", marks where, and opens to show the summary.
@@ -124,9 +124,8 @@ A chat that has sat idle and is over half its point is compacted the same way, s
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VERA_COMPACT_ROOM_DIVISOR` | `2` | The compaction point is the input room divided by this. |
-| `VERA_COMPACT_MOST_TOKENS` | `24000` | The share of the room is capped at this many tokens. |
-| `VERA_COMPACT_HEADROOM_TOKENS` | `6000` | The compaction point is at least this far above the instructions and the tool list. |
+| `VERA_COMPACT_ROOM_DIVISOR` | `2` | The conversation's room is what the fixed part leaves, divided by this. |
+| `VERA_COMPACT_MOST_TOKENS` | `24000` | The conversation's room is capped at this many tokens. |
 | `VERA_COMPACT_IDLE_SECONDS` | `600` | How long a chat sits idle before it is compacted ahead of time. |
 | `VERA_COMPACT_KEPT_TOOL_RESULTS` | `3` | How many of the most recent tool results stay word for word. |
 
@@ -144,7 +143,7 @@ Research uses web sources only. The app's engine runs in process: it plans sub-q
 
 Documents, research and companion work size every step from one policy instead of fixed numbers of their own. Its inputs are the model's context size, your Max output tokens if you set one, and whether reasoning is on. The context size comes from the endpoint's model list when it reports one (the list is read once per launch, when the first piece of work starts), then from your Context length ceiling setting, then from one documented default of 32,000 tokens. Background work sets no output limit of its own. A quarter of the context is left for the reply when you haven't set one, and half of the reply room goes to reasoning when it's on.
 
-In an ordinary chat, a small ring appears in the message box once the conversation is halfway to the point where older messages get summarized. Click it to see about how much of the model's context is used, what is using it (messages, tool results, tools, instructions, your rules, the room kept for the reply) and the Compact at setting. Compact at is one setting for every chat and every model. Automatic picks the smaller of half the room the model leaves for input and 24,000 tokens, and never less than 6,000 tokens above what the instructions and tools already take. You can pick a lower or higher step, never past what the model can hold. The amounts are estimates. If the model's server doesn't report a context size, the panel says so and shows what's used without a percentage. The ring shows a chat's most recent request, so a chat you haven't sent to since opening the app shows none until you do.
+In an ordinary chat, a small ring appears in the message box once the conversation is halfway to the point where older messages get summarized. Click it to see about how much of the model's context is used, what is using it (messages, tool results, tools, instructions, your rules, the room kept for the reply) and the Compact at setting. Compact at is one setting for every chat and every model. Automatic is what the instructions and tools already take, plus room for the conversation: half of what's left of the model's input room, capped at 24,000 tokens. You can pick a lower or higher step, never past what the model can hold. The amounts are estimates. If the model's server doesn't report a context size, the panel says so and shows what's used without a percentage. The ring shows a chat's most recent request, so a chat you haven't sent to since opening the app shows none until you do.
 
 Long companion work can have its earlier steps summarized to make room. What the work was asked to do, and anything it was told not to do, is kept by the app and put into every request word for word, so a summary can't soften or drop it. In an ordinary chat that has been summarized, the app also sends the list of changes it has on record from the summarized part (files written, things sent or removed), so the model doesn't depend on the summary to know what was already done. A change whose outcome isn't known is listed as unknown.
 
