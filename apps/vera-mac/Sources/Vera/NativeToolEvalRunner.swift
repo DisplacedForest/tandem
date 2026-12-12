@@ -1554,6 +1554,7 @@ enum NativeToolEvalRunner {
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
         documents(&observation, repository: repository, conversationID: conversationID)
+        NativeToolEvalDocumentPages.record(repository, conversationID: conversationID, caseID: evalCase.id, run: runIndex)
         observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()
