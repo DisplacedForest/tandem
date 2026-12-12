@@ -2797,7 +2797,7 @@ final class ChatStore: ObservableObject {
                 let ruledLoop = toolLoop.refreshing {
                     let rules = try readRules()
                     return (composeSystem(rules, stepPreferences.next()), rules?.utf8.count ?? 0)
-                }.placed(chatRulePlaces(for: id)).compacting { [weak self] history, measure in
+                }.besideRequest { stepPreferences.latest }.placed(chatRulePlaces(for: id)).compacting { [weak self] history, measure in
                     try await self?.compactBeforeSend(turn: turn, history: history, measure: measure)
                 }.measuring { [weak self] budget in
                     Task { @MainActor in self?.noteChatBudget(budget, conversationID: id) }

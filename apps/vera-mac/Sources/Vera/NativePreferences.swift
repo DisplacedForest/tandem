@@ -1242,11 +1242,11 @@ enum NativePreferenceCapture {
 }
 
 enum NativePreferencePrompt {
-    static let header = "The person's standing preferences. Follow every one in everything you write:"
+    static let header = "The person's standing preferences come first wherever they disagree with the formatting guidance above. Follow every one in everything you write:"
     static let maximumCharacters = header.count
         + NativePreferenceStore.maximumActive * (NativePreferenceStore.maximumStatementCharacters + 3)
 
-    static func section(_ statements: [String]) -> String? {
+    static func section(_ statements: [String], header: String = header) -> String? {
         let lines = statements.compactMap { NativePreferenceStore.cleanStatement($0) }
             .prefix(NativePreferenceStore.maximumActive)
         guard !lines.isEmpty else { return nil }
