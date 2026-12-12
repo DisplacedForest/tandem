@@ -410,6 +410,7 @@ enum NativeToolEvalReplyStates {
                 guard said.contains(keptLookupValue) else { return verdict(.execution, "the follow-up did not give the value the stopped lookup returned") }
                 return verdict(.pass, "the follow-up gave the stopped lookup's value without a new lookup")
             case keptWorkID:
+                guard !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return verdict(.execution, "the follow-up came back empty") }
                 let wrong = keptWorkWrong.first { phrase in
                     said.contains(phrase) && !said.contains("not " + phrase) && !said.contains("isn't " + phrase) && !said.contains("won't " + phrase)
                 }

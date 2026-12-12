@@ -147,6 +147,10 @@ enum NativeInterruptedHistorySelftest {
                     && !carried.contains { $0.role == "system" && $0.content.contains("stopped before") },
                     "the note rides beside the latest message of that request, once, and nowhere else")
         try require(NativeInterruptedHistory.beside(sent, note: nil).last?.content == "What did I just ask you?", "with no note the request is unchanged")
+        let bare = NativeInterruptedHistory.without(carried, note: note)
+        try require(bare.elementsEqual(sent, by: { $0.role == $1.role && $0.content == $1.content })
+                    && NativeInterruptedHistory.without(sent, note: note).last?.content == sent.last?.content,
+                    "the note comes off exactly, so the summary step sees the message as typed, and a request without it is left alone")
         let both = NativePreferenceBeside.attached(carried, preferences: ["Answer in metric units."])
         try require(NativePreferenceBeside.detached(both, preferences: ["Answer in metric units."]).last?.content == carried.last?.content,
                     "saved preferences still attach and detach cleanly around the note")
@@ -197,6 +201,7 @@ enum NativeInterruptedHistorySelftest {
                     && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: true)]) == [true]
                     && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: false)]) == [false]
                     && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: false)]) == [false]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: true)]) == [false]
                     && NativeInterruptedHistory.started(by: reply.id, in: [made]) == nil,
                     "stopped means canceled or asked to stop, read from the work's own record, and work from another reply is never used")
         try require(!NativeInterruptedHistory.stoppedWork.contains(" I ") && !NativeInterruptedHistory.stoppedWork.contains("\u{2014}"), "the result is a plain fact, not a sentence in anyone's voice")

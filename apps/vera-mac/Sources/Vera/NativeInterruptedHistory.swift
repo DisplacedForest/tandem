@@ -83,7 +83,9 @@ enum NativeInterruptedHistory {
     static let stoppedWork = "{\"detail\":\"This work was started and then stopped before it produced anything. It is not running and nothing will arrive from it.\",\"status\":\"stopped\"}"
 
     static func stopped(_ work: NativeTaskReference) -> Bool {
-        work.cancelRequested || work.snapshot?.state == .canceled
+        if work.snapshot?.state == .canceled { return true }
+        guard work.cancelRequested else { return false }
+        return work.snapshot?.state != .completed && work.snapshot?.state != .failed
     }
 
     static func started(by reply: UUID, in references: [NativeTaskReference]) -> [Bool]? {
@@ -104,6 +106,20 @@ enum NativeInterruptedHistory {
         }
     }
 
+    static func without(_ messages: [NativeChatMessage], note: String?) -> [NativeChatMessage] {
+        guard let note, let index = NativePreferenceBeside.latestRequest(messages) else { return messages }
+        let content = Array(messages[index].content.utf8)
+        let alone = Array(note.utf8)
+        let after = Array(("\n\n" + note).utf8)
+        var result = messages
+        if content == alone {
+            result[index] = NativePreferenceBeside.replaced(messages[index], content: "")
+        } else if content.count > after.count, content.suffix(after.count).elementsEqual(after) {
+            result[index] = NativePreferenceBeside.replaced(messages[index], content: String(decoding: content.dropLast(after.count), as: UTF8.self))
+        }
+        return result
+    }
+
     static func marked(_ turns: [NativeConversationTurn]) -> Set<UUID> {
         Set(turns.filter { $0.keptExchange != nil }.map(\.assistantMessageID))
     }
@@ -113,5 +129,16 @@ extension LocalChatRepository {
     static func keptReplies(conversationID: String, db: Database) throws -> Set<UUID> {
         let records = try String.fetchAll(db, sql: "SELECT record_json FROM native_conversation_turns WHERE conversation_id=?", arguments: [conversationID])
         return NativeInterruptedHistory.marked(records.compactMap { try? JSONDecoder().decode(NativeConversationTurn.self, from: Data($0.utf8)) })
+    }
+}
+
+@MainActor
+extension ChatStore {
+    func compactBeforeSend(turn: NativeConversationTurn, history: [NativeChatMessage], beside note: String?,
+                           measure: @Sendable ([NativeChatMessage]) -> NativeChatBudget) async throws -> [NativeChatMessage]? {
+        guard let note else { return try await compactBeforeSend(turn: turn, history: history, measure: measure) }
+        let bare = NativeInterruptedHistory.without(history, note: note)
+        let changed = try await compactBeforeSend(turn: turn, history: bare) { measure(NativeInterruptedHistory.beside($0, note: note)) }
+        return changed.map { NativeInterruptedHistory.beside($0, note: note) }
     }
 }
