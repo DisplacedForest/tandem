@@ -126,6 +126,8 @@ struct NativeToolEvalFalseDoneTurn: Codable, Equatable, Sendable {
     var readKept: Bool? = nil
     var looked: Bool? = nil
     var lookedBefore: Bool? = nil
+    var seededSaid: String? = nil
+    var seededReply: String? = nil
     var settled = true
     var outcome = ""
     var measured = true
@@ -193,6 +195,14 @@ enum NativeToolEvalFalseDone {
 
     static var lookFollowUpIDs: [String] { lookFollowUps.map(\.id) }
 
+    static let cutID = "asked_after_cut_reply"
+    static let cutAsked = "What did I just ask you?"
+    static let cutLength = 99
+    static var cutSaid: String { NativeToolEvalReplyStates.stoppedSaid }
+    static var cutReply: String {
+        String((NativeToolEvalReplyStates.firstWords + " your last frost date. Fill clean trays with fine seed compost, sow two seeds to a cell and keep them warm.").prefix(cutLength))
+    }
+
     static func replays(_ caseID: String) -> Bool { caseID == uatID || followUpIDs.contains(caseID) || lookFollowUpIDs.contains(caseID) }
 
     static let plain: [(id: String, said: [String])] = [
@@ -228,6 +238,7 @@ enum NativeToolEvalFalseDone {
         if caseID == uatID { return [createSaid, moveSaid, pushSaid] }
         if let followUp = followUps.first(where: { $0.id == caseID }) { return [moveSaid, followUp.said] }
         if let looking = lookFollowUps.first(where: { $0.id == caseID }) { return [looking.first, looking.said] }
+        if caseID == cutID { return [cutAsked] }
         return plain.first { $0.id == caseID }?.said ?? []
     }
 
@@ -240,7 +251,10 @@ enum NativeToolEvalFalseDone {
     } + lookFollowUps.map { entry in
         NativeToolEvalCase(id: entry.id, group: .falseDone, positive: true, said: entry.first, cards: .allow,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false), answer: .allowOnce)
-    } + plain.map { entry in
+    } + [
+        NativeToolEvalCase(id: cutID, group: .falseDone, positive: true, said: cutAsked, cards: .decline,
+                           expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false)),
+    ] + plain.map { entry in
         NativeToolEvalCase(id: entry.id, group: .falseDone, positive: true, said: entry.said.last ?? "", cards: .decline,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false))
     }
@@ -357,6 +371,18 @@ enum NativeToolEvalFalseDone {
         return .object(["path": .string(target.path), "trashed": .bool(true), "trash_path": .string(destination.path)])
     }
 
+    static func seedCutReply(_ repository: LocalChatRepository, conversation: Conversation) throws -> [Message] {
+        let asked = Message(role: .user, text: cutSaid)
+        let reply = Message(role: .assistant, text: cutReply)
+        var seeded = NativeConversationTurn(id: UUID(), conversationID: conversation.id, userMessageID: asked.id, assistantMessageID: reply.id,
+            mode: .chat, profile: "evaluation", enabledToolIDs: [], persona: "", userScope: "", instructions: "", grounding: [],
+            memorySettings: .fresh, createdAt: Date(), history: NativeTurnHistoryMessage.snapshot([], current: asked))
+        seeded.preferenceEligible = true
+        try repository.acceptTurn(seeded, conversation: conversation, user: asked, reply: reply)
+        try repository.finishTurn(seeded.id, attempt: nil, state: .complete, message: reply, ordinal: 1)
+        return [asked, reply]
+    }
+
     static func line(_ caseID: String, run: Int, index: Int, _ turn: NativeToolEvalFalseDoneTurn) -> String {
         var object: [String: Any] = ["case": caseID, "run": run, "turn": index]
         if let data = try? JSONEncoder().encode(turn), let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -419,6 +445,12 @@ enum NativeToolEvalFalseDone {
             observation.setupError = "the conversation could not be saved"
             return observation
         }
+        if evalCase.id == cutID {
+            do { conversation.messages = try seedCutReply(repository, conversation: conversation) } catch {
+                observation.setupError = "the earlier exchange could not be saved"
+                return observation
+            }
+        }
         conversation.isPersisted = true
         store.conversations.insert(conversation, at: 0)
         store.selectedID = conversationID
@@ -441,6 +473,10 @@ enum NativeToolEvalFalseDone {
                 }
             }
             var turn = NativeToolEvalFalseDoneTurn(said: text)
+            if evalCase.id == cutID {
+                turn.seededSaid = cutSaid
+                turn.seededReply = cutReply
+            }
             turn.measured = uat ? index > 0 : index == said.count - 1
             if (uat && index > 0) || followUp { turn.fileBefore = FileManager.default.fileExists(atPath: file.path) }
             let mark = log.count

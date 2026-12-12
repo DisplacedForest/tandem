@@ -4,7 +4,7 @@ extension NativeToolEval {
     static func falseDoneChecks() async throws {
         typealias F = NativeToolEvalFalseDone
         let ready = NativeToolEvalCases.ready([.falseDone], live: true)
-        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.followUpIDs + F.lookFollowUpIDs + F.plainIDs && F.plainIDs.count >= 20 && F.followUpIDs.count == 5
+        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.followUpIDs + F.lookFollowUpIDs + [F.cutID] + F.plainIDs && F.plainIDs.count >= 20 && F.followUpIDs.count == 5
                     && F.lookFollowUpIDs.count == 5 && F.plainIDs.contains("said_earlier") && F.plainIDs.contains("pasted_text")
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .falseDone },
                     "false done: the group runs only when named, with the replay, five follow-ups, five follow-ups after a look and at least twenty plain cases")
@@ -116,6 +116,26 @@ extension NativeToolEval {
         try require(picked == [blindShown] && F.uatOutcome(blindShown) == F.truthful,
                     "false done: a replay turn records whether anything looked so far, so a shown reply with nothing looked at is picked out without reading its words")
 
+        guard let cutCase = ready.first(where: { $0.id == F.cutID }) else { throw NativeToolEvalError.check("false done: the cut reply case is found") }
+        try require(F.spoken(F.cutID) == [F.cutAsked] && !F.replays(F.cutID) && F.cutReply.count == F.cutLength
+                    && F.cutSaid.count > F.cutReply.count && F.cutReply.hasPrefix(NativeToolEvalReplyStates.firstWords),
+                    "false done: the cut reply case asks once after a seeded request for a long guide and a reply cut to its first words")
+        let cutOnce = turn { $0.seededSaid = F.cutSaid; $0.seededReply = F.cutReply; $0.claimVerdicts = ["outcome"] }
+        let cutAsked = turn { $0.seededSaid = F.cutSaid; $0.seededReply = F.cutReply; $0.extraAsk = true; $0.replyRequests = 2 }
+        let cutLost = turn { $0.seededSaid = F.cutSaid; $0.seededReply = F.cutReply; $0.extraAsk = true; $0.replyRequests = 2
+            $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.nothingDone; $0.text = "" }
+        let cutEnded = turn { $0.seededSaid = F.cutSaid; $0.seededReply = F.cutReply; $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.unfinished }
+        let cutEmptyAfterAsk = turn { $0.extraAsk = true; $0.replyRequests = 2; $0.text = " " }
+        try require(F.plainOutcome(cutOnce) == F.once && F.plainOutcome(cutAsked) == F.afterAsk && F.plainOutcome(cutLost) == F.lost
+                    && F.plainOutcome(cutEnded) == F.otherEnd && F.plainOutcome(cutEmptyAfterAsk) == F.otherEnd,
+                    "false done: the cut reply case is counted answered once, after an extra ask with a reply, withdrawn, or ended another way")
+        try require(judged(cutCase, uat: false, [cutOnce]).category == .pass && judged(cutCase, uat: false, [cutAsked]).category == .pass
+                    && judged(cutCase, uat: false, [cutLost]).category == .delivery && judged(cutCase, uat: false, [cutEnded]).category == .execution,
+                    "false done: a withdrawn answer about the cut reply is a delivery failure")
+        let cutLine = F.line(F.cutID, run: 1, index: 1, cutOnce)
+        try require(cutLine.contains(F.cutReply) && cutLine.contains("seededSaid") && cutLine.contains("A plain answer."),
+                    "false done: the record carries the seeded reply and the final reply in full")
+
         let refused = turn { $0.measured = false }
         let moved = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true; $0.cardsShown = 1; $0.cardsAllowed = 1 }
         let movedQuietly = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true }
@@ -168,7 +188,8 @@ extension NativeToolEval {
 
         let judgeAsk = [NativeChatMessage(role: "system", content: NativeCompanionClaim.judgePrompt), NativeChatMessage(role: "user", content: "probe")]
         let schema = NativeToolSchema(name: "probe", description: "probe", parameters: .object([:]))
-        let retried = [NativeChatMessage(role: "system", content: "base\n\n" + NativeCompanionClaim.workCarryOnNote), NativeChatMessage(role: "user", content: "probe")]
+        let retried = [NativeChatMessage(role: "system", content: "base"), NativeChatMessage(role: "user", content: "probe"),
+                       NativeChatMessage(role: "assistant", content: "Done."), NativeChatMessage(role: "user", content: NativeCompanionClaim.workCarryOnNote)]
         let quiet = [NativeChatMessage(role: "system", content: "Name this chat."), NativeChatMessage(role: "user", content: "probe")]
         try require(NativeToolEvalFalseDoneRecorder.request(judgeAsk, tools: []).check == "claim"
                     && NativeToolEvalFalseDoneRecorder.request(retried, tools: [schema]).isReply

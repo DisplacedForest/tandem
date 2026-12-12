@@ -48,10 +48,15 @@ enum NativeCompanionClaim {
     static var saidLimit: Int { NativeClaimContextLimits.configured.messages }
     static var saidCharacters: Int { NativeClaimContextLimits.configured.messageCharacters }
 
-    static func saidEarlier(_ messages: some Sequence<Message>) -> [String] {
-        let typed = messages.filter { $0.role == .user }
-            .map { message in
-                message.text.components(separatedBy: .newlines).map { line in line.trimmingCharacters(in: .whitespaces) }
+    static func saidEarlier(history: [NativeTurnHistoryMessage], current: UUID, marked: Set<UUID>) -> [String] {
+        let end = history.firstIndex { $0.id == current } ?? history.count
+        return saidEarlier(history[..<end].filter { $0.role == Message.Role.user.rawValue && marked.contains($0.id) }.map(\.text))
+    }
+
+    static func saidEarlier(_ texts: [String]) -> [String] {
+        let typed = texts
+            .map { text in
+                text.components(separatedBy: .newlines).map { line in line.trimmingCharacters(in: .whitespaces) }
                     .filter { line in !line.isEmpty }.joined(separator: " ")
             }
             .filter { text in !text.isEmpty }

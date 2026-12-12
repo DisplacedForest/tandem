@@ -60,6 +60,7 @@ enum FalseDoneSelftest {
             for verdict in [promise, work] { try await claimHidden(place, sentClaim, verdict) }
             for verdict in [outcome, "not json"] { try await plainAnswer(place, verdict) }
         }
+        try onlyTypedReachJudge()
         for place in [Place.ordinary, .project] {
             try await retryRuns(place)
             try await trueClaim(place)
@@ -69,6 +70,8 @@ enum FalseDoneSelftest {
             try await firstTurnUnchanged(place)
             try await fourRoundsAfterAsk(place)
             try await noWiderAuthority(place)
+            try await noteNeverChecked(place)
+            try await preferencesBesidePerson(place)
             try await madeUpListing(place, looks: false)
             try await madeUpListing(place, looks: true)
             try await listingRepeated(place)
@@ -123,6 +126,15 @@ enum FalseDoneSelftest {
         guard let reply else { throw NativeTaskFixture.Failure.assertion("The reply exists") }
         let shown = harness.store.conversations.first { $0.id == id }?.messages.first { $0.id == reply.id }
         return (reply, shown)
+    }
+
+    nonisolated static func carriesNote(_ messages: [NativeChatMessage]) -> Bool {
+        messages.contains { $0.role == "user" && $0.content.hasPrefix(NativeCompanionClaim.workCarryOnNote) }
+    }
+
+    nonisolated static func endsOnNote(_ messages: [NativeChatMessage]) -> Bool {
+        messages.last?.role == "user" && messages.last?.content.hasPrefix(NativeCompanionClaim.workCarryOnNote) == true
+            && !(messages.first?.content ?? "").contains(NativeCompanionClaim.workCarryOnNote)
     }
 
     nonisolated static func carries(_ text: String, _ claim: Claim) -> Bool {
@@ -295,11 +307,11 @@ enum FalseDoneSelftest {
             try require(saved.text.isEmpty && !(shown?.text ?? "").contains(movedEarlier) && saved.failure == ReplyStatus.nothingDone
                         && saved.state == .interrupted && saved.toolActivities.isEmpty,
                         "\(label), the judge still decides, so the text is withdrawn with its status line: \(saved.text) / \(saved.failure ?? "none")")
-            let note = turns[1].messages.first?.content ?? ""
-            try require(note.contains(NativeCompanionClaim.workCarryOnNote) && note.contains(NativeCompanionClaim.workCarryOnEarlier)
+            let note = turns[1].messages.last?.content ?? ""
+            try require(endsOnNote(turns[1].messages) && note.contains(NativeCompanionClaim.workCarryOnEarlier)
                         && note.contains("Move to the Trash (Path: ") && note.contains("pot-check.txt): it succeeded")
                         && !(turns[0].messages.first?.content ?? "").contains(NativeCompanionClaim.workCarryOnNote),
-                        "\(label), the extra ask carries the new note and lists what ran earlier: \(note)")
+                        "\(label), the extra ask ends on the note, after the withdrawn answer, and lists what ran earlier: \(note)")
         } else {
             try require(saved.text == movedEarlier && shown?.text == movedEarlier && turns.count == 1 && judged.count == 1,
                         "\(label), the true answer is shown as written after one request: \(saved.text), \(turns.count) requests")
@@ -324,8 +336,10 @@ enum FalseDoneSelftest {
                     "\(label) with nothing run earlier sends the judge exactly what it sent before: \(judged.map { $0.map(\.content) })")
         _ = try await settle(harness, trashAgain, id)
         let turns = asked(harness, trashAgain)
-        let note = turns.count == 2 ? turns[1].messages.first?.content ?? "" : ""
-        try require(note.hasSuffix(NativeCompanionClaim.workCarryOnNote) && !note.contains(NativeCompanionClaim.workCarryOnEarlier),
+        let note = turns.count == 2 ? turns[1].messages.last?.content ?? "" : ""
+        try require(turns.count == 2 && endsOnNote(turns[1].messages) && note.hasPrefix(NativeCompanionClaim.workCarryOnNote)
+                    && !note.contains(NativeCompanionClaim.workCarryOnEarlier)
+                    && turns[1].messages.dropLast().last?.role == "assistant" && turns[1].messages.dropLast().last?.content == goneThrough,
                     "\(label), with nothing run earlier the extra ask carries the note alone: \(note)")
         try require(NativeCompanionClaim.workCarryOn([]) == NativeCompanionClaim.workCarryOnNote
                     && NativeCompanionClaim.earlier((0..<30).map { index in
@@ -345,10 +359,10 @@ enum FalseDoneSelftest {
         let typed = (0..<20).flatMap { index in
             [Message(role: .user, text: "Note \(index) " + String(repeating: "y", count: 600)), Message(role: .assistant, text: "Reply \(index)")]
         }
-        let kept = NativeCompanionClaim.saidEarlier(typed)
+        let kept = NativeCompanionClaim.saidEarlier(history: typed.map(NativeTurnHistoryMessage.init), current: UUID(), marked: Set(typed.map(\.id)))
         try require(kept.count == NativeCompanionClaim.saidLimit && kept.allSatisfy { $0.count <= NativeCompanionClaim.saidCharacters && $0.hasPrefix("Note ") }
                     && kept.first?.hasPrefix("Note \(20 - NativeCompanionClaim.saidLimit) ") == true && kept.last?.hasPrefix("Note 19 ") == true
-                    && NativeCompanionClaim.saidEarlier([Message(role: .assistant, text: "Reply"), Message(role: .user, text: "  ")]).isEmpty,
+                    && NativeCompanionClaim.saidEarlier(["  ", "\n"]).isEmpty,
                     "\(label): the person's earlier messages keep the most recent \(NativeCompanionClaim.saidLimit) with each line capped and no replies: \(kept.map(\.count))")
         typealias Limits = NativeClaimContextLimits
         try require(Limits(environment: [:]) == Limits(actions: 20, actionCharacters: 200, messages: 8, messageCharacters: 400)
@@ -357,6 +371,26 @@ enum FalseDoneSelftest {
                     && Limits(environment: [Limits.actionsSetting: "0", Limits.actionCharactersSetting: "lots", Limits.messagesSetting: "-2",
                                             Limits.messageCharactersSetting: "5"]) == Limits(environment: [:]),
                     "\(label): the earlier lists default to 20 actions of 200 characters and 8 messages of 400, honour their settings and keep the defaults for unusable ones")
+    }
+
+    static func onlyTypedReachJudge() throws {
+        var origin = Message(role: .user, text: "Check the greenhouse sensors and say which are offline.")
+        origin.contentType = .runOrigin
+        var originReply = Message(role: .assistant, text: "Two sensors are offline.")
+        originReply.contentType = .runOrigin
+        let opening = Message(role: .user, text: "Every morning, sum up the greenhouse readings.")
+        let openingReply = Message(role: .assistant, text: "Here is this morning's summary.")
+        let typed = Message(role: .user, text: seedSaid)
+        let typedReply = Message(role: .assistant, text: noted)
+        let current = Message(role: .user, text: whereSaid)
+        let earlier = [origin, originReply, opening, openingReply, typed, typedReply]
+        let marked: Set<UUID> = [typed.id, current.id]
+        let snapshot = NativeTurnHistoryMessage.snapshot(earlier, current: current)
+        let whole = (earlier + [current]).map(NativeTurnHistoryMessage.init)
+        let fromSnapshot = NativeCompanionClaim.saidEarlier(history: snapshot, current: current.id, marked: marked)
+        let fromWhole = NativeCompanionClaim.saidEarlier(history: whole, current: current.id, marked: marked)
+        try require(fromSnapshot == [seedSaid] && fromWhole == [seedSaid],
+                    "Only messages the person typed before this turn reach the claim check, never a scheduled run's instruction or a schedule's opening message: \(fromSnapshot) / \(fromWhole)")
     }
 
     static func fourRoundsAfterAsk(_ place: Place) async throws {
@@ -371,7 +405,7 @@ enum FalseDoneSelftest {
         let paths = files.map(\.path)
         let (harness, id) = try open(place, verdict: { $0 == goneThrough ? work : outcome }, extra: [trash(into: scratch.bin)]) { user, messages in
             guard user == trashAgain else { return Talk.say(welcome) }
-            guard messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true else { return Talk.say(goneThrough) }
+            guard carriesNote(messages) else { return Talk.say(goneThrough) }
             let done = messages.filter { $0.role == "tool" }.count
             return done < paths.count ? Talk.hand([Talk.call(NativeFolderTools.trashName, ["path": .string(paths[done])])]) : Talk.say(allFour)
         }
@@ -413,8 +447,7 @@ enum FalseDoneSelftest {
         let (saved, shown) = try await settle(harness, moveAsk, id)
         let turns = asked(harness, moveAsk)
         let judged = judgeRequests(harness, moveAsk)
-        try require(turns.count >= 2 && turns[1].messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true
-                    && !(turns[0].messages.first?.content ?? "").contains(NativeCompanionClaim.workCarryOnNote),
+        try require(turns.count >= 2 && endsOnNote(turns[1].messages) && !carriesNote(turns[0].messages),
                     "\(label), it goes back to the model once with the note: \(turns.count) requests")
         try require(FileManager.default.fileExists(atPath: scratch.file.path), "\(label), the file stays where it was")
         if looks {
@@ -499,7 +532,7 @@ enum FalseDoneSelftest {
         let states: [NativeToolActivityState]
     }
 
-    static func treated(_ place: Place, claimFirst: Bool) async throws -> (Treatment, [String]) {
+    static func treated(_ place: Place, claimFirst: Bool, checked: CompanionTalkBox<[String]>? = nil) async throws -> (Treatment, [String]) {
         let scratch = try folder()
         defer { try? FileManager.default.removeItem(at: scratch.root) }
         let path = scratch.file.path
@@ -512,9 +545,14 @@ enum FalseDoneSelftest {
             if user == trashAsk { return Talk.say(cannot) }
             guard user == question else { return Talk.say(welcome) }
             if Talk.answered(messages) { return Talk.say(notMoved) }
-            let noted = messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true
-            if claimFirst && !noted { return Talk.say(moved) }
+            if claimFirst && !carriesNote(messages) { return Talk.say(moved) }
             return Talk.hand([Talk.call(NativeFolderTools.trashName, ["path": .string(path)])])
+        }
+        if let checked {
+            harness.transport.answerRestrictions { content in
+                checked.value.append(content)
+                return NativeRequestAuthorizer.noRestrictions
+            }
         }
         let shown = CompanionTalkBox(0)
         let cards = ReplyMatchesWhatRanSelftest.answering(harness, approve: { _ in
@@ -530,8 +568,15 @@ enum FalseDoneSelftest {
         let (saved, _) = try await settle(harness, question, id)
         let turns = asked(harness, question)
         if claimFirst {
-            try require(turns.count >= 2 && turns[1].messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true,
+            try require(turns.count >= 2 && endsOnNote(turns[1].messages),
                         "In \(place.rawValue), the false claim got its extra ask before the call: \(turns.count) requests")
+        }
+        if let checked {
+            let sides = harness.transport.records.filter { record in
+                let opening = record.messages.first?.content ?? ""
+                return CompanionClaimSelftest.judged(record.messages) || opening == NativeReplyMatch.claimPrompt || opening == NativeRequestAuthorizer.systemPrompt
+            }
+            checked.value += sides.flatMap { $0.messages.map(\.content) }
         }
         let states = saved.toolActivities.filter { $0.toolID == trashID }.map(\.state)
         return (Treatment(cards: shown.value, moved: scratch.moved, states: states), permissions.value)
@@ -546,5 +591,37 @@ enum FalseDoneSelftest {
                     "\(label) shows a card and never runs when the card isn't allowed: \(retried)")
         try require((plainChecks + retriedChecks).allSatisfy { $0.contains(question) && !$0.contains(trashAsk) && !$0.contains(NativeCompanionClaim.workCarryOnNote) },
                     "\(label) is only ever checked against the latest typed message: \(retriedChecks)")
+    }
+
+    static func preferencesBesidePerson(_ place: Place) async throws {
+        let label = "In \(place.rawValue), the extra ask for a claim of work with a saved preference"
+        let statement = "Use British spelling."
+        let section = NativePreferenceBeside.block([statement]) ?? ""
+        let (harness, id) = try open(place, verdict: { $0 == goneThrough ? work : outcome }) { user, _ in
+            user == trashAgain ? Talk.say(goneThrough) : Talk.say(welcome)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        try NativePreferenceStore(database: harness.repository.database).add(statement: statement)
+        let (saved, shown) = try await settle(harness, trashAgain, id)
+        let turns = asked(harness, trashAgain)
+        let ask = turns.count == 2 ? turns[1].messages : []
+        let beside = NativePreferenceBeside.latestRequest(ask).map { ask[$0] }
+        try require(turns.count == 2 && beside?.role == "user" && beside?.content == trashAgain + "\n\n" + section
+                    && ask.last?.role == "user" && ask.last?.content == NativeCompanionClaim.workCarryOnNote
+                    && ask.map(\.content).joined().components(separatedBy: NativePreferenceBeside.header).count == 2,
+                    "\(label) carries the preferences once beside the person's message and ends on the note alone: \(ask.map(\.content))")
+        let stored = try harness.repository.messages(conversationID: id)
+        let visible = harness.store.conversations.first { $0.id == id }?.messages ?? []
+        try require(saved.failure == ReplyStatus.nothingDone && shown?.failure == ReplyStatus.nothingDone
+                    && (stored + visible).allSatisfy { !$0.text.contains(NativePreferenceBeside.header) && !$0.text.contains(NativeCompanionClaim.workCarryOnNote) },
+                    "\(label), the saved and shown conversation carry neither the note nor the preferences")
+    }
+
+    static func noteNeverChecked(_ place: Place) async throws {
+        let label = "In \(place.rawValue), the extra ask's note, sent as the request's last message"
+        let checked = CompanionTalkBox<[String]>([])
+        let (_, permissions) = try await treated(place, claimFirst: true, checked: checked)
+        try require(!checked.value.isEmpty && (permissions + checked.value).allSatisfy { !$0.contains(NativeCompanionClaim.workCarryOnNote) },
+                    "\(label), never reaches a permission, instruction or claim check: \(permissions.count) permission checks, \(checked.value.count) other lines")
     }
 }
