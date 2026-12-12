@@ -180,7 +180,7 @@ extension ChatStore {
             case .needsDecision:
                 let prompt = snapshot?.decision.map { SavedWording.question($0.prompt) } ?? NativeScheduler.waitingNote
                 status = .waiting(reference.request.workerType == "companion" ? prompt : CompanionSavedText.sanitized(prompt))
-            case .blocked: status = .blocked(NativeScheduler.blockedNote)
+            case .blocked: status = .blocked(NativeScheduler.blockedLine(reference: reference, snapshot: snapshot))
             default: status = .active
             }
             let terminal = status == .completed || status == .failed || status == .stopped

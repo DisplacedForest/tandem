@@ -1,6 +1,13 @@
 import Foundation
 
-struct NativeTaskExecutorUnavailable: Error, Sendable {}
+struct NativeTaskExecutorUnavailable: Error, Sendable {
+    enum Cause: String, Codable, Sendable, CaseIterable {
+        case waitRanOut = "wait_ran_out"
+        case linkAbsent = "link_absent"
+    }
+
+    var cause: Cause = .linkAbsent
+}
 
 actor NativeTaskGenerationExchange {
     static let failures = Set<String>(["provider_unavailable", "provider_auth", "provider_quota", "provider_response",
@@ -28,13 +35,16 @@ actor NativeTaskGenerationExchange {
 
     let store: NativeTaskStore
     let admission: @Sendable () -> NativeInferenceAdmission?
+    let queueSeconds: Double
     private var presence: [String: Presence] = [:]
     private var pending: [String: Pending] = [:]
     private var issued: [String: Pending] = [:]
 
-    init(store: NativeTaskStore, admission: @escaping @Sendable () -> NativeInferenceAdmission?) {
+    init(store: NativeTaskStore, admission: @escaping @Sendable () -> NativeInferenceAdmission?,
+         queueSeconds: Double = NativeTaskTransportLimits.configured.request) {
         self.store = store
         self.admission = admission
+        self.queueSeconds = queueSeconds
     }
 
     static func binding(of task: NativeTaskRecord) -> NativeTaskAdmissionBinding? {
@@ -148,7 +158,7 @@ actor NativeTaskGenerationExchange {
         do {
             let ceiling = NativeTaskTransportLimits.configured.request
             return try await admission.perform(endpoint: binding.admissionBase, priority: .background, requestedSeconds: ceiling,
-                                               queueSeconds: ceiling) { budget in
+                                               queueSeconds: min(queueSeconds, ceiling)) { budget in
                 let sent = try prepare.map { try $0(messages) } ?? messages
                 if sent != messages {
                     guard NativeTaskGenerationJob.validShape(sent, tools: tools, toolChoice: toolChoice, budget: limits) else {
@@ -163,7 +173,7 @@ actor NativeTaskGenerationExchange {
             }
         } catch is NativeInferenceAdmission.AdmissionError {
             if issued[task.id]?.delivered == true { throw NativeTaskGenerationFailure(code: "request_timeout") }
-            throw NativeTaskExecutorUnavailable()
+            throw NativeTaskExecutorUnavailable(cause: .waitRanOut)
         }
     }
 

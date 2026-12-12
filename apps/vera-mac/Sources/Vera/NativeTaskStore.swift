@@ -59,6 +59,7 @@ struct NativeTaskStepResult: Sendable {
     var data: Data = NativeTaskStore.emptyObject
     var decision: Data? = nil
     var keepsReply = false
+    var finishesOnStop = false
 
     static func failed(checkpoint: Data, reason: String) -> NativeTaskStepResult {
         NativeTaskStepResult(state: .failed, checkpoint: checkpoint, event: "failed",
@@ -73,6 +74,7 @@ final class NativeTaskStore: Sendable {
     static let maximumSnapshotBytes = 8_000_000
     static let maximumEventBytes = 16384
     static let emptyObject = Data("{}".utf8)
+    static let stopDeliversKey = "stop_delivers"
     let database: DatabaseQueue
 
     init(database: DatabaseQueue) {
@@ -278,7 +280,10 @@ final class NativeTaskStore: Sendable {
             guard (row["state"] as String) == NativeTaskState.running.rawValue, (row["generation"] as Int) == generation else {
                 throw NativeTaskStoreError.conflict("Worker claim is no longer current")
             }
-            if (row["cancel_requested"] as Int) != 0 { return try Self.finishCancel(db, id, checkpoint: checkpoint) }
+            if (row["cancel_requested"] as Int) != 0, !(step.finishesOnStop && step.state == .completed) {
+                if Self.deliversOnStop(checkpoint) { return try Self.stopToDeliver(db, id, checkpoint: checkpoint) }
+                return try Self.finishCancel(db, id, checkpoint: checkpoint)
+            }
             let held = (row["pause_requested"] as Int) != 0
             let reply: String? = held && step.keepsReply && step.state == .queued ? row["decision_reply"] : nil
             try db.execute(sql: """
@@ -349,11 +354,31 @@ final class NativeTaskStore: Sendable {
         return try fetch(db, id)
     }
 
+    private static func deliversOnStop(_ checkpoint: Data) -> Bool {
+        ((try? object(checkpoint))?[stopDeliversKey] as? Bool) == true
+    }
+
+    private static func stopToDeliver(_ db: Database, _ id: String, checkpoint: Data? = nil) throws -> NativeTaskRecord {
+        var saved = try object(checkpoint ?? Data((row(db, id)["checkpoint"] as String).utf8))
+        saved[stopDeliversKey] = nil
+        let kept = try canonical(saved, limit: maximumCheckpointBytes)
+        try db.execute(sql: """
+            UPDATE native_engine_tasks SET state = 'queued', checkpoint = ?, cancel_requested = 1, pause_requested = 0, paused_from = NULL,
+                generation = generation + 1, decision = NULL, updated_at = ? WHERE id = ?
+            """, arguments: [String(decoding: kept, as: UTF8.self), now(), id])
+        let order = try event(db, id, kind: "cancel_requested", state: .queued, data: emptyObject)
+        try setQueueOrder(db, id, order)
+        return try fetch(db, id)
+    }
+
     func cancel(_ id: String) throws -> NativeTaskRecord {
         try database.write { db in
             let record = try Self.fetch(db, id)
             if record.state.isTerminal || record.cancelRequested || record.state == .unknown { return record }
-            if record.state != .running { return try Self.finishCancel(db, id) }
+            if record.state != .running {
+                if [.queued, .blocked, .paused].contains(record.state), Self.deliversOnStop(record.checkpoint) { return try Self.stopToDeliver(db, id) }
+                return try Self.finishCancel(db, id)
+            }
             try db.execute(sql: "UPDATE native_engine_tasks SET cancel_requested = 1, updated_at = ? WHERE id = ?", arguments: [Self.now(), id])
             try Self.event(db, id, kind: "cancel_requested", state: .running, data: Self.emptyObject)
             return try Self.fetch(db, id)
@@ -420,7 +445,11 @@ final class NativeTaskStore: Sendable {
             for row in rows {
                 let id: String = row["id"]
                 if (row["cancel_requested"] as Int) != 0 {
-                    _ = try Self.finishCancel(db, id)
+                    if Self.deliversOnStop(Data((row["checkpoint"] as String).utf8)) {
+                        _ = try Self.stopToDeliver(db, id)
+                    } else {
+                        _ = try Self.finishCancel(db, id)
+                    }
                     continue
                 }
                 if (row["pause_requested"] as Int) != 0 {
