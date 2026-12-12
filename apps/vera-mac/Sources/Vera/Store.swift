@@ -2240,6 +2240,7 @@ final class ChatStore: ObservableObject {
             turn.preferenceEligible = true
             if isVeraThread(id) { composerSentTurns[turn.id] = companionTalkCapture() }
         }
+        if isVeraThread(id) { turn.keptExchange = .calls }
         do {
             let answered = answering(pendingReply, conversationID: id)
             if let answered, let local = turnRepository as? LocalChatRepository {
@@ -2528,6 +2529,8 @@ final class ChatStore: ObservableObject {
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
         check.startsWork = isVeraThread(turn.conversationID)
         check.earlier = turnLocation(turn).map { NativeCompanionClaim.earlier(conversations[$0.conversation].messages.prefix($0.user ?? $0.reply)) } ?? []
+        check.saidEarlier = NativeCompanionClaim.saidEarlier(history: turn.history, current: turn.userMessageID,
+                                                             marked: (try? turnRepository?.typedMessageIDs(conversationID: turn.conversationID)) ?? [])
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
         check.settle = { [weak self] line in
@@ -2725,6 +2728,14 @@ final class ChatStore: ObservableObject {
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {
                     turnMessages[current].routeNote = conversations[location.conversation].messages[userIndex].routeNote
                 }
+                turnMessages = NativeInterruptedHistory.settled(turnMessages, history: turn.history) { [nativeTaskReferences] reply in
+                    NativeInterruptedHistory.started(by: reply, in: nativeTaskReferences)
+                }
+                let previousReply = NativeInterruptedHistory.note(
+                    turn.history, current: turn.userMessageID, messages: turnMessages,
+                    directlyAfter: .some(turnLocation(turn).flatMap { location in
+                        location.user.flatMap { $0 > 0 ? conversations[location.conversation].messages[$0 - 1].id : nil }
+                    }))
                 let preferenceOutcome = await capturePreference(for: turn, text: text, transport: nativeTransport, model: nativeConfig.model)
                 let spokenAskNote = settleSpokenAsk(preferenceOutcome, turn: turn, text: text, typedHere: typedHere, unread: askFirst, held: spokenHeld)
                 try await ensureTurnCurrent(turn)
@@ -2809,7 +2820,7 @@ final class ChatStore: ObservableObject {
                     let rules = try readRules()
                     return (composeSystem(rules, stepPreferences.next()), rules?.utf8.count ?? 0)
                 }.besideRequest { stepPreferences.latest }.placed(chatRulePlaces(for: id)).compacting { [weak self] history, measure in
-                    try await self?.compactBeforeSend(turn: turn, history: history, measure: measure)
+                    try await self?.compactBeforeSend(turn: turn, history: history, beside: previousReply, measure: measure)
                 }.measuring { [weak self] budget in
                     Task { @MainActor in self?.noteChatBudget(budget, conversationID: id) }
                 }
@@ -2824,7 +2835,8 @@ final class ChatStore: ObservableObject {
                     messages: summarized.messages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
                     contextCeiling: nativeConfig.options.contextCeiling)
-                let history = summarized.summary.map { NativeChatCompactor.inserting($0, into: built) } ?? built
+                let history = NativeInterruptedHistory.beside(
+                    summarized.summary.map { NativeChatCompactor.inserting($0, into: built) } ?? built, note: previousReply)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
                 let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
                 turnExecutions[turn.id]?.corrects = !outputRules.isEmpty

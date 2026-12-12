@@ -207,6 +207,7 @@ enum NativeDSHWorker {
         }
         checkpoint.threadID = context.threadID
         checkpoint.nativeUnavailable = nil
+        checkpoint.nativeWait = nil
         if checkpoint.sources == nil { checkpoint.sources = dot.carried?.sources }
         let modelAttempt = checkpoint.dshAttempt ?? "initial"
         let wrappedModel: NativeCompanionWorker.Model = { phase, attempt, ordinal, messages, tools, choice in
@@ -308,10 +309,11 @@ enum NativeDSHWorker {
             var result = try run.progress(paused)
             result.keepsReply = prior.pending != nil
             return result
-        } catch is NativeTaskExecutorUnavailable {
+        } catch let unavailable as NativeTaskExecutorUnavailable {
             checkpoint.nativeUnavailable = payload.nativeBinding?.id
+            checkpoint.nativeWait = unavailable.cause
             return NativeTaskStepResult(state: .blocked, checkpoint: try checkpoint.encoded(), event: "progress",
-                data: try NativeTaskStore.canonical(["message": "Open Tandem with the saved model profile to continue this work."]))
+                data: try NativeTaskStore.canonical(["message": NativeTaskWaiting.parkNote(unavailable, otherwise: "Open Tandem with the saved model profile to continue this work.")]))
         } catch let failure as NativeTaskGenerationFailure {
             if checkpoint.finishing == true, NativeTaskWorkerFailures.terminalCodes.contains(failure.code) {
                 return try await close(run, &checkpoint, text: "")

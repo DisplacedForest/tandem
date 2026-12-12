@@ -32,7 +32,16 @@ final class ConfigStore: ObservableObject {
     @Published private(set) var raw: [String: Any]
     @Published var showOnboarding: Bool
     @Published var nativeSettings: NativeChatSettings {
-        didSet { nativeMCP.setEnabled(nativeSettings.enabledToolIDs) }
+        didSet {
+            nativeMCP.setEnabled(nativeSettings.enabledToolIDs)
+            if followsSavedProfiles { NativeSavedProfiles.follow(nativeSettings.profiles) }
+        }
+    }
+    private var followsSavedProfiles = false
+
+    func followSavedProfiles() {
+        followsSavedProfiles = true
+        NativeSavedProfiles.follow(nativeSettings.profiles)
     }
     let nativeMCP: NativeMCPManager
     private let nativeMCPAddresses: NativeMCPAddressBook

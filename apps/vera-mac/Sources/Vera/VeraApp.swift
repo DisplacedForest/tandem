@@ -90,6 +90,7 @@ struct VeraApp: App {
         storeInstance.followSavedCompanionName(of: configInstance)
         storeInstance.followServiceRemovals(of: configInstance)
         storeInstance.followServiceSettings(of: configInstance)
+        if live { configInstance.followSavedProfiles() }
         storeInstance.asksForCompanionName = live
         storeInstance.compactAt = configInstance.nativeSettings.compactAt
         storeInstance.asksForSystemAccess = live

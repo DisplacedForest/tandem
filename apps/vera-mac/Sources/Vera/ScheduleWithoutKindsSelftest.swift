@@ -679,10 +679,10 @@ extension SelfTest {
                 if workerType == "document" {
                     for phase in NativeDocumentPhase.allCases {
                         let name = phase.rawValue
-                        steps.append((["phase": name], [.condense: "Condensing the material so it fits.", .assemble: "Putting the document together."][phase] ?? "Planning the outline."))
+                        steps.append((["phase": name], [.condense: "Condensing the material so it fits.", .tighten: NativeTaskProjection.tighteningLine, .assemble: "Putting the document together."][phase] ?? "Planning the outline."))
                         steps.append((["phase": name, "outline": outline, "drafts": ["Frost is likely."]],
                                       [.condense: "Condensing the material so it fits.", .draft: "Drafting section 2 of 3.", .revise: "Revising section 1 of 3.",
-                                       .assemble: "Putting the document together."][phase] ?? "Planning the outline."))
+                                       .tighten: NativeTaskProjection.tighteningLine, .assemble: "Putting the document together."][phase] ?? "Planning the outline."))
                         if [.draft, .revise].contains(phase) {
                             let ordinary: String = phase == .draft ? "Drafting section 2 of 3." : "Revising section 1 of 3."
                             let step: String = "\(name):1:0"
