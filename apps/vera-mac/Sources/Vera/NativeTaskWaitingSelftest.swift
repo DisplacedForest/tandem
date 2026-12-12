@@ -118,6 +118,13 @@ enum NativeTaskWaitingSelftest {
                     "A card waiting for the model is headed Waiting")
         try require(try heading(held, removed) == NativeTaskCardPresentation.Status.queued.title && NativeTaskCardPresentation.Status.queued.title == "Ready to continue",
                     "A parked card whose profile was removed keeps its heading")
+        var unreached = try NativeSavedProfiles.$scoped.withValue(saved) {
+            try NativeTaskProjection.display(reference: held, snapshot: held.snapshot).card
+        }
+        unreached.connectionNote = NativeTaskProjection.refreshFailedNote
+        let shown = NativeDisplayBlocksView.displayed(unreached, connected: true)
+        try require(NativeTaskCardView(card: shown.card, waiting: shown.waiting).heading == NativeTaskWaiting.title,
+                    "A card waiting for the model keeps its heading when its progress can't be read")
         let other = try parked([:], profile: plain)
         try require(try heading(other, saved) == NativeTaskCardPresentation.Status.queued.title, "Work parked for another reason keeps its heading")
         try require(try milestone(other, saved) == "Waiting for research to become available again.",
