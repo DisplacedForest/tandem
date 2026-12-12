@@ -904,6 +904,7 @@ struct NativeToolLoop: Sendable {
                     let kept = await promise?.kept()
                     var profileChanged = false
                     var quietRounds = 0
+                    var roundLimit = Self.maximumRounds
                     func unsettledChange() -> String? {
                         guard changeRetried, !profileChanged, let promise else { return nil }
                         return promise.unchanged(claimedRule, kept: kept)
@@ -920,7 +921,8 @@ struct NativeToolLoop: Sendable {
                         guard let promise else { return text }
                         return try await promise.match(turnRecord).settled(text)
                     }
-                    for round in 1...Self.maximumRounds {
+                    for round in 1...(Self.maximumRounds + 1) {
+                        guard round <= roundLimit else { break }
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
                         let offered = NativeToolAdapter.carried(active, for: .chat).definitions.filter { !startedForThem || $0.id != NativeTaskTools.toolID }
@@ -1034,6 +1036,7 @@ struct NativeToolLoop: Sendable {
                                     claimRetried = true
                                     workRetried = correction.work
                                     quietRounds += 1
+                                    if correction.work { roundLimit = Self.maximumRounds + 1 }
                                     history = NativeRequestShape.withOpeningInstruction(
                                         history + [NativeChatMessage(role: "assistant", content: last.content)], correction.note)
                                     content = earlier
@@ -1084,6 +1087,7 @@ struct NativeToolLoop: Sendable {
                                         if !carriedOn, !claimRetried, round < Self.maximumRounds {
                                             claimRetried = true
                                             quietRounds += 1
+                                            roundLimit = Self.maximumRounds + 1
                                             history = NativeRequestShape.withOpeningInstruction(
                                                 history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.workCarryOnNote)
                                             content = earlier
@@ -1514,7 +1518,7 @@ struct NativeToolLoop: Sendable {
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
                             continuation.yield(working(content, activities))
                         }
-                        if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
+                        if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == roundLimit {
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
                                 continuation.finish()

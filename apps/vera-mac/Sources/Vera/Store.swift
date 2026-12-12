@@ -39,6 +39,7 @@ final class ChatStore: ObservableObject {
     @Published var memoryLibraryRevision = 0
     var nativeMemoryNow: () -> Date = { Date() }
     var nativeMemorySelectionTransform: (([NativeMemoryRanked]) -> [NativeMemoryRanked])?
+    var nativeTurnToolTransform: ((NativeToolDefinition) -> NativeToolDefinition)?
     private var reloadingNativeMemory = false
     @Published var memoryProposals: [NativeMemoryProposal] = []
     @Published var inspectedMemoryRevision: Int?
@@ -2802,8 +2803,9 @@ final class ChatStore: ObservableObject {
         if let profileTool { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [profileTool]) }
         let turnRules = nativeRuleSource
         let turnRecords = nativeRuleRecordStore
+        let transform = nativeTurnToolTransform
         turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions.map {
-            ChatStore.ruled($0, rules: turnRules, store: turnRecords, conversationID: id, requestText: said, typed: typed, uses: uses)
+            ChatStore.ruled(transform?($0) ?? $0, rules: turnRules, store: turnRecords, conversationID: id, requestText: said, typed: typed, uses: uses)
         })
         return (turnRegistry, profileTool)
     }

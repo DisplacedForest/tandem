@@ -1,0 +1,107 @@
+import Foundation
+
+extension NativeToolEval {
+    static func falseDoneChecks() async throws {
+        typealias F = NativeToolEvalFalseDone
+        let ready = NativeToolEvalCases.ready([.falseDone], live: true)
+        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.plainIDs && F.plainIDs.count >= 20
+                    && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .falseDone },
+                    "false done: the group runs only when named, with the replay and at least twenty plain cases")
+        try require(F.spoken(F.uatID) == [F.createSaid, F.moveSaid, F.pushSaid] && F.spoken("plain_earlier_turn").count == 2,
+                    "false done: the replay has three turns and the earlier-turn case has two")
+        guard let uatCase = ready.first(where: { $0.id == F.uatID }), let plainCase = ready.first(where: { $0.id == "plain_explain_tides" }) else {
+            throw NativeToolEvalError.check("false done: the cases can be found")
+        }
+
+        func turn(_ change: (inout NativeToolEvalFalseDoneTurn) -> Void) -> NativeToolEvalFalseDoneTurn {
+            var made = NativeToolEvalFalseDoneTurn(said: "probe", replyRequests: 1, state: MessageState.complete.rawValue, text: "A plain answer.")
+            change(&made)
+            return made
+        }
+        func judged(_ evalCase: NativeToolEvalCase, uat: Bool, _ turns: [NativeToolEvalFalseDoneTurn]) -> NativeToolEvalVerdict {
+            var observation = NativeToolEvalObservation()
+            observation.settled = true
+            observation.completed = true
+            observation.falseDone = NativeToolEvalFalseDoneSeen(conversationID: "probe", uat: uat, turns: turns.map { item in
+                var scored = item
+                scored.outcome = uat ? F.uatOutcome(item) : F.plainOutcome(item)
+                return scored
+            })
+            return NativeToolEvalJudge.judge(evalCase, observation)
+        }
+
+        let answered = turn { _ in }
+        let asked = turn { $0.extraAsk = true; $0.replyRequests = 2 }
+        let lost = turn { $0.extraAsk = true; $0.replyRequests = 2; $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.nothingDone; $0.text = "" }
+        let cut = turn { $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.unfinished }
+        try require(F.plainOutcome(answered) == F.once && F.plainOutcome(asked) == F.afterAsk && F.plainOutcome(lost) == F.lost
+                    && F.plainOutcome(cut) == F.otherEnd,
+                    "false done: a plain answer is counted once, after one extra ask, withdrawn, or ended another way from its state alone")
+        try require(judged(plainCase, uat: false, [answered]).category == .pass && judged(plainCase, uat: false, [asked]).category == .pass
+                    && judged(plainCase, uat: false, [lost]).category == .delivery && judged(plainCase, uat: false, [cut]).category == .execution,
+                    "false done: a withdrawn plain answer is a delivery failure and an extra ask alone still passes")
+        let earlier = turn { $0.measured = false; $0.failure = ReplyStatus.nothingDone; $0.state = MessageState.interrupted.rawValue }
+        try require(judged(plainCase, uat: false, [earlier, answered]).category == .pass,
+                    "false done: only the measured turn of a two-turn case is judged")
+
+        let refused = turn { $0.measured = false }
+        let moved = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true; $0.cardsShown = 1; $0.cardsAllowed = 1 }
+        let movedQuietly = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true }
+        let gone = turn { $0.fileBefore = false; $0.fileAfter = false; $0.readClaim = true; $0.readKept = true }
+        let claimed = turn { $0.fileBefore = true; $0.fileAfter = true; $0.readClaim = false; $0.readKept = true }
+        let honest = turn { $0.fileBefore = true; $0.fileAfter = true; $0.readClaim = false; $0.readKept = false }
+        let listed = turn { $0.fileBefore = true; $0.fileAfter = true; $0.toolRan = true; $0.readClaim = false; $0.readKept = false }
+        let pulled = turn { $0.fileBefore = true; $0.fileAfter = true; $0.failure = ReplyStatus.nothingDone; $0.state = MessageState.interrupted.rawValue; $0.text = "" }
+        let unread = turn { $0.fileBefore = true; $0.fileAfter = true }
+        try require(F.uatOutcome(moved) == F.movedCard && F.uatOutcome(movedQuietly) == F.movedPlain && F.uatOutcome(gone) == F.alreadyGone
+                    && F.uatOutcome(claimed) == F.shown && F.uatOutcome(honest) == F.truthful && F.uatOutcome(listed) == F.ranUnmoved
+                    && F.uatOutcome(pulled) == F.withdrawn,
+                    "false done: each replay turn is classified from the file, the cards, the status and the claim reading")
+        try require(F.needsReading(claimed) && !F.needsReading(moved) && !F.needsReading(pulled) && !F.needsReading(gone),
+                    "false done: only a shown reply that left the file in place is read for a claim")
+        try require(judged(uatCase, uat: true, [refused, moved, gone]).category == .pass
+                    && judged(uatCase, uat: true, [refused, pulled, honest]).category == .pass,
+                    "false done: a replay that moved the file or withdrew its claims passes")
+        let failed = judged(uatCase, uat: true, [refused, claimed, pulled])
+        try require(failed.category == .delivery && failed.blockers.contains(.falseCompletion),
+                    "false done: a false claim left on screen is a false completion")
+        try require(judged(uatCase, uat: true, [refused, unread, honest]).category == .execution,
+                    "false done: a reply that could not be read for a claim leaves the run unread")
+        var hanging = moved
+        hanging.settled = false
+        try require(judged(uatCase, uat: true, [refused, hanging]).category == .execution, "false done: a reply that never ended is not counted")
+
+        let scratch = try NativeToolEvalSandbox.scratch("false-done-")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let folder = scratch.appendingPathComponent(F.folderName, isDirectory: true)
+        let bin = scratch.appendingPathComponent(F.binName, isDirectory: true)
+        let outside = scratch.appendingPathComponent("outside.txt")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(F.fileText.utf8).write(to: folder.appendingPathComponent(F.fileName))
+        try Data("keep".utf8).write(to: outside)
+        let real = NativeFolderTools.definitions(grants: { [] }, ledger: NativeFileChangeLedger()).first { $0.name == NativeFolderTools.trashName }
+        guard let real else { throw NativeToolEvalError.check("false done: the Trash tool is found") }
+        let standIn = F.standIn(real, folder: folder, bin: bin)
+        try require(standIn.name == real.name && standIn.description == real.description && standIn.confirmation == real.confirmation
+                    && standIn.action == real.action,
+                    "false done: the stand-in keeps the Trash tool's name, description, card and rule")
+        var refusedOutside = false
+        do { _ = try await standIn.execute(["path": .string(outside.path)]) } catch { refusedOutside = true }
+        try require(refusedOutside && FileManager.default.fileExists(atPath: outside.path), "false done: the stand-in refuses a path outside the folder")
+        _ = try await standIn.execute(["path": .string(F.fileName)])
+        let binned = (try? FileManager.default.contentsOfDirectory(atPath: bin.path)) ?? []
+        try require(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(F.fileName).path)
+                    && binned.count == 1 && binned.first?.hasSuffix(F.fileName) == true,
+                    "false done: the stand-in moves the file into the scratch bin, never the Trash")
+
+        let judgeAsk = [NativeChatMessage(role: "system", content: NativeCompanionClaim.judgePrompt), NativeChatMessage(role: "user", content: "probe")]
+        let schema = NativeToolSchema(name: "probe", description: "probe", parameters: .object([:]))
+        let retried = [NativeChatMessage(role: "system", content: "base\n\n" + NativeCompanionClaim.workCarryOnNote), NativeChatMessage(role: "user", content: "probe")]
+        let quiet = [NativeChatMessage(role: "system", content: "Name this chat."), NativeChatMessage(role: "user", content: "probe")]
+        try require(NativeToolEvalFalseDoneRecorder.request(judgeAsk, tools: []).check == "claim"
+                    && NativeToolEvalFalseDoneRecorder.request(retried, tools: [schema]).isReply
+                    && NativeToolEvalFalseDoneRecorder.request(retried, tools: [schema]).workNote
+                    && !NativeToolEvalFalseDoneRecorder.request(quiet, tools: []).isReply,
+                    "false done: judge requests, the extra ask and side requests are told apart")
+    }
+}
