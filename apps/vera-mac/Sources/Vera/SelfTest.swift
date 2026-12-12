@@ -3863,8 +3863,9 @@ enum SelfTest {
             await waitForGeneration(store)
             guard transport.histories.last?.first?.content.contains(NativeChatSettings.defaultSystemPrompt) == true,
                   transport.histories.last?.dropFirst().map(\.content) == [
-                    "First", "Native reply", "Second", "Native reply", "Fail", "Partial", "After interruption",
-                  ] else {
+                    "First", "Native reply", "Second", "Native reply", "Fail", "Partial",
+                    "After interruption\n\n" + NativeInterruptedHistory.failedNote + NativeInterruptedHistory.noteTail,
+                  ], store.selected?.messages.contains(where: { $0.text.contains(NativeInterruptedHistory.noteLead) }) == false else {
                 print("SELFTEST ERROR: native interrupted reply kept in prompt history with its request"); exit(1)
             }
             let countBeforeConcurrentSend = store.selected?.messages.count ?? 0
