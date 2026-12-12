@@ -428,6 +428,7 @@ struct ChatPane: View {
             if follow(convo.id).following { proxy.scrollTo("bottom", anchor: .bottom) }
         }
         .onChange(of: convo.messages.count) {
+            if store.isVeraThread(convo.id) { transcriptContinuity.seen(newest: convo.messages.last?.id, conversationID: convo.id) }
             followSend(convo.id)
             guard follow(convo.id).following else { return }
             if store.isVeraThread(convo.id) || reduceMotion {
@@ -692,6 +693,7 @@ struct ChatPane: View {
                         store.refreshPreferenceMarkers(conversationID: convo.id)
                         let companion = store.isVeraThread(convo.id)
                         let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: convo.messages.map(\.id)) : nil
+                        if !companion { transcriptContinuity.left() }
                         follow(convo.id) {
                             if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil
                                 || store.pendingScrollMessageID != nil { $0.hold() }

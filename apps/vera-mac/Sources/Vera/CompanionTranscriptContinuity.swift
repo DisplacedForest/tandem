@@ -4,6 +4,7 @@ import SwiftUI
 struct CompanionTranscriptPosition: Codable, Equatable {
     var messageID: UUID?
     var followsLatest = true
+    var newest: UUID?
 }
 
 @MainActor
@@ -13,18 +14,37 @@ final class CompanionTranscriptContinuity: ObservableObject {
     private var conversationID: String?
     private var userScrolled = false
     private var firstVisible: UUID?
+    private var newest: UUID?
+    private var open = false
     private let defaults: UserDefaults
+    static let whileOpen = MemoryPreferences()
 
-    init(defaults: UserDefaults = AppLocations.preferences) { self.defaults = defaults }
+    init(defaults: UserDefaults = CompanionTranscriptContinuity.whileOpen) { self.defaults = defaults }
 
     func begin(conversationID: String, messages: [UUID]) -> UUID? {
         self.conversationID = conversationID
+        open = true
         restoring = true
         userScrolled = false
         firstVisible = nil
+        newest = messages.last
         position = stored(conversationID) ?? CompanionTranscriptPosition()
-        if !position.followsLatest && !messages.contains(where: { $0 == position.messageID }) { position = CompanionTranscriptPosition() }
+        if !position.followsLatest, position.newest != newest || !messages.contains(where: { $0 == position.messageID }) {
+            position = CompanionTranscriptPosition()
+            save()
+        }
         return position.followsLatest ? nil : position.messageID
+    }
+
+    func left() {
+        open = false
+    }
+
+    func seen(newest id: UUID?, conversationID: String) {
+        guard open, self.conversationID == conversationID else { return }
+        newest = id
+        guard !position.followsLatest else { return }
+        save()
     }
 
     func finishRestoring(conversationID: String) {
@@ -69,6 +89,7 @@ final class CompanionTranscriptContinuity: ObservableObject {
     }
 
     private func save() {
+        position.newest = position.followsLatest ? nil : newest
         guard let conversationID, stored(conversationID) != position, let data = try? JSONEncoder().encode(position) else { return }
         defaults.set(data, forKey: key(conversationID))
     }
