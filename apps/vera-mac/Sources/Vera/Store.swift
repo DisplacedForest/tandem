@@ -2443,6 +2443,8 @@ final class ChatStore: ObservableObject {
             if nativeTaskConfiguration == nil || profile != nil {
                 if prepareTasks, nativeTaskConfiguration != nil, let nativeConfig, let nativeTransport { Task { await NativeModelContext.shared.prepare(nativeConfig, transport: nativeTransport) } }
                 let workerTypes = turnToolAuthority(for: turn).0.allowedWorkerTypes
+                let documentRules = nativeRuleSource
+                let documentSaid = typed.said
                 turnRegistry = NativeToolRegistry(definitions: sharedDefinitions + [
                     NativeTaskTools.definition(service: service, origin: origin, profile: profile,
                         searchAvailable: nativeSearchAvailable, allowedWorkerTypes: { workerTypes },
@@ -2451,6 +2453,12 @@ final class ChatStore: ObservableObject {
                         onItsOwn: NativeOnItsOwn.check(said: typed.said, ask: requestAuthorization ?? nativeTransport.flatMap { transport in
                             nativeConfig.map { NativeRequestAuthorizer.chat(transport: transport, model: $0.model) }
                         }),
+                        documents: {
+                            let resolver = documentRules.resolver(for: id, requestText: documentSaid, typed: typed)
+                            let query = NativeRuleQuery(action: .documents, toolID: NativeTaskTools.toolID)
+                            let outcome = resolver.decideUnderSpokenAsk(query, honoringLimitedUse: false)
+                            return (outcome, resolver.why(query, decision: outcome.decision, resolution: outcome.resolution, honoringLimitedUse: false))
+                        },
                         didSave: { [weak self] _ in await self?.reloadNativeTaskReferences() }),
                 ])
             }

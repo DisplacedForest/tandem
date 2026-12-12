@@ -98,15 +98,15 @@ enum ServiceRulesSelftest {
 
     static func tableShapes() throws {
         let original = NativeRuleRecordStore.tableSQL(name: "native_rule_records", actions: NativeRuleRecordStore.originalActions)
-        let actions = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.storedActions)
-        let cards = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.storedActions, cards: true)
+        let actions = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.earlierActions)
+        let cards = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.earlierActions, cards: true)
         try require(piHash(Data(original.utf8)).hasPrefix("549b268ce54ec536f671e22a"),
                     "The first rules table is created exactly as before")
         try require(piHash(Data(actions.utf8)).hasPrefix("135481b00ace5766de5e48ff"),
                     "The table for more kinds of action is created exactly as before")
         try require(piHash(Data(cards.utf8)).hasPrefix("2bce9939b420a78144a9e4a4"),
                     "The table for card rules is created exactly as before")
-        let services = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.storedActions,
+        let services = NativeRuleRecordStore.tableSQL(name: "native_rule_records_next", actions: NativeRuleRecordStore.earlierActions,
                                                       cards: true, services: true)
         try require(services.contains("'conditions'") && !cards.contains("conditions"), "Only the new table knows the conditions kind")
     }
@@ -205,7 +205,7 @@ enum ServiceRulesSelftest {
             try repository.database.write { db in
                 try db.execute(sql: "DROP TABLE native_rule_records")
                 try db.execute(sql: "DROP TABLE native_service_rule_departures")
-                let old = NativeRuleRecordStore.tableSQL(name: "native_rule_records", actions: NativeRuleRecordStore.storedActions, cards: true)
+                let old = NativeRuleRecordStore.tableSQL(name: "native_rule_records", actions: NativeRuleRecordStore.earlierActions, cards: true)
                 try db.execute(sql: old)
                 try db.execute(sql: NativeRuleRecordStore.cardIndexSQL)
                 try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = ?", arguments: [NativeRuleRecordStore.serviceRulesMigration])

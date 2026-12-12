@@ -133,6 +133,7 @@ enum RuleOfferCopy {
         case .riskyCommands: return "running risky commands"
         case .reminders: return "changing reminders"
         case .serviceChanges: return "making changes through connected services"
+        case .documents: return "creating documents"
         case .otherChanges: return "making other changes"
         case .credentialEntry, .payments, .permanentDeletion: return RuleRows.doing(action)
         }

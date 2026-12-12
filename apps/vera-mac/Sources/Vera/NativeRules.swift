@@ -9,6 +9,7 @@ enum NativeActionClass: String, Codable, CaseIterable, Hashable, Sendable {
     case riskyCommands = "risky_commands"
     case reminders
     case serviceChanges = "service_changes"
+    case documents
     case otherChanges = "other_changes"
     case credentialEntry = "credential_entry"
     case payments
@@ -25,6 +26,7 @@ enum NativeActionClass: String, Codable, CaseIterable, Hashable, Sendable {
         case .riskyCommands: return "Run risky commands"
         case .reminders: return "Change your reminders"
         case .serviceChanges: return "Make changes through connected services"
+        case .documents: return "Create documents"
         case .otherChanges: return "Make other changes"
         case .credentialEntry: return NativeFloorItem.credentialEntry.title
         case .payments: return NativeFloorItem.payments.title
@@ -41,6 +43,7 @@ enum NativeActionClass: String, Codable, CaseIterable, Hashable, Sendable {
         case .riskyCommands: return "Commands that need administrator rights, reach into system or password locations, or can't be fully checked before they run."
         case .reminders: return "Adding, editing and completing Apple Reminders when you ask in a chat."
         case .serviceChanges: return "Creating or changing things in a connected service, like filing an issue."
+        case .documents: return "Writing a document and saving it in your Library."
         case .otherChanges: return "Changes made by tools you added that don't fit the kinds above."
         case .credentialEntry: return NativeFloorItem.credentialEntry.reason
         case .payments: return NativeFloorItem.payments.reason
@@ -53,7 +56,7 @@ enum NativeActionClass: String, Codable, CaseIterable, Hashable, Sendable {
         case .credentialEntry: return .credentialEntry
         case .payments: return .payments
         case .permanentDeletion: return .permanentDeletion
-        case .fileEdits, .commands, .trash, .networkSends, .riskyCommands, .reminders, .serviceChanges, .otherChanges: return nil
+        case .fileEdits, .commands, .trash, .networkSends, .riskyCommands, .reminders, .serviceChanges, .documents, .otherChanges: return nil
         }
     }
 }
@@ -146,6 +149,7 @@ struct NativeRules: Codable, Equatable, Hashable, Sendable {
         .riskyCommands: .handOff,
         .reminders: .act,
         .serviceChanges: .ask,
+        .documents: .act,
         .otherChanges: .ask,
     ])
 

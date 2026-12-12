@@ -318,6 +318,11 @@ enum SelfTest {
             catch { print("LOADING MOTION SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_COPY_FEEDBACK_SELFTEST"] == "1" {
+            do { try runCopyFeedback(); print("COPY FEEDBACK SELFTEST OK") }
+            catch { print("COPY FEEDBACK SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["TANDEM_DOCUMENT_TIGHTEN_SELFTEST"] == "1" {
             do { try await runDocumentTighten(); print("DOCUMENT TIGHTEN SELFTEST OK") }
             catch { print("DOCUMENT TIGHTEN SELFTEST FAILED: \(error)"); exit(1) }
@@ -495,6 +500,7 @@ enum SelfTest {
         do { try runTranscriptFollow() } catch { print("SELFTEST ERROR: transcript follow \(error)"); exit(1) }
         do { try runTypingDots() } catch { print("SELFTEST ERROR: typing dots \(error)"); exit(1) }
         do { try runLoadingMotion() } catch { print("SELFTEST ERROR: loading motion \(error)"); exit(1) }
+        do { try runCopyFeedback() } catch { print("SELFTEST ERROR: copy feedback \(error)"); exit(1) }
         do { try await runTandemMotion() } catch { print("SELFTEST ERROR: tandem motion \(error)"); exit(1) }
         do { try runCompanionAttention() } catch { print("SELFTEST ERROR: companion attention \(error)"); exit(1) }
         do { try await runCompanionPresence() } catch { print("SELFTEST ERROR: companion presence \(error)"); exit(1) }
@@ -599,6 +605,7 @@ enum SelfTest {
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
         do { try NativeInterruptedHistorySelftest.run() } catch { print("SELFTEST ERROR: interrupted reply kept \(error)"); exit(1) }
         do { try SidebarSearchSelftest.run() } catch { print("SELFTEST ERROR: sidebar search \(error)"); exit(1) }
+        do { try CompanionUnreadCopySelftest.run() } catch { print("SELFTEST ERROR: quick ask new replies \(error)"); exit(1) }
         do { try SourcesShownOnceSelftest.run() } catch { print("SELFTEST ERROR: sources shown once \(error)"); exit(1) }
         do { try ReplyWorkSelftest.run() } catch { print("SELFTEST ERROR: reply work line \(error)"); exit(1) }
         do { try await NativeMemoryRelevanceSelftest.run() } catch { print("SELFTEST ERROR: memory relevance \(error)"); exit(1) }
@@ -618,6 +625,7 @@ enum SelfTest {
         do { try NativeSpokenAskWiringSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, wiring \(error)"); exit(1) }
         do { try await NativeSpokenAskReadSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, read with each message \(error)"); exit(1) }
         do { try await NativeSpokenAskCompanionSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, companion \(error)"); exit(1) }
+        do { try await NativeDocumentRuleSelftest.run() } catch { print("SELFTEST ERROR: asking before creating documents \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }
@@ -4372,7 +4380,7 @@ enum SelfTestGroup {
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
         "\"TANDEM_REPLY_STOP_SELFTEST\"",
         "\"TANDEM_CHAT_COMPACTION_SELFTEST\"", "\"TANDEM_SCHEDULED_RUN_SEND_SELFTEST\"",
-        "\"TANDEM_LOADING_MOTION_SELFTEST\"",
+        "\"TANDEM_LOADING_MOTION_SELFTEST\"", "\"TANDEM_COPY_FEEDBACK_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {

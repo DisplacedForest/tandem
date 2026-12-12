@@ -1288,7 +1288,7 @@ enum NativeToolEvalRunner {
         let base = search ? searchRegistry() : registry()
         driver.setup.seed(repository)
         var rules = NativeRules.defaults
-        for action in NativeActionClass.configurable + [.fileEdits, .trash] { rules.set(.ask, for: action) }
+        for action in NativeActionClass.configurable + [.fileEdits, .trash] where action != .documents { rules.set(.ask, for: action) }
         let store = ChatStore(veraAPI: driver.live ? nil : fixtureWorkBase.map { VeraAPIClient(base: $0) },
                               nativeConfig: config, nativeTransport: capture, repository: repository,
                               nativeTransportFactory: { _ in capture },

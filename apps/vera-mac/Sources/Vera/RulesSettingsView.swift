@@ -15,6 +15,7 @@ enum RulesCopy {
         case .riskyCommands: return asks + "running a risky command"
         case .reminders: return asks + "changing a reminder"
         case .serviceChanges: return asks + "changing something in a connected service"
+        case .documents: return asks + "creating a document"
         case .otherChanges: return asks + "making any other change"
         case .credentialEntry, .payments, .permanentDeletion: return action.title
         }

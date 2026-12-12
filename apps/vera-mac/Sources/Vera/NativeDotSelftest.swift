@@ -274,13 +274,13 @@ extension SelfTest {
         let require = NativeTaskFixture.require
         let tightened = NativeRuleResolver(global: .defaults, conversation: NativeConversationRules(choices: [.commands: .handOff]), requestText: "")
         let summary = NativeDotContext.headerSummary(resolver: tightened)
-        try require(summary == "Allowed: file edits and reminders. Ask first: Trash, sending, connected service changes and other changes. Not allowed: commands and risky commands.", "The header summary reads plainly: \(summary)")
+        try require(summary == "Allowed: file edits, reminders and documents. Ask first: Trash, sending, connected service changes and other changes. Not allowed: commands and risky commands.", "The header summary reads plainly: \(summary)")
         let relaxed = NativeRules(choices: [.fileEdits: .act, .commands: .act, .trash: .act, .networkSends: .act, .riskyCommands: .act, .serviceChanges: .act, .otherChanges: .act])
         let quiet = NativeDotContext.headerSummary(resolver: NativeRuleResolver(global: relaxed, conversation: NativeConversationRules(), requestText: ""))
-        try require(quiet == "Allowed: file edits, commands, Trash, sending, risky commands, reminders, connected service changes and other changes.", "Nothing asking reads plainly: \(quiet)")
+        try require(quiet == "Allowed: file edits, commands, Trash, sending, risky commands, reminders, connected service changes, documents and other changes.", "Nothing asking reads plainly: \(quiet)")
         let mixed = NativeRules(choices: [.fileEdits: .handOff, .commands: .ask, .trash: .ask, .networkSends: .act, .riskyCommands: .act, .serviceChanges: .act, .otherChanges: .act])
         let mixedSummary = NativeDotContext.headerSummary(resolver: NativeRuleResolver(global: mixed, conversation: NativeConversationRules(), requestText: ""))
-        try require(mixedSummary == "Allowed: sending, risky commands, reminders, connected service changes and other changes. Ask first: commands and Trash. Not allowed: file edits.", "Mixed rules read plainly: \(mixedSummary)")
+        try require(mixedSummary == "Allowed: sending, risky commands, reminders, connected service changes, documents and other changes. Ask first: commands and Trash. Not allowed: file edits.", "Mixed rules read plainly: \(mixedSummary)")
         let raw = NativeActionClass.allCases.map(\.rawValue) + NativeRuleChoice.allCases.map(\.rawValue)
         for choice in NativeRuleChoice.allCases {
             var each = NativeRules.defaults
@@ -294,7 +294,7 @@ extension SelfTest {
             }
             try require(NativeActionClass.configurable.allSatisfy { rendered.contains("\($0.title): \(choice.title).") },
                         "Every rule line opens with the visible choice \(choice.title)")
-            try require(header == "\(choice.title): file edits, commands, Trash, sending, risky commands, reminders, connected service changes and other changes.",
+            try require(header == "\(choice.title): file edits, commands, Trash, sending, risky commands, reminders, connected service changes, documents and other changes.",
                         "The header summary names \(choice.title): \(header)")
             for text in [rendered, header] {
                 let lowered = text.lowercased()

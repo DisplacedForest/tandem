@@ -437,7 +437,7 @@ enum NativeToolEvalCompanion {
         let config = driver.config(for: evalCase)
         driver.setup.seed(repository)
         var rules = NativeRules.defaults
-        for action in NativeActionClass.configurable + [.fileEdits] { rules.set(.ask, for: action) }
+        for action in NativeActionClass.configurable + [.fileEdits] where action != .documents { rules.set(.ask, for: action) }
         rules.set(.handOff, for: .trash)
         let tools = (service?.tools ?? []) + extra
         let store = ChatStore(veraAPI: VeraAPIClient(base: NativeTaskLocalEngine.identity.base),

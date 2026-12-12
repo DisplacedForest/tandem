@@ -916,6 +916,7 @@ struct NativeToolLoop: Sendable {
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
                     var startedForThem = false
+                    var startPlace = NativeTaskTools.asDocument
                     var changeRetried = false
                     var claimRetried = false
                     var workRetried = false
@@ -1076,8 +1077,9 @@ struct NativeToolLoop: Sendable {
                                 }
                                 try Task.checkCancellation()
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
-                                let verdict = try await promise.verdict(last.content, kept: kept)
+                                let (verdict, place) = try await promise.placed(last.content, kept: kept)
                                 try Task.checkCancellation()
+                                if place == .reply { startPlace = NativeTaskTools.inReply }
                                 let canStart = promise.startsWork && definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
                                     && round < Self.maximumRounds && !startedForThem
                                     && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1099,7 +1101,7 @@ struct NativeToolLoop: Sendable {
                                             } else {
                                                 let proposed = NativeProposedCall(start, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType),
                                                                                                      "objective": .string(promise.assignment),
-                                                                                                     NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
+                                                                                                     NativeTaskTools.placeKey: .string(startPlace)])
                                                 clear = (try? await NativeInferenceDeadline.run(seconds: seconds) { try await restrictionCheck.outcome(proposed, refusals: listed) }) == .allowed
                                             }
                                         }
@@ -1149,7 +1151,7 @@ struct NativeToolLoop: Sendable {
                                 startedForThem = true
                                 let arguments = (try? JSONSerialization.data(withJSONObject: ["worker_type": NativeTaskTools.generalWorkerType,
                                                                                                "objective": promise.assignment,
-                                                                                               NativeTaskTools.placeKey: NativeTaskTools.asDocument], options: [.sortedKeys]))
+                                                                                               NativeTaskTools.placeKey: startPlace], options: [.sortedKeys]))
                                     .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                                 content = ""
                                 let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)

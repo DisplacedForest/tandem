@@ -106,9 +106,9 @@ enum MessageActions {
         return String(parsed.characters)
     }
 
-    static func copy(_ message: Message) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(copiedText(message), forType: .string)
+    @MainActor @discardableResult
+    static func copy(_ message: Message, feedback: CopyFeedback) -> CopyOutcome {
+        feedback.copy(message.id) { .text(copiedText(message)) }
     }
 
     static var accessibilityLabels: [String] {
@@ -307,6 +307,7 @@ final class MessageActionsModel {
     @ObservationIgnored var controls: [CGRect] = []
     @ObservationIgnored private(set) var openedAt: CGRect?
     @ObservationIgnored var anchorShown = false
+    let copies = CopyFeedback()
 
     static let moveTolerance: CGFloat = 0.5
 

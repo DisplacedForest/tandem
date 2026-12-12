@@ -500,6 +500,7 @@ enum RuleRows {
         case .riskyCommands: return "running risky commands"
         case .reminders: return "changing reminders"
         case .serviceChanges: return "making changes through connected services"
+        case .documents: return "creating documents"
         case .otherChanges: return "making other changes"
         case .credentialEntry, .payments, .permanentDeletion: return lowered(action.title)
         }
@@ -514,6 +515,7 @@ enum RuleRows {
         case .riskyCommands: return "risky commands"
         case .reminders: return "reminder changes"
         case .serviceChanges: return "changes through connected services"
+        case .documents: return "documents"
         case .otherChanges: return "other changes"
         case .credentialEntry, .payments, .permanentDeletion: return lowered(action.title)
         }

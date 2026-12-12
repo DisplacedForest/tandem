@@ -11,7 +11,25 @@ enum NativeTaskTools {
         arguments["worker_type"] == .string("document") && arguments[placeKey] == .string(inReply)
     }
 
+    static func createsDocument(_ arguments: [String: NativeJSONValue]) -> Bool {
+        arguments["worker_type"] == .string("document") && arguments[placeKey] == .string(asDocument)
+    }
+
+    static func startsDocument(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> Bool {
+        definition.id == toolID && definition.name == toolName && createsDocument(arguments)
+    }
+
     static let placeKey = "asked_for_in"
+
+    static func asked(inRequest request: String) -> String? {
+        guard let data = request.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let objective = object["objective"] as? String else { return nil }
+        let clean: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var lines = [clean(objective)]
+        if let length = (object["length"] as? String).map(clean), !length.isEmpty { lines.append("Length: " + length) }
+        if let items = object["deliverables"] as? [String] { lines.append(contentsOf: items.map(clean)) }
+        return clean(objective).isEmpty ? nil : lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
     static let inReply = "reply"
     static let asDocument = "document"
     static let whereWritingGoes = "A written piece, such as a guide, plan, report or essay, goes to a document with worker_type document, unless the person asks for it in your reply, here or in chat. Then write it in your reply in full, at whatever length they asked for, and start nothing for it: once it's written in your reply, there is nothing left to start."
@@ -52,6 +70,7 @@ enum NativeTaskTools {
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
                            refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
                            onItsOwn: (@Sendable () async -> Bool)? = nil,
+                           documents: (@Sendable () -> (outcome: NativeSpokenAskOutcome, why: NativeRuleWhy?))? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let ledger = NativeTaskCallLedger()
         let budget = Duration.seconds(10)
@@ -135,6 +154,11 @@ enum NativeTaskTools {
                 }
                 if writtenInReply(arguments) {
                     return .object(["message": .string(writeItHere), "started": .bool(false)])
+                }
+                if createsDocument(arguments), let documents {
+                    let decided = documents()
+                    try NativeRuleResolver.gate(live: decided.outcome.decision, planned: decided.outcome.decision, action: .documents,
+                                                approved: NativeToolCallContext.confirmed ?? false, why: decided.why)
                 }
                 var request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
@@ -222,6 +246,11 @@ enum NativeTaskTools {
             return .object(["message": .string(notStartedInTime), "started": .bool(false)])
         }
         built.summary = summary
+        if let documents {
+            built.confirmationFor = { arguments in
+                createsDocument(arguments) && documents().outcome.decision == .ask
+            }
+        }
         built.check = { arguments in
             guard case .string(let kind)? = arguments["worker_type"], case .string(let objective)? = arguments["objective"] else { return nil }
             if kind == generalWorkerType {
