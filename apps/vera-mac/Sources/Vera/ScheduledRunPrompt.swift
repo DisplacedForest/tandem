@@ -6,6 +6,7 @@ struct ScheduledRunPrompt: View {
     @State private var expanded = false
     @State private var measured: (width: CGFloat, folds: Bool)?
     @State private var now = Date()
+    @State private var copies = CopyFeedback()
 
     static let label = "Sent by scheduled task"
     static let showMore = "Show more"
@@ -89,16 +90,17 @@ struct ScheduledRunPrompt: View {
                             .font(.system(size: ConversationMetrics.metaSize))
                             .foregroundStyle(Theme.warmTextSecondary)
                         Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.text, forType: .string)
+                            let text = message.text
+                            copies.copy(message.id) { .text(text) }
                         } label: {
-                            InterfaceIconView(icon: .copy, size: InterfaceIconSize.regular)
+                            InterfaceIconView(icon: copies.outcome(for: message.id) == .copied ? .tick : .copy, size: InterfaceIconSize.regular)
                                 .foregroundStyle(Theme.warmTextSecondary)
                                 .frame(width: 24, height: 20)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Copy message")
                     }
+                    .copyFeedback(copies, id: message.id, placement: .before)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
