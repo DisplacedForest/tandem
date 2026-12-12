@@ -45,8 +45,8 @@ enum NativeCompanionClaim {
                 NativeChatMessage(role: "user", content: told + latest + ran + judged)]
     }
 
-    static let saidLimit = 8
-    static let saidCharacters = 400
+    static var saidLimit: Int { NativeClaimContextLimits.configured.messages }
+    static var saidCharacters: Int { NativeClaimContextLimits.configured.messageCharacters }
 
     static func saidEarlier(_ messages: some Sequence<Message>) -> [String] {
         let typed = messages.filter { $0.role == .user }
@@ -58,8 +58,8 @@ enum NativeCompanionClaim {
         return typed.suffix(saidLimit).map { text in text.count > saidCharacters ? String(text.prefix(saidCharacters - 3)) + "..." : text }
     }
 
-    static let earlierLimit = 20
-    static let earlierCharacters = 200
+    static var earlierLimit: Int { NativeClaimContextLimits.configured.actions }
+    static var earlierCharacters: Int { NativeClaimContextLimits.configured.actionCharacters }
 
     static func earlier(_ messages: some Sequence<Message>) -> [String] {
         let ran = messages.filter { $0.role == .assistant }.flatMap(\.toolActivities)
@@ -198,4 +198,42 @@ enum NativeCompanionClaim {
     }
 
     static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
+}
+
+struct NativeClaimContextLimits: Sendable, Equatable {
+    static let defaultActions = 20
+    static let defaultActionCharacters = 200
+    static let defaultMessages = 8
+    static let defaultMessageCharacters = 400
+    static let countRange = 1...200
+    static let characterRange = 20...4000
+    static let actionsSetting = "VERA_CLAIM_EARLIER_ACTIONS"
+    static let actionCharactersSetting = "VERA_CLAIM_ACTION_CHARACTERS"
+    static let messagesSetting = "VERA_CLAIM_EARLIER_MESSAGES"
+    static let messageCharactersSetting = "VERA_CLAIM_MESSAGE_CHARACTERS"
+    static let configured = NativeClaimContextLimits(environment: ProcessInfo.processInfo.environment)
+
+    var actions: Int
+    var actionCharacters: Int
+    var messages: Int
+    var messageCharacters: Int
+
+    init(actions: Int, actionCharacters: Int, messages: Int, messageCharacters: Int) {
+        self.actions = actions
+        self.actionCharacters = actionCharacters
+        self.messages = messages
+        self.messageCharacters = messageCharacters
+    }
+
+    init(environment: [String: String]) {
+        func number(_ name: String, _ fallback: Int, _ range: ClosedRange<Int>) -> Int {
+            guard let raw = environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let value = Int(raw), range.contains(value) else { return fallback }
+            return value
+        }
+        self.init(actions: number(Self.actionsSetting, Self.defaultActions, Self.countRange),
+                  actionCharacters: number(Self.actionCharactersSetting, Self.defaultActionCharacters, Self.characterRange),
+                  messages: number(Self.messagesSetting, Self.defaultMessages, Self.countRange),
+                  messageCharacters: number(Self.messageCharactersSetting, Self.defaultMessageCharacters, Self.characterRange))
+    }
 }

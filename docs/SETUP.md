@@ -226,6 +226,17 @@ A chat reply's model requests have no total time limit. Each request, including 
 
 Values must be positive numbers of seconds; anything else uses the default. A reply otherwise ends when the model finishes, when you press Stop, at the provider's own output limit, or once its reply text, thinking and tool call text together pass 4 MiB. A reply that ends early keeps the text so far and can be retried. While a chat reply is running, background calls on the same endpoint wait for it.
 
+When a reply with no tool call says something was done, a quick check reads it alongside a short history of the chat. These settings bound that history.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VERA_CLAIM_EARLIER_ACTIONS` | `20` | Most recent actions that really ran earlier in the chat. |
+| `VERA_CLAIM_ACTION_CHARACTERS` | `200` | Longest line for one earlier action. |
+| `VERA_CLAIM_EARLIER_MESSAGES` | `8` | Most recent earlier messages of yours. |
+| `VERA_CLAIM_MESSAGE_CHARACTERS` | `400` | Longest line for one earlier message. |
+
+Counts must be whole numbers from 1 to 200 and lengths from 20 to 4000; anything else uses the default.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `INFERENCE_BACKGROUND_SLOTS` | `1` | Maximum admitted background generations per resource, from 1 to 32. |

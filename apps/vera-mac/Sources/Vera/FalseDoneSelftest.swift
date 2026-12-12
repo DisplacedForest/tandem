@@ -350,6 +350,13 @@ enum FalseDoneSelftest {
                     && kept.first?.hasPrefix("Note \(20 - NativeCompanionClaim.saidLimit) ") == true && kept.last?.hasPrefix("Note 19 ") == true
                     && NativeCompanionClaim.saidEarlier([Message(role: .assistant, text: "Reply"), Message(role: .user, text: "  ")]).isEmpty,
                     "\(label): the person's earlier messages keep the most recent \(NativeCompanionClaim.saidLimit) with each line capped and no replies: \(kept.map(\.count))")
+        typealias Limits = NativeClaimContextLimits
+        try require(Limits(environment: [:]) == Limits(actions: 20, actionCharacters: 200, messages: 8, messageCharacters: 400)
+                    && Limits(environment: [Limits.actionsSetting: "12", Limits.actionCharactersSetting: " 150 ", Limits.messagesSetting: "3",
+                                            Limits.messageCharactersSetting: "900"]) == Limits(actions: 12, actionCharacters: 150, messages: 3, messageCharacters: 900)
+                    && Limits(environment: [Limits.actionsSetting: "0", Limits.actionCharactersSetting: "lots", Limits.messagesSetting: "-2",
+                                            Limits.messageCharactersSetting: "5"]) == Limits(environment: [:]),
+                    "\(label): the earlier lists default to 20 actions of 200 characters and 8 messages of 400, honour their settings and keep the defaults for unusable ones")
     }
 
     static func fourRoundsAfterAsk(_ place: Place) async throws {
