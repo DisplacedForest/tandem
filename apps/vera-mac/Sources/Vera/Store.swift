@@ -2719,6 +2719,9 @@ final class ChatStore: ObservableObject {
                 if let location = turnLocation(turn), let userIndex = location.user, let current = turnMessages.firstIndex(where: { $0.id == turn.userMessageID }) {
                     turnMessages[current].routeNote = conversations[location.conversation].messages[userIndex].routeNote
                 }
+                turnMessages = NativeInterruptedHistory.settled(turnMessages, history: turn.history) { [nativeTaskReferences] reply in
+                    NativeInterruptedHistory.started(by: reply, in: nativeTaskReferences)
+                }
                 let preferenceOutcome = await capturePreference(for: turn, text: text, transport: nativeTransport, model: nativeConfig.model)
                 try await ensureTurnCurrent(turn)
                 var selectedMemories: [NativeMemoryRanked] = []

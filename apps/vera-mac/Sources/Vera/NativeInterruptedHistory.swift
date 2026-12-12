@@ -67,6 +67,30 @@ enum NativeInterruptedHistory {
         return Message(id: message.id, role: .assistant, text: text, createdAt: message.createdAt, toolActivities: sent)
     }
 
+    static let stoppedWork = "{\"started\":true,\"stopped_before_finishing\":true}"
+
+    static func stopped(_ work: NativeTaskReference) -> Bool {
+        work.cancelRequested || work.snapshot?.state == .canceled
+    }
+
+    static func started(by reply: UUID, in references: [NativeTaskReference]) -> [Bool]? {
+        let works = references.filter { $0.origin.assistantMessageID == reply }.sorted { ($0.origin.index ?? 0) < ($1.origin.index ?? 0) }
+        return works.isEmpty ? nil : works.map(stopped)
+    }
+
+    static func settled(_ messages: [Message], history: [NativeTurnHistoryMessage], started: (UUID) -> [Bool]?) -> [Message] {
+        let kept = Set(history.filter { $0.interrupted != nil }.map(\.id))
+        guard !kept.isEmpty else { return messages }
+        return messages.map { message in
+            guard kept.contains(message.id) else { return message }
+            let starts = message.toolActivities.indices.filter { message.toolActivities[$0].toolID == NativeTaskTools.toolID }
+            guard !starts.isEmpty, let works = started(message.id), works.count == starts.count else { return message }
+            var copy = message
+            for (slot, stopped) in zip(starts, works) where stopped { copy.toolActivities[slot].result = stoppedWork }
+            return copy
+        }
+    }
+
     static func marked(_ turns: [NativeConversationTurn]) -> Set<UUID> {
         Set(turns.filter { $0.keptExchange != nil }.map(\.assistantMessageID))
     }

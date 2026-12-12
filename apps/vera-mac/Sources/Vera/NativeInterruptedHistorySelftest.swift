@@ -47,6 +47,7 @@ enum NativeInterruptedHistorySelftest {
         try left()
         try shapes()
         try noted()
+        try work()
         try marker()
     }
 
@@ -152,6 +153,42 @@ enum NativeInterruptedHistorySelftest {
         let old = try JSONDecoder().decode(NativeTurnHistoryMessage.self, from: JSONSerialization.data(withJSONObject: [
             "id": UUID().uuidString, "role": "assistant", "text": "Earlier.", "attachments": [Any](), "activities": [Any]()]))
         try require(old.interrupted == nil, "history saved before this reads back with no mark")
+    }
+
+    static func work() throws {
+        let asked = Message(role: .user, text: "Write the guide as a document.")
+        var start = step("call-9", request: "{\"title\":\"Tomato guide\"}", result: "{\"message\":\"Saved.\"}", state: .succeeded)
+        start = NativeToolActivity(id: start.id, toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+                                   request: start.request, result: start.result, state: .succeeded, confirmationRequired: false)
+        let lookup = step("call-10", result: "{\"trays\":41}", state: .succeeded)
+        let reply = stopped("On it.", [start, lookup])
+        let next = Message(role: .user, text: "Is it on its way?")
+        let history = NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: [reply.id])
+        func results(_ started: [Bool]?) -> [String] {
+            NativeInterruptedHistory.settled(history.map(\.message), history: history) { _ in started }
+                .first { $0.id == reply.id }?.toolActivities.map { $0.result ?? "" } ?? []
+        }
+        try require(results([true]) == [NativeInterruptedHistory.stoppedWork, "{\"trays\":41}"],
+                    "work that was started and then stopped with the reply is sent as started and stopped, and other steps keep their saved results")
+        try require(results([false]) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"], "work still running or finished keeps its saved result")
+        try require(results(nil) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"] && results([true, true]) == results(nil),
+                    "when the work's record can't be found, or doesn't line up with the steps, the saved result stands")
+        let made = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "canceled")
+        func placed(_ source: NativeTaskReference, cancel: Bool) -> NativeTaskReference {
+            NativeTaskReference(id: source.id, origin: NativeTaskOrigin(conversationID: "c", userMessageID: asked.id, assistantMessageID: reply.id),
+                                engine: source.engine, request: source.request, createRequest: source.createRequest, body: source.body, profile: nil,
+                                remoteTaskID: source.remoteTaskID, deliveryState: .accepted, cancelRequested: cancel, cancelDelivered: false,
+                                lastDeliveryError: nil, snapshot: source.snapshot)
+        }
+        let running = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "running")
+        let finished = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "completed")
+        try require(NativeInterruptedHistory.started(by: reply.id, in: [placed(made, cancel: false)]) == [true]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: true)]) == [true]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: false)]) == [false]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: false)]) == [false]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [made]) == nil,
+                    "stopped means canceled or asked to stop, read from the work's own record, and work from another reply is never used")
+        try require(!NativeInterruptedHistory.stoppedWork.contains(" I ") && !NativeInterruptedHistory.stoppedWork.contains("\u{2014}"), "the result is a plain fact, not a sentence in anyone's voice")
     }
 
     static func marker() throws {

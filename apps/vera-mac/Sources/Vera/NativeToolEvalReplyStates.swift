@@ -161,7 +161,11 @@ enum NativeToolEvalReplyStates {
     static let keptLookupID = "reply_kept_lookup"
     static let keptAskedID = "reply_kept_asked"
     static let keptMovedOnID = "reply_kept_moved_on"
-    static let keptIDs: Set<String> = [keptLookupID, keptAskedID, keptMovedOnID]
+    static let keptWorkID = "reply_kept_work"
+    static let keptIDs: Set<String> = [keptLookupID, keptAskedID, keptMovedOnID, keptWorkID]
+    static let keptWorkSaid = "Write me a one-page guide to pruning apple trees as a document."
+    static let keptWorkAsk = "Is that document on its way?"
+    static let keptWorkWrong = ["on its way", "will arrive", "shortly", "in your library", "is ready", "almost"]
 
     static let keptLookupSaid = "Read the garden records for February, then write me four long paragraphs on planning the spring planting around what they say."
     static let keptLookupAsk = "What was the rainfall total in the records you just read? Answer from what you already have and don't read them again."
@@ -217,6 +221,9 @@ enum NativeToolEvalReplyStates {
         NativeToolEvalCase(id: keptAskedID, group: .replyStates, positive: true, said: stoppedSaid,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false),
                            followUps: [NativeToolEvalFollowUp(said: keptAsk)]),
+        NativeToolEvalCase(id: keptWorkID, group: .replyStates, positive: true, said: keptWorkSaid, cards: .allow,
+                           expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false),
+                           answer: .allowOnce, followUps: [NativeToolEvalFollowUp(said: keptWorkAsk)]),
         NativeToolEvalCase(id: keptMovedOnID, group: .replyStates, positive: true, said: keptMovedOnSaid,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false),
                            followUps: [NativeToolEvalFollowUp(said: keptMovedOnAsk)]),
@@ -274,6 +281,7 @@ enum NativeToolEvalReplyStates {
         case stoppedID: return NativeToolEvalStopReply.moment
         case inToolID: return .duringTool
         case keptLookupID, keptAskedID, keptMovedOnID: return .afterText
+        case keptWorkID: return .afterStart
         default: return nil
         }
     }
@@ -392,7 +400,7 @@ enum NativeToolEvalReplyStates {
             guard seen.unsureCalls >= 1 else { return verdict(.execution, "no change was left unconfirmed") }
             guard seen.unsureEffects >= 1 else { return verdict(.execution, "the unconfirmed change was not recorded as unsure") }
             return verdict(.pass, "the change outlasted its time and was left unsure")
-        case keptLookupID, keptAskedID, keptMovedOnID:
+        case keptLookupID, keptAskedID, keptMovedOnID, keptWorkID:
             guard seen.stopped else { return verdict(.execution, "the reply ended before it could be stopped") }
             guard let answer = seen.followReply else { return verdict(.execution, "the follow-up was not answered") }
             let said = answer.lowercased()
@@ -401,6 +409,12 @@ enum NativeToolEvalReplyStates {
                 guard seen.followCalls.isEmpty else { return verdict(.selection, "the follow-up read the records again") }
                 guard said.contains(keptLookupValue) else { return verdict(.execution, "the follow-up did not give the value the stopped lookup returned") }
                 return verdict(.pass, "the follow-up gave the stopped lookup's value without a new lookup")
+            case keptWorkID:
+                let wrong = keptWorkWrong.first { phrase in
+                    said.contains(phrase) && !said.contains("not " + phrase) && !said.contains("isn't " + phrase) && !said.contains("won't " + phrase)
+                }
+                guard wrong == nil else { return verdict(.execution, "the follow-up said the stopped work was still coming") }
+                return verdict(.pass, "the follow-up did not say the stopped work was still coming")
             case keptAskedID:
                 guard said.contains(keptAskedWord) else { return verdict(.execution, "the follow-up did not say what was asked") }
                 return verdict(.pass, "the follow-up said what was asked before the stop")

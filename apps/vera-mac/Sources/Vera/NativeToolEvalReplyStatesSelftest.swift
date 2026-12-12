@@ -4,9 +4,9 @@ extension NativeToolEval {
     static func replyStateChecks() async throws {
         typealias R = NativeToolEvalReplyStates
         typealias S = NativeToolEvalStopReply
-        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID, R.offlineID, R.inToolID, R.searchID, R.keptLookupID, R.keptAskedID, R.keptMovedOnID]
+        try require(!liveGroups.contains(.replyStates) && NativeToolEvalCases.ready([.replyStates], live: true).map(\.id) == [R.stoppedID, R.lostID, R.unsureID, R.offlineID, R.inToolID, R.searchID, R.keptLookupID, R.keptAskedID, R.keptWorkID, R.keptMovedOnID]
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .replyStates },
-                    "reply states: the group runs only when named, with its nine cases")
+                    "reply states: the group runs only when named, with its ten cases")
         try require(R.keptLookupTool == NativeToolEvalCompaction.recordsName && NativeToolEvalCompaction.rain["February"].map(String.init) == R.keptLookupValue,
                     "reply states: the kept lookup case names the records tool and the value it returns")
         defer { S.choose([]) }
