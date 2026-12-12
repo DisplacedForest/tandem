@@ -37,6 +37,7 @@ enum NativeDocumentRuleSelftest {
         try placeRead(require)
         try await promisedPlace(require)
         try await placeKeptAcrossCarryOn(require)
+        try cardShowsNoArgumentNames(require)
         try await ordinaryChatAsks(require)
         try await ruleAndRequestTogether(require)
         try await settingsAskFirst(require)
@@ -373,6 +374,15 @@ enum NativeDocumentRuleSelftest {
             }
             try require(documentStarts.isEmpty, "No document start is made: \(judged)")
         }
+    }
+
+    static func cardShowsNoArgumentNames(_ require: Require) throws {
+        let request = NativeToolConfirmationRequest(activity: NativeToolActivity(
+            id: "c1", toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+            request: #"{"asked_for_in":"document","objective":"A short guide to saving seeds","title":"Seed saving","worker_type":"document"}"#,
+            result: nil, state: .pending, confirmationRequired: true))
+        let shown = NativeToolConfirmationBar.literal(for: request) ?? ""
+        try require(shown == "A short guide to saving seeds", "The card for a start shows what was asked for and no argument names: \(shown)")
     }
 
     static func placeKeptAcrossCarryOn(_ require: Require) async throws {

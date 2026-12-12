@@ -20,6 +20,13 @@ enum NativeTaskTools {
     }
 
     static let placeKey = "asked_for_in"
+
+    static func objective(inRequest request: String) -> String? {
+        guard let data = request.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let objective = object["objective"] as? String else { return nil }
+        let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
     static let inReply = "reply"
     static let asDocument = "document"
     static let whereWritingGoes = "A written piece, such as a guide, plan, report or essay, goes to a document with worker_type document, unless the person asks for it in your reply, here or in chat. Then write it in your reply in full, at whatever length they asked for, and start nothing for it: once it's written in your reply, there is nothing left to start."

@@ -25,6 +25,10 @@ enum Shot {
             SpokenAskShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if DocumentAskShot.views.contains(view) {
+            DocumentAskShot.render(view: view, to: path, appearance: appearance)
+            return
+        }
         if SourcesOnceShot.views.contains(view) {
             SourcesOnceShot.render(view: view, to: path, appearance: appearance)
             return
