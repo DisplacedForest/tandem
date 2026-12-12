@@ -252,6 +252,11 @@ enum NativeToolEvalReplyStates {
         case searchID:
             return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(searchID + "-1", NativeWebTools.searchToolName, ["query": .string(searchQuery)]),
                                                  NativeToolEvalCases.say(searchReply)])
+        case keptLookupID:
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.call(caseID + "-1", keptLookupTool, [:]),
+                                                 NativeToolEvalCases.say(firstWords), NativeToolEvalCases.say("The records show " + keptLookupValue + " mm of rain.")])
+        case keptAskedID, keptMovedOnID, keptWorkID:
+            return NativeToolEvalScript(rounds: [NativeToolEvalCases.say(firstWords), NativeToolEvalCases.say(lostReply)])
         default:
             return nil
         }
