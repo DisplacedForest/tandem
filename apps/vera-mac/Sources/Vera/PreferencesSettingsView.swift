@@ -60,7 +60,7 @@ struct PreferencesSettingsView: View {
             .onChange(of: store.preferencesRevision) { reload(preferences) }
             .onChange(of: focusRequest) { addFocused = true }
         } else {
-            Label("Local storage is unavailable, so preferences cannot be edited.", systemImage: "exclamationmark.triangle")
+            Label { Text("Local storage is unavailable, so preferences cannot be edited.") } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
                 .font(.system(size: 12)).foregroundStyle(.orange)
         }
     }

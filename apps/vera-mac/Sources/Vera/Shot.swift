@@ -1027,10 +1027,10 @@ struct NativeSettingsShotView: View {
                         .background(Theme.surfaceHover).clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 if variant.hasSuffix("error") {
-                    Label("Authentication failed. Check the API key, save it, then retry.", systemImage: "lock.trianglebadge.exclamationmark")
+                    Label { Text("Authentication failed. Check the API key, save it, then retry.") } icon: { InterfaceIconView(icon: .locked, size: InterfaceIconSize.small) }
                         .font(.system(size: 12)).foregroundStyle(.red)
                 } else {
-                    Label("Loaded 3 model identifiers.", systemImage: "checkmark.circle.fill")
+                    Label { Text("Loaded 3 model identifiers.") } icon: { InterfaceIconView(icon: .done, size: InterfaceIconSize.small) }
                         .font(.system(size: 12)).foregroundStyle(.green)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -1042,7 +1042,7 @@ struct NativeSettingsShotView: View {
                 .background(Theme.bg).clipShape(RoundedRectangle(cornerRadius: 8))
                 ForEach(["qwen3-30b-a3b", "qwen3-coder-30b", "qwen3-vl-8b"], id: \.self) { model in
                     HStack {
-                        Image(systemName: model == "qwen3-30b-a3b" ? "checkmark.circle.fill" : "circle")
+                        InterfaceIconView(icon: model == "qwen3-30b-a3b" ? .radioOn : .radioOff, size: InterfaceIconSize.regular)
                         Text(model).font(.system(.body, design: .monospaced))
                         Spacer()
                     }
@@ -1127,7 +1127,15 @@ struct OnboardingShotView: View {
 
     private func step(_ number: String, _ title: String, done: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle.fill")
+            if done {
+                InterfaceIconView(icon: .done, size: InterfaceIconSize.mark)
+            } else {
+                Text(number)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.surface)
+                    .frame(width: InterfaceIconSize.mark, height: InterfaceIconSize.mark)
+                    .background(Circle().fill(Theme.textSecondary))
+            }
             Text(title)
         }
         .font(.system(size: 11, weight: .medium))
@@ -1171,8 +1179,11 @@ struct UpdateShotView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack { Text("App").foregroundStyle(Theme.textSecondary); Spacer(); Text("0.1.0") }
                 HStack { Text(AboutSettingsCopy.server).foregroundStyle(Theme.textSecondary); Spacer(); Text("0.2.0") }
-                Label("App and server minor versions differ. Update the older side when convenient.",
-                      systemImage: "exclamationmark.triangle")
+                Label {
+                    Text("App and server minor versions differ. Update the older side when convenient.")
+                } icon: {
+                    InterfaceIconView(icon: .warning, size: InterfaceIconSize.mark)
+                }
                     .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
             }
             .font(.system(size: 13))

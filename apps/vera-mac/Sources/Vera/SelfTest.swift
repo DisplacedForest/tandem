@@ -587,6 +587,7 @@ enum SelfTest {
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
         do { try SidebarSearchSelftest.run() } catch { print("SELFTEST ERROR: sidebar search \(error)"); exit(1) }
+        do { try SettingsIconsSelftest.run() } catch { print("SELFTEST ERROR: settings icons \(error)"); exit(1) }
         do { try SourcesShownOnceSelftest.run() } catch { print("SELFTEST ERROR: sources shown once \(error)"); exit(1) }
         do { try ReplyWorkSelftest.run() } catch { print("SELFTEST ERROR: reply work line \(error)"); exit(1) }
         do { try await NativeMemoryRelevanceSelftest.run() } catch { print("SELFTEST ERROR: memory relevance \(error)"); exit(1) }

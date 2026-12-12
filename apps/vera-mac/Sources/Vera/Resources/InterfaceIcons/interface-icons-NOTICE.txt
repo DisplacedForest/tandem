@@ -81,6 +81,11 @@ src/components/Icon/svg/RadioSelected.tsx as interface-radio-on.svg
 src/components/Icon/svg/EmptyCircle.tsx as interface-radio-off.svg
 src/components/Icon/svg/PauseSm.tsx as interface-pause-mark.svg
 src/components/Icon/svg/Check.tsx as interface-tick.svg
+src/components/Icon/svg/Lock.tsx as interface-locked.svg
+src/components/Icon/svg/GlobeOffRealTimeSearch.tsx as interface-offline.svg
+src/components/Icon/svg/User.tsx as interface-person.svg
+src/components/Icon/svg/Cube.tsx as interface-model.svg
+src/components/Icon/svg/ArrowRotateCw.tsx as interface-refresh.svg
 
 MIT License
 

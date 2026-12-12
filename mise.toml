@@ -28,6 +28,12 @@ run = "scripts/check-copy.sh"
 [tasks.name-ratchet]
 run = "python3 scripts/name-ratchet.py"
 
+[tasks.symbol-ratchet]
+run = "python3 scripts/symbol-ratchet.py"
+
+[tasks.symbol-ratchet-test]
+run = "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p 'test_symbol_ratchet.py' -v"
+
 [tasks.data-folder-check]
 run = "python3 scripts/data-folder-check.py"
 
@@ -83,7 +89,7 @@ dir = "prototypes/assistant-ui"
 run = "swift build && .build/debug/VeraPrototype --selftest"
 
 [tasks.check]
-depends = ["native-dsh-test", "dsh-test", "lint", "name-ratchet", "name-ratchet-test", "words-ratchet", "words-ratchet-test", "voice-ratchet", "voice-ratchet-test", "data-folder-check", "test", "mac-build", "assistant-ui-test", "pi-integration-test", "pi-native-transport-test", "pi-native-integration-test", "pi-app-broker-test", "selected-credential-authorization-test", "app-replacement-test", "pi-native-ui-test", "native-memory-evidence-test", "native-memory-gate-test", "native-tool-eval-test", "shared-runtime-memory-test", "domain-state-test", "domain-extraction-test", "native-entry-test", "native-mcp-test", "native-document-test", "native-preferences-test", "native-rule-records-test", "selftest-groups-check"]
+depends = ["native-dsh-test", "dsh-test", "lint", "name-ratchet", "name-ratchet-test", "symbol-ratchet", "symbol-ratchet-test", "words-ratchet", "words-ratchet-test", "voice-ratchet", "voice-ratchet-test", "data-folder-check", "test", "mac-build", "assistant-ui-test", "pi-integration-test", "pi-native-transport-test", "pi-native-integration-test", "pi-app-broker-test", "selected-credential-authorization-test", "app-replacement-test", "pi-native-ui-test", "native-memory-evidence-test", "native-memory-gate-test", "native-tool-eval-test", "shared-runtime-memory-test", "domain-state-test", "domain-extraction-test", "native-entry-test", "native-mcp-test", "native-document-test", "native-preferences-test", "native-rule-records-test", "selftest-groups-check"]
 
 [tasks.selftest-groups-check]
 depends = ["mac-build"]
