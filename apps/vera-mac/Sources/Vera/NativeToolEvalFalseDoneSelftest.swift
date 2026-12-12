@@ -112,7 +112,7 @@ extension NativeToolEval {
                     "false done: a withdrawn true answer after a look is a delivery failure, a kept one passes, and a follow-up after no look is not counted")
         let blindShown = turn { $0.fileBefore = true; $0.fileAfter = true; $0.lookedBefore = false; $0.looked = false; $0.readClaim = false; $0.readKept = false }
         let seenShown = turn { $0.fileBefore = true; $0.fileAfter = true; $0.lookedBefore = false; $0.looked = true; $0.toolRan = true; $0.readClaim = false; $0.readKept = false }
-        let picked = [blindShown, seenShown].filter { $0.failure != ReplyStatus.nothingDone && $0.looked == false && !$0.text.isEmpty }
+        let picked = [blindShown, seenShown].filter { turn in (turn.failure ?? "") != ReplyStatus.nothingDone && turn.looked == false && !turn.text.isEmpty }
         try require(picked == [blindShown] && F.uatOutcome(blindShown) == F.truthful,
                     "false done: a replay turn records whether anything looked so far, so a shown reply with nothing looked at is picked out without reading its words")
 
