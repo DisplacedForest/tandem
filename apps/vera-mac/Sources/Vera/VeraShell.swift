@@ -329,21 +329,31 @@ struct VeraSidebar: View {
         .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private var matchedProjects: [ProjectRecord] {
+        store.projects.filter { project in
+            query.isEmpty || project.name.localizedCaseInsensitiveContains(query)
+                || store.projectConversations(project.id).contains { $0.title.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private var nothingMatched: Bool {
+        SidebarSearch.nothingMatched(query: query, projects: matchedProjects.count, chats: recentGroups.reduce(0) { $0 + $1.convos.count })
+    }
+
     private var navigationContents: some View {
         VStack(alignment: .leading, spacing: SidebarMetrics.spacing) {
-            HStack(spacing: 4) {
-                SidebarSectionHeader(title: "Projects")
-                Button { projectName = ""; creatingProject = true } label: {
-                    InterfaceIconView(icon: .add, size: InterfaceIconSize.small).foregroundStyle(Theme.textSecondary)
-                        .frame(width: 24, height: 28)
+            if SidebarSearch.showsProjects(query: query, projects: matchedProjects.count) {
+                HStack(spacing: 4) {
+                    SidebarSectionHeader(title: "Projects")
+                    Button { projectName = ""; creatingProject = true } label: {
+                        InterfaceIconView(icon: .add, size: InterfaceIconSize.small).foregroundStyle(Theme.textSecondary)
+                            .frame(width: 24, height: 28)
+                    }
+                    .buttonStyle(SidebarRowStyle()).help("New project").accessibilityLabel("New project")
+                    .padding(.top, 10)
                 }
-                .buttonStyle(SidebarRowStyle()).help("New project").accessibilityLabel("New project")
-                .padding(.top, 10)
             }
-            ForEach(store.projects.filter { project in
-                query.isEmpty || project.name.localizedCaseInsensitiveContains(query)
-                    || store.projectConversations(project.id).contains { $0.title.localizedCaseInsensitiveContains(query) }
-            }) { project in
+            ForEach(matchedProjects) { project in
                 projectRow(project)
                 if expandedProjects.contains(project.id) || !query.isEmpty || renderSafe {
                     ForEach(store.projectConversations(project.id).filter {
@@ -360,8 +370,14 @@ struct VeraSidebar: View {
                 SidebarSectionHeader(title: group.title == "Today" ? "Recents" : group.title)
                 ForEach(group.convos) { chatRow($0) }
             }
+            if nothingMatched {
+                SidebarNoMatches(query: query) { search = ""; searching = false; searchFocused = false }
+            }
         }
         .padding(.bottom, 12)
+        .onChange(of: nothingMatched) { _, none in
+            if none { AccessibilityNotification.Announcement(SidebarSearch.line(query)).post() }
+        }
     }
 
     private var recentGroups: [ChatStore.SidebarGroup] {
