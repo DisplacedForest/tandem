@@ -457,7 +457,7 @@ enum SavedRunShot {
         var shot = ShotView(store: store, section: request.view == chat ? .chat : request.view == scheduled ? .scheduled : .vera, companionPanel: panel,
                             height: size.height, transcript: saved.messages, width: size.width)
         shot.summaryOpen = request.summaryOpen
-        shot.workColumn = request.view == chat && ConversationPresence.showsWorkPanel(
+        shot.workColumn = request.view == chat && store.shownWorkDocument == nil && store.openWorkDocument == nil && ConversationPresence.showsWorkPanel(
             references: store.nativeTaskReferences, conversationID: store.selectedID,
             wide: size.width >= OngoingWorkMetrics.minimumWindowWidth, canvasOpen: false)
         let content = AnyView(shot
