@@ -13,7 +13,7 @@ RULES = [
      {"AppLocations.swift", "AppLocationsSelftest.swift"},
      "looks up applicationSupportDirectory"),
     ("home", r"homeDirectoryForCurrentUser|NSHomeDirectory",
-     {"AppLocations.swift", "AppLocationsSelftest.swift", "EngineManager.swift", "NativeCompanionLive.swift",
+     {"AppLocations.swift", "AppLocationsSelftest.swift", "NativeCompanionLive.swift",
       "NativePiModelBroker.swift", "NativePiPresentation.swift"},
      "looks up the home folder"),
     ("standard", r"\bUserDefaults\s*\.\s*standard\b|\bUserDefaults\s*\??\s*=\s*\.\s*standard\b",

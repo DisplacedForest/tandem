@@ -1074,7 +1074,6 @@ struct NativeCompanionRun {
         ]
         if !origin.unattended { lines.insert(NativeCompanionWorker.askWithTheToolRule, at: 2) }
         lines.append("When you used web results, cite them with the bracket numbers shown on the results, like [1], right after the sentence they support. Do not list web addresses at the end; the app adds the list of sources.")
-        if let preferences = NativePreferencePrompt.section(environment.preferences()) { lines.append(preferences) }
         if let rules { lines.append(rules) }
         if let kept = NativeAskedRequest.kept(assignment: dot.assignment, refusals: dot.refusals) { lines.append(kept) }
         if let searchNote = context.searchNote { lines.append(searchNote) }
@@ -1084,6 +1083,7 @@ struct NativeCompanionRun {
         if origin.unattended {
             lines.append("This run was started by a schedule or by Tandem itself, so it is read-only. You can look things up but cannot change anything. If the assignment needs a change, do the rest and say plainly what you left undone.")
         }
+        if let preferences = NativePreferencePrompt.section(environment.preferences()) { lines.append(preferences) }
         if finishing {
             lines.append(stoppedOnRepairs
                 ? "A step you kept sending could not be run, so this work stops here. Write in the first person and say plainly what you finished and what you could not do."

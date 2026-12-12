@@ -58,6 +58,9 @@ struct NativeCompanionPromiseCheck: Sendable {
     var startsWork = true
     var settle: @Sendable (String?) async -> Void = { _ in }
     var kept: @Sendable () async -> String? = { nil }
+    var earlier: [String] = []
+
+    var workNote: String { NativeCompanionClaim.workCarryOn(earlier) }
 
     func unchanged(_ rule: NativeActionClass?, kept: String?) -> String {
         NativeCompanionClaim.unchanged(rule, choice: rule.flatMap { choices[$0] }, kept: kept)
@@ -73,7 +76,7 @@ struct NativeCompanionPromiseCheck: Sendable {
         if let kept {
             return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown
         }
-        guard let claimed = try await asked(NativeCompanionClaim.messages(said: assignment, reply: reply)).flatMap(NativeCompanionClaim.parse) else { return .unknown }
+        guard let claimed = try await asked(NativeCompanionClaim.messages(said: assignment, reply: reply, earlier: earlier)).flatMap(NativeCompanionClaim.parse) else { return .unknown }
         switch claimed.kind {
         case .outcome: return .finished
         case .promise: return .promise

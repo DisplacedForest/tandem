@@ -263,6 +263,11 @@ enum NativeTaskDelivery {
 
     static func workTitle(_ reference: NativeTaskReference, snapshot: NativeTaskSnapshot?) -> String {
         if let title = reference.request.title { return title }
+        if reference.createRequest.workerType == "document", let snapshot {
+            if let written = snapshot.result?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !written.isEmpty { return written }
+            if let name = snapshot.checkpoint.name { return name }
+            if snapshot.checkpoint.named == true { return "Document" }
+        }
         let kept = reference.createRequest.workerType == "companion"
             && (snapshot?.result?.keep == true || snapshot?.result?.shape == NativeCompanionShape.document)
         return (kept ? snapshot?.result.flatMap { firstHeading($0.report) } : nil)

@@ -53,7 +53,11 @@ extension ChatStore {
     }
 
     func settledMessages(_ conversation: Conversation) -> [Message] {
-        NativeTurnHistoryMessage.snapshot(conversation.messages, current: Message(role: .user, text: "")).dropLast().map(\.message)
+        let local = repository as? LocalChatRepository
+        let beside = (try? local?.database.read { db in
+            try LocalChatRepository.withoutOpenRunProgress(conversation.messages, in: conversation.id, db: db)
+        }) ?? conversation.messages
+        return NativeTurnHistoryMessage.snapshot(beside, current: Message(role: .user, text: "")).dropLast().map(\.message)
     }
 
     func compactFromComposer(_ text: String) -> Bool {

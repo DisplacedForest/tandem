@@ -48,24 +48,20 @@ struct NativeChatBudget: Equatable, Sendable {
     static let imageBytes = 4_096
     static let defaultCompactRoomDivisor = 2
     static let defaultCompactMostTokens = 24_000
-    static let defaultCompactHeadroomTokens = 6_000
     static let compactRoomDivisorSetting = "VERA_COMPACT_ROOM_DIVISOR"
     static let compactMostTokensSetting = "VERA_COMPACT_MOST_TOKENS"
-    static let compactHeadroomTokensSetting = "VERA_COMPACT_HEADROOM_TOKENS"
     static let compactRoomDivisor = configured(compactRoomDivisorSetting, defaultCompactRoomDivisor, ProcessInfo.processInfo.environment)
     static let compactMostTokens = configured(compactMostTokensSetting, defaultCompactMostTokens, ProcessInfo.processInfo.environment)
-    static let compactHeadroomTokens = configured(compactHeadroomTokensSetting, defaultCompactHeadroomTokens, ProcessInfo.processInfo.environment)
 
     static func configured(_ name: String, _ fallback: Int, _ environment: [String: String]) -> Int {
         guard let raw = environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines), let value = Int(raw), value > 0 else { return fallback }
         return value
     }
 
-    static func compactDefault(room: Int, fixed: Int = 0, divisor: Int = compactRoomDivisor, most: Int = compactMostTokens,
-                               headroom: Int = compactHeadroomTokens) -> Int {
-        let share = min(most, room / NativeResourcePolicy.charactersPerToken / divisor)
-        let floor = fixed > 0 ? fixed / NativeResourcePolicy.charactersPerToken + headroom : 0
-        return max(1, share, floor)
+    static func compactDefault(room: Int, fixed: Int = 0, divisor: Int = compactRoomDivisor, most: Int = compactMostTokens) -> Int {
+        let held = min(max(0, fixed), max(0, room))
+        let share = min(most, (max(0, room) - held) / NativeResourcePolicy.charactersPerToken / divisor)
+        return max(1, held / NativeResourcePolicy.charactersPerToken + share)
     }
 
     let windowTokens: Int?

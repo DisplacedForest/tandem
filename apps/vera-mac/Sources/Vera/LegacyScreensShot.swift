@@ -18,7 +18,6 @@ enum LegacyScreensShot {
             seed["native_chat"] = ["onboardingState": "inProgress", "onboardingStep": step]
         }
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { seed }, writeConfiguration: { _ in })
-        let engine = EngineManager(configURL: directory.appendingPathComponent("config.json"))
         let updates = UpdateChecker()
         let companion = CompanionCoordinator(store: store, config: config)
         let presence = TandemLogoPresence(store: store)
@@ -31,13 +30,13 @@ enum LegacyScreensShot {
             content = AnyView(MoreMenuFixture())
         case "settings-tabs-no-server", "settings-tabs-with-server":
             size = NSSize(width: 1120, height: 120)
-            content = AnyView(SettingsTabsFixture(serverConnected: view == "settings-tabs-with-server"))
+            content = AnyView(SettingsTabsFixture())
         default:
             size = NSSize(width: 660, height: 660)
             content = AnyView(OnboardingSheet())
         }
         let root = content
-            .environmentObject(store).environmentObject(config).environmentObject(engine)
+            .environmentObject(store).environmentObject(config)
             .environmentObject(updates).environmentObject(companion).environmentObject(presence)
             .environment(\.colorScheme, scheme)
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -82,16 +81,14 @@ private struct MoreMenuFixture: View {
 }
 
 private struct SettingsTabsFixture: View {
-    let serverConnected: Bool
-
     var body: some View {
         HStack(spacing: 18) {
-            ForEach(SettingsTab.visible(serverConnected: serverConnected)) { tab in
+            ForEach(SettingsTab.allCases) { tab in
                 VStack(spacing: 4) {
                     Image(systemName: tab.symbol).font(.system(size: 16))
                     Text(tab.title).font(.system(size: 11))
                 }
-                .foregroundStyle(tab == SettingsTab.resolved(.connection, serverConnected: serverConnected) ? Theme.accent : Theme.textSecondary)
+                .foregroundStyle(tab == .connection ? Theme.accent : Theme.textSecondary)
             }
         }
         .padding(.vertical, 12).padding(.horizontal, 16)

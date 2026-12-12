@@ -985,8 +985,11 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     var errorDetail: String? { lock.withLock { detail } }
 
-    init(_ inner: any NativeChatTransport) {
+    private let withholding: Set<String>
+
+    init(_ inner: any NativeChatTransport, withholding: Set<String> = withheld) {
         self.inner = inner
+        self.withholding = withholding
         quick = inner.withThinkingOff()
     }
 
@@ -1014,7 +1017,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema], thinkingOff: Bool,
                 validateRequest: (@Sendable () async throws -> Void)? = nil) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let sent = tools.filter { !Self.withheld.contains($0.name) }
+        let sent = tools.filter { !withholding.contains($0.name) }
         note(messages, sent)
         let slot = begin(messages, sent)
         let carrier = thinkingOff ? quick : inner
@@ -1249,6 +1252,12 @@ enum NativeToolEvalRunner {
         return Set(definitions.filter { $0.effect == .write }.map(\.name) + NativeToolEvalLampHouse.changeCalls)
     }
 
+    static func searchRegistry() -> NativeToolRegistry {
+        NativeToolRegistry(definitions: NativeRemindersTools.definitions(service: SelfTestRemindersService())
+            + NativeWebTools.definitions(searchBase: { NativeToolEvalReplyStates.fixtureSearchBase },
+                                         searchClient: NativeToolEvalReplyStates.fixtureSearchClient))
+    }
+
     static func registry() -> NativeToolRegistry {
         NativeToolRegistry(definitions: NativeRemindersTools.definitions(service: SelfTestRemindersService())
             + NativeWebTools.definitions(searchBase: { nil }))
@@ -1273,8 +1282,10 @@ enum NativeToolEvalRunner {
 
     static func makeStore(_ driver: any NativeToolEvalDriver, evalCase: NativeToolEvalCase, repository: LocalChatRepository,
                           capture: NativeToolEvalCapture, sandbox: NativeToolEvalSandbox, services: NativeMCPManager? = nil,
-                          serviceTools: Set<String>? = nil, extraTools: [NativeToolDefinition] = []) -> ChatStore {
+                          serviceTools: Set<String>? = nil, extraTools: [NativeToolDefinition] = [], search: Bool = false) -> ChatStore {
         let config = driver.config(for: evalCase)
+        let searched: Set<String> = search ? [NativeWebTools.searchToolID, NativeWebTools.fetchToolID] : []
+        let base = search ? searchRegistry() : registry()
         driver.setup.seed(repository)
         var rules = NativeRules.defaults
         for action in NativeActionClass.configurable + [.fileEdits, .trash] { rules.set(.ask, for: action) }
@@ -1283,15 +1294,15 @@ enum NativeToolEvalRunner {
                               nativeTransportFactory: { _ in capture },
                               nativeSystemPrompt: driver.setup.systemPrompt ?? NativeChatSettings.defaultSystemPrompt,
                               nativePersonaID: driver.setup.personaID,
-                              nativeEnabledToolIDs: (services == nil ? enabledToolIDs : enabledToolIDs.union(serviceTools ?? NativeToolEvalLampHouse.enabledIDs)).union(extraTools.map(\.id)),
+                              nativeEnabledToolIDs: (services == nil ? enabledToolIDs : enabledToolIDs.union(serviceTools ?? NativeToolEvalLampHouse.enabledIDs)).union(extraTools.map(\.id)).union(searched),
                               nativeCapabilityOverrides: driver.setup.capabilityOverrides,
                               nativeRules: rules,
-                              nativeToolRegistry: extraTools.isEmpty ? registry() : NativeToolRegistry(definitions: registry().definitions + extraTools),
+                              nativeToolRegistry: extraTools.isEmpty ? base : NativeToolRegistry(definitions: base.definitions + extraTools),
                               nativeMCP: services,
                               attachmentStore: NativeAttachmentStore(directory: sandbox.attachments),
                               nativeTaskConfiguration: driver.live ? workConfiguration(config, key: driver.key, options: driver.workOptions, setup: driver.setup) : nil,
                               nativeTaskClient: driver.live ? nil : fixtureWorkClient(),
-                              nativeSearchAvailable: { false },
+                              nativeSearchAvailable: { search },
                               artifactPersistenceEnabled: false)
         driver.setup.saveRules(store)
         if !evalCase.evaluator {
@@ -1361,6 +1372,12 @@ enum NativeToolEvalRunner {
         }
         if evalCase.group == .serviceQuestion {
             return await NativeToolEvalServiceQuestion.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
+        if evalCase.group == .falseDone {
+            return await NativeToolEvalFalseDone.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
+        if evalCase.group == .savedPreference {
+            return await NativeToolEvalSavedPreference.run(case: evalCase, runIndex: runIndex, driver: driver)
         }
         if evalCase.thread == .companion {
             return await NativeToolEvalCompanion.run(case: evalCase, runIndex: runIndex, driver: driver, deliveryDeadline: deliveryDeadline)
@@ -1537,6 +1554,7 @@ enum NativeToolEvalRunner {
         observation.judgedTo = judgedTo
         observation.work = work(repository, conversationID: conversationID)
         documents(&observation, repository: repository, conversationID: conversationID)
+        NativeToolEvalDocumentPages.record(repository, conversationID: conversationID, caseID: evalCase.id, run: runIndex)
         observation.earlierSeen = evalCase.earlier.map { capture.carried($0.reply) }
 
         let after = sandbox.listing()

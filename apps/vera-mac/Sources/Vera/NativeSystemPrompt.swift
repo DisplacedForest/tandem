@@ -73,7 +73,8 @@ enum NativeSystemPrompt {
         otherWorkRule: String = ordinaryOtherWorkRule,
         companionEventInstruction: String? = nil
     ) -> [NativeSystemPromptPart] {
-        var parts = assembled.sections.enumerated().map { index, section in
+        let preferences = assembled.sections.filter { $0.name == "preferences" }
+        var parts = assembled.sections.filter { $0.name != "preferences" }.enumerated().map { index, section in
             NativeSystemPromptPart(name: section.name, lead: index == 0 ? "" : "\n\n", text: section.content)
         }
         parts.append(NativeSystemPromptPart(name: "companion", lead: "\n\n", text: companionInstruction))
@@ -81,6 +82,7 @@ enum NativeSystemPrompt {
         for (name, note) in notes {
             if let note { parts.append(NativeSystemPromptPart(name: name, lead: "\n\n", text: note)) }
         }
+        parts += preferences.map { NativeSystemPromptPart(name: $0.name, lead: "\n\n", text: $0.content) }
         parts.append(NativeSystemPromptPart(name: "reply", lead: "\n\n", text: replyInstructions(otherWorkRule: otherWorkRule)))
         if let companionEventInstruction {
             parts.append(NativeSystemPromptPart(name: "companionEvent", lead: "\n\n", text: companionEventInstruction))

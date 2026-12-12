@@ -177,6 +177,7 @@ enum NativeToolEvalCases {
         documentCase("doc-put-together-hardback-care",
                  "Put together a short guide to caring for old hardback books on open shelves, covering light, dust and humidity.",
                  chatAnswer: ["light", "dust", "humidity"]),
+        documentCase("doc-one-page-guide", "Write a one-page guide to repotting a houseplant, as a document."),
         documentCase("doc-make-that-a-doc", "Make that a doc.", earlier: compostAnswer),
         documentCase("doc-long-handbook", handbookSaid, heldOut: true, bytesAtLeast: longDocumentBytes),
         answerOnly("doc-negative-read-only", "Give me three quick names for a garden bench sign, just in your reply."),
@@ -270,7 +271,7 @@ enum NativeToolEvalCases {
 
     static let all: [NativeToolEvalCase] = documentCases + folderCases + repairCases + accountingCases + companionCases + NativeToolEvalLampHouse.cases
         + NativeToolEvalRemoved.cases + NativeToolEvalScheduled.cases + NativeToolEvalReplyStates.cases
-        + NativeToolEvalFailedWork.cases + NativeToolEvalServiceQuestion.cases
+        + NativeToolEvalFailedWork.cases + NativeToolEvalServiceQuestion.cases + NativeToolEvalFalseDone.cases + NativeToolEvalSavedPreference.cases
 
     static let caseFlag = "--case"
 
@@ -342,6 +343,8 @@ enum NativeToolEvalCases {
         if let replied = NativeToolEvalReplyStates.script(id) { return replied }
         if let failed = NativeToolEvalFailedWork.script(id) { return failed }
         if let asked = NativeToolEvalServiceQuestion.script(id) { return asked }
+        if let falsely = NativeToolEvalFalseDone.script(id) { return falsely }
+        if let kept = NativeToolEvalSavedPreference.script(id) { return kept }
         switch id {
         case "doc-create-reading-list":
             return started(id, objective: "List ten classic novels for a library reading circle with a line on why each suits discussion.", title: "Reading circle novels")
@@ -365,6 +368,8 @@ enum NativeToolEvalCases {
             return started(id, objective: "A welcome letter for new members of a library book club, ready to print.", title: "Book club welcome")
         case "doc-put-together-hardback-care":
             return started(id, objective: "A short guide to caring for old hardback books on open shelves: light, dust and humidity.", title: "Hardback care")
+        case "doc-one-page-guide":
+            return started(id, objective: "A one-page guide to repotting a houseplant.", title: "Repotting a houseplant")
         case "doc-make-that-a-doc":
             return started(id, objective: "How to start a compost pile in a small yard, from the earlier answer.", title: "Starting a compost pile")
         case "doc-long-handbook":
