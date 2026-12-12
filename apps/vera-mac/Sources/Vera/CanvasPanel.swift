@@ -31,6 +31,7 @@ struct CanvasPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
         .onChange(of: artifact?.id) { _, _ in mode = .preview; copies.clear() }
+        .onChange(of: store.selectedID) { _, _ in copies.clear() }
         .onDisappear { copies.clear() }
     }
 
