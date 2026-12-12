@@ -11,6 +11,14 @@ enum NativeTaskTools {
         arguments["worker_type"] == .string("document") && arguments[placeKey] == .string(inReply)
     }
 
+    static func createsDocument(_ arguments: [String: NativeJSONValue]) -> Bool {
+        arguments["worker_type"] == .string("document") && arguments[placeKey] == .string(asDocument)
+    }
+
+    static func startsDocument(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue]) -> Bool {
+        definition.id == toolID && definition.name == toolName && createsDocument(arguments)
+    }
+
     static let placeKey = "asked_for_in"
     static let inReply = "reply"
     static let asDocument = "document"
@@ -52,6 +60,7 @@ enum NativeTaskTools {
                            general: (@Sendable (_ assignment: String) async throws -> NativeResearchTaskRequest)? = nil,
                            refusals: (@Sendable () async throws -> NativeCarriedRefusals)? = nil,
                            onItsOwn: (@Sendable () async -> Bool)? = nil,
+                           documents: (@Sendable () -> (outcome: NativeSpokenAskOutcome, why: NativeRuleWhy?))? = nil,
                            didSave: @escaping @Sendable (NativeTaskReference) async -> Void) -> NativeToolDefinition {
         let ledger = NativeTaskCallLedger()
         let budget = Duration.seconds(10)
@@ -135,6 +144,11 @@ enum NativeTaskTools {
                 }
                 if writtenInReply(arguments) {
                     return .object(["message": .string(writeItHere), "started": .bool(false)])
+                }
+                if createsDocument(arguments), let documents {
+                    let decided = documents()
+                    try NativeRuleResolver.gate(live: decided.outcome.decision, planned: decided.outcome.decision, action: .documents,
+                                                approved: NativeToolCallContext.confirmed ?? false, why: decided.why)
                 }
                 var request: NativeResearchTaskRequest
                 if workerType == generalWorkerType, let general {
@@ -222,6 +236,11 @@ enum NativeTaskTools {
             return .object(["message": .string(notStartedInTime), "started": .bool(false)])
         }
         built.summary = summary
+        if let documents {
+            built.confirmationFor = { arguments in
+                createsDocument(arguments) && documents().outcome.decision == .ask
+            }
+        }
         built.check = { arguments in
             guard case .string(let kind)? = arguments["worker_type"], case .string(let objective)? = arguments["objective"] else { return nil }
             if kind == generalWorkerType {

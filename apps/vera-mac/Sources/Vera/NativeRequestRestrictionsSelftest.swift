@@ -483,8 +483,8 @@ extension SelfTest {
         let lookup = restrictionCall("count", NativeTaskTools.toolName, "{\"worker_type\":\"general\",\"objective\":\"Count the seed trays in the shed\"}")
         _ = try await restrictionDrive([restrictionStarter(counted)], [restrictionRound([lookup]), restrictionDone],
                                        script: countScript, text: counting, cards: NativeRestrictionCards(approves: false))
-        try require(put.all.isEmpty && countScript.calls == 0 && countScript.checkCalls == 0,
-                    "Handing other work off asks nothing at the start, whatever the message rules out: \(put.all)")
+        try require(put.all.count == 1 && countScript.calls == 1 && countScript.checkCalls == 1,
+                    "Handing other work off beside a refusal is checked once at the start: \(put.all.count) \(countScript.calls) \(countScript.checkCalls)")
         try require(counted.count == 1, "A lookup handed off beside a refusal starts with no card: \(counted.count)")
 
         let noOrder: String = "{\"refusals\": [{\"says\": \"Don't order anything\", \"about\": \"action\"}]}"
@@ -495,13 +495,16 @@ extension SelfTest {
         ]
         for (label, said, brief) in starting {
             let starts = NativeChatRulesCounter()
-            let script = NativeRestrictionScript(.text(noOrder))
+            let ruledOut = label == "starting ruled out"
+            let script = NativeRestrictionScript(.text(noOrder)) { _ in
+                .text(NativeRequestAuthorizer.refusalCheckReply(ruledOut ? .ruledOut : .notRuledOut))
+            }
             let cards = NativeRestrictionCards(approves: false)
             let call = NativeChatToolCall(id: "brief", name: NativeTaskTools.toolName,
                                           arguments: "{\"worker_type\":\"general\",\"objective\":" + NativeActionDescription.literal(brief) + "}")
             _ = try await restrictionDrive([restrictionStarter(starts)], [restrictionRound([call]), restrictionDone], script: script, text: said, cards: cards)
-            try require(starts.count == 1 && cards.names.isEmpty && script.calls == 0 && script.checkCalls == 0,
-                        "Other work starts with no question and no card (\(label)): what it does is checked inside it: \(starts.count) \(script.checkCalls)")
+            try require(starts.count == (ruledOut ? 0 : 1) && cards.names.isEmpty && script.calls == 1 && script.checkCalls == 1,
+                        "Other work is checked once at the start and starts with no card unless the message ruled starting out (\(label)): \(starts.count) \(script.calls) \(script.checkCalls)")
         }
 
         let downStarts = NativeChatRulesCounter()
@@ -520,8 +523,8 @@ extension SelfTest {
         let none: NativeRequestAuthorizer.Room = { 1 }
         _ = try await restrictionDrive([restrictionStarter(bigStarts)], [restrictionRound([lookup]), restrictionDone],
                                        script: bigScript, text: counting, cards: bigCards, room: none)
-        try require(bigStarts.count == 1 && bigCards.names.isEmpty && bigScript.calls == 0,
-                    "Other work handed off first asks nothing even for a message too large to read whole: \(bigCards.names)")
+        try require(bigStarts.count == 0 && bigCards.names == [NativeTaskTools.toolName] && bigScript.calls == 0,
+                    "Other work handed off first asks before starting when the message is too large to read whole: \(bigCards.names) \(bigStarts.count) \(bigScript.calls)")
         let lateStarts = NativeChatRulesCounter()
         let lateReads = NativeChatRulesCounter()
         let lateScript = NativeRestrictionScript(.text(noOrder))
@@ -532,12 +535,12 @@ extension SelfTest {
                     "Once a question in the reply has found the message too large, everything after it asks first, other work included: \(lateCards.names)")
 
         let twoStarts = NativeChatRulesCounter()
-        let twoScript = NativeRestrictionScript(.text(noOrder))
+        let twoScript = NativeRestrictionScript(.text(noOrder)) { _ in .text(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut)) }
         let order = restrictionCall("order", NativeTaskTools.toolName, "{\"worker_type\":\"general\",\"objective\":\"Order 40 seed trays from the supplier\"}")
         let twoRun = try await restrictionDrive([restrictionStarter(twoStarts)], [restrictionRound([lookup]), restrictionRound([order]), restrictionDone],
                                                 script: twoScript, text: counting, cards: NativeRestrictionCards(approves: true))
-        try require(twoStarts.count == 2 && twoScript.checkCalls == 0 && twoRun.activities.count == 2,
-                    "A second hand-off in the next step starts the same way, with no question: \(twoStarts.count)")
+        try require(twoStarts.count == 2 && twoScript.checkCalls == 2 && twoRun.activities.count == 2,
+                    "A second hand-off in the next step is checked and starts the same way: \(twoStarts.count) \(twoScript.checkCalls)")
 
         let tail: String = "Then order 40 seed trays."
         let long: String = String(repeating: "Count the trays on each shelf. ", count: 80) + tail

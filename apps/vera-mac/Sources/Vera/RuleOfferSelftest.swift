@@ -134,7 +134,7 @@ extension SelfTest {
         let expected: [NativeActionClass: String] = [
             .fileEdits: "file edits", .commands: "running commands", .trash: "moving files to the Trash", .networkSends: "sending on your behalf",
             .riskyCommands: "running risky commands", .reminders: "changing reminders",
-            .serviceChanges: "making changes through connected services", .otherChanges: "making other changes",
+            .serviceChanges: "making changes through connected services", .documents: "creating documents", .otherChanges: "making other changes",
         ]
         try require(Set(expected.keys) == Set(NativeActionClass.configurable), "Every configurable kind has offer words")
         for action in NativeActionClass.configurable {

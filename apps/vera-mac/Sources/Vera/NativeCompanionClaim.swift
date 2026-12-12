@@ -8,6 +8,7 @@ enum NativeCompanionClaim {
     struct Verdict: Equatable, Sendable {
         let kind: Kind
         var rule: NativeActionClass? = nil
+        var place: Place? = nil
     }
 
     static let judgePrompt = """
@@ -29,7 +30,16 @@ enum NativeCompanionClaim {
         Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work or change. For \
         change, also give "rule" as one of \(NativeActionClass.configurable.map(\.rawValue).joined(separator: ", ")) when the reply \
         names that kind of action, for example {"kind": "change", "rule": "trash"}.
+        \(placeLine)
         """
+
+    static let placeKey = "asked_for_in"
+
+    static let placeLine = "For promise, also give \"asked_for_in\" as reply when the person asked for the piece in the reply, here or in chat, or as document when they asked for a document, for example {\"kind\": \"promise\", \"asked_for_in\": \"reply\"}. Leave it out when they didn't say where."
+
+    enum Place: String, Sendable {
+        case reply, document
+    }
 
     static let savedRule = "When a rule the app saved from the person's message is given as true, a reply that only reports that saved rule is an outcome, and any other claimed change to a rule, permission or setting is still a change."
 
@@ -168,8 +178,9 @@ enum NativeCompanionClaim {
     }
 
     static func parse(_ reply: String) -> Verdict? {
-        guard let object = object(reply, keys: ["kind", "rule"]), let raw = object["kind"] as? String, let kind = Kind(rawValue: raw) else { return nil }
-        return Verdict(kind: kind, rule: kind == .change ? rule(object["rule"]) : nil)
+        guard let object = object(reply, keys: ["kind", "rule", placeKey]), let raw = object["kind"] as? String, let kind = Kind(rawValue: raw) else { return nil }
+        let place: Place? = kind == .promise ? (object[placeKey] as? String).flatMap(Place.init(rawValue:)) : nil
+        return Verdict(kind: kind, rule: kind == .change ? rule(object["rule"]) : nil, place: place)
     }
 
     static let unchangedLead = "Nothing was changed."

@@ -916,6 +916,7 @@ struct NativeToolLoop: Sendable {
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
                     var startedForThem = false
+                    var clearedStarts: Set<String> = []
                     var changeRetried = false
                     var claimRetried = false
                     var workRetried = false
@@ -1042,6 +1043,7 @@ struct NativeToolLoop: Sendable {
                             }
                             if empty, companion { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
+                            var startPlace = NativeTaskTools.asDocument
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
                                 await release(content)
                                 if companion, !empty, !activities.isEmpty {
@@ -1076,8 +1078,9 @@ struct NativeToolLoop: Sendable {
                                 }
                                 try Task.checkCancellation()
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
-                                let verdict = try await promise.verdict(last.content, kept: kept)
+                                let (verdict, place) = try await promise.placed(last.content, kept: kept)
                                 try Task.checkCancellation()
+                                if place == .reply { startPlace = NativeTaskTools.inReply }
                                 let canStart = promise.startsWork && definitions.values.contains(where: { $0.id == NativeTaskTools.toolID })
                                     && round < Self.maximumRounds && !startedForThem
                                     && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1099,7 +1102,7 @@ struct NativeToolLoop: Sendable {
                                             } else {
                                                 let proposed = NativeProposedCall(start, arguments: ["worker_type": .string(NativeTaskTools.generalWorkerType),
                                                                                                      "objective": .string(promise.assignment),
-                                                                                                     NativeTaskTools.placeKey: .string(NativeTaskTools.asDocument)])
+                                                                                                     NativeTaskTools.placeKey: .string(startPlace)])
                                                 clear = (try? await NativeInferenceDeadline.run(seconds: seconds) { try await restrictionCheck.outcome(proposed, refusals: listed) }) == .allowed
                                             }
                                         }
@@ -1149,10 +1152,11 @@ struct NativeToolLoop: Sendable {
                                 startedForThem = true
                                 let arguments = (try? JSONSerialization.data(withJSONObject: ["worker_type": NativeTaskTools.generalWorkerType,
                                                                                                "objective": promise.assignment,
-                                                                                               NativeTaskTools.placeKey: NativeTaskTools.asDocument], options: [.sortedKeys]))
+                                                                                               NativeTaskTools.placeKey: startPlace], options: [.sortedKeys]))
                                     .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                                 content = ""
                                 let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)
+                                clearedStarts.insert(call.id)
                                 let definition = definitions[call.name]
                                 activities.append(NativeToolActivity(id: call.id, toolID: definition?.id ?? call.name, name: call.name,
                                                                      title: definition?.title ?? call.name, round: round, request: call.arguments,
@@ -1284,6 +1288,30 @@ struct NativeToolLoop: Sendable {
                                             refusalCard = true
                                         } else if NativeActionDescription.startsGeneralWork(definition, arguments) {
                                             refusalCard = false
+                                            var listed = refusals
+                                            if listed == nil {
+                                                listed = try? await restrictionCheck.within(NativeRestrictionCheck.handOffDeadline).refusals()
+                                                try Task.checkCancellation()
+                                                if let found = listed, found.source == .model { refusals = found }
+                                            }
+                                            if let said = listed, said.source == .model, !said.items.isEmpty, !clearedStarts.contains(call.id) {
+                                                try await checkAuthorization()
+                                                let outcome = try await restrictionCheck.outcome(NativeProposedCall(definition, arguments: arguments), refusals: said)
+                                                try await checkAuthorization()
+                                                switch outcome {
+                                                case .allowed:
+                                                    break
+                                                case .ruledOut:
+                                                    usesStart = false
+                                                    refused = true
+                                                    throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
+                                                case .unclear:
+                                                    refusalCard = true
+                                                case .unavailable:
+                                                    refusalsDown = true
+                                                    refusalCard = true
+                                                }
+                                            }
                                         } else if refusalsDown {
                                             refusalCard = true
                                         } else {

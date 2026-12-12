@@ -223,6 +223,7 @@ enum NativeDotContext {
         case .riskyCommands: return "risky commands"
         case .reminders: return "reminders"
         case .serviceChanges: return "connected service changes"
+        case .documents: return "documents"
         case .otherChanges: return "other changes"
         case .credentialEntry: return "credentials"
         case .payments: return "payments"

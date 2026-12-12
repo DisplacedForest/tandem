@@ -469,8 +469,9 @@ struct NativeRuleRecordStore: Sendable {
     }
 
     static let originalActions = ["file_edits", "commands", "trash", "network_sends", "sensitive"]
-    static let storedActions = ["file_edits", "commands", "trash", "network_sends", "risky_commands", "reminders", "service_changes", "other_changes",
-                                "credential_entry", "payments", "permanent_deletion"]
+    static let earlierActions = ["file_edits", "commands", "trash", "network_sends", "risky_commands", "reminders", "service_changes", "other_changes",
+                                 "credential_entry", "payments", "permanent_deletion"]
+    static let storedActions = earlierActions + ["documents"]
 
     static func tableSQL(name: String, actions: [String], cards: Bool = false, services: Bool = false) -> String {
         let list = actions.map { "'\($0)'" }.joined(separator: ", ")
@@ -535,9 +536,9 @@ struct NativeRuleRecordStore: Sendable {
     }
 
     static func migrateActions(_ db: Database) throws {
-        let kept = storedActions.map { "'\($0)'" }.joined(separator: ", ")
+        let kept = earlierActions.map { "'\($0)'" }.joined(separator: ", ")
         let dropped = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM native_rule_records WHERE action IS NOT NULL AND action NOT IN (\(kept))") ?? 0
-        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions))
+        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: earlierActions))
         try db.execute(sql: """
             INSERT INTO native_rule_records_next(\(originalColumns))
             SELECT \(originalColumns) FROM native_rule_records WHERE action IS NULL OR action IN (\(kept));
@@ -555,7 +556,7 @@ struct NativeRuleRecordStore: Sendable {
             """
 
     static func migrateCards(_ db: Database) throws {
-        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions, cards: true))
+        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: earlierActions, cards: true))
         try db.execute(sql: """
             INSERT INTO native_rule_records_next(\(originalColumns))
             SELECT \(originalColumns) FROM native_rule_records;
@@ -568,7 +569,7 @@ struct NativeRuleRecordStore: Sendable {
     static let serviceRulesMigration = "nativeServiceRulesV46"
 
     static func migrateServiceRules(_ db: Database) throws {
-        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions, cards: true, services: true))
+        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: earlierActions, cards: true, services: true))
         try db.execute(sql: """
             INSERT INTO native_rule_records_next(\(cardColumns))
             SELECT \(cardColumns) FROM native_rule_records;
@@ -588,6 +589,20 @@ struct NativeRuleRecordStore: Sendable {
 
     static func migrateToolNames(_ db: Database) throws {
         try db.execute(sql: "ALTER TABLE native_rule_records ADD COLUMN service_tool_name TEXT")
+    }
+
+    static let documentsMigration = "nativeRuleDocumentsV55"
+
+    static func migrateDocuments(_ db: Database) throws {
+        try db.execute(sql: tableSQL(name: "native_rule_records_next", actions: storedActions, cards: true, services: true))
+        try db.execute(sql: "ALTER TABLE native_rule_records_next ADD COLUMN service_tool_name TEXT")
+        try db.execute(sql: """
+            INSERT INTO native_rule_records_next(\(columns))
+            SELECT \(columns) FROM native_rule_records;
+            DROP TABLE native_rule_records;
+            ALTER TABLE native_rule_records_next RENAME TO native_rule_records;
+            """)
+        try db.execute(sql: cardIndexSQL)
     }
 
     static func migratePrefixes(_ db: Database) throws {
