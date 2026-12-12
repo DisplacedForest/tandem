@@ -2779,8 +2779,10 @@ final class ChatStore: ObservableObject {
                 let companionInstruction = companionProfileInstruction(for: turn)
                 let talkSection = talk?.section
                 let eventInstruction = turn.companionEvent?.instruction
+                let previousReply = NativeInterruptedHistory.note(turn.history, current: turn.userMessageID)
                 let composeSystem: @Sendable (String?, [String]) -> String = { rules, preferences in
                     var input = contextInput
+                    input.previousReply = previousReply
                     input.rules = rules
                     input.preferences = preferences
                     return NativeSystemPrompt.compose(

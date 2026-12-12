@@ -46,6 +46,7 @@ enum NativeInterruptedHistorySelftest {
         try kept()
         try left()
         try shapes()
+        try noted()
         try marker()
     }
 
@@ -114,6 +115,43 @@ enum NativeInterruptedHistorySelftest {
         try require(NativeInterruptedHistory.result(plain) == "{\"" + NativeInterruptedHistory.mark + "\":true}", "a saved result that isn't an object still carries the mark")
         let saidNothing = step("call-7", result: "{\"started\":false}", state: .succeeded)
         try require(NativeInterruptedHistory.result(saidNothing) == "{\"started\":false}", "a saved result is passed on exactly as saved, with no claim added")
+    }
+
+    static func noted() throws {
+        let asked = Message(role: .user, text: "Write the guide.")
+        let reply = stopped("Here is the guide. First,", [])
+        let next = Message(role: .user, text: "What did I just ask you?")
+        let history = NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: [reply.id])
+        try require(NativeInterruptedHistory.note(history, current: next.id) == NativeInterruptedHistory.stoppedNote,
+                    "the request after a stopped reply is told the previous reply was stopped before it finished")
+        var broke = reply
+        broke.failure = "The connection was lost."
+        let failed = NativeTurnHistoryMessage.snapshot([asked, broke], current: next, kept: [broke.id])
+        try require(NativeInterruptedHistory.note(failed, current: next.id) == NativeInterruptedHistory.failedNote, "and after a failed one, that it failed")
+        let answered = Message(role: .assistant, text: "You asked for the guide.")
+        let later = Message(role: .user, text: "Thanks.")
+        let moved = NativeTurnHistoryMessage.snapshot([asked, reply, next, answered], current: later, kept: [reply.id])
+        try require(NativeInterruptedHistory.note(moved, current: later.id) == nil && moved.contains { $0.interrupted == .stopped },
+                    "once a complete reply follows, the note is gone, while the kept exchange stays in history")
+        try require(NativeInterruptedHistory.note(NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: []), current: next.id) == nil
+                    && NativeInterruptedHistory.note(NativeTurnHistoryMessage.snapshot([asked, answered], current: later), current: later.id) == nil,
+                    "an unmarked or finished reply gets no note")
+        let sent = NativeChatHistoryBuilder.build(messages: history.map(\.message), systemPrompt: "Rules.")
+        try require(!sent.contains { $0.role != "system" && ($0.content.contains(NativeInterruptedHistory.stoppedNote) || $0.content.contains("stopped before")) },
+                    "the note is never part of the assistant's words or the conversation")
+        var input = NativeContextInput(persona: "", timestamp: Date(timeIntervalSince1970: 2_000_000_000), timeZone: TimeZone(secondsFromGMT: 0)!)
+        input.previousReply = NativeInterruptedHistory.stoppedNote
+        let withNote = NativeContextAssembler.assemble(input).sections.map(\.content).joined(separator: "\n\n")
+        input.previousReply = nil
+        let without = NativeContextAssembler.assemble(input).sections.map(\.content).joined(separator: "\n\n")
+        try require(withNote.contains(NativeInterruptedHistory.stoppedNote) && !without.contains("stopped before it finished"),
+                    "the note is in the instructions of that request and of no other")
+        for text in [NativeInterruptedHistory.stoppedNote, NativeInterruptedHistory.failedNote] {
+            try require(!text.contains("\u{2014}") && !text.contains(" I ") && !text.hasPrefix("I ") && !text.localizedCaseInsensitiveContains("vera"), "the note is plain and not in the first person")
+        }
+        let old = try JSONDecoder().decode(NativeTurnHistoryMessage.self, from: JSONSerialization.data(withJSONObject: [
+            "id": UUID().uuidString, "role": "assistant", "text": "Earlier.", "attachments": [Any](), "activities": [Any]()]))
+        try require(old.interrupted == nil, "history saved before this reads back with no mark")
     }
 
     static func marker() throws {

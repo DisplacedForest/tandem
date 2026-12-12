@@ -95,6 +95,7 @@ struct NativeContextInput: Sendable {
     var assistantProfile: String?
     var companionReach: NativeCompanionReach?
     var rules: String?
+    var previousReply: String? = nil
 
     init(
         persona: String, userScope: String = "", preferences: [String] = [], conversationInstructions: String = "", projectName: String? = nil,
@@ -225,6 +226,9 @@ enum NativeContextAssembler {
         }
         if let reach { sections.append(NativeContextSection(name: "reach", content: reach.section, truncated: false)) }
         add("unavailable", unavailableSection(input.unavailableNotes), cap: Caps.unavailable)
+        if let previous = input.previousReply?.trimmingCharacters(in: .whitespacesAndNewlines), !previous.isEmpty {
+            sections.append(NativeContextSection(name: "previous-reply", content: previous, truncated: false))
+        }
         for contract in NativePresentationContract.allCases where input.contracts.contains(contract) {
             add("format:\(contract.rawValue)", contract.contract.text, cap: Caps.contract)
         }

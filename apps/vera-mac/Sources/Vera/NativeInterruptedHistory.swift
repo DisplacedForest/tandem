@@ -6,8 +6,25 @@ enum NativeKeptExchange: String, Codable, Sendable {
     case calls
 }
 
+enum NativeInterruptedEnd: String, Codable, Sendable {
+    case stopped
+    case failed
+}
+
 enum NativeInterruptedHistory {
     static let mark = "may_have_happened"
+    static let stoppedNote = "The previous reply in this conversation was stopped before it finished."
+    static let failedNote = "The previous reply in this conversation failed before it finished."
+
+    static func end(_ message: Message) -> NativeInterruptedEnd {
+        ReplyStatus.stoppedByPerson(message.failure) ? .stopped : .failed
+    }
+
+    static func note(_ history: [NativeTurnHistoryMessage], current: UUID) -> String? {
+        guard let index = history.firstIndex(where: { $0.id == current }), index > 0,
+              history[index - 1].role == "assistant", let end = history[index - 1].interrupted else { return nil }
+        return end == .stopped ? stoppedNote : failedNote
+    }
 
     static func whole(_ request: String) -> Bool {
         guard let data = request.data(using: .utf8) else { return false }

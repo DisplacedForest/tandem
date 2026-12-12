@@ -18,6 +18,7 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
     var routeNote: MessageRouteNote?
     let activities: [NativeToolActivity]
     var ask: VeraAsk?
+    var interrupted: NativeInterruptedEnd?
 
     init(_ message: Message) {
         id = message.id
@@ -38,8 +39,11 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
                          kept: Set<UUID> = [], keeps: NativeKeptExchange = .text) -> [Self] {
         var history: [Message] = []
         var messages = messages.filter { $0.contentType != .runOrigin }
+        var ends: [UUID: NativeInterruptedEnd] = [:]
         for index in messages.indices where kept.contains(messages[index].id) {
-            if let shaped = NativeInterruptedHistory.shaped(messages[index], keeps: keeps) { messages[index] = shaped }
+            guard let shaped = NativeInterruptedHistory.shaped(messages[index], keeps: keeps) else { continue }
+            ends[shaped.id] = NativeInterruptedHistory.end(messages[index])
+            messages[index] = shaped
         }
         for (index, message) in messages.enumerated() where message.state == .complete {
             if message.role == .user {
@@ -57,7 +61,11 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
             }
             history.append(message)
         }
-        return (history + [current]).map(Self.init)
+        return (history + [current]).map { message in
+            var entry = Self(message)
+            entry.interrupted = ends[message.id]
+            return entry
+        }
     }
 }
 
