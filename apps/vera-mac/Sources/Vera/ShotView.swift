@@ -13,6 +13,7 @@ struct ShotView: View {
     var folderState: FolderAvailability = .usable
     var command: Bool = false
     var schedule: Bool = false
+    var summaryOpen: Bool = false
     var chrome: ShotChrome = .window
     var collapsedSidebar: Bool = false
     var fullScreenShot: Bool = false
@@ -38,17 +39,12 @@ struct ShotView: View {
     var transcript: [Message]? = nil
     var width: CGFloat = 1180
 
-    /// Which framing the shot renders: the main window, the Veins sheet over Pulse, or a Settings tab.
-    enum ShotChrome: Equatable { case window, veinsSheet, veinBrowse, veinImport, settings(SettingsTab) }
+    enum ShotChrome: Equatable { case window }
 
     var body: some View {
         Group {
             switch chrome {
             case .window: windowBody
-            case .veinsSheet: veinsSheetShot
-            case .veinBrowse: veinBrowseShot
-            case .veinImport: veinImportShot
-            case .settings(let tab): settingsShot(tab)
             }
         }
         .frame(width: width, height: height)
@@ -64,9 +60,7 @@ struct ShotView: View {
             shellChrome
             Group {
                 switch section {
-                case .pulse: pulse
                 case .memory: memory
-                case .agentic: agenticBoard
                 case .scheduled:
                     if let chat = store.shownScheduleChat {
                         VStack(spacing: 0) {
@@ -135,223 +129,6 @@ struct ShotView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
-    }
-
-    private var veinsSheetShot: some View {
-        ZStack {
-            windowBodyForPulse.opacity(0.5)
-            Color.black.opacity(0.35)
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Text("Done").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent)
-                }
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
-                veinsBoard
-            }
-            .frame(width: 900, height: 600)
-            .background(Theme.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private var windowBodyForPulse: some View {
-        ShotView(store: store, section: .pulse)
-    }
-
-    private var veinBrowseShot: some View {
-        let entry = VeinEntry.browseMock()[0]
-        return ZStack {
-            windowBodyForPulse.opacity(0.5)
-            Color.black.opacity(0.35)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 16))
-                    Text("Add a vein").font(.system(size: 16, weight: .semibold))
-                    Spacer()
-                    Text("Done").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent)
-                }
-                .padding(16)
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                VStack(alignment: .leading, spacing: 12) {
-                    shotStartRow(icon: "wand.and.stars", title: "Build a new vein",
-                                 note: "Describe a watch in your own words and Tandem drafts it.", enabled: true)
-                    shotStartRow(icon: "square.and.arrow.down", title: "Import from file",
-                                 note: "Add a vein someone shared with you. It lands disabled for review.",
-                                 enabled: true)
-                    Text("AVAILABLE WITH AN INTEGRATION")
-                        .font(.system(size: 10, weight: .semibold)).tracking(0.6)
-                        .foregroundStyle(Theme.textSecondary).padding(.top, 6)
-                    shotUnexposedRow(entry)
-                }
-                .padding(16)
-                Spacer(minLength: 0)
-            }
-            .frame(width: 520, height: 460)
-            .background(Theme.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func shotStartRow(icon: String, title: String, note: String, enabled: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16)).frame(width: 24)
-                .foregroundStyle(enabled ? Theme.accent : Theme.textSecondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(enabled ? Theme.textPrimary : Theme.textSecondary)
-                Text(note).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-            }
-            Spacer(minLength: 0)
-            if enabled {
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
-    }
-
-    private func shotUnexposedRow(_ entry: VeinEntry) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHover)
-                .overlay(Image(systemName: entry.icon).font(.system(size: 14))
-                    .foregroundStyle(Theme.textSecondary))
-                .frame(width: 34, height: 34)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.label).font(.system(size: 13, weight: .semibold))
-                Text(entry.blurb).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let req = entry.requiresUnmet.first {
-                    HStack(spacing: 6) {
-                        Image(systemName: "link").font(.system(size: 10))
-                        Text("Available if you connect \(req.label)").font(.system(size: 11, weight: .medium))
-                        Text("Open Plugins").font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                    }
-                    .foregroundStyle(.orange).padding(.top, 2)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 1))
-    }
-
-    private var veinImportShot: some View {
-        ZStack {
-            windowBodyForPulse.opacity(0.5)
-            Color.black.opacity(0.35)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "square.and.arrow.down").font(.system(size: 16))
-                    Text("Review import").font(.system(size: 16, weight: .semibold))
-                    Spacer()
-                }
-                .padding(16)
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("River gauge").font(.system(size: 15, weight: .semibold))
-                        Text("watches the river level and speaks up past flood stage")
-                            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                    }
-                    shotImportField("SCHEDULE", "*/30 * * * *")
-                    shotImportField("PIPELINE", "http_fetch -> trip_band")
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("WARNINGS").font(.system(size: 10, weight: .semibold)).tracking(0.6)
-                            .foregroundStyle(Theme.textSecondary)
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle").font(.system(size: 11))
-                            Text("Needs Example Notes").font(.system(size: 12))
-                            Text("Open Plugins").font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
-                        }.foregroundStyle(.orange)
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle").font(.system(size: 11))
-                            Text("Unknown block moon_phase. It stays inert until the vera-api service has it.")
-                                .font(.system(size: 12))
-                        }.foregroundStyle(.orange)
-                    }
-                    Text("This vein was added disabled. Review its settings, then enable it when you're ready.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                }
-                .padding(16)
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                HStack {
-                    Spacer()
-                    Text("Done").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent)
-                }
-                .padding(12)
-                Spacer(minLength: 0)
-            }
-            .frame(width: 460, height: 470)
-            .background(Theme.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func shotImportField(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 10, weight: .semibold)).tracking(0.6)
-                .foregroundStyle(Theme.textSecondary)
-            Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.textSecondary)
-        }
-    }
-
-    private func settingsShot(_ tab: SettingsTab) -> some View {
-        ZStack {
-            Color.black.opacity(0.45)
-            VStack(spacing: 0) {
-                settingsTabBar(tab)
-                Divider().overlay(Theme.hairline)
-                pluginsBoard
-            }
-            .frame(width: 860, height: 640, alignment: .top)
-            .background(Theme.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func settingsTabBar(_ active: SettingsTab, serverConnected: Bool = true) -> some View {
-        let shown: [SettingsTab] = [.connection, .model, .services, .plugins, .identity, .about]
-        let tabs = shown.filter(SettingsTab.visible(serverConnected: serverConnected).contains)
-        return HStack(spacing: 22) {
-            ForEach(tabs) { tab in
-                VStack(spacing: 3) {
-                    Image(systemName: tab.symbol).font(.system(size: 16))
-                    Text(tab.title).font(.system(size: 11))
-                }
-                .foregroundStyle(tab == active ? Theme.accent : Theme.textSecondary)
-            }
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 10).background(Theme.surface)
-    }
-
-    /// Render-safe stand-in for a Toggle (ImageRenderer can't draw the live switch).
-    fileprivate struct StatePill: View {
-        let on: Bool
-        var body: some View {
-            Text(on ? "On" : "Off").font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(on ? Theme.accent : Theme.textSecondary)
-                .padding(.horizontal, 9).padding(.vertical, 3)
-                .background((on ? Theme.accent : Theme.textSecondary).opacity(0.16)).clipShape(Capsule())
-        }
     }
 
     // Demo messages for the chat screenshot — includes a Vera structured-question card.
@@ -559,8 +336,7 @@ struct ShotView: View {
 
     private var shellChrome: some View {
         HStack(spacing: 0) {
-            VeraSidebar(collapsed: .constant(collapsedSidebar), search: .constant(""),
-                        workflowEditor: WorkflowEditorStore(), onSelect: { _ in })
+            VeraSidebar(collapsed: .constant(collapsedSidebar), search: .constant(""), onSelect: { _ in })
                 .environmentObject(store)
                 .environment(\.renderSafe, true)
             Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, WindowStripMetrics.height)
@@ -587,6 +363,10 @@ struct ShotView: View {
                         onToolDecision: command || cardChat != nil ? { _, _ in } : nil, companionThread: store.isVeraThread(store.selectedID))
                     if let marker = shotMarker(for: message) {
                         TranscriptMarkerRow(marker: marker)
+                    }
+                    if let selected = store.selected, message.id == store.summaryAnchor(in: selected, visible: shotMessages),
+                       let checkpoint = store.chatCheckpoint(selected.id) {
+                        ChatSummaryMarkerRow(checkpoint: checkpoint, open: summaryOpen)
                     }
                 }
             }
@@ -626,31 +406,6 @@ struct ShotView: View {
             + ComposerMentionCatalog.builtIns(webAvailable: true, imageAvailable: true)
             + [ComposerMentionCatalog.plugin(name: "Home Assistant", serverID: "ha", connected: true, toolIDs: ["a", "b", "c"], allowedIDs: ["a", "b", "c"]),
                ComposerMentionCatalog.plugin(name: "Calendar", serverID: "cal", connected: false, toolIDs: [], allowedIDs: [])])
-    }
-
-    private var pulse: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Pulse").font(.system(size: 22, weight: .bold))
-                Text("\(store.feedCards.count)").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Theme.surface).clipShape(Capsule())
-                Spacer()
-                Text("today").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
-            }
-            .frame(maxWidth: pulseFeedWidth, alignment: .leading).frame(maxWidth: .infinity)
-            .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 8)
-            if !store.pulseVeins.isEmpty {
-                VeinChipRow(veins: store.pulseVeins, cards: store.pulseCards)
-                    .frame(maxWidth: pulseFeedWidth, alignment: .leading).frame(maxWidth: .infinity)
-                    .padding(.horizontal, 28).padding(.bottom, 8)
-            }
-            PulseGrid(cards: store.feedCards).padding(.horizontal, 28).padding(.vertical, 16)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
     }
 
     private var memory: some View {
@@ -702,228 +457,6 @@ struct ShotView: View {
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-    }
-
-    // Static Agentic board for screenshots — the organism map over the mock graph
-    // (render-safe: no live controls, animations off, pulses frozen mid-edge).
-    private var agenticBoard: some View {
-        let graph = AgenticGraph.mock()
-        let jobs = Dictionary(uniqueKeysWithValues: SchedulerJob.mock().map { ($0.id, $0) })
-        let pulses = [
-            CanvasPulse(id: "shot-rivergauge", flowID: "vein_rivergauge", surfaceID: "veins",
-                        startedAt: Date().addingTimeInterval(-CanvasPulse.duration / 2)),
-        ]
-        return VStack(spacing: 0) {
-            HStack {
-                Text("Agentic").font(.system(size: 22, weight: .bold))
-                InfoTip(text: "Everything Tandem runs automatically, as one living system.", size: 13)
-                Text("\(graph.flows.count) flows").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(Theme.surface).clipShape(Capsule())
-                Spacer()
-            }
-            .padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 14)
-            let viewport = CGSize(width: 882, height: 666)
-            let laid = OrganismLayout(graph: graph, viewport: viewport).size
-            let scale = min(1, viewport.width / laid.width, viewport.height / laid.height)
-            OrganismMap(graph: graph, jobs: jobs, size: viewport, pulses: pulses, animated: false)
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
-                .clipped()
-                .overlay(Rectangle().fill(Theme.hairline).frame(height: 1), alignment: .top)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    // Static Veins board for screenshots — the vein catalog over mock entries
-    // (render-safe: StatePill instead of live Toggles).
-    private var veinsBoard: some View {
-        let entries = VeinEntry.mock()
-        return VStack(spacing: 0) {
-            HStack {
-                Text("Veins").font(.system(size: 22, weight: .bold))
-                InfoTip(text: "The ambient watches pinned above the Pulse feed.", size: 13)
-                Text("\(entries.filter(\.enabled).count)/6")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.surface).clipShape(Capsule())
-                Spacer()
-            }
-            .padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 8)
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 14, alignment: .top)],
-                      alignment: .leading, spacing: 14) {
-                ForEach(entries) { e in shotVeinCard(e) }
-            }
-            .padding(.horizontal, 28).padding(.vertical, 18)
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func shotVeinCard(_ e: VeinEntry) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                RoundedRectangle(cornerRadius: 9).fill(Theme.surfaceHover)
-                    .overlay(Image(systemName: e.icon)
-                        .font(.system(size: 17)).foregroundStyle(Theme.textPrimary))
-                    .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(e.label).font(.system(size: 15, weight: .semibold))
-                        InfoTip(text: e.blurb)
-                    }
-                    HStack(spacing: 5) {
-                        Circle().fill(e.enabled ? Color(red: 0.36, green: 0.78, blue: 0.5)
-                                                : Theme.textSecondary.opacity(0.5))
-                            .frame(width: 6, height: 6)
-                        Text(e.enabled ? "On" : "Off")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                if e.canEnable || e.enabled { StatePill(on: e.enabled) }
-            }
-            ForEach(e.requires.filter { !$0.met }, id: \.label) { req in
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 10))
-                    Text("Requires \(req.label): \(req.detail)").font(.system(size: 11, weight: .medium))
-                        .lineLimit(1).truncationMode(.tail)
-                }
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Color.orange.opacity(0.12)).clipShape(Capsule())
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                Text("Configure").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(Theme.surfaceHover).clipShape(Capsule())
-                if let job = e.jobs.first, e.enabled {
-                    Text(cronSummary(job.cron)).font(.system(size: 11))
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                Spacer()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 148)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-    }
-
-    // Static Plugins board for screenshots — the integration store over mock entries
-    // (render-safe: StatePill instead of live Toggles).
-    private var pluginsBoard: some View {
-        let entries = PluginEntry.mock()
-        return VStack(spacing: 0) {
-            HStack {
-                Text("Plugins").font(.system(size: 22, weight: .bold))
-                InfoTip(text: "What Tandem is connected to: each plugin unlocks capabilities across the app.", size: 13)
-                Text("\(entries.filter(\.enabled).count)/\(entries.count)")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.surface).clipShape(Capsule())
-                Spacer()
-            }
-            .padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 8)
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 14, alignment: .top)],
-                      alignment: .leading, spacing: 14) {
-                ForEach(entries) { e in shotPluginCard(e) }
-            }
-            .padding(.horizontal, 28).padding(.vertical, 18)
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-    }
-
-    private func shotPluginCard(_ e: PluginEntry) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                PluginLogo(id: e.id)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(e.displayName).font(.system(size: 15, weight: .semibold))
-                        InfoTip(text: e.unlocksLine)
-                    }
-                    HStack(spacing: 5) {
-                        Circle().fill(shotStatusColor(e)).frame(width: 6, height: 6)
-                        Text(shotStatusText(e)).font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                if e.configured { StatePill(on: e.enabled) }
-            }
-            if let pairing = e.pairing, pairing.active {
-                HStack(spacing: 6) {
-                    Image(systemName: "link").font(.system(size: 10))
-                    Text("Paired: \(pairing.label)").font(.system(size: 11, weight: .medium))
-                        .lineLimit(1).truncationMode(.tail)
-                }
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Theme.accent.opacity(0.12)).clipShape(Capsule())
-            }
-            ForEach(e.features) { f in
-                HStack(spacing: 8) {
-                    Text(f.label).font(.system(size: 12, weight: .medium))
-                    Text("EXPERIMENTAL").font(.system(size: 8, weight: .bold)).tracking(0.5)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.15)).clipShape(Capsule())
-                    Spacer(minLength: 8)
-                    StatePill(on: f.enabled)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Theme.bg.opacity(0.5)).clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            Spacer(minLength: 0)
-            HStack {
-                Text(e.configured ? "Configure" : "Add")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(e.configured ? Theme.textPrimary : .white)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(e.configured ? Theme.surfaceHover : Theme.accent)
-                    .clipShape(Capsule())
-                Spacer()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 188)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
-    }
-
-    private func shotStatusColor(_ e: PluginEntry) -> Color {
-        switch e.status {
-        case "enabled": Color(red: 0.36, green: 0.78, blue: 0.5)
-        case "error": Color(red: 0.92, green: 0.42, blue: 0.38)
-        default: Theme.textSecondary
-        }
-    }
-
-    private func shotStatusText(_ e: PluginEntry) -> String {
-        switch e.status {
-        case "enabled": "Connected"
-        case "error": e.lastTestDetail.isEmpty ? "Error" : "Error: \(e.lastTestDetail)"
-        case "configured": "Off"
-        default: "Not connected"
-        }
     }
 
 }

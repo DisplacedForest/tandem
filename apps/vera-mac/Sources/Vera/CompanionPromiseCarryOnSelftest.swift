@@ -210,9 +210,10 @@ enum CompanionPromiseCarryOnFixture {
         let check = NativeCompanionPromiseCheck(assignment: research,
                                                 judge: NativeRequestAuthorizer.chat(transport: transport, model: "fixture"))
         let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), promise: check)
-        let final = try await NativeBoundedToolFixture.collect(loop, enabled: [])
-        try require(final.content == promise && mainCalls.value == 1 && judgeCount(transport) == 1,
-                    "Without the hand-off tool a promise stays as the model wrote it, with no extra turn: \(final.content)")
+        var withdrawn = false
+        do { _ = try await NativeBoundedToolFixture.collect(loop, enabled: []) } catch is NativeNothingDone { withdrawn = true }
+        try require(withdrawn && mainCalls.value == 2 && judgeCount(transport) == 2,
+                    "Without the hand-off tool a promise goes back to the model once, and a second promise ends with nothing done: \(mainCalls.value) \(judgeCount(transport))")
     }
 
     static func unreadableJudge(_ verdictText: String, _ label: String) async throws {
@@ -326,9 +327,9 @@ enum CompanionPromiseCarryOnFixture {
         guard let focused = harness.store.selectedID, focused != harness.threadID else {
             throw NativeTaskFixture.Failure.assertion("A focused chat opens")
         }
-        let answer = try await CompanionAskedWorkFixture.send(harness, research, conversationID: focused, typed: true)
-        try require(answer.text == promise && judgeCount(harness) == 1 && turns(harness).count == 1,
-                    "An ordinary chat gets one answer, as the model wrote it: \(answer.text)")
+        let (answer, _) = try await FalseDoneSelftest.settle(harness, research, focused)
+        try require(answer.text.isEmpty && answer.failure == ReplyStatus.nothingDone && judgeCount(harness) == 2 && turns(harness).count == 2,
+                    "In an ordinary chat a promise with nothing run goes back to the model once, then ends with nothing done: \(answer.text)")
         try require(try harness.repository.taskReferences(conversationID: nil).isEmpty,
                     "An ordinary chat never has work started on the person's behalf")
     }

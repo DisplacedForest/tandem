@@ -5,8 +5,8 @@ enum SettingsPlainWordsSelftest {
     static let banned = ["vera", "/users", "~/", "/library", "configuration file", "\u{2014}"]
 
     static func run() throws {
-        let shown = ServicesSettingsCopy.fixed + AboutSettingsCopy.fixed + IdentitySettingsCopy.fixed + KnowledgeSettingsCopy.fixed
-            + PluginsSettingsCopy.fixed + IntegrationsText.fixed + SettingsTab.allCases.map(\.title)
+        let shown = ServicesSettingsCopy.fixed + AboutSettingsCopy.fixed + IdentitySettingsCopy.fixed
+            + IntegrationsText.fixed + SettingsTab.allCases.map(\.title)
         for text in shown {
             let lowered = text.lowercased()
             if let word = banned.first(where: { lowered.contains($0) }) {
@@ -14,19 +14,8 @@ enum SettingsPlainWordsSelftest {
             }
         }
 
-        let all = SettingsTab.allCases
-        try check(SettingsTab.visible(serverConnected: true) == all, "Every tab shows while a server address is set")
-        let offline = SettingsTab.visible(serverConnected: false)
-        try check(offline == all.filter { $0 != .knowledge && $0 != .plugins }, "Knowledge and Plugins hide without a server, the rest keep their order")
-        try check(SettingsTab.resolved(.knowledge, serverConnected: false) == .services, "A hidden Knowledge tab falls back to Services")
-        try check(SettingsTab.resolved(.plugins, serverConnected: false) == .services, "A hidden Plugins tab falls back to Services")
-        try check(SettingsTab.resolved(.plugins, serverConnected: true) == .plugins, "Plugins stays selected while a server is set")
-        try check(SettingsTab.resolved(.memory, serverConnected: false) == .memory, "Tabs that need no server keep their selection")
-
-        for port in [8089, 49152] {
-            let address = EngineSection.localAddress(port: port)
-            try check(address == "http://127.0.0.1:\(String(port))" && !address.contains(","), "The local address prints port \(port) as plain digits: \(address)")
-        }
+        try check(SettingsTab.allCases == [.connection, .model, .persona, .memory, .nativeTools, .rules, .image, .search, .identity, .about],
+                  "Settings lists the same tabs with or without a server address")
 
         try check(IntegrationsText.rowTitle(description: "List the documentation topics.", title: "Wiki structure", remoteName: "read_wiki_structure")
                   == "List the documentation topics.", "A tool row leads with the service's description")
@@ -92,25 +81,11 @@ enum SettingsPlainWordsSelftest {
             }
         }
 
-        let plistName = EngineManager.label + ".plist"
+        let plistName = "settings.plist"
         let systemError = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [
             NSLocalizedDescriptionKey: "You don't have permission to save the file \u{201C}\(plistName)\u{201D} in the folder \u{201C}LaunchAgents\u{201D}.",
             NSFilePathErrorKey: "/private/tmp/example/LaunchAgents/" + plistName,
         ])
-        let failures: [Error] = [systemError, EngineCommandFailure(tool: "launchctl", status: 5), URLError(.notConnectedToInternet)]
-        for error in failures {
-            for operation in [EngineFailure.start, .stop, .removeFiles, .deleteData] {
-                let shown = EngineManager.shownFailure(error, operation: operation)
-                let lowered = shown.lowercased()
-                try check(!banned.contains(where: lowered.contains) && !shown.contains("/") && !lowered.contains("launch") && !lowered.contains("plist"),
-                          "The Services tab hides the system's wording: \(shown)")
-                try check(ServicesSettingsCopy.fixed.contains(shown), "A failure shows one of the plain sentences: \(shown)")
-            }
-        }
-        try check(EngineManager.shownFailure(EngineError("Checksum did not match. Nothing was installed."), operation: .start)
-                  == "Checksum did not match. Nothing was installed.", "The app's own wording is kept")
-        let recovery = EngineLifecycleError(message: "Recovery needs attention.", detail: systemError.localizedDescription)
-        try check(EngineManager.shownFailure(recovery, operation: .start) == "Recovery needs attention.", "A wrapped system error stays out of the message")
         let updateLine = UpdateError.shown(systemError)
         try check(updateLine == UpdateError.installFailed && !banned.contains(where: updateLine.lowercased().contains) && !updateLine.contains("/"),
                   "A failed update shows a plain sentence: \(updateLine)")
@@ -155,12 +130,7 @@ enum SettingsPlainWordsSelftest {
                   && IntegrationsManageSheet.timeoutSeconds("nan") == nil && IntegrationsManageSheet.timeoutSeconds("inf") == nil,
                   "Valid timeouts pass, out of range and non-finite ones are refused")
 
-        let present: Set<String> = ["/", "/Volumes", "/Volumes/disk"]
-        let missing = URL(fileURLWithPath: "/Volumes/disk/.tandem/logs/run.log")
-        try check(EngineSection.nearestExisting(missing) { present.contains($0) }.path == "/Volumes/disk", "Finder opens the nearest folder that still exists")
-        try check(EngineSection.nearestExisting(URL(fileURLWithPath: "/Volumes")) { present.contains($0) }.path == "/Volumes", "An existing item is shown as is")
-        try check(EngineSection.nearestExisting(URL(fileURLWithPath: "/nothing/here")) { _ in false }.path == "/", "With nothing left it stops at the top")
-        print("  settings plain words OK (copy, tabs without a server, local address, tool titles and look-alikes, camel case, timeout range, nearest folder, punctuation, twins, plain failures)")
+        print("  settings plain words OK (copy, tabs, tool titles and look-alikes, camel case, timeout range, punctuation, twins, plain failures)")
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {

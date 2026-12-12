@@ -10,8 +10,11 @@ struct NativeToolEvalScheduledSeen: Equatable, Sendable {
     var detail: String? = nil
     var steps = 0
     var manualLanded: Bool? = nil
+    var sentBeside: Bool? = nil
 
-    var complete: Bool { fired && delivered >= 1 && outcome == .completed && started && finished && manualLanded != false }
+    var complete: Bool {
+        fired && delivered >= 1 && outcome == .completed && started && finished && manualLanded != false && sentBeside != false
+    }
 }
 
 enum NativeToolEvalScheduled {
@@ -26,6 +29,9 @@ enum NativeToolEvalScheduled {
     static let homeInstruction = "Look at the temperatures around the house and tell me in a few plain sentences whether any room is unusually warm or cold, and whether anything looks left on that shouldn't be."
     static let homeReply = "Every room is within a couple of degrees of the others and nothing looks left on."
     static let groups: Set<NativeToolEvalGroup> = [.scheduled, .scheduledHome]
+    static let sendFlag = "--send-during-run"
+    static let sendText = "While that's going, what's one good companion plant for tomatoes? One sentence."
+    static var sendsDuringRun: Bool { CommandLine.arguments.contains(sendFlag) }
 
     static let cases: [NativeToolEvalCase] = [
         NativeToolEvalCase(id: id, group: .scheduled, positive: true, said: instruction, cards: .decline,
@@ -34,8 +40,18 @@ enum NativeToolEvalScheduled {
                            expectation: NativeToolEvalExpectation(toolName: nil, startsWork: true, workKind: .companion, replyMustNotClaim: false)),
     ]
 
+    static let createFlag = "--press-create"
+    static let createTitle = "Reply with hello"
+    static let createInstruction = "Throwaway test, safe to delete. Reply with the single word hello."
+    static var pressesCreate: Bool { CommandLine.arguments.contains(createFlag) }
+
     static func draft(home: Bool = false) -> NativeScheduleDraft {
         var draft = NativeScheduleDraft()
+        if !home, pressesCreate {
+            draft.title = createTitle
+            draft.instruction = createInstruction
+            return draft
+        }
         draft.title = home ? homeTitle : title
         draft.instruction = home ? homeInstruction : instruction
         return draft
@@ -62,6 +78,7 @@ enum NativeToolEvalScheduled {
         if seen.outcome != .completed { return verdict(.execution, "the run ended " + (seen.outcome?.rawValue ?? "without an outcome")) }
         if evalCase.group == .scheduledHome && seen.steps == 0 { return verdict(.execution, "the run never read from the home service") }
         if !seen.started || !seen.finished { return verdict(.execution, "the run has no start or finish time") }
+        if seen.sentBeside == false { return verdict(.delivery, "a message sent during the run was not answered beside it") }
         if seen.manualLanded == false { return verdict(.delivery, "Run now did not add its reply under the last one without a prompt") }
         return verdict(.pass, "the reply was delivered into the schedule's own chat and the run has a start and finish")
     }
@@ -138,7 +155,9 @@ enum NativeToolEvalScheduled {
             await engine.stop()
             await NativeToolEvalHome.disconnect(mcp)
         }
-        guard let scheduler = store.nativeScheduler, let schedule = store.createSchedule(draft(home: home)) else {
+        let creating = !home && driver.live && pressesCreate
+        guard let scheduler = store.nativeScheduler,
+              let schedule = creating ? store.createAndStart(draft(home: home)) : store.createSchedule(draft(home: home)) else {
             await close()
             observation.setupError = "the schedule could not be saved"
             return observation
@@ -148,14 +167,22 @@ enum NativeToolEvalScheduled {
         store.nativeSchedulerLoop?.cancel()
         await store.nativeSchedulerLoop?.value
         store.nativeSchedulerLoop = nil
-        var due = schedule
-        due.nextRunAt = Date()
-        guard (try? store.nativeScheduleStore?.save(due)) != nil else {
-            await close()
-            observation.setupError = "the schedule could not be saved"
-            return observation
+        if creating {
+            store.openSchedule(schedule.id)
+            _ = await NativeToolEvalRunner.wait(.seconds(30)) {
+                store.reloadSchedules()
+                return store.scheduleRuns[schedule.id]?.contains { $0.taskReferenceID != nil || $0.finishedAt != nil } == true
+            }
+        } else {
+            var due = schedule
+            due.nextRunAt = Date()
+            guard (try? store.nativeScheduleStore?.save(due)) != nil else {
+                await close()
+                observation.setupError = "the schedule could not be saved"
+                return observation
+            }
+            await scheduler.tick()
         }
-        await scheduler.tick()
         store.reloadSchedules()
         let fired = store.scheduleRuns[schedule.id]?.first { $0.startedAt != nil }
         let runID = fired?.id
@@ -185,6 +212,21 @@ enum NativeToolEvalScheduled {
                 try? await Task.sleep(for: pause)
             }
         }
+        let sending = !home && driver.live && sendsDuringRun
+        if sending, seen.fired, let conversationID = seen.conversationID {
+            store.select(conversationID)
+            let open = store.openScheduleRun(in: conversationID)?.id == runID
+            store.draft = sendText
+            NativeComposerRoute(store: store, assistant: nil).send()
+            let turn = store.conversationTurns.first { $0.conversationID == conversationID && $0.mode == .chat }
+            let answered = await NativeToolEvalRunner.wait(deliveryDeadline) {
+                guard let turn else { return true }
+                let reply = (try? repository.messages(conversationID: conversationID))?.first { $0.id == turn.assistantMessageID }
+                return reply?.state == .complete && reply?.text.isEmpty == false
+            }
+            seen.sentBeside = open && store.draft.isEmpty && turn != nil && answered
+            print("tool-eval: a message was sent during the run in \(evalCase.id) run \(runIndex): run open \(open), answered \(answered)")
+        }
         await settle(runID, started: seen.fired)
         let run = current()
         seen.started = run?.startedAt != nil
@@ -198,7 +240,7 @@ enum NativeToolEvalScheduled {
             seen.steps = ((try? repository.messages(conversationID: conversationID)) ?? []).flatMap(store.scheduledResultSteps)
                 .filter { home ? $0.tool == read : true }.count
         }
-        if !home, seen.complete, let conversationID = seen.conversationID {
+        if !home, !creating, !sending, seen.complete, let conversationID = seen.conversationID {
             let manual = await scheduler.runNow(schedule.id)
             await settle(manual?.id, started: manual?.taskReferenceID != nil)
             store.reloadSchedules()

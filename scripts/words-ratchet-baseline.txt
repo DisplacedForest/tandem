@@ -13,8 +13,6 @@
 12 apps/vera-mac/Sources/Vera/CompanionWorkWaitingSelftest.swift
 1 apps/vera-mac/Sources/Vera/ComposerMentions.swift
 2 apps/vera-mac/Sources/Vera/ComposerMentionsSelftest.swift
-24 apps/vera-mac/Sources/Vera/EngineLifecycle.swift
-6 apps/vera-mac/Sources/Vera/EngineManager.swift
 2 apps/vera-mac/Sources/Vera/IntegrationsShotFixture.swift
 1 apps/vera-mac/Sources/Vera/IntegrationsView.swift
 4 apps/vera-mac/Sources/Vera/MessageActionsSelftest.swift
@@ -86,7 +84,7 @@
 2 apps/vera-mac/Sources/Vera/NativeTaskDisplay.swift
 39 apps/vera-mac/Sources/Vera/NativeTaskDisplayFixture.swift
 1 apps/vera-mac/Sources/Vera/NativeTaskDisplaySelfTest.swift
-78 apps/vera-mac/Sources/Vera/NativeTaskEngineSelftest.swift
+77 apps/vera-mac/Sources/Vera/NativeTaskEngineSelftest.swift
 1 apps/vera-mac/Sources/Vera/NativeTaskEvents.swift
 33 apps/vera-mac/Sources/Vera/NativeTaskEventsSelfTest.swift
 7 apps/vera-mac/Sources/Vera/NativeTaskFixture.swift
@@ -108,13 +106,12 @@
 8 apps/vera-mac/Sources/Vera/RuleRowsSelftest.swift
 4 apps/vera-mac/Sources/Vera/RulesAdvancedSelftest.swift
 21 apps/vera-mac/Sources/Vera/SavedWording.swift
+3 apps/vera-mac/Sources/Vera/ScheduleEditor.swift
 2 apps/vera-mac/Sources/Vera/ScheduledEmptyState.swift
 1 apps/vera-mac/Sources/Vera/ScheduledRunPrompt.swift
-3 apps/vera-mac/Sources/Vera/ScheduleEditor.swift
 3 apps/vera-mac/Sources/Vera/ScheduledSidebar.swift
-23 apps/vera-mac/Sources/Vera/SelfTest.swift
-5 apps/vera-mac/Sources/Vera/SettingsView.swift
-3 apps/vera-mac/Sources/Vera/Shot.swift
+13 apps/vera-mac/Sources/Vera/SelfTest.swift
+1 apps/vera-mac/Sources/Vera/Shot.swift
 2 apps/vera-mac/Sources/Vera/StoppedStepSelftest.swift
 1 apps/vera-mac/Sources/Vera/StoreArtifacts.swift
 2 apps/vera-mac/Sources/Vera/StoreCompanionWorker.swift

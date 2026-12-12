@@ -6,6 +6,7 @@ MAC_APP_SOURCES = os.path.join(REPO_ROOT, "apps", "vera-mac", "Sources")
 LISTENER_TERMS = ("NWListener", "CFSocketCreate", "GCDAsyncSocket", "HTTPServer")
 
 LISTENER_ALLOWLIST = {
+    "apps/vera-mac/Sources/Vera/ChatRequestLimitsSelftest.swift": ("NWListener",),
     "apps/vera-mac/Sources/Vera/NativePiPresentationSelftest.swift": ("NWListener",),
     "apps/vera-mac/Sources/Vera/NativeTaskRequestLimitsSelftest.swift": ("NWListener",),
     "apps/vera-mac/Sources/Vera/OwnSettingsSelftest.swift": ("NWListener",),

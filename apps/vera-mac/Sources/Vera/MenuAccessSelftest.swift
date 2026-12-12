@@ -41,7 +41,7 @@ enum MenuAccessSelftest {
                   "a sidebar chat's options can be pressed without hovering")
         try check(buttons(SidebarChatEntry(convo: chat, selected: true), store: store, config: config) >= 1,
                   "the sidebar chat itself can still be pressed beside its options")
-        let sidebar = VeraSidebar(collapsed: .constant(false), search: .constant(""), workflowEditor: WorkflowEditorStore(), onSelect: { _ in })
+        let sidebar = VeraSidebar(collapsed: .constant(false), search: .constant(""), onSelect: { _ in })
         try check(menuButtons(sidebar.environmentObject(UpdateChecker()), store: store, config: config) >= 1,
                   "the sidebar's More destinations menu can be pressed")
         try check(menuButtons(SidebarChatEntry(convo: chat, selected: false, hovering: true), store: store, config: config) == 1,

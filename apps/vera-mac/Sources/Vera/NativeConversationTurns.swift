@@ -82,6 +82,7 @@ struct NativeConversationTurn: Codable, Sendable, Identifiable {
     var dotContext: String?
     var companionEvent: NativeCompanionEvent?
     var preferenceEligible: Bool?
+    var stoppedByPerson: Bool?
 
     static func processBirth(_ pid: Int32) -> String? {
         var info = kinfo_proc()
@@ -137,6 +138,7 @@ protocol NativeConversationTurnRepository: Sendable {
     func markTurnDispatch(_ id: UUID, attempt: UUID, activity: NativeToolActivity) throws
     func checkpointTurn(_ turn: NativeConversationTurn, message: Message, ordinal: Int) throws
     func finishTurn(_ id: UUID, attempt: UUID?, state: NativeConversationTurn.State, message: Message, ordinal: Int) throws
+    func stopTurn(_ id: UUID, attempt: UUID?, message: Message, ordinal: Int) throws -> [UUID]
     func completeTurn(_ id: UUID, attempt: UUID?, state: NativeConversationTurn.State, message: Message, ordinal: Int, updatedAt: Date) throws
     func releaseTurn(_ id: UUID, attempt: UUID) throws
     func retryTurn(_ id: UUID, profile: String) throws
@@ -145,6 +147,11 @@ protocol NativeConversationTurnRepository: Sendable {
 extension NativeConversationTurnRepository {
     func acceptCompanionTurn(_ turn: NativeConversationTurn, conversation: Conversation, reply: Message) throws -> Bool {
         throw NativeToolError.failed("This conversation cannot start yet.")
+    }
+
+    func stopTurn(_ id: UUID, attempt: UUID?, message: Message, ordinal: Int) throws -> [UUID] {
+        try finishTurn(id, attempt: attempt, state: .stopped, message: message, ordinal: ordinal)
+        return []
     }
 
     func turnCurrency(_ id: UUID, attempt: UUID) -> NativeTurnCurrency {
@@ -204,6 +211,20 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                 turn.assistantMessageID.uuidString, turn.mode.rawValue, turn.state.rawValue,
                 turn.attempt?.uuidString, turn.ownerPID, turn.createdAt.timeIntervalSince1970,
                 String(decoding: try JSONEncoder().encode(turn), as: UTF8.self)])
+    }
+
+    static func openRunReferences(_ conversationID: String, db: Database) throws -> Set<String> {
+        guard try db.tableExists("native_schedule_runs") else { return [] }
+        return Set(try String.fetchAll(db, sql: """
+            SELECT task_reference_id FROM native_schedule_runs
+            WHERE conversation_id = ? AND finished_at IS NULL AND task_reference_id IS NOT NULL
+            """, arguments: [conversationID]).map { $0.lowercased() })
+    }
+
+    static func withoutOpenRunProgress(_ messages: [Message], in conversationID: String, db: Database) throws -> [Message] {
+        let open = try openRunReferences(conversationID, db: db)
+        guard !open.isEmpty else { return messages }
+        return messages.filter { $0.contentType != .deliveredLine || !open.contains($0.delivery?.referenceID.lowercased() ?? "") }
     }
 
     static func readTurn(_ id: UUID, db: Database) throws -> NativeConversationTurn? {
@@ -341,7 +362,8 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                 let currentRows = try Row.fetchAll(db, sql: "SELECT * FROM messages WHERE id=?",
                                                   arguments: [turn.userMessageID.uuidString])
                 guard let user = Self.decodeMessages(currentRows).first else { throw CancellationError() }
-                turn.history = NativeTurnHistoryMessage.snapshot(Self.decodeMessages(rows), current: user)
+                let earlierMessages = try Self.withoutOpenRunProgress(Self.decodeMessages(rows), in: turn.conversationID, db: db)
+                turn.history = NativeTurnHistoryMessage.snapshot(earlierMessages, current: user)
             }
             turn.state = .running
             turn.attempt = attempt
@@ -397,6 +419,32 @@ extension LocalChatRepository: NativeConversationTurnRepository {
         }
     }
 
+    func stopTurn(_ id: UUID, attempt: UUID?, message: Message, ordinal: Int) throws -> [UUID] {
+        try database.write { db in
+            guard var turn = try Self.readTurn(id, db: db), turn.state == .pending || turn.state == .running,
+                  (attempt == nil ? turn.state == .pending : turn.attempt == attempt) else { throw CancellationError() }
+            turn.state = .stopped
+            turn.stoppedByPerson = true
+            try Self.saveMessage(message, conversationID: turn.conversationID, ordinal: ordinal, db: db)
+            try Self.writeTurn(turn, db: db)
+            var asked: [UUID] = []
+            for row in try Row.fetchAll(db, sql: """
+                SELECT id, reference_json FROM native_task_outbox WHERE conversation_id = ? AND reference_json IS NOT NULL
+                """, arguments: [turn.conversationID]) {
+                let bytes: Data = row["reference_json"]
+                var reference = try JSONDecoder().decode(NativeTaskReference.self, from: bytes)
+                guard reference.origin.assistantMessageID == turn.assistantMessageID, reference.origin.onItsOwn != true,
+                      !reference.cancelRequested, reference.deliveryState != .rejected,
+                      reference.snapshot?.state.isTerminal != true else { continue }
+                reference.cancelRequested = true
+                try db.execute(sql: "UPDATE native_task_outbox SET reference_json = ? WHERE id = ?",
+                               arguments: [try nativeTaskEncoded(reference), reference.id.uuidString])
+                asked.append(reference.id)
+            }
+            return asked
+        }
+    }
+
     func completeTurn(_ id: UUID, attempt: UUID?, state: NativeConversationTurn.State, message: Message, ordinal: Int, updatedAt: Date) throws {
         try database.write { db in
             guard var turn = try Self.readTurn(id, db: db), turn.state == .pending || turn.state == .running,
@@ -438,6 +486,7 @@ extension LocalChatRepository: NativeConversationTurnRepository {
             turn.state = .pending
             turn.attempt = nil
             turn.ownerPID = nil
+            turn.stoppedByPerson = nil
             try Self.writeTurn(turn, db: db)
             try db.execute(sql: "UPDATE messages SET state='streaming', failure=NULL WHERE id=?",
                            arguments: [turn.assistantMessageID.uuidString])
@@ -448,6 +497,7 @@ extension LocalChatRepository: NativeConversationTurnRepository {
 enum NativeTurnSafety {
     static let replayableIDs: Set<String> = [NativeWebTools.searchToolID, NativeWebTools.researchToolID, NativeTaskTools.toolID]
     static func canReplay(_ activity: NativeToolActivity) -> Bool {
+        if activity.reads == true { return true }
         switch (activity.toolID, activity.name) {
         case (NativeWebTools.searchToolID, "web_search"), (NativeWebTools.researchToolID, "deep_research"),
              (NativeTaskTools.toolID, "create_background_task"), ("apple-reminders", "apple_reminders_list"),

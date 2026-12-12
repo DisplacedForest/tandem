@@ -6,17 +6,12 @@ struct SettingsView: View {
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var config: ConfigStore
     var body: some View {
-        let connected = config.veraAPIBase != nil
-        TabView(selection: Binding(get: { SettingsTab.resolved(store.settingsTab, serverConnected: connected) },
-                                   set: { store.settingsTab = $0 })) {
-            ForEach(SettingsTab.visible(serverConnected: connected)) { tab in
+        TabView(selection: $store.settingsTab) {
+            ForEach(SettingsTab.allCases) { tab in
                 page(tab).tabItem { Label(tab.title, systemImage: tab.symbol) }.tag(tab)
             }
         }
         .frame(width: 860, height: 640)
-        .onChange(of: connected) { _, now in
-            store.settingsTab = SettingsTab.resolved(store.settingsTab, serverConnected: now)
-        }
     }
 
     @ViewBuilder private func page(_ tab: SettingsTab) -> some View {
@@ -25,13 +20,10 @@ struct SettingsView: View {
         case .model: ModelTab()
         case .persona: PersonaTab()
         case .memory: NativeMemorySettingsTab()
-        case .knowledge: KnowledgeView()
         case .nativeTools: NativeToolsTab()
         case .rules: RulesSettingsTab()
         case .image: ImageTab()
         case .search: SearchTab()
-        case .services: ServicesTab()
-        case .plugins: PluginsView()
         case .identity: IdentityTab()
         case .about: AboutTab()
         }
@@ -39,27 +31,16 @@ struct SettingsView: View {
 }
 
 extension SettingsTab {
-    static func visible(serverConnected: Bool) -> [SettingsTab] {
-        allCases.filter { serverConnected || !($0 == .knowledge || $0 == .plugins) }
-    }
-
-    static func resolved(_ tab: SettingsTab, serverConnected: Bool) -> SettingsTab {
-        visible(serverConnected: serverConnected).contains(tab) ? tab : .services
-    }
-
     var title: String {
         switch self {
         case .connection: "Endpoints"
         case .model: "Model"
         case .persona: "Persona"
         case .memory: MemorySettingsCopy.tab
-        case .knowledge: "Knowledge"
         case .nativeTools: "Tools"
         case .rules: "Rules"
         case .image: "Image"
         case .search: "Search"
-        case .services: "Services"
-        case .plugins: "Plugins"
         case .identity: "Identity"
         case .about: "About"
         }
@@ -71,13 +52,10 @@ extension SettingsTab {
         case .model: "cpu"
         case .persona: "text.quote"
         case .memory: "tray.full"
-        case .knowledge: "books.vertical"
         case .nativeTools: "wrench.and.screwdriver"
         case .rules: "checklist"
         case .image: "photo"
         case .search: "magnifyingglass"
-        case .services: "server.rack"
-        case .plugins: "shippingbox"
         case .identity: "person"
         case .about: "info.circle"
         }
@@ -931,56 +909,7 @@ struct SearchTab: View {
     }
 }
 
-struct ServicesTab: View {
-    var body: some View {
-        Form {
-            EngineSection()
-            SaveSection()
-        }
-        .formStyle(.grouped)
-    }
-}
-
 enum ServicesSettingsCopy {
-    static let section = "Engine"
-    static let runs = "Runs"
-    static let remote = "Remote URL"
-    static let onThisMac = "On this Mac"
-    static let offMode = "Off"
-    static let baseURL = "Base URL"
-    static let baseURLExample = "http://my-api-host:8089"
-    static let server = "your Tandem server"
-    static let test = "Test your Tandem server"
-    static let off = "Your Tandem server is turned off. Pulse, veins and the ambient features stay unset until it's on."
-    static let version = "Version"
-    static let notInstalled = "Not installed"
-    static let status = "Status"
-    static let running = "Running"
-    static let stopped = "Stopped"
-    static let data = "Data"
-    static let log = "Log"
-    static let showInFinder = "Show in Finder"
-    static let port = "Port"
-    static let portExample = "8089"
-    static let portTip = "The loopback port the engine binds. Change it only if 8089 is taken."
-    static let start = "Start"
-    static let starting = "Starting\u{2026}"
-    static let stop = "Stop"
-    static let address = "Address"
-    static let finding = "Finding the release\u{2026}"
-    static let downloading = "Downloading\u{2026}"
-    static let verifying = "Verifying checksum\u{2026}"
-    static let installing = "Installing\u{2026}"
-    static let launching = "Starting the engine\u{2026}"
-    static let removeFiles = "Remove engine files"
-    static let deleteData = "Delete data"
-    static let deleteQuestion = "Delete the engine's data directory?"
-    static let deleteWarning = "This permanently removes Tandem's data on this Mac (Pulse history, memory, veins). This can't be undone."
-    static let cancel = "Cancel"
-    static let startFailed = EngineFailure.startFailed
-    static let stopFailed = EngineFailure.stopFailed
-    static let removeFailed = EngineFailure.removeFailed
-    static let deleteFailed = EngineFailure.deleteFailed
     static let saveFailed = "Tandem couldn't save your settings. Check that its settings folder can be changed."
 
     static func saveFailure(_ error: Error) -> String {
@@ -988,161 +917,7 @@ enum ServicesSettingsCopy {
         return saveFailed
     }
 
-    static var fixed: [String] {
-        [section, runs, remote, onThisMac, offMode, baseURL, baseURLExample, server, test, off, version, notInstalled, status, running, stopped,
-         data, log, showInFinder, port, portExample, portTip, start, starting, stop, address, finding, downloading, verifying, installing,
-         launching, removeFiles, deleteData, deleteQuestion, deleteWarning, cancel, startFailed, stopFailed, removeFailed,
-         deleteFailed, saveFailed]
-    }
-}
-
-struct EngineSection: View {
-    @EnvironmentObject var config: ConfigStore
-    @EnvironmentObject var engine: EngineManager
-
-    private var mode: EngineMode {
-        if let m = EngineMode(rawValue: config["engine_mode"]) { return m }
-        return config["vera_api_base"].isEmpty ? .off : .remote
-    }
-
-    private var modeBinding: Binding<EngineMode> {
-        Binding(get: { mode }, set: { new in
-            Task {
-                await engine.apply(mode: new)
-                config["engine_mode"] = engine.currentMode.rawValue
-            }
-        })
-    }
-
-    var body: some View {
-        Section(ServicesSettingsCopy.section) {
-            Picker(ServicesSettingsCopy.runs, selection: modeBinding) {
-                Text(ServicesSettingsCopy.remote).tag(EngineMode.remote)
-                Text(ServicesSettingsCopy.onThisMac).tag(EngineMode.local)
-                Text(ServicesSettingsCopy.offMode).tag(EngineMode.off)
-            }
-            .pickerStyle(.segmented)
-
-            switch mode {
-            case .remote: remoteBody
-            case .local: localBody
-            case .off: offBody
-            }
-            if mode != .local, let message = phaseMessage {
-                HStack {
-                    if engine.busy { ProgressView().controlSize(.small) }
-                    Text(message).font(.system(size: 12)).foregroundStyle(phaseColor)
-                }
-            }
-        }
-    }
-
-    private var remoteBody: some View {
-        Group {
-            ConfigField(label: ServicesSettingsCopy.baseURL, key: "vera_api_base", placeholder: ServicesSettingsCopy.baseURLExample)
-            InlineTest(title: ServicesSettingsCopy.test) {
-                try await ConnectionTest.http(base: config["vera_api_base"],
-                                              path: "health/services", label: ServicesSettingsCopy.server)
-            }
-        }
-    }
-
-    private var offBody: some View {
-        Text(ServicesSettingsCopy.off)
-            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-    }
-
-    @ViewBuilder private var localBody: some View {
-        LabeledContent(ServicesSettingsCopy.version, value: engine.installedVersion ?? ServicesSettingsCopy.notInstalled)
-        LabeledContent(ServicesSettingsCopy.status, value: engine.running ? ServicesSettingsCopy.running : ServicesSettingsCopy.stopped)
-        LabeledContent(ServicesSettingsCopy.address) {
-            Text(verbatim: EngineSection.localAddress(port: engine.port)).textSelection(.enabled)
-        }
-        HStack(spacing: 6) {
-            TextField(ServicesSettingsCopy.port, text: config.binding("engine_port"), prompt: Text(ServicesSettingsCopy.portExample))
-                .autocorrectionDisabled().frame(width: 120)
-            InfoTip(text: ServicesSettingsCopy.portTip)
-            Spacer(minLength: 0)
-        }
-        HStack(spacing: 10) {
-            if engine.running {
-                Button(ServicesSettingsCopy.stop) { Task { await engine.stopEngine() } }.disabled(engine.busy)
-            } else {
-                Button(engine.busy ? ServicesSettingsCopy.starting : ServicesSettingsCopy.start) { Task { await engine.startEngine() } }
-                    .disabled(engine.busy)
-            }
-            if engine.busy { ProgressView().controlSize(.small) }
-            if let msg = phaseMessage {
-                Text(msg).font(.system(size: 12)).foregroundStyle(phaseColor)
-            }
-            Spacer(minLength: 0)
-        }
-        if let detail = engine.runDetail {
-            Label(detail, systemImage: "exclamationmark.triangle")
-                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-        }
-        LabeledContent(ServicesSettingsCopy.data) {
-            Button(ServicesSettingsCopy.showInFinder) { EngineSection.reveal(engine.dataURL) }
-        }
-        LabeledContent(ServicesSettingsCopy.log) {
-            Button(ServicesSettingsCopy.showInFinder) { EngineSection.reveal(engine.logURL) }
-        }
-        MaintenanceControls()
-    }
-
-    static func localAddress(port: Int) -> String {
-        "http://127.0.0.1:" + String(port)
-    }
-
-    static func reveal(_ url: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([nearestExisting(url) { FileManager.default.fileExists(atPath: $0) }])
-    }
-
-    static func nearestExisting(_ url: URL, exists: (String) -> Bool) -> URL {
-        var current = url.standardizedFileURL
-        while !exists(current.path) {
-            let parent = current.deletingLastPathComponent().standardizedFileURL
-            if parent.path == current.path || current.path == "/" { return current }
-            current = parent
-        }
-        return current
-    }
-
-    private var phaseMessage: String? {
-        switch engine.phase {
-        case .idle, .healthy: return nil
-        case .resolving: return ServicesSettingsCopy.finding
-        case .downloading: return ServicesSettingsCopy.downloading
-        case .verifying: return ServicesSettingsCopy.verifying
-        case .unpacking: return ServicesSettingsCopy.installing
-        case .launching: return ServicesSettingsCopy.launching
-        case .failed(let m): return m
-        }
-    }
-
-    private var phaseColor: Color {
-        if case .failed = engine.phase { return .red }
-        return Theme.textSecondary
-    }
-}
-
-private struct MaintenanceControls: View {
-    @EnvironmentObject var engine: EngineManager
-    @State private var confirmDelete = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(ServicesSettingsCopy.removeFiles) { engine.removeEngineFiles() }.disabled(engine.busy)
-            Button(ServicesSettingsCopy.deleteData, role: .destructive) { confirmDelete = true }
-            Spacer(minLength: 0)
-        }
-        .confirmationDialog(ServicesSettingsCopy.deleteQuestion, isPresented: $confirmDelete) {
-            Button(ServicesSettingsCopy.deleteData, role: .destructive) { engine.deleteData() }
-            Button(ServicesSettingsCopy.cancel, role: .cancel) {}
-        } message: {
-            Text(ServicesSettingsCopy.deleteWarning)
-        }
-    }
+    static var fixed: [String] { [saveFailed] }
 }
 
 enum IdentitySettingsCopy {
@@ -1546,4 +1321,25 @@ struct NativeToolAccessRow: View {
         .id(refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh += 1 }
     }
+}
+
+private final class WorkflowCanvasWindowProbe: NSView {
+    var onWindow: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindow?(window)
+    }
+}
+
+struct WorkflowCanvasWindowReader: NSViewRepresentable {
+    var onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WorkflowCanvasWindowProbe()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

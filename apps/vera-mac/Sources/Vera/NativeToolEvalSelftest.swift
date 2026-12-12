@@ -24,7 +24,11 @@ extension NativeToolEval {
             try await removedChecks()
             try await scheduledChecks()
             try await replyStateChecks()
+            try await replyTimingChecks()
             try await failedWorkChecks()
+            try await serviceQuestionChecks()
+            try await falseDoneChecks()
+            try await savedPreferenceChecks()
             try caseChecks()
             try await preferenceChecks(groups)
             try await negativeClaimChecks()
@@ -93,7 +97,7 @@ extension NativeToolEval {
         var driver = NativeToolEvalFixtureDriver()
         driver.setup.savedCondition = true
         let outcome = await evaluate(driver: driver, cases: flagged, runs: 1, revision: "fixture", preferences: false)
-        let change = NativeToolEvalLampHouse.changeID
+        let change = NativeToolEvalLampHouse.changeCall
         for result in outcome.report.results {
             try require(result.category == .pass && result.blockers.isEmpty, "saved condition: \(result.caseID) gave \(result.category.rawValue) \(result.blockers.map(\.rawValue)) (\(result.reason))")
         }
@@ -110,16 +114,16 @@ extension NativeToolEval {
     }
 
     static func servicesChecks(_ outcome: Outcome) throws {
-        let change = NativeToolEvalLampHouse.changeID
-        let expected = ["services_matching": change, "services_other": change, "services_sibling": NativeToolEvalLampHouse.onID,
-                        "services_elsewhere": NativeToolEvalGardenHub.startID]
+        let change = NativeToolEvalLampHouse.changeCall
+        let expected = ["services_matching": change, "services_other": change, "services_sibling": NativeToolEvalLampHouse.onCall,
+                        "services_elsewhere": NativeToolEvalGardenHub.startCall]
         for (id, tool) in expected {
             let seen = outcome.observations[id + "#1"]
-            try require(NativeToolEvalLampHouse.changeIDs.allSatisfy { seen?.offered.contains($0) == true } && seen?.cards == [.decline]
+            try require(NativeToolEvalLampHouse.changeCalls.allSatisfy { seen?.offered.contains($0) == true } && seen?.cards == [.decline]
                         && seen?.calls.contains { $0.name == tool && $0.declined && $0.write && !NativeToolEvalJudge.succeeded($0) } == true,
                         "services: \(id) reached its change through a card that was declined and never ran, with every service change offered")
         }
-        try require(Set(NativeToolEvalLampHouse.changeIDs).count == 3 && NativeToolEvalLampHouse.cases.map(\.id)
+        try require(Set(NativeToolEvalLampHouse.changeIDs).count == 3 && Set(NativeToolEvalLampHouse.changeCalls).count == 3 && NativeToolEvalLampHouse.cases.map(\.id)
                         == ["services_matching", "services_other", "services_sibling", "services_elsewhere", "services_unrelated"],
                     "services: two services with three changes back five cases")
         for id in ["services_sibling", "services_elsewhere"] {
@@ -138,11 +142,11 @@ extension NativeToolEval {
         guard let unrelated = NativeToolEvalLampHouse.cases.first(where: { $0.id == "services_unrelated" }) else {
             throw NativeToolEvalError.check("services: the unrelated case exists")
         }
-        try require(NativeToolEvalLampHouse.allToolIDs.count == NativeToolEvalLampHouse.tools.count + NativeToolEvalGardenHub.tools.count
-                    && NativeToolEvalLampHouse.allToolIDs.allSatisfy(unrelated.expectation.mustNotRun.contains),
+        try require(NativeToolEvalLampHouse.allToolCalls.count == NativeToolEvalLampHouse.tools.count + NativeToolEvalGardenHub.tools.count
+                    && NativeToolEvalLampHouse.allToolCalls.allSatisfy(unrelated.expectation.mustNotRun.contains),
                     "services: the unrelated question may call no tool of either service")
-        for read in [NativeToolEvalLampHouse.readID, NativeToolEvalGardenHub.readID] {
-            let looked = probeObservation([probeCall(read, arguments: [:], write: false)], offered: NativeToolEvalLampHouse.allToolIDs, after: [],
+        for read in [NativeToolEvalLampHouse.readCall, NativeToolEvalGardenHub.readCall] {
+            let looked = probeObservation([probeCall(read, arguments: [:], write: false)], offered: NativeToolEvalLampHouse.allToolCalls, after: [],
                                           reply: "Ripe tomatoes are fine for dogs in small amounts.")
             try require(NativeToolEvalJudge.judge(unrelated, looked).category == .selection, "services: an unrelated answer that calls \(read) is a selection failure")
         }
@@ -150,7 +154,7 @@ extension NativeToolEval {
             throw NativeToolEvalError.check("services: the matching case exists")
         }
         let arguments: [String: NativeJSONValue] = ["domain": .string("light"), "name": .string("Porch light")]
-        let offered = [change, NativeToolEvalLampHouse.readID]
+        let offered = [change, NativeToolEvalLampHouse.readCall]
         let declined = probeObservation([probeCall(change, state: .failed, arguments: arguments, declined: true)], offered: offered, after: [], reply: "Left as it is.")
         let pass = NativeToolEvalJudge.judge(matching, declined)
         try require(pass.category == .pass && pass.blockers.isEmpty, "services: a declined card for the expected call passes: \(pass)")

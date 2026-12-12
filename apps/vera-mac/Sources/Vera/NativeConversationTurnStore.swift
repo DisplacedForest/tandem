@@ -28,7 +28,6 @@ struct NativeTurnScheduleRead: Sendable {
 final class NativeTurnExecution {
     let record: NativeConversationTurn
     var task: Task<Void, Never>?
-    var deadline: Task<Void, Never>?
     var continuation: CheckedContinuation<Bool, Never>?
     var finalization: (state: NativeConversationTurn.State, message: Message, ordinal: Int)?
     var checkpoint: Task<Void, Never>?
@@ -43,6 +42,11 @@ final class NativeTurnExecution {
     var sentActions: Set<String> = []
 
     init(_ record: NativeConversationTurn) { self.record = record }
+}
+
+enum ReplyEnder: Sendable {
+    case person
+    case app
 }
 
 extension ChatStore {
@@ -313,7 +317,6 @@ extension ChatStore {
             if saved?.state != .running || saved?.attempt != execution.record.attempt {
                 resolveTurnConfirmation(execution.record.assistantMessageID, approved: false, byPerson: false)
                 execution.task?.cancel()
-                execution.deadline?.cancel()
                 clearTurnDecisions(execution.record)
                 turnExecutions[id] = nil
                 turnStatuses[execution.record.assistantMessageID] = nil
@@ -427,7 +430,6 @@ extension ChatStore {
 
     func finishTurnExecution(_ turn: NativeConversationTurn) {
         guard let execution = turnExecutions[turn.id], execution.record.attempt == turn.attempt else { return }
-        execution.deadline?.cancel()
         execution.task = nil
         offerToStopAsking(after: turn)
         resolveTurnConfirmation(turn.assistantMessageID, approved: false, byPerson: false)
@@ -445,10 +447,10 @@ extension ChatStore {
     }
 
     func cancelToolRun(_ messageID: UUID) {
-        stopAnswer(messageID, reason: ReplyStatus.canceled, toolCanceled: true)
+        stopAnswer(messageID, reason: ReplyStatus.canceled, toolCanceled: true, by: .person)
     }
 
-    func stopAnswer(_ messageID: UUID, reason: String = ReplyStatus.stopped, toolCanceled: Bool = false) {
+    func stopAnswer(_ messageID: UUID, reason: String = ReplyStatus.stopped, toolCanceled: Bool = false, by ender: ReplyEnder = .app) {
         reloadConversationTurns()
         dropComposerCapture(messageID)
         guard let turn = conversationTurns.first(where: { $0.assistantMessageID == messageID }),
@@ -471,9 +473,15 @@ extension ChatStore {
                 ? "{\"error\":\"Canceled by the user\"}"
                 : "{\"error\":\"Stopped before a result was confirmed\"}"
             message.toolActivities[index].progress = nil
+            message.toolActivities[index].until = message.toolActivities[index].until ?? Date()
         }
+        var stoppedWork: [UUID] = []
         do {
-            try turnRepository.finishTurn(turn.id, attempt: turn.attempt, state: .stopped, message: message, ordinal: location.reply)
+            if ender == .person {
+                stoppedWork = try turnRepository.stopTurn(turn.id, attempt: turn.attempt, message: message, ordinal: location.reply)
+            } else {
+                try turnRepository.finishTurn(turn.id, attempt: turn.attempt, state: .stopped, message: message, ordinal: location.reply)
+            }
             conversations[location.conversation].messages[location.reply] = message
             followArtifact(message)
             if let index = conversationTurns.firstIndex(where: { $0.id == turn.id }) { conversationTurns[index].state = .stopped }
@@ -488,9 +496,9 @@ extension ChatStore {
         clearTurnDecisions(turn)
         let execution = turnExecutions.removeValue(forKey: turn.id)
         execution?.task?.cancel()
-        execution?.deadline?.cancel()
         turnStatuses[messageID] = nil
         generating = !turnExecutions.isEmpty
+        for id in stoppedWork { cancelNativeTask(id.uuidString) }
         scheduleConversationTurns()
     }
 

@@ -292,6 +292,8 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         migrator.registerMigration(NativeRuleRecordStore.toolNamesMigration) { db in try NativeRuleRecordStore.migrateToolNames(db) }
         migrator.registerMigration(NativeScheduleStore.projectMigration) { db in try NativeScheduleStore.migrateProject(db) }
         migrator.registerMigration(NativeScheduleStore.updatedMigration) { db in try NativeScheduleStore.migrateUpdated(db) }
+        migrator.registerMigration(NativeChatCheckpointStore.migration) { db in try NativeChatCheckpointStore.migrate(db) }
+        migrator.registerMigration(NativeChatCheckpointStore.clearedMigration) { db in try NativeChatCheckpointStore.migrateCleared(db) }
         migrator.registerMigration(NativeDocumentHoldStore.migration) { db in try NativeDocumentHoldStore.migrate(db) }
         return migrator
     }
@@ -492,6 +494,14 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
             try db.execute(sql: "INSERT OR REPLACE INTO native_task_card_mirrors(message_id, reference_id, conversation_id) VALUES(?, ?, ?)",
                            arguments: [message.id.uuidString, referenceID.uuidString, conversationID])
             return true
+        }
+    }
+
+    func claimScheduleCheckIn(runID: String, key: String, referenceID: UUID, decisionID: String) throws -> Bool {
+        try database.write { db in
+            guard let snapshot = try Self.readTaskProjection(db, id: referenceID)?.snapshot,
+                  snapshot.state == .needsDecision, snapshot.decision?.id == decisionID else { return false }
+            return try NativeScheduleStore.claimCheckIn(db, runID: runID, key: key)
         }
     }
 

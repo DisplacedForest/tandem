@@ -41,6 +41,8 @@ final class NativeStepPreferences: @unchecked Sendable {
             return last
         }
     }
+
+    var latest: [String] { lock.withLock { last } }
 }
 
 extension ChatStore {

@@ -8,7 +8,7 @@ struct CompanionTranscriptPosition: Codable, Equatable {
 
 @MainActor
 final class CompanionTranscriptContinuity: ObservableObject {
-    @Published private(set) var position = CompanionTranscriptPosition()
+    private(set) var position = CompanionTranscriptPosition()
     private(set) var restoring = true
     private var conversationID: String?
     private var userScrolled = false
@@ -22,8 +22,7 @@ final class CompanionTranscriptContinuity: ObservableObject {
         restoring = true
         userScrolled = false
         firstVisible = nil
-        let data = defaults.data(forKey: key(conversationID))
-        position = data.flatMap { try? JSONDecoder().decode(CompanionTranscriptPosition.self, from: $0) } ?? CompanionTranscriptPosition()
+        position = stored(conversationID) ?? CompanionTranscriptPosition()
         if !position.followsLatest && !messages.contains(where: { $0 == position.messageID }) { position = CompanionTranscriptPosition() }
         return position.followsLatest ? nil : position.messageID
     }
@@ -65,8 +64,12 @@ final class CompanionTranscriptContinuity: ObservableObject {
 
     private func key(_ id: String) -> String { "companion.transcript.position." + id }
 
+    private func stored(_ id: String) -> CompanionTranscriptPosition? {
+        defaults.data(forKey: key(id)).flatMap { try? JSONDecoder().decode(CompanionTranscriptPosition.self, from: $0) }
+    }
+
     private func save() {
-        guard let conversationID, let data = try? JSONEncoder().encode(position) else { return }
+        guard let conversationID, stored(conversationID) != position, let data = try? JSONEncoder().encode(position) else { return }
         defaults.set(data, forKey: key(conversationID))
     }
 }

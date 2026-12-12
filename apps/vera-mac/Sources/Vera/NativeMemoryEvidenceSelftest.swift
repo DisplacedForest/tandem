@@ -223,42 +223,7 @@ enum NativeMemoryEvidenceSelftest {
         let mixed = Message(role: .assistant, text: "Mixed evidence", sources: merged)
         try repository.saveMessage(mixed, conversationID: "races", ordinal: 1)
         try require(try repository.messages(conversationID: "races").last?.sources == merged, "mixed evidence did not persist")
-        for change in ["remove", "exclude", "off"] {
-            let delayedRepository = try LocalChatRepository(url: directory.appendingPathComponent("delayed-" + change + ".sqlite"))
-            let (_, memory) = try fixture(delayedRepository, name: "delayed")
-            var settings = NativeMemorySettings.fresh
-            settings.enabled = true
-            let transport = SelfTestNativeTransport()
-            let gate = NativeMemoryEvidenceGate()
-            let store = ChatStore(veraAPI: VeraAPIClient(base: URL(string: "https://unused.example")!),
-                nativeConfig: NativeChatConfig(baseURL: URL(string: "https://model.example/v1")!, apiKey: nil,
-                    model: "local-model", chatTemplateKwargs: nil), nativeTransport: transport,
-                repository: delayedRepository, nativeMemorySettings: settings)
-            store.nativeKnowledgeQuery = { _, _, _ in await gate.wait(); return .ok([]) }
-            store.newConversation()
-            store.setConversationGrounding(store.selectedID!, ["fixture"])
-            store.sendText("Current livestock?")
-            for _ in 0..<200 {
-                if await gate.arrived { break }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try require(await gate.arrived, "grounding fixture did not reach held lookup")
-            switch change {
-            case "remove": try delayedRepository.deleteMemory(memory.id)
-            case "exclude":
-                var conversation = try delayedRepository.listConversations().first { $0.id == "delayed" }!
-                conversation.memoryExcluded = true
-                try delayedRepository.saveConversation(conversation)
-            default:
-                settings.enabled = false
-                store.updateNativeMemory(settings: settings, service: nil)
-            }
-            await gate.release()
-            try await waitForTurn(store)
-            try require(!transport.histories.isEmpty, "held lookup never resumed")
-            try require(!(transport.histories.last?.first?.content ?? "").contains("What the user asked you to remember"), "memory survived held lookup after " + change)
-        }
-        print("  memory adversarial: PASS (source edit/delete/privacy/exclusion, stale embedding/editor, revision citations, mixed sources, held lookup remove/exclude/off)")
+        print("  memory adversarial: PASS (source edit/delete/privacy/exclusion, stale embedding/editor, revision citations, mixed sources)")
     }
 
     private static func admissionAndRounds(_ directory: URL) async throws {
@@ -873,6 +838,8 @@ private final class NativeMemoryAdmissionProtocol: URLProtocol, @unchecked Senda
             body = ["request_id": url.deletingLastPathComponent().lastPathComponent, "state": "released",
                 "generation_seconds_remaining": 30, "lease_seconds_remaining": 30, "poll_seconds": 0.01,
                 "queue_seconds": 30, "queue_wait_seconds": 0]
+        } else if url.path.hasSuffix("/models"), request.httpMethod == "GET" {
+            body = ["data": []]
         } else {
             Self.state.complete(data)
             body = ["choices": [["message": ["content": "Unexpected model request"], "finish_reason": "stop"]]]

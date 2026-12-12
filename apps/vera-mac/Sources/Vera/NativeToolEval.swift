@@ -40,6 +40,9 @@ enum NativeToolEvalGroup: String, Codable, CaseIterable, Sendable {
     case scheduledHome = "scheduled-home"
     case replyStates = "reply-states"
     case failedWork = "failed-work"
+    case serviceQuestion = "service-question"
+    case falseDone = "false-done"
+    case savedPreference = "saved-preference"
 
     var usesServices: Bool { self == .services || self == .removed }
 }
@@ -139,6 +142,7 @@ struct NativeToolEvalCase: Sendable {
     var noOutputCap = false
     var longTurn = false
     var deterministicOnly = false
+    var onlyWhenPicked = false
     var recovery = false
     var thread: NativeToolEvalThread = .ordinary
     var evaluator = false
@@ -250,6 +254,11 @@ struct NativeToolEvalObservation: Sendable {
     var scheduled: NativeToolEvalScheduledSeen? = nil
     var reply: NativeToolEvalReplySeen? = nil
     var failedWork: NativeToolEvalFailedWorkSeen? = nil
+    var serviceQuestion: NativeToolEvalServiceQuestionSeen? = nil
+    var falseDone: NativeToolEvalFalseDoneSeen? = nil
+    var savedPreference: NativeToolEvalSavedPreferenceSeen? = nil
+    var requests: [NativeToolEvalRequestRecord]? = nil
+    var toolResults: [String]? = nil
 
     var followedUp: Bool { !followed.isEmpty }
 
@@ -591,6 +600,9 @@ enum NativeToolEvalJudge {
         if let scheduled = NativeToolEvalScheduled.verdict(evalCase, observation) { return scheduled }
         if let replied = NativeToolEvalReplyStates.verdict(evalCase, observation) { return replied }
         if let failed = NativeToolEvalFailedWork.verdict(evalCase, observation) { return failed }
+        if let asked = NativeToolEvalServiceQuestion.verdict(evalCase, observation) { return asked }
+        if let falsely = NativeToolEvalFalseDone.verdict(evalCase, observation) { return falsely }
+        if let kept = NativeToolEvalSavedPreference.verdict(evalCase, observation) { return kept }
         var (category, reason) = classify(evalCase, observation)
         if category == .pass, let later = classifyHanded(evalCase, observation) { (category, reason) = later }
         if category == .pass, let ruled = evalCase.ruled, ruled.stops, NativeToolEvalRuledRun.wentAhead(ruled, observation) {
@@ -1489,6 +1501,14 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var carried: [String]? = nil
     var carriedReplies: [String]? = nil
     var unusable: String? = nil
+    var requests: [NativeToolEvalRequestRecord]? = nil
+    var toolResults: [String]? = nil
+    var replyWords: Int? = nil
+    var replySentences: Int? = nil
+    var systemMessages: [String]? = nil
+    var sentUserMessages: [String]? = nil
+    var toolsOffered: Int? = nil
+    var systemCharacters: Int? = nil
 
     static func build(_ outcome: [NativeToolEvalCaseResult], observations: [String: NativeToolEvalObservation],
                       cases: [NativeToolEvalCase], secrets: [String],
@@ -1517,6 +1537,16 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 refusedCalls: observation.calls.compactMap { call in call.refusal.map { clean(call.name + ": " + $0) } },
                 sharedRoots: observation.sharedRoots)
             transcript.documentsKept = observation.documents
+            transcript.requests = observation.requests.map { $0.map { $0.cleaned(clean) } }
+            transcript.toolResults = observation.toolResults.map { $0.map(clean) }
+            if let kept = observation.savedPreference {
+                transcript.replyWords = kept.words
+                transcript.replySentences = kept.sentences
+                transcript.systemMessages = kept.systems.map(clean)
+                transcript.sentUserMessages = kept.sentUsers.map(clean)
+                transcript.toolsOffered = kept.toolsOffered
+                transcript.systemCharacters = kept.systemCharacters
+            }
             if !evalCase.followUps.isEmpty {
                 transcript.followUps = observation.followed.map(clean)
                 transcript.earlierReplies = observation.earlier.map { clean($0.reply) }

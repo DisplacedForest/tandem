@@ -47,13 +47,11 @@ struct WindowHistory: Equatable {
     struct Stop: Equatable {
         let section: AppSection
         let conversationID: String?
-        let pane: AgenticPane?
         let scheduleID: String?
 
-        init(section: AppSection, conversationID: String?, pane: AgenticPane? = nil, scheduleID: String? = nil) {
+        init(section: AppSection, conversationID: String?, scheduleID: String? = nil) {
             self.section = section
             self.conversationID = section == .chat ? conversationID : nil
-            self.pane = section == .agentic ? pane : nil
             self.scheduleID = section == .scheduled ? scheduleID : nil
         }
     }

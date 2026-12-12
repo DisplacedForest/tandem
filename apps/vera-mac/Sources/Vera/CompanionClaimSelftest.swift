@@ -51,11 +51,11 @@ enum CompanionClaimSelftest {
         try await changeUnmatchedOnRetry()
         try await changeCutOffOnRetry()
         try await changeStoppedOnRetry(reason: ReplyStatus.stopped, "Stopped by the person")
-        try await changeStoppedOnRetry(reason: tooLong, "Stopped at the time limit")
+        try await changeStoppedOnRetry(reason: answeringNext, "Stopped to answer the next message")
         try await changeStoppedAtSettlement(afterWrite: false, reason: ReplyStatus.stopped)
-        try await changeStoppedAtSettlement(afterWrite: false, reason: tooLong)
+        try await changeStoppedAtSettlement(afterWrite: false, reason: answeringNext)
         try await changeStoppedAtSettlement(afterWrite: true, reason: ReplyStatus.stopped)
-        try await changeStoppedAtSettlement(afterWrite: true, reason: tooLong)
+        try await changeStoppedAtSettlement(afterWrite: true, reason: answeringNext)
         try await changeFailsAtRetryStart()
         try await repeatedStart()
         try await twicePromised()
@@ -151,7 +151,7 @@ enum CompanionClaimSelftest {
                     "A retry that streams a success claim and then fails still shows the unchanged line: \(shown)")
     }
 
-    nonisolated static let tooLong = "This answer took too long and was stopped. You can ask a follow-up."
+    nonisolated static let answeringNext = "Stopped to answer your message."
 
     static func changeStoppedOnRetry(reason: String, _ label: String) async throws {
         let harness = try harness({ _, messages in
@@ -327,7 +327,7 @@ enum CompanionClaimSelftest {
         misread.transport.answerRestrictions { asked in
             asked.contains("Don't start anything") ? NativeRequestAuthorizer.refusalsReply(["start any work"]) : NativeRequestAuthorizer.noRestrictions
         }
-        let ruled = try await CompanionAskedWorkFixture.send(misread, holdOff, typed: true)
+        let (ruled, _) = try await FalseDoneSelftest.settle(misread, holdOff, misread.threadID)
         try require((try references(misread)).isEmpty,
                     "Even if the reply is misread as claiming work, the app starts nothing the message ruled out: \(ruled.toolActivities.map { $0.result ?? "" })")
     }

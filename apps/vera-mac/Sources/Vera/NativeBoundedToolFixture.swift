@@ -54,8 +54,8 @@ enum NativeBoundedToolFixture {
         ])
         let final = try await collect(NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [definition(searches)])))
         let searchCount = await searches.started
-        try require(searchCount == 2 && transport.schemas.count == 2 && transport.schemas[1].isEmpty,
-                    "Distinct lookups stop after two and synthesize once without tools")
+        try require(searchCount == 2 && transport.schemas.count == 3 && transport.schemas[1].isEmpty && transport.schemas[2].isEmpty,
+                    "Distinct lookups stop after two, and an unusable closing answer is asked for once more without tools")
         try require(final.isPartial && final.content.contains("I found some leads.") && final.content.contains(NativeToolLoop.excerptsHeading),
                     "Fallback preserves partial model content and identifies uncertainty")
         try require(final.content.contains("https://source.test/fact") && !final.content.contains("![")
@@ -141,8 +141,8 @@ enum NativeBoundedToolFixture {
         let roundFinal = try await collect(NativeToolLoop(transport: fourRounds,
             registry: NativeToolRegistry(definitions: [definition(rounds, name: "action")]), maximumWebSearchCalls: 8))
         let roundCount = await rounds.started
-        try require(roundCount == 4 && fourRounds.schemas.count == 5 && fourRounds.schemas.last?.isEmpty == true
-            && roundFinal.isPartial && !roundFinal.content.isEmpty, "Four tool rounds have a bounded useful exit")
+        try require(roundCount == 4 && fourRounds.schemas.count == 6 && fourRounds.schemas.suffix(2).allSatisfy(\.isEmpty)
+            && roundFinal.isPartial && !roundFinal.content.isEmpty, "Four tool rounds have a bounded useful exit, with an unusable closing answer asked for once more")
 
         let seven = NativeBoundedToolLedger()
         let sevenTransport = NativeBoundedToolTransport([
@@ -178,14 +178,14 @@ enum NativeBoundedToolFixture {
             executionTimeout: .milliseconds(20)))
         try require(start.duration(to: .now) < .milliseconds(180) && timeoutFinal.activities.first?.state == .failed,
                     "Resistant executor cannot hold a timed-out turn")
-        for failure in [NativeBoundedToolTransport.Reply.failure, .resistant] {
+        for failure in [NativeBoundedToolTransport.Reply.failure, .quiet] {
             let ledger = NativeBoundedToolLedger()
             let synthesis = NativeBoundedToolTransport([.value(round([call("a", query: "first"), call("b", query: "second")])), failure])
             let began = ContinuousClock.now
             let result = try await collect(NativeToolLoop(transport: synthesis,
-                registry: NativeToolRegistry(definitions: [definition(ledger)]), synthesisTimeout: .milliseconds(20)))
+                registry: NativeToolRegistry(definitions: [definition(ledger)])))
             try require(result.isPartial && !result.content.isEmpty && synthesis.schemas.count == 2
-                && began.duration(to: .now) < .milliseconds(180), "Failed or resistant synthesis has one bounded fallback")
+                && began.duration(to: .now) < .milliseconds(180), "A failed closing answer, or one ended by the quiet limit, has one fallback")
         }
         let revoked = NativeBoundedToolLedger()
         let revokedTransport = NativeBoundedToolTransport([.value(round([call("before-stop", "action"), call("after-stop", "action")]))])
@@ -283,7 +283,7 @@ actor NativeBoundedToolLedger {
 }
 
 final class NativeBoundedToolTransport: NativeChatTransport, @unchecked Sendable {
-    enum Reply: Sendable { case value(NativeChatStreamSnapshot), failure, resistant }
+    enum Reply: Sendable { case value(NativeChatStreamSnapshot), failure, resistant, quiet }
     private let lock = NSLock()
     private var replies: [Reply]
     private var captured: [[NativeToolSchema]] = []
@@ -302,6 +302,7 @@ final class NativeBoundedToolTransport: NativeChatTransport, @unchecked Sendable
                 switch reply {
                 case .value(let value): continuation.yield(value); continuation.finish()
                 case .failure: continuation.finish(throwing: NativeToolError.failed("Synthetic model failure"))
+                case .quiet: continuation.finish(throwing: NativeChatLimitError(.quiet, seconds: 120))
                 case .resistant:
                     await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
                     continuation.yield(NativeBoundedToolFixture.round([], content: "Late text"))
