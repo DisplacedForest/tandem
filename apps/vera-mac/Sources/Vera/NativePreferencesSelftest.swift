@@ -151,6 +151,48 @@ extension NativePreferenceStore {
     func activeChecks() -> [NativePreferenceCheck?] { ((try? active()) ?? []).map(\.check) }
 }
 
+extension NativePreferenceBeside {
+    static func said(_ content: String) -> String {
+        if content.hasPrefix(NativePreferencePrompt.header) { return "" }
+        guard let block = content.range(of: "\n\n" + NativePreferencePrompt.header) else { return content }
+        return String(content[..<block.lowerBound])
+    }
+}
+
+final class NativePreferenceBesideTransport: NativeChatTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: [[NativeChatMessage]] = []
+    private var classified: [String] = []
+    let tool: String
+
+    init(tool: String) { self.tool = tool }
+
+    var requests: [[NativeChatMessage]] { lock.withLock { sent } }
+    var classifierBodies: [String] { lock.withLock { classified } }
+
+    func discoverModels() async throws -> [String] { ["local-model"] }
+
+    func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema]) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
+        if NativeRequestAuthorizer.asksClaim(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages)) }
+        if NativeRequestAuthorizer.asksRestrictions(messages) { return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.noRestrictions) }
+        let system = messages.first(where: { $0.role == "system" })?.content ?? ""
+        if system == NativeRequestAuthorizer.systemPrompt { return NativeRequestAuthorizer.answered(#"{"decision": "authorized"}"#) }
+        if system.contains(NativePreferenceClassifier.marker) {
+            lock.withLock { classified.append(messages.map(\.content).joined(separator: "\n")) }
+            return NativeRequestAuthorizer.answered(#"{"preference": null}"#)
+        }
+        lock.withLock { sent.append(messages) }
+        if tools.contains(where: { $0.name == tool }), messages.last?.role != "tool" {
+            return AsyncThrowingStream { continuation in
+                continuation.yield(NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "look-" + UUID().uuidString, name: self.tool, arguments: "{}")],
+                                                            finishReason: "tool_calls"))
+                continuation.finish()
+            }
+        }
+        return NativeRequestAuthorizer.answered("Sow them shallow and keep them warm.")
+    }
+}
+
 @MainActor
 enum NativePreferencesSelftest {
     static let emDash = "\u{2014}"
@@ -203,6 +245,9 @@ enum NativePreferencesSelftest {
         try scope(require)
         try prompts(require)
         try await promptOrder(require)
+        try besideShape(require)
+        try await besideLoop(require)
+        try await besideTurns(require)
         try await companionPrompt(require)
         try await storeTurns(require)
         try await storeRequests(require)
@@ -1297,6 +1342,117 @@ enum NativePreferencesSelftest {
         try require(!empty.text.contains(NativePreferencePrompt.header) && emptyNames.firstIndex(of: "reply") == emptyNames.firstIndex(of: "preferences").map { $0 + 1 }
                     && empty.parts.first { $0.name == "preferences" }?.sent == false,
                     "With nothing saved the full prompt view shows an unsent preferences line before the reply instruction")
+    }
+
+    private static func besideShape(_ require: (Bool, String) throws -> Void) throws {
+        let statement = "Always answer in exactly one short sentence."
+        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let image = NativeChatMessage(role: "user", content: "What is this plant?", images: ["data:image/png;base64,AAAA"])
+        let messages = [NativeChatMessage(role: "system", content: "System."), NativeChatMessage(role: "user", content: "Earlier."),
+                        NativeChatMessage(role: "assistant", content: "Reply."), image]
+        try require(NativePreferenceBeside.attached(messages, preferences: []) == messages, "With no saved preferences the request is unchanged")
+        let carried = NativePreferenceBeside.attached(messages, preferences: [statement])
+        try require(carried[3].content == "What is this plant?\n\n" + section && carried[3].images == image.images && carried[3].role == "user"
+                    && Array(carried.prefix(3)) == Array(messages.prefix(3)),
+                    "The preferences follow the latest request's own words, its images stay as they were and nothing else changes")
+        try require(NativePreferenceBeside.detached(carried, preferences: [statement]) == messages, "Taking the preferences off restores the request exactly")
+        let asked = carried + [NativeChatMessage(role: "user", content: NativeToolLoop.plainAnswerInstruction)]
+        try require(NativePreferenceBeside.attached(messages + [NativeChatMessage(role: "user", content: NativeToolLoop.plainAnswerInstruction)], preferences: [statement]) == asked,
+                    "The plain-answer ask never carries the preferences; the person's request does")
+        let blank = [NativeChatMessage(role: "user", content: "", images: ["data:image/png;base64,AAAA"])]
+        let onlyImage = NativePreferenceBeside.attached(blank, preferences: [statement])
+        try require(onlyImage[0].content == section && NativePreferenceBeside.detached(onlyImage, preferences: [statement]) == blank,
+                    "A request that is only an image carries the preferences and loses them cleanly")
+        let carriage = [NativeChatMessage(role: "user", content: "Line one\r")]
+        try require(NativePreferenceBeside.detached(NativePreferenceBeside.attached(carriage, preferences: [statement]), preferences: [statement]) == carriage,
+                    "A request ending in a carriage return comes back byte for byte")
+        let quoted = [NativeChatMessage(role: "user", content: "Earlier.\n\n" + section)]
+        try require(NativePreferenceBeside.detached(quoted, preferences: ["Something else."]) == quoted,
+                    "Only the block that was attached for this request is taken off")
+    }
+
+    private static func besideLoop(_ require: (Bool, String) throws -> Void) async throws {
+        let statement = "Always answer in exactly one short sentence."
+        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let look = NativeRulePromptSelftest.definition("look") {}
+        func rounds() -> [[NativeChatStreamSnapshot]] {
+            (1...NativeToolLoop.maximumRounds).map { index in
+                [NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "c\(index)", name: "look", arguments: "{}")], finishReason: "tool_calls")]
+            } + [[NativeChatStreamSnapshot(content: "", toolCalls: [], finishReason: "stop")],
+                 [NativeChatStreamSnapshot(content: "Sow them shallow.", toolCalls: [], finishReason: "stop")]]
+        }
+        let opening = [NativeChatMessage(role: "system", content: "System."), NativeChatMessage(role: "user", content: "How do I grow basil?")]
+        func run(_ preferences: [String]?) async throws -> [[NativeChatMessage]] {
+            let transport = ScriptedNativeToolTransport(rounds: rounds())
+            var loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: [look]))
+            if let preferences { loop = loop.besideRequest { preferences } }
+            for try await _ in loop.stream(messages: opening, model: "local-model", enabledToolIDs: ["look"]) {}
+            return transport.histories
+        }
+        let carried = try await run([statement])
+        let plain = try await run(nil)
+        try require(carried.count == NativeToolLoop.maximumRounds + 2 && carried.count == plain.count, "Every round and both last asks were sent (\(carried.count))")
+        for (index, request) in carried.enumerated() {
+            let latest = NativePreferenceBeside.latestRequest(request).map { request[$0].content }
+            try require(latest == "How do I grow basil?\n\n" + section, "Request \(index + 1) carries the preferences beside the person's words")
+            try require(request.map(\.content).joined().components(separatedBy: NativePreferencePrompt.header).count == 2, "Request \(index + 1) carries them once")
+            try require(NativePreferenceBeside.detached(request, preferences: [statement]) == plain[index], "Request \(index + 1) is otherwise what it was")
+        }
+        try require(carried.dropFirst().allSatisfy { $0.contains { $0.role == "tool" } }, "Rounds after the first carry the preferences after tool results")
+        try require(carried.last?.last?.content == NativeToolLoop.plainAnswerInstruction, "The plain-answer second ask still carries the preferences beside the request")
+        try require(try await run([]) == plain, "With no saved preferences every request is byte for byte what it was")
+    }
+
+    private static func besideTurns(_ require: (Bool, String) throws -> Void) async throws {
+        let statement = "Always answer in exactly one short sentence."
+        let section = NativePreferencePrompt.section([statement]) ?? ""
+        func turnStore(saved: Bool) throws -> (ChatStore, NativePreferenceBesideTransport, LocalChatRepository) {
+            let repository = try tracked()
+            if saved { try NativePreferenceStore(database: repository.database).add(statement: statement) }
+            let transport = NativePreferenceBesideTransport(tool: "look")
+            let store = ChatStore(nativeConfig: NativeSessionFixture.config, nativeTransport: transport, repository: repository,
+                                  nativeEnabledToolIDs: ["look"], nativeToolRegistry: NativeToolRegistry(definitions: [NativeRulePromptSelftest.definition("look") {}]),
+                                  artifactPersistenceEnabled: false)
+            store.capturesPreferences = true
+            store.newConversation()
+            return (store, transport, repository)
+        }
+        func settle(_ store: ChatStore, _ transport: NativePreferenceBesideTransport) async throws {
+            try require(store.sendText("Look it up", fromComposer: true), "The message sends")
+            try await eventually("The turn settles") {
+                store.turnExecutions.isEmpty && transport.requests.count >= 2 && store.selected?.messages.last?.state == .complete
+            }
+        }
+
+        let (store, transport, repository) = try turnStore(saved: true)
+        defer { store.conversationTurnLoop?.cancel() }
+        try await settle(store, transport)
+        let requests = transport.requests
+        try require(requests.count >= 2 && requests.allSatisfy { request in
+            NativePreferenceBeside.latestRequest(request).map { request[$0].content } == "Look it up\n\n" + section
+        }, "Every round of a chat turn carries the preferences after the person's words")
+        try require(requests.dropFirst().allSatisfy { $0.contains { $0.role == "tool" } }, "The round after the tool result carries them too")
+        guard let conversationID = store.selectedID, let turn = store.conversationTurns.last else {
+            throw NativeTaskFixture.Failure.assertion("The turn exists")
+        }
+        let stored = try repository.messages(conversationID: conversationID)
+        try require(!stored.isEmpty && stored.allSatisfy { !$0.text.contains(NativePreferencePrompt.header) }
+                    && (store.selected?.messages ?? []).allSatisfy { !$0.text.contains(NativePreferencePrompt.header) },
+                    "The preferences are never saved to or shown in the conversation")
+        let typed = store.typedWords(for: turn)
+        try require(typed.current == "Look it up" && !typed.earlier.contains { $0.contains(NativePreferencePrompt.header) }
+                    && turn.history.allSatisfy { !$0.text.contains(NativePreferencePrompt.header) },
+                    "Typed words are only what the person typed: \(typed.current)")
+        try require(transport.classifierBodies.count == 1 && transport.classifierBodies.allSatisfy { !$0.contains(section) },
+                    "The preference check never sees the preferences carried beside the request")
+
+        let (bare, bareTransport, _) = try turnStore(saved: false)
+        defer { bare.conversationTurnLoop?.cancel() }
+        try await settle(bare, bareTransport)
+        try require(bareTransport.requests.allSatisfy { request in
+            NativePreferenceBeside.latestRequest(request).map { request[$0].content } == "Look it up"
+                && !request.contains { $0.content.contains(NativePreferencePrompt.header) }
+        }, "With no saved preferences the request carries only the person's words")
     }
 
     private static func companionPrompt(_ require: (Bool, String) throws -> Void) async throws {
