@@ -222,9 +222,8 @@ struct CompanionPanelView: View {
             CompanionNamedText(template: CompanionSentence.placeholder)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
-            let unread = store.companionUnreadCount
-            if unread > 0 {
-                Text("\(unread) new")
+            if let unread = CompanionUnreadCopy.pill(store.companionUnreadCount) {
+                Text(unread)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
