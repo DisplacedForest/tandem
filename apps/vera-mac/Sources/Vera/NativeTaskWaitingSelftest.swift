@@ -59,6 +59,12 @@ enum NativeTaskWaitingSelftest {
         }
     }
 
+    static func heading(_ reference: NativeTaskReference, _ profiles: NativeSavedProfiles?) throws -> String {
+        try NativeSavedProfiles.$scoped.withValue(profiles) {
+            try NativeTaskProjection.display(reference: reference, snapshot: reference.snapshot).card.statusTitle
+        }
+    }
+
     static func run() async throws {
         try decision()
         try cards()
@@ -107,7 +113,13 @@ enum NativeTaskWaitingSelftest {
         try require(try milestone(unknownWait, saved) == NativeTaskWaiting.line, "A wait that ran out reads as waiting when the profile can't be checked")
         let unknownLink = try parked(["native_unavailable": plain.id, "native_wait": "link_absent"], profile: nil)
         try require(try milestone(unknownLink, saved) == fixLine, "A missing link reads today's line when the profile can't be checked")
+        let held = try parked(["native_unavailable": plain.id, "native_wait": "wait_ran_out"], profile: plain)
+        try require(try heading(held, saved) == NativeTaskWaiting.title && NativeTaskWaiting.title == "Waiting",
+                    "A card waiting for the model is headed Waiting")
+        try require(try heading(held, removed) == NativeTaskCardPresentation.Status.queued.title && NativeTaskCardPresentation.Status.queued.title == "Ready to continue",
+                    "A parked card whose profile was removed keeps its heading")
         let other = try parked([:], profile: plain)
+        try require(try heading(other, saved) == NativeTaskCardPresentation.Status.queued.title, "Work parked for another reason keeps its heading")
         try require(try milestone(other, saved) == "Waiting for research to become available again.",
                     "Work blocked for another reason keeps its own line")
         let companion = try OngoingWorkFixture.reference(conversationID: "waiting-work", title: "Check the garden", workerType: "companion",
@@ -228,7 +240,7 @@ enum NativeTaskWaitingSelftest {
                         throw NativeTaskExecutorUnavailable(cause: cause)
                     }
                 }
-                try parkedStep(dsh ? "The fourth worker" : "Companion work", store: harness.store, taskID: task.id, generation: task.generation,
+                try parkedStep(dsh ? "The fourth kind of work" : "Companion work", store: harness.store, taskID: task.id, generation: task.generation,
                                step: step, cause: cause, marker: modelBinding.id, otherwise: "Open Tandem with the saved model profile to continue this work.")
             }
         }

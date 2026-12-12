@@ -2,6 +2,7 @@ import Foundation
 
 enum NativeTaskWaiting {
     static let line = "Waiting for the model. It will carry on by itself."
+    static let title = "Waiting"
 
     static func waits(_ cause: NativeTaskExecutorUnavailable.Cause?, profileSaved: Bool?) -> Bool {
         profileSaved ?? (cause == .waitRanOut)
