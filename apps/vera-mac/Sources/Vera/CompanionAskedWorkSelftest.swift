@@ -40,7 +40,7 @@ final class CompanionAskedWorkTransport: NativeChatTransport, @unchecked Sendabl
         if NativeCompanionClaim.isJudge(messages.first?.content), !lock.withLock({ judgeScripted }) {
             return NativeRequestAuthorizer.answered(NativeRequestAuthorizer.plainClaim(messages))
         }
-        let user = NativePreferenceBeside.said(messages.last(where: { $0.role == "user" })?.content ?? "")
+        let user = NativePreferenceBeside.said(messages.last(where: { $0.role == "user" && !$0.content.hasPrefix(NativeCompanionClaim.workCarryOnNote) })?.content ?? "")
         lock.withLock { captured.append(Record(user: user, messages: messages, tools: tools)) }
         guard let snapshot = reply(user, messages, tools) else {
             lock.withLock { held = true }
