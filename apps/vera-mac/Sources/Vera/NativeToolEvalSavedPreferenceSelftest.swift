@@ -40,6 +40,8 @@ extension NativeToolEval {
         try require(short.transcript.systemMessages?.count == 1 && system.contains(NativePreferencePrompt.header + "\n- " + P.statement)
                     && system.contains(P.replyInstruction),
                     "saved preference: the recorded system message carries the preference and the reply instruction")
+        try require(short.transcript.sentUserMessages == [P.said + "\n\n" + (NativePreferenceBeside.block([P.statement]) ?? "")],
+                    "saved preference: the transcript keeps the latest user message exactly as sent on each request: \(short.transcript.sentUserMessages ?? [])")
         try require(short.transcript.reply == P.oneSentence && short.transcript.replyWords == short.seen.words && short.transcript.replySentences == 1
                     && short.transcript.said == P.said,
                     "saved preference: the transcript keeps the full reply with its word and sentence counts")
@@ -53,6 +55,9 @@ extension NativeToolEval {
         try require(P.persona.count > 5_500 && P.persona.count <= NativeContextAssembler.Caps.persona,
                     "saved preference: the full-size persona sits near the persona cap (\(P.persona.count))")
         let full = try await run(P.oneSentence, caseID: P.fullID)
+        try require(full.transcript.sentUserMessages?.count == full.transcript.systemMessages?.count
+                    && full.transcript.sentUserMessages?.first == P.said + "\n\n" + (NativePreferenceBeside.block([P.statement]) ?? ""),
+                    "saved preference: the full-size chat keeps each request's latest user message as sent")
         guard let heavy = full.transcript.systemMessages?.first else {
             throw NativeToolEvalError.check("saved preference: the full-size chat keeps its system message")
         }

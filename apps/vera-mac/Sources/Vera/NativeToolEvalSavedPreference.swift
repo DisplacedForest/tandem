@@ -5,17 +5,23 @@ final class NativeToolEvalSystemRecorder: NativeChatTransport, @unchecked Sendab
     private let inner: any NativeChatTransport
     private let lock = NSLock()
     private var kept: [String] = []
+    private var users: [String] = []
 
     init(_ inner: any NativeChatTransport) {
         self.inner = inner
     }
 
     var systems: [String] { lock.withLock { kept } }
+    var sentUsers: [String] { lock.withLock { users } }
 
     private func note(_ messages: [NativeChatMessage]) {
         guard let system = messages.first(where: { $0.role == "system" })?.content,
               system.contains(NativeToolEvalSavedPreference.replyInstruction) else { return }
-        lock.withLock { kept.append(system) }
+        let user = messages.last(where: { $0.role == "user" })?.content ?? ""
+        lock.withLock {
+            kept.append(system)
+            users.append(user)
+        }
     }
 
     func discoverModels() async throws -> [String] { try await inner.discoverModels() }
@@ -59,6 +65,7 @@ struct NativeToolEvalSavedPreferenceSeen: Equatable, Sendable {
     var words = 0
     var sentences = 0
     var systems: [String] = []
+    var sentUsers: [String] = []
     var toolsOffered = 0
     var systemCharacters = 0
     var state: MessageState? = nil
@@ -314,6 +321,7 @@ enum NativeToolEvalSavedPreference {
         seen.words = words(seen.reply)
         seen.sentences = sentences(seen.reply)
         seen.systems = recorder.systems
+        seen.sentUsers = recorder.sentUsers
         seen.toolsOffered = capture.requests.first { $0.kind == .chat }?.toolsOffered ?? 0
         seen.systemCharacters = recorder.systems.first?.count ?? 0
         seen.state = message?.state

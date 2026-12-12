@@ -1503,6 +1503,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
     var replyWords: Int? = nil
     var replySentences: Int? = nil
     var systemMessages: [String]? = nil
+    var sentUserMessages: [String]? = nil
     var toolsOffered: Int? = nil
     var systemCharacters: Int? = nil
 
@@ -1539,6 +1540,7 @@ struct NativeToolEvalTranscript: Codable, Equatable, Sendable {
                 transcript.replyWords = kept.words
                 transcript.replySentences = kept.sentences
                 transcript.systemMessages = kept.systems.map(clean)
+                transcript.sentUserMessages = kept.sentUsers.map(clean)
                 transcript.toolsOffered = kept.toolsOffered
                 transcript.systemCharacters = kept.systemCharacters
             }
