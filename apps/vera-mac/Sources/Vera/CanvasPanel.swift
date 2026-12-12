@@ -5,6 +5,7 @@ import MarkdownUI
 struct CanvasPanel: View {
     @EnvironmentObject var store: ChatStore
     @State private var mode: Mode = .preview
+    @State private var copies = CopyFeedback()
     enum Mode { case preview, source }
 
     private var artifact: Artifact? { store.activeArtifact }
@@ -29,7 +30,9 @@ struct CanvasPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-        .onChange(of: artifact?.id) { _, _ in mode = .preview }
+        .onChange(of: artifact?.id) { _, _ in mode = .preview; copies.clear() }
+        .onChange(of: store.selectedID) { _, _ in copies.clear() }
+        .onDisappear { copies.clear() }
     }
 
     private var header: some View {
@@ -42,12 +45,17 @@ struct CanvasPanel: View {
                 }
             }
             Spacer()
-            if artifact != nil {
-                Picker("", selection: $mode) {
-                    Text("Preview").tag(Mode.preview); Text("Source").tag(Mode.source)
-                }.pickerStyle(.segmented).fixedSize().labelsHidden()
-                Button { copy() } label: { InterfaceIconView(icon: .copy, size: InterfaceIconSize.regular) }.buttonStyle(.plain)
-                    .help("Copy").accessibilityLabel("Copy")
+            if let shown = artifact {
+                HStack(spacing: 10) {
+                    Picker("", selection: $mode) {
+                        Text("Preview").tag(Mode.preview); Text("Source").tag(Mode.source)
+                    }.pickerStyle(.segmented).fixedSize().labelsHidden()
+                    Button { copy() } label: {
+                        InterfaceIconView(icon: copies.outcome(for: shown.id) == .copied ? .tick : .copy, size: InterfaceIconSize.regular)
+                    }.buttonStyle(.plain)
+                        .help("Copy").accessibilityLabel("Copy")
+                }
+                .copyFeedback(copies, id: shown.id, placement: .before)
             }
             Button { store.closeCanvas() } label: { InterfaceIconView(icon: .close, size: InterfaceIconSize.regular) }.buttonStyle(.plain)
                 .help("Close").accessibilityLabel("Close")
@@ -69,8 +77,7 @@ struct CanvasPanel: View {
 
     private func copy() {
         guard let a = artifact else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(a.content, forType: .string)
+        copies.copy(a.id) { .text(a.content) }
     }
 }
 

@@ -40,9 +40,9 @@ struct MessageActionsHost: ViewModifier {
             .onChange(of: model.open) { _, target in
                 if let target { closeUnlessShown(target) }
             }
-            .onChange(of: store.selectedID) { model.dismissAll(); model.selecting = nil; model.endPicking() }
-            .onChange(of: store.section) { model.dismissAll(); model.selecting = nil; model.endPicking() }
-            .onDisappear { model.dismissAll(); model.endPicking() }
+            .onChange(of: store.selectedID) { model.dismissAll(); model.selecting = nil; model.endPicking(); model.copies.clear() }
+            .onChange(of: store.section) { model.dismissAll(); model.selecting = nil; model.endPicking(); model.copies.clear() }
+            .onDisappear { model.dismissAll(); model.endPicking(); model.copies.clear() }
     }
 
     private func closeUnlessShown(_ target: MessageActionsTarget) {
@@ -106,7 +106,7 @@ struct MessageActionsOverlay: View {
         guard let message = current() else { return }
         switch action {
         case .copy:
-            MessageActions.copy(message)
+            MessageActions.copy(message, feedback: model.copies)
             model.close()
         case .selectText:
             model.beginSelecting(message.id)
@@ -326,6 +326,7 @@ struct MessageActionsBubble: ViewModifier {
                     .offset(y: MessageActionsMetrics.markOverhang)
             }
         }
+        .copyFeedback(model.copies, id: id, placement: .corner(trailing: !trailing))
         .padding(.bottom, marks.isEmpty ? 0 : MessageActionsMetrics.markOverhang)
         .accessibilityElement(children: .contain)
         .accessibilityActions {
@@ -350,7 +351,7 @@ struct MessageActionsBubble: ViewModifier {
 
     private func perform(_ action: MessageMenuAction, model: MessageActionsModel) {
         switch action {
-        case .copy: MessageActions.copy(message)
+        case .copy: MessageActions.copy(message, feedback: model.copies)
         case .selectText: model.beginSelecting(message.id)
         case .reply: MessageActionsPerform.reply(to: message, store: store)
         }
