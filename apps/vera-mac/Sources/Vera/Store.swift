@@ -2537,7 +2537,7 @@ final class ChatStore: ObservableObject {
             await self?.settleCompanionChange(line, turn: turn)
         }
         check.kept = { [weak self] in await self?.keptPreference(turn) }
-        check.askedFirst = { kind in spoken?.holds(kind) ?? false }
+        check.askFirstSaved = { spoken?.saved ?? [] }
         return check
     }
 

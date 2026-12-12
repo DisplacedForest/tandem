@@ -1323,7 +1323,10 @@ struct NativeToolLoop: Sendable {
                                     let revisions = recording?.revisions()
                                     var needsConfirmation = definition.confirmationFor?(arguments) ?? (definition.confirmation == .required)
                                     if refusalCard { needsConfirmation = true }
-                                    if askFirst?.isSet == true, definition.actionClass(for: arguments) != nil { needsConfirmation = true }
+                                    if askFirst?.isSet == true,
+                                       definition.actionClass(for: arguments) != nil || NativeActionDescription.startsGeneralWork(definition, arguments) {
+                                        needsConfirmation = true
+                                    }
                                     var cleared: NativeAuthorizationDecision?
                                     if !needsConfirmation, let pending = definition.instructionFor?(arguments) {
                                         try await checkAuthorization()

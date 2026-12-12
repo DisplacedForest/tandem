@@ -39,6 +39,7 @@ enum NativeSpokenAskReadSelftest {
         try await captureOff(require)
         try await failedRead(require)
         try await askingLoop(require)
+        try await askingStart(require)
         try card(require)
         print("NATIVE SPOKEN ASK READ SELFTEST OK (\(counter.value) checks)")
     }
@@ -261,10 +262,11 @@ enum NativeSpokenAskReadSelftest {
                              })
     }
 
-    static func looped(_ definition: NativeToolDefinition, mark: NativeAskFirstMark?) async throws -> (asked: Int, state: NativeToolActivityState?) {
+    static func looped(_ definition: NativeToolDefinition, mark: NativeAskFirstMark?,
+                       arguments: String = "{}") async throws -> (asked: Int, state: NativeToolActivityState?) {
         let asked = CompanionTalkBox(0)
         let transport = ScriptedNativeToolTransport(rounds: [
-            [NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "c1", name: definition.name, arguments: "{}")],
+            [NativeChatStreamSnapshot(content: "", toolCalls: [NativeChatToolCall(id: "c1", name: definition.name, arguments: arguments)],
                                       finishReason: "tool_calls")],
             [NativeChatStreamSnapshot(content: "Done.", toolCalls: [], finishReason: "stop")],
         ])
@@ -296,6 +298,50 @@ enum NativeSpokenAskReadSelftest {
         let readRuns = CompanionTalkBox(0)
         let read = try await looped(definition(readRuns, effect: .read, action: nil), mark: mark)
         try require(read.asked == 0 && readRuns.value == 1, "With the mark set a call with no kind still runs")
+    }
+
+    static func start(_ runs: CompanionTalkBox<Int>) -> NativeToolDefinition {
+        NativeToolDefinition(id: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: NativeTaskTools.title, description: "Fixture",
+                             parameters: .object(["type": .string("object"),
+                                                  "properties": .object(["worker_type": .object(["type": .string("string")]),
+                                                                         "objective": .object(["type": .string("string")]),
+                                                                         NativeTaskTools.placeKey: .object(["type": .string("string")])])]),
+                             confirmation: .none, effect: .read, isAvailable: { true },
+                             execute: { _ in
+                                 runs.value += 1
+                                 return .object(["started": .bool(true)])
+                             })
+    }
+
+    static let generalStart = #"{"asked_for_in":"document","objective":"Turn on the porch light","worker_type":"general"}"#
+    static let replyStart = #"{"asked_for_in":"reply","objective":"A short packing list","worker_type":"document"}"#
+
+    static func askingStart(_ require: Require) async throws {
+        let mark = NativeAskFirstMark()
+        mark.set()
+        let heldRuns = CompanionTalkBox(0)
+        let held = try await looped(start(heldRuns), mark: mark, arguments: generalStart)
+        try require(held.asked == 1 && heldRuns.value == 0 && held.state != .succeeded,
+                    "With the mark set a call that starts general work asks first and starts nothing on Decline")
+        let unsetRuns = CompanionTalkBox(0)
+        let unset = try await looped(start(unsetRuns), mark: NativeAskFirstMark(), arguments: generalStart)
+        try require(unset.asked == 0 && unsetRuns.value == 1, "With the mark unset general work starts as before")
+        let plainRuns = CompanionTalkBox(0)
+        let plain = try await looped(start(plainRuns), mark: nil, arguments: generalStart)
+        try require(plain.asked == 0 && plainRuns.value == 1, "Without a mark general work starts as before")
+        let replyRuns = CompanionTalkBox(0)
+        let reply = try await looped(start(replyRuns), mark: mark, arguments: replyStart)
+        try require(reply.asked == 0 && replyRuns.value == 1, "With the mark set a piece written in the reply still asks nothing")
+        let definition = start(CompanionTalkBox(0))
+        let activity = NativeToolActivity(id: "a1", toolID: definition.id, name: definition.name, title: definition.title, round: 1,
+                                          request: generalStart, result: nil, state: .pending, confirmationRequired: true)
+        try require(ChatStore.cardSubject(for: activity, definitions: [definition], asks: true) == nil,
+                    "General work has no kind, so its card carries no subject")
+        let request = NativeToolConfirmationRequest(activity: activity)
+        try require(CardAnswers.chat(request) == CardAnswers(), "The card for general work offers only Decline and Allow")
+        try require(CardAnswers().declineTitle == "Decline" && CardAnswers().allowTitle == "Allow", "The two answers read Decline and Allow")
+        try require(NativeToolConfirmationBar.sentence(for: request, actor: "Sam") == "Sam wants to start work.",
+                    "The card asks in the existing sentence for starting work")
     }
 
     static func card(_ require: Require) throws {

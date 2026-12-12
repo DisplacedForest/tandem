@@ -15,7 +15,7 @@ final class NativeSpokenAskHeld: @unchecked Sendable {
 
     func hold(_ more: [NativeActionClass]) { lock.withLock { kinds.formUnion(more) } }
 
-    func holds(_ kind: NativeActionClass) -> Bool { lock.withLock { kinds.contains(kind) } }
+    var saved: [NativeActionClass] { lock.withLock { NativeActionClass.configurable.filter { kinds.contains($0) } } }
 }
 
 extension ChatStore {

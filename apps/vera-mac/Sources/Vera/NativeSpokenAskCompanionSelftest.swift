@@ -8,6 +8,7 @@ enum NativeSpokenAskCompanionSelftest {
 
     nonisolated static let askCommands = "Ask me before you run commands from now on."
     nonisolated static let stopFileEdits = "Stop asking me before you edit files."
+    nonisolated static let stopCommands = "Stop asking me before you run commands."
     nonisolated static let promised = "Done, I'll ask you before running commands from now on."
     nonisolated static let commandsAnswer = #"{"permission": {"ask_first": ["commands"]}}"#
     nonisolated static let claimedCommands = #"{"kind": "change", "rule": "commands"}"#
@@ -22,8 +23,9 @@ enum NativeSpokenAskCompanionSelftest {
         try await askFirstStanding(require)
         try await askFirstNoneStanding(require)
         try await looseningAsksFirst(require)
+        try await stopAskingUnderSettings(require)
         try await removedFromList(require)
-        try await claimKept(require)
+        try await claimChecked(require)
         print("NATIVE SPOKEN ASK COMPANION SELFTEST OK (\(counter.value) checks)")
     }
 
@@ -129,6 +131,44 @@ enum NativeSpokenAskCompanionSelftest {
                     "The result reports both changes: \(allowed?.result ?? "none")")
     }
 
+    static func stopAskingUnderSettings(_ require: Require) async throws {
+        let harness = try ruleHarness([stopCommands: [Fixture.profile(Fixture.rule(.commands, .act))]])
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let settings = harness.store.nativeRules
+        try require(settings.choice(for: .commands) == .ask, "Settings asks first before commands")
+        guard let records = harness.store.nativeRuleRecordStore, let prefix = NativeRuleTarget.make(.commandPrefix, "make pdf") else {
+            throw fail("The earlier rule can be made")
+        }
+        _ = try records.add(NativeRuleRecord(action: .commands, toolID: NativeCommandTools.toolID, target: prefix, effect: .allow,
+                                             statement: "Always allow make pdf"))
+        harness.store.reloadRuleRecords()
+        let before = harness.store.ruleResolver(for: harness.threadID, requestText: "").tool(NativeCommandTools.toolID, targets: []).decision(forCommand: "make pdf")
+        guard case .act = before else { throw fail("Before the rule said in conversation the earlier allow runs make pdf: \(before)") }
+        let rule = try plant(harness, .commands)
+        let held = harness.store.ruleResolver(for: harness.threadID, requestText: "").tool(NativeCommandTools.toolID, targets: []).decision(forCommand: "make pdf")
+        try require(held == .ask, "While the rule stands, make pdf asks first")
+        let (declineReply, declineRequest) = try await cardUp(harness, stopCommands)
+        let prompt = NativeCompanionProfileTools.prompt(declineRequest) ?? ""
+        try require(prompt == NativeCompanionProfileTools.stopAskingPrompt(.commands), "Stop asking shows the card even though Settings asks first: \(prompt)")
+        harness.store.resolveTurnConfirmation(declineReply, approved: false, requestID: declineRequest.id)
+        try await settled(harness)
+        try require(standing(harness.store, .commands).map(\.id) == [rule.id], "Decline keeps the rule said in conversation")
+        try require(Fixture.choice(harness, .commands) == nil && harness.store.nativeRules == settings, "Decline changes nothing else")
+        let (allowReply, allowRequest) = try await cardUp(harness, stopCommands)
+        try require(NativeCompanionProfileTools.prompt(allowRequest) == NativeCompanionProfileTools.stopAskingPrompt(.commands),
+                    "The second card asks the same question")
+        harness.store.resolveTurnConfirmation(allowReply, approved: true, requestID: allowRequest.id)
+        try await settled(harness)
+        try require(standing(harness.store, .commands).isEmpty, "Allow removes the rule said in conversation")
+        try require(Fixture.choice(harness, .commands) == nil, "Nothing is written to the conversation while Settings asks first")
+        try require(harness.store.nativeRules == settings, "Settings is left alone")
+        let after = harness.store.ruleResolver(for: harness.threadID, requestText: "").tool(NativeCommandTools.toolID, targets: []).decision(forCommand: "make pdf")
+        try require(after == before, "make pdf is decided as it was before the rule said in conversation: \(after)")
+        let allowed = try lastActivity(harness)
+        try require(Fixture.outcome(allowed) == NativeCompanionProfileTools.stoppedAskingSettingsDecide(.commands, setting: .ask),
+                    "The result says the rule is gone and Settings still asks first: \(allowed?.result ?? "none")")
+    }
+
     static func removedFromList(_ require: Require) async throws {
         let harness = try ruleHarness([:])
         defer { harness.store.conversationTurnLoop?.cancel() }
@@ -146,31 +186,61 @@ enum NativeSpokenAskCompanionSelftest {
         try require(after == before, "The next decision is what it was before the rule: \(after)")
     }
 
-    static func claimHarness() throws -> CompanionAskedWorkFixture.Harness {
+    static func claimHarness(_ verdict: String) throws -> CompanionAskedWorkFixture.Harness {
         try CompanionClaimSelftest.harness({ _, _ in Talk.say(promised) },
-                                           verdicts: { text in text == promised ? claimedCommands : plainOutcome })
+                                           verdicts: { text in text == promised ? verdict : plainOutcome })
     }
 
-    static func claimKept(_ require: Require) async throws {
-        let saved = try claimHarness()
-        defer { saved.store.conversationTurnLoop?.cancel() }
-        saved.store.prepareRuleRecords()
-        saved.store.capturesPreferences = true
+    static func capturing(_ harness: CompanionAskedWorkFixture.Harness) {
+        harness.store.prepareRuleRecords()
+        harness.store.capturesPreferences = true
         let answer = commandsAnswer
-        saved.store.preferenceClassifier = { _ in answer }
-        let kept = try await CompanionAskedWorkFixture.send(saved, askCommands, typed: true)
-        try require(standing(saved.store, .commands).count == 1, "The app saved the rule from the message")
-        try require(kept.toolActivities.isEmpty, "No tool ran")
-        try require(kept.text == promised, "A reply that it will ask first is kept when the app saved that rule: \(kept.text)")
-        try require(!saved.transport.records.contains { CompanionClaimSelftest.retried($0.messages) }, "The reply is not sent back to make the change")
+        harness.store.preferenceClassifier = { _ in answer }
+    }
 
-        let plain = try claimHarness()
+    static func claimAsks(_ harness: CompanionAskedWorkFixture.Harness) -> [String] {
+        harness.transport.records.filter { $0.messages.first?.content == NativeCompanionClaim.judgePrompt }.compactMap { $0.messages.last?.content }
+    }
+
+    static func retried(_ harness: CompanionAskedWorkFixture.Harness) -> Bool {
+        harness.transport.records.contains { CompanionClaimSelftest.retried($0.messages) }
+    }
+
+    static func claimChecked(_ require: Require) async throws {
+        guard let fact = NativeCompanionClaim.savedFromMessage([.commands]) else { throw fail("A rule saved from the message has a fact line") }
+        try require(NativeCompanionClaim.judgePrompt.contains(NativeCompanionClaim.savedRule), "The judge is told how to read a rule saved from the message")
+
+        let outcome = try claimHarness(plainOutcome)
+        defer { outcome.store.conversationTurnLoop?.cancel() }
+        capturing(outcome)
+        let kept = try await CompanionAskedWorkFixture.send(outcome, askCommands, typed: true)
+        try require(standing(outcome.store, .commands).count == 1, "The app saved the rule from the message")
+        try require(kept.toolActivities.isEmpty, "No tool ran")
+        let outcomeAsks = claimAsks(outcome)
+        try require(!outcomeAsks.isEmpty && outcomeAsks.allSatisfy { $0.contains(fact) }, "The judge is told what the app saved from this message")
+        try require(kept.text == promised, "A reply the judge reads as only reporting the saved rule is kept: \(kept.text)")
+        try require(!retried(outcome), "The kept reply is not sent back to make the change")
+
+        let change = try claimHarness(claimedCommands)
+        defer { change.store.conversationTurnLoop?.cancel() }
+        capturing(change)
+        let withdrawn = try await CompanionAskedWorkFixture.send(change, askCommands, typed: true)
+        try require(standing(change.store, .commands).count == 1, "The app saved the rule from the message here too")
+        let changeAsks = claimAsks(change)
+        try require(!changeAsks.isEmpty && changeAsks.allSatisfy { $0.contains(fact) }, "The judge is told the same fact")
+        try require(withdrawn.text != promised && withdrawn.text.hasPrefix(NativeCompanionClaim.unchangedLead),
+                    "A reply the judge reads as a change is withdrawn even though a rule was saved: \(withdrawn.text)")
+        try require(retried(change), "The reply gets one more turn first, as before")
+
+        let plain = try claimHarness(claimedCommands)
         defer { plain.store.conversationTurnLoop?.cancel() }
         plain.store.prepareRuleRecords()
-        let withdrawn = try await CompanionAskedWorkFixture.send(plain, askCommands, typed: true)
+        let unsaved = try await CompanionAskedWorkFixture.send(plain, askCommands, typed: true)
         try require(standing(plain.store, .commands).isEmpty, "Nothing was saved without the read")
-        try require(withdrawn.text != promised && withdrawn.text.hasPrefix(NativeCompanionClaim.unchangedLead),
-                    "The same reply with no rule saved is withdrawn as before: \(withdrawn.text)")
-        try require(plain.transport.records.contains { CompanionClaimSelftest.retried($0.messages) }, "The reply gets one more turn first, as before")
+        let plainAsks = claimAsks(plain)
+        try require(!plainAsks.isEmpty && !plainAsks.contains { $0.contains(fact) }, "With nothing saved the judge is told no saved rule")
+        try require(unsaved.text != promised && unsaved.text.hasPrefix(NativeCompanionClaim.unchangedLead),
+                    "The same reply with no rule saved is withdrawn as before: \(unsaved.text)")
+        try require(retried(plain), "The reply gets one more turn first, as before")
     }
 }
