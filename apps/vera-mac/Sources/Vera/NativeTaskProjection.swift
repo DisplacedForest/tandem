@@ -295,6 +295,8 @@ enum NativeTaskProjection {
 
     static let condensingLine = "Condensing the material so it fits."
 
+    static let tighteningLine = "Tightening it to the length you asked for."
+
     static func unrevisedLine(_ count: Int) -> String {
         count == 1 ? "One section wasn't revised." : "\(count) sections weren't revised."
     }
@@ -317,6 +319,7 @@ enum NativeTaskProjection {
             guard planned > 0 else { return "Planning the outline." }
             if let section = checkpoint.rewrite?.first, section < planned { return "Writing section \(section + 1) of \(planned) again." }
             return "Revising section \(min(checkpoint.revisions.count + 1, planned)) of \(planned)."
+        case .tighten: return tighteningLine
         case .assemble: return scheduled ? "Putting it together." : "Putting the document together."
         case .outline, nil: return "Planning the outline."
         }
