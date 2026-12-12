@@ -17,18 +17,21 @@ enum NativeInterruptedHistory {
     static let stoppedNote = noteLead + "was stopped before it finished."
     static let failedNote = noteLead + "failed before it finished."
     static let workNote = " It had started work, and that work was stopped before it produced anything. That work is not running and nothing will arrive from it."
+    static let askedNote = " It had started work, and that work was told to stop with it. It has not confirmed that it stopped."
     static let noteTail = " Bring this up only if the person asks about that reply or its work."
 
     static func end(_ message: Message) -> NativeInterruptedEnd {
-        ReplyStatus.stoppedByPerson(message.failure) ? .stopped : .failed
+        ReplyStatus.chosenStop(message.failure) ? .stopped : .failed
     }
 
-    static func note(_ history: [NativeTurnHistoryMessage], current: UUID, messages: [Message] = []) -> String? {
+    static func note(_ history: [NativeTurnHistoryMessage], current: UUID, messages: [Message] = [], directlyAfter: UUID?? = nil) -> String? {
         guard let index = history.firstIndex(where: { $0.id == current }), index > 0,
               history[index - 1].role == "assistant", let end = history[index - 1].interrupted else { return nil }
         let reply = history[index - 1].id
-        let stoppedItsWork = messages.first { $0.id == reply }?.toolActivities.contains { $0.result == stoppedWork } ?? false
-        return (end == .stopped ? stoppedNote : failedNote) + (stoppedItsWork ? workNote : "") + noteTail
+        if let directlyAfter, directlyAfter != reply { return nil }
+        let results = messages.first { $0.id == reply }?.toolActivities.map(\.result) ?? []
+        let work = results.contains(stoppedWork) ? workNote : results.contains(askedWork) ? askedNote : ""
+        return (end == .stopped ? stoppedNote : failedNote) + work + noteTail
     }
 
     static func beside(_ messages: [NativeChatMessage], note: String?) -> [NativeChatMessage] {
@@ -82,18 +85,20 @@ enum NativeInterruptedHistory {
 
     static let stoppedWork = "{\"detail\":\"This work was started and then stopped before it produced anything. It is not running and nothing will arrive from it.\",\"status\":\"stopped\"}"
 
-    static func stopped(_ work: NativeTaskReference) -> Bool {
-        if work.snapshot?.state == .canceled { return true }
-        guard work.cancelRequested else { return false }
-        return work.snapshot?.state != .completed && work.snapshot?.state != .failed
+    static let askedWork = "{\"detail\":\"This work was started and then told to stop when the reply was stopped. It has not confirmed that it stopped.\",\"status\":\"stop requested\"}"
+
+    static func stopped(_ work: NativeTaskReference) -> String? {
+        if work.snapshot?.state == .canceled { return stoppedWork }
+        guard work.cancelRequested, work.snapshot?.state != .completed, work.snapshot?.state != .failed else { return nil }
+        return askedWork
     }
 
-    static func started(by reply: UUID, in references: [NativeTaskReference]) -> [Bool]? {
+    static func started(by reply: UUID, in references: [NativeTaskReference]) -> [String?]? {
         let works = references.filter { $0.origin.assistantMessageID == reply }.sorted { ($0.origin.index ?? 0) < ($1.origin.index ?? 0) }
         return works.isEmpty ? nil : works.map(stopped)
     }
 
-    static func settled(_ messages: [Message], history: [NativeTurnHistoryMessage], started: (UUID) -> [Bool]?) -> [Message] {
+    static func settled(_ messages: [Message], history: [NativeTurnHistoryMessage], started: (UUID) -> [String?]?) -> [Message] {
         let kept = Set(history.filter { $0.interrupted != nil }.map(\.id))
         guard !kept.isEmpty else { return messages }
         return messages.map { message in
@@ -101,7 +106,7 @@ enum NativeInterruptedHistory {
             let starts = message.toolActivities.indices.filter { message.toolActivities[$0].toolID == NativeTaskTools.toolID }
             guard !starts.isEmpty, let works = started(message.id), works.count == starts.count else { return message }
             var copy = message
-            for (slot, stopped) in zip(starts, works) where stopped { copy.toolActivities[slot].result = stoppedWork }
+            for (slot, fact) in zip(starts, works) { if let fact { copy.toolActivities[slot].result = fact } }
             return copy
         }
     }

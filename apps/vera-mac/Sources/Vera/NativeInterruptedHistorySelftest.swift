@@ -134,6 +134,13 @@ enum NativeInterruptedHistorySelftest {
         let moved = NativeTurnHistoryMessage.snapshot([asked, reply, next, answered], current: later, kept: [reply.id])
         try require(NativeInterruptedHistory.note(moved, current: later.id) == nil && moved.contains { $0.interrupted == .stopped },
                     "once a complete reply follows, the note is gone, while the kept exchange stays in history")
+        try require(NativeInterruptedHistory.note(history, current: next.id, directlyAfter: .some(UUID())) == nil
+                    && NativeInterruptedHistory.note(history, current: next.id, directlyAfter: .some(nil)) == nil
+                    && NativeInterruptedHistory.note(history, current: next.id, directlyAfter: .some(reply.id)) != nil,
+                    "when a later exchange was left out of history, the note is not repeated on the request after it")
+        var acted = reply
+        acted.failure = ReplyStatus.stoppedAfterAction
+        try require(NativeInterruptedHistory.end(acted) == .stopped, "a reply the person stopped after an action is told as stopped, not failed")
         try require(NativeInterruptedHistory.note(NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: []), current: next.id) == nil
                     && NativeInterruptedHistory.note(NativeTurnHistoryMessage.snapshot([asked, answered], current: later), current: later.id) == nil,
                     "an unmarked or finished reply gets no note")
@@ -179,14 +186,14 @@ enum NativeInterruptedHistorySelftest {
         let reply = stopped("On it.", [start, lookup])
         let next = Message(role: .user, text: "Is it on its way?")
         let history = NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: [reply.id])
-        func results(_ started: [Bool]?) -> [String] {
+        func results(_ started: [String?]?) -> [String] {
             NativeInterruptedHistory.settled(history.map(\.message), history: history) { _ in started }
                 .first { $0.id == reply.id }?.toolActivities.map { $0.result ?? "" } ?? []
         }
-        try require(results([true]) == [NativeInterruptedHistory.stoppedWork, "{\"trays\":41}"],
+        try require(results([NativeInterruptedHistory.stoppedWork]) == [NativeInterruptedHistory.stoppedWork, "{\"trays\":41}"],
                     "work that was started and then stopped with the reply is sent as started and stopped, and other steps keep their saved results")
-        try require(results([false]) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"], "work still running or finished keeps its saved result")
-        try require(results(nil) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"] && results([true, true]) == results(nil),
+        try require(results([nil]) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"], "work still running or finished keeps its saved result")
+        try require(results(nil) == ["{\"message\":\"Saved.\"}", "{\"trays\":41}"] && results([NativeInterruptedHistory.stoppedWork, NativeInterruptedHistory.stoppedWork]) == results(nil),
                     "when the work's record can't be found, or doesn't line up with the steps, the saved result stands")
         let made = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "canceled")
         func placed(_ source: NativeTaskReference, cancel: Bool) -> NativeTaskReference {
@@ -197,13 +204,13 @@ enum NativeInterruptedHistorySelftest {
         }
         let running = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "running")
         let finished = try OngoingWorkFixture.reference(conversationID: "c", title: "Tomato guide", state: "completed")
-        try require(NativeInterruptedHistory.started(by: reply.id, in: [placed(made, cancel: false)]) == [true]
-                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: true)]) == [true]
-                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: false)]) == [false]
-                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: false)]) == [false]
-                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: true)]) == [false]
+        try require(NativeInterruptedHistory.started(by: reply.id, in: [placed(made, cancel: false)]) == [NativeInterruptedHistory.stoppedWork]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: true)]) == [NativeInterruptedHistory.askedWork]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(running, cancel: false)]) == [nil]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: false)]) == [nil]
+                    && NativeInterruptedHistory.started(by: reply.id, in: [placed(finished, cancel: true)]) == [nil]
                     && NativeInterruptedHistory.started(by: reply.id, in: [made]) == nil,
-                    "stopped means canceled or asked to stop, read from the work's own record, and work from another reply is never used")
+                    "canceled work is stopped, work told to stop that hasn't confirmed says only that, finished work keeps its result, and work from another reply is never used")
         try require(!NativeInterruptedHistory.stoppedWork.contains(" I ") && !NativeInterruptedHistory.stoppedWork.contains("\u{2014}"), "the result is a plain fact, not a sentence in anyone's voice")
     }
 
