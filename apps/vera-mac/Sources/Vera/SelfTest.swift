@@ -308,6 +308,11 @@ enum SelfTest {
             catch { print("RULES WORDING SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_DOCUMENT_LENGTH_SELFTEST"] == "1" {
+            do { try await runDocumentLength(); print("DOCUMENT LENGTH SELFTEST OK") }
+            catch { print("DOCUMENT LENGTH SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_DOCUMENT_UNCAPPED_SELFTEST"] == "1" {
             do { try await runDocumentUncapped(); print("DOCUMENT UNCAPPED SELFTEST OK") }
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
@@ -681,6 +686,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: task engine \(error)"); exit(1) }
         do { try await runDocumentUncapped() }
         catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
+        do { try await runDocumentLength() }
+        catch { print("SELFTEST ERROR: document length \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
@@ -4342,7 +4349,7 @@ enum SelfTestGroup {
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
-        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
+        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"", "\"TANDEM_DOCUMENT_LENGTH_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
         "\"TANDEM_REPLY_STOP_SELFTEST\"",
         "\"TANDEM_CHAT_COMPACTION_SELFTEST\"", "\"TANDEM_SCHEDULED_RUN_SEND_SELFTEST\"",
