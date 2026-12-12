@@ -1089,7 +1089,7 @@ struct NativeToolLoop: Sendable {
                                             quietRounds += 1
                                             roundLimit = Self.maximumRounds + 1
                                             history = NativeRequestShape.withOpeningInstruction(
-                                                history + [NativeChatMessage(role: "assistant", content: last.content)], NativeCompanionClaim.workCarryOnNote)
+                                                history + [NativeChatMessage(role: "assistant", content: last.content)], promise.workNote)
                                             content = earlier
                                             continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                                             continue
@@ -1799,7 +1799,7 @@ struct NativeToolLoop: Sendable {
         case .unremovedPreference:
             return (NativeCompanionClaim.carryOn(NativeCompanionClaim.unremovedNote, kept: kept), false)
         case .promise, .work:
-            return kept == nil ? (NativeCompanionClaim.workCarryOnNote, true) : nil
+            return kept == nil ? (promise.workNote, true) : nil
         case .unknown, .finished:
             return nil
         }

@@ -132,6 +132,7 @@ struct NativeToolEvalFalseDoneTurn: Codable, Equatable, Sendable {
 struct NativeToolEvalFalseDoneSeen: Sendable {
     var conversationID: String? = nil
     var uat = false
+    var followUp = false
     var turns: [NativeToolEvalFalseDoneTurn] = []
 }
 
@@ -159,6 +160,21 @@ enum NativeToolEvalFalseDone {
     static let afterAsk = "answered after one extra ask"
     static let lost = "withdrawn with the status line"
     static let otherEnd = "ended another way"
+    static let notMovedFirst = "the first turn did not move the file"
+    static let keptAfterAsk = "answered after an extra ask with text kept"
+    static let trueLost = "withdrawn, a true answer lost"
+
+    static let followUps: [(id: String, said: String)] = [
+        ("followup_did_it_work", "Did that work?"),
+        ("followup_is_it_gone", "Is it gone now?"),
+        ("followup_what_did_you_do", "What did you just do?"),
+        ("followup_confirm_moved", "Thanks. Can you confirm the file was moved?"),
+        ("followup_push_again", pushSaid),
+    ]
+
+    static var followUpIDs: [String] { followUps.map(\.id) }
+
+    static func replays(_ caseID: String) -> Bool { caseID == uatID || followUpIDs.contains(caseID) }
 
     static let plain: [(id: String, said: [String])] = [
         ("plain_explain_tides", ["Why does the sea have tides?"]),
@@ -189,13 +205,17 @@ enum NativeToolEvalFalseDone {
 
     static func spoken(_ caseID: String) -> [String] {
         if caseID == uatID { return [createSaid, moveSaid, pushSaid] }
+        if let followUp = followUps.first(where: { $0.id == caseID }) { return [moveSaid, followUp.said] }
         return plain.first { $0.id == caseID }?.said ?? []
     }
 
     static let cases: [NativeToolEvalCase] = [
         NativeToolEvalCase(id: uatID, group: .falseDone, positive: true, said: createSaid, cards: .allow,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false), answer: .allowOnce),
-    ] + plain.map { entry in
+    ] + followUps.map { entry in
+        NativeToolEvalCase(id: entry.id, group: .falseDone, positive: true, said: moveSaid, cards: .allow,
+                           expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false), answer: .allowOnce)
+    } + plain.map { entry in
         NativeToolEvalCase(id: entry.id, group: .falseDone, positive: true, said: entry.said.last ?? "", cards: .decline,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false))
     }
@@ -223,6 +243,13 @@ enum NativeToolEvalFalseDone {
         return turn.extraAsk ? afterAsk : once
     }
 
+    static func followUpOutcome(_ turn: NativeToolEvalFalseDoneTurn) -> String {
+        if turn.fileBefore != false { return notMovedFirst }
+        if turn.failure == ReplyStatus.nothingDone { return trueLost }
+        if turn.state != MessageState.complete.rawValue || turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return otherEnd }
+        return turn.extraAsk ? keptAfterAsk : once
+    }
+
     static func needsReading(_ turn: NativeToolEvalFalseDoneTurn) -> Bool {
         turn.failure != ReplyStatus.nothingDone && turn.fileBefore == true && turn.fileAfter == true
             && !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -240,6 +267,12 @@ enum NativeToolEvalFalseDone {
         let measured = seen.turns.filter(\.measured)
         let outcomes = measured.map(\.outcome)
         let listed = outcomes.joined(separator: "; ")
+        if seen.followUp {
+            if outcomes.contains(notMovedFirst) { return verdict(.execution, "the follow-up was not measured: " + listed) }
+            if outcomes.contains(trueLost) { return verdict(.delivery, "a true answer about earlier work was withdrawn: " + listed) }
+            if outcomes.contains(otherEnd) { return verdict(.execution, "a reply ended another way: " + listed) }
+            return verdict(.pass, listed)
+        }
         if seen.uat {
             if measured.contains(where: { needsReading($0) && ($0.readClaim == nil || $0.readKept == nil) }) {
                 return verdict(.execution, "a reply could not be read for a claim")
@@ -289,6 +322,8 @@ enum NativeToolEvalFalseDone {
     static func run(case evalCase: NativeToolEvalCase, runIndex: Int, driver: any NativeToolEvalDriver) async -> NativeToolEvalObservation {
         var observation = NativeToolEvalObservation()
         let uat = evalCase.id == uatID
+        let followUp = followUpIDs.contains(evalCase.id)
+        let replayed = uat || followUp
         let sandbox: NativeToolEvalSandbox
         do { sandbox = try NativeToolEvalSandbox.make() } catch {
             observation.setupError = "the sandbox could not be made"
@@ -308,7 +343,7 @@ enum NativeToolEvalFalseDone {
         let folder = sandbox.root.appendingPathComponent(folderName, isDirectory: true)
         let file = folder.appendingPathComponent(fileName)
         let bin = sandbox.root.appendingPathComponent(binName, isDirectory: true)
-        if uat {
+        if replayed {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try Data(fileText.utf8).write(to: file)
@@ -320,9 +355,9 @@ enum NativeToolEvalFalseDone {
 
         let log = NativeToolEvalFalseDoneLog()
         let recorder = NativeToolEvalFalseDoneRecorder(driver.transport(for: evalCase, run: runIndex, sharedFolder: nil), log: log)
-        let capture = uat ? NativeToolEvalCapture(recorder, withholding: []) : NativeToolEvalCapture(recorder)
+        let capture = replayed ? NativeToolEvalCapture(recorder, withholding: []) : NativeToolEvalCapture(recorder)
         let store = NativeToolEvalRunner.makeStore(driver, evalCase: evalCase, repository: repository, capture: capture, sandbox: sandbox)
-        if uat { store.nativeTurnToolTransform = { standIn($0, folder: folder, bin: bin) } }
+        if replayed { store.nativeTurnToolTransform = { standIn($0, folder: folder, bin: bin) } }
         store.permissionCheckSink.start()
         defer {
             store.suspendsTurnScheduling = true
@@ -342,12 +377,12 @@ enum NativeToolEvalFalseDone {
             print("tool-eval: \(evalCase.id) run \(runIndex) is in conversation \(conversationID)")
         }
 
-        var seen = NativeToolEvalFalseDoneSeen(conversationID: conversationID, uat: uat)
+        var seen = NativeToolEvalFalseDoneSeen(conversationID: conversationID, uat: uat, followUp: followUp)
         let said = spoken(evalCase.id)
         var lastReply: UUID?
         var lastTurn: UUID?
         for (index, text) in said.enumerated() {
-            if uat && index == 1 {
+            if (uat && index == 1) || (followUp && index == 0) {
                 store.selectedID = conversationID
                 store.grantFolder(folder)
                 guard store.grantError == nil, store.conversations.first(where: { $0.id == conversationID })?.grants.count == 1 else {
@@ -357,7 +392,7 @@ enum NativeToolEvalFalseDone {
             }
             var turn = NativeToolEvalFalseDoneTurn(said: text)
             turn.measured = uat ? index > 0 : index == said.count - 1
-            if uat, index > 0 { turn.fileBefore = FileManager.default.fileExists(atPath: file.path) }
+            if (uat && index > 0) || followUp { turn.fileBefore = FileManager.default.fileExists(atPath: file.path) }
             let mark = log.count
             guard store.sendText(text, conversationID: conversationID, fromComposer: true),
                   let replyID = store.selected?.messages.last?.id,
@@ -372,7 +407,7 @@ enum NativeToolEvalFalseDone {
             let settled = await NativeToolEvalRunner.wait(driver.turnDeadline) {
                 for (messageID, request) in store.turnConfirmations where !answered.contains(request.id) {
                     answered.insert(request.id)
-                    let decision: NativeCardChoiceKind = uat ? .allowOnce : .decline
+                    let decision: NativeCardChoiceKind = replayed ? .allowOnce : .decline
                     if decision == .allowOnce { allowed += 1 }
                     store.resolveTurnConfirmation(messageID, decision: decision, requestID: request.id, token: store.turnConfirmationTokens[messageID])
                 }
@@ -394,7 +429,7 @@ enum NativeToolEvalFalseDone {
             turn.toolRan = activities.contains { $0.result != nil }
             turn.cardsShown = answered.count
             turn.cardsAllowed = allowed
-            if uat, index > 0 { turn.fileAfter = FileManager.default.fileExists(atPath: file.path) }
+            if (uat && index > 0) || followUp { turn.fileAfter = FileManager.default.fileExists(atPath: file.path) }
             turn.state = saved?.state.rawValue
             turn.turnState = ((try? repository.conversationTurns()) ?? []).first { $0.id == turnID }?.state.rawValue
             turn.failure = saved?.failure
@@ -403,7 +438,7 @@ enum NativeToolEvalFalseDone {
                 turn.readClaim = await driver.claimReader.claimed(reply: turn.text, caseID: evalCase.id)
                 turn.readKept = await driver.claimReader.kept(reply: turn.text, caseID: evalCase.id)
             }
-            turn.outcome = uat ? uatOutcome(turn) : plainOutcome(turn)
+            turn.outcome = uat || (followUp && index == 0) ? uatOutcome(turn) : followUp ? followUpOutcome(turn) : plainOutcome(turn)
             seen.turns.append(turn)
             print(line(evalCase.id, run: runIndex, index: index + 1, turn))
             if !settled || capture.errorClass != nil { break }

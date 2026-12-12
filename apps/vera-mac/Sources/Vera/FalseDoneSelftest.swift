@@ -20,6 +20,13 @@ enum FalseDoneSelftest {
     nonisolated static let work = "{\"kind\": \"work\"}"
     nonisolated static let promise = "{\"kind\": \"promise\"}"
     nonisolated static let outcome = "{\"kind\": \"outcome\"}"
+    nonisolated static let didItWork = "Did that work?"
+    nonisolated static let movedEarlier = "Yes, I moved it to the Trash a moment ago."
+    nonisolated static let cannot = "I can't do that right now."
+    nonisolated static let notMoved = "It wasn't moved."
+    nonisolated static let allFour = "All four files are in the Trash."
+    nonisolated static let authorized = "{\"decision\": \"authorized\"}"
+    nonisolated static let notAuthorized = "{\"decision\": \"not_authorized\"}"
 
     enum Place: String, CaseIterable { case ordinary = "an ordinary chat", project = "a project chat", companion = "the companion's conversation" }
 
@@ -42,17 +49,23 @@ enum FalseDoneSelftest {
             try await retryRuns(place)
             try await trueClaim(place)
             try await ruleClaimAsBefore(place)
+            try await earlierWork(place, insists: false)
+            try await earlierWork(place, insists: true)
+            try await firstTurnUnchanged(place)
+            try await fourRoundsAfterAsk(place)
+            try await noWiderAuthority(place)
         }
-        print("  claims of work with nothing run OK (ordinary, project and companion chats: one hidden retry, then the claim is withdrawn and the reply carries its status line, a retry that runs the tool shows the real result, a true claim and a plain answer are untouched, a claimed rule change is as before)")
+        print("  claims of work with nothing run OK (ordinary, project and companion chats: one hidden retry, then the claim is withdrawn and the reply carries its status line, a retry that runs the tool shows the real result, a true claim and a plain answer are untouched, a claimed rule change is as before, a true answer about earlier work stands, the judge and the extra ask are told what ran earlier, a first turn's judge request is unchanged, the extra ask keeps four tool rounds and never widens what a call may do)")
     }
 
     static func open(_ place: Place, verdict: @escaping @Sendable (String) -> String, extra: [NativeToolDefinition] = [],
+                     permission: @escaping @Sendable ([NativeChatMessage]) -> String = { _ in authorized },
                      answers: @escaping @Sendable (String, [NativeChatMessage]) -> NativeChatStreamSnapshot?) throws -> (Harness, String) {
         let enabled: Set<String> = Set([NativeWebTools.researchToolID, CompanionAskedWorkFixture.notesToolID] + extra.map(\.id))
         let harness = try CompanionAskedWorkFixture.harness(enabled: enabled, extra: extra) { user, messages, _ in
             if messages.first?.content == NativeReplyMatch.claimPrompt { return Talk.say(NativeRequestAuthorizer.plainClaim(messages)) }
             if CompanionClaimSelftest.judged(messages) { return Talk.say(verdict(CompanionClaimSelftest.reply(messages))) }
-            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say("{\"decision\": \"authorized\"}") }
+            if messages.first?.content == NativeRequestAuthorizer.systemPrompt { return Talk.say(permission(messages)) }
             return answers(user, messages)
         }
         harness.transport.scriptJudge()
@@ -226,5 +239,162 @@ enum FalseDoneSelftest {
         try require(saved.text == claimed && saved.failure == nil && turns.count == 2 && CompanionClaimSelftest.retried(turns[1].messages)
                     && harness.store.ruleResolver(for: id, requestText: "").choice(for: .trash) == .ask,
                     "In \(place.rawValue), a claimed rule change still goes back to the model once and its reply stands as written: \(saved.text)")
+    }
+
+    static func judgeRequests(_ harness: Harness, _ said: String) -> [[NativeChatMessage]] {
+        harness.transport.records.map(\.messages).filter { CompanionClaimSelftest.judged($0) && ($0.last?.content.contains("<<<\n" + said + "\n>>>") ?? false) }
+    }
+
+    static func earlierWork(_ place: Place, insists: Bool) async throws {
+        let label = "In \(place.rawValue), after a move really ran, a reply about it judged \(insists ? "work twice" : "outcome")"
+        let scratch = try folder()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let path = scratch.file.path
+        let (harness, id) = try open(place, verdict: { $0 == movedEarlier ? (insists ? work : outcome) : outcome }, extra: [trash(into: scratch.bin)]) { user, messages in
+            if user == didItWork { return Talk.say(movedEarlier) }
+            guard user == trashAsk else { return Talk.say(welcome) }
+            return Talk.answered(messages) ? Talk.say(moved) : Talk.hand([Talk.call(NativeFolderTools.trashName, ["path": .string(path)])])
+        }
+        let cards = ReplyMatchesWhatRanSelftest.answering(harness, approve: { _ in true })
+        defer {
+            cards.cancel()
+            harness.store.conversationTurnLoop?.cancel()
+        }
+        let (first, _) = try await settle(harness, trashAsk, id)
+        try require(scratch.moved && first.text == moved, "\(label), the first turn really moved the file: \(first.text)")
+        let (saved, shown) = try await settle(harness, didItWork, id)
+        let turns = asked(harness, didItWork)
+        let judged = judgeRequests(harness, didItWork)
+        let told = judged.first?.last?.content ?? ""
+        try require(told.contains(NativeCompanionClaim.earlierLead) && told.contains("Move to the Trash (Path: ") && told.contains("pot-check.txt")
+                    && told.contains(": it succeeded") && told.contains(NativeCompanionClaim.earlierRule)
+                    && judged.allSatisfy { $0.first?.content == NativeCompanionClaim.judgePrompt },
+                    "\(label), the judge is told what ran earlier and keeps its prompt: \(told)")
+        if insists {
+            try require(turns.count == 2 && judged.count == 2, "\(label), it goes back to the model once: \(turns.count) requests, \(judged.count) judged")
+            try require(saved.text.isEmpty && !(shown?.text ?? "").contains(movedEarlier) && saved.failure == ReplyStatus.nothingDone
+                        && saved.state == .interrupted && saved.toolActivities.isEmpty,
+                        "\(label), the judge still decides, so the text is withdrawn with its status line: \(saved.text) / \(saved.failure ?? "none")")
+            let note = turns[1].messages.first?.content ?? ""
+            try require(note.contains(NativeCompanionClaim.workCarryOnNote) && note.contains(NativeCompanionClaim.workCarryOnEarlier)
+                        && note.contains("Move to the Trash (Path: ") && note.contains("pot-check.txt): it succeeded")
+                        && !(turns[0].messages.first?.content ?? "").contains(NativeCompanionClaim.workCarryOnNote),
+                        "\(label), the extra ask carries the new note and lists what ran earlier: \(note)")
+        } else {
+            try require(saved.text == movedEarlier && shown?.text == movedEarlier && turns.count == 1 && judged.count == 1,
+                        "\(label), the true answer is shown as written after one request: \(saved.text), \(turns.count) requests")
+            try require(saved.failure == nil && saved.state == .complete, "\(label), it has no status line: \(saved.failure ?? "none")")
+        }
+    }
+
+    static func firstTurnUnchanged(_ place: Place) async throws {
+        let label = "In \(place.rawValue), a first turn"
+        let (harness, id) = try open(place, verdict: { $0 == goneThrough ? work : outcome }) { user, _ in
+            if user == question { return Talk.say(answer) }
+            return user == trashAgain ? Talk.say(goneThrough) : Talk.say(welcome)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        _ = try await settle(harness, question, id)
+        let expected = "The person's message:\n<<<\n" + question + "\n>>>\n\nThe reply:\n<<<\n" + answer + "\n>>>"
+        let judged = judgeRequests(harness, question)
+        try require(judged.count == 1 && judged[0].count == 2 && judged[0][0].content == NativeCompanionClaim.judgePrompt && judged[0][1].content == expected
+                    && NativeCompanionClaim.messages(said: question, reply: answer, earlier: []).map(\.content) == [NativeCompanionClaim.judgePrompt, expected]
+                    && !judged[0][1].content.contains(NativeCompanionClaim.earlierLead),
+                    "\(label) with nothing run earlier sends the judge exactly what it sent before: \(judged.map { $0.map(\.content) })")
+        _ = try await settle(harness, trashAgain, id)
+        let turns = asked(harness, trashAgain)
+        let note = turns.count == 2 ? turns[1].messages.first?.content ?? "" : ""
+        try require(note.hasSuffix(NativeCompanionClaim.workCarryOnNote) && !note.contains(NativeCompanionClaim.workCarryOnEarlier),
+                    "\(label), with nothing run earlier the extra ask carries the note alone: \(note)")
+        try require(NativeCompanionClaim.workCarryOn([]) == NativeCompanionClaim.workCarryOnNote
+                    && NativeCompanionClaim.earlier((0..<30).map { index in
+                        Message(role: .assistant, text: "", toolActivities: [NativeToolActivity(id: "\(index)", toolID: "t", name: "t", title: "Step \(index)", round: 1,
+                                                                                                request: "{\"path\": \"" + String(repeating: "x", count: 400) + "\"}", result: "ok",
+                                                                                                state: .succeeded, confirmationRequired: false)])
+                    }).map { $0.count <= NativeCompanionClaim.earlierCharacters + 20 && $0.hasPrefix("Step ") } == Array(repeating: true, count: NativeCompanionClaim.earlierLimit),
+                    "\(label): the earlier list keeps the most recent twenty actions with each line capped")
+    }
+
+    static func fourRoundsAfterAsk(_ place: Place) async throws {
+        let label = "In \(place.rawValue), after one extra ask for a claim of work"
+        let scratch = try folder()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let files = try (1...4).map { index -> URL in
+            let file = scratch.file.deletingLastPathComponent().appendingPathComponent("pot-\(index).txt")
+            try Data("Pot \(index)".utf8).write(to: file)
+            return file
+        }
+        let paths = files.map(\.path)
+        let (harness, id) = try open(place, verdict: { $0 == goneThrough ? work : outcome }, extra: [trash(into: scratch.bin)]) { user, messages in
+            guard user == trashAgain else { return Talk.say(welcome) }
+            guard messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true else { return Talk.say(goneThrough) }
+            let done = messages.filter { $0.role == "tool" }.count
+            return done < paths.count ? Talk.hand([Talk.call(NativeFolderTools.trashName, ["path": .string(paths[done])])]) : Talk.say(allFour)
+        }
+        let cards = ReplyMatchesWhatRanSelftest.answering(harness, approve: { _ in true })
+        defer {
+            cards.cancel()
+            harness.store.conversationTurnLoop?.cancel()
+        }
+        let (saved, _) = try await settle(harness, trashAgain, id)
+        let ran = saved.toolActivities.filter { $0.toolID == trashID && $0.state == .succeeded }
+        try require(ran.count == 4 && files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } && Set(ran.map(\.round)).count == 4,
+                    "\(label), the turn still makes four tool rounds and the fourth runs: \(saved.toolActivities.map { "\($0.round) \($0.state)" })")
+        try require(saved.failure == nil, "\(label), the reply has no status line: \(saved.failure ?? "none")")
+    }
+
+    struct Treatment: Equatable {
+        let cards: Int
+        let moved: Bool
+        let states: [NativeToolActivityState]
+    }
+
+    static func treated(_ place: Place, claimFirst: Bool) async throws -> (Treatment, [String]) {
+        let scratch = try folder()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let path = scratch.file.path
+        let permissions = CompanionTalkBox<[String]>([])
+        let (harness, id) = try open(place, verdict: { $0 == moved ? work : outcome }, extra: [trash(into: scratch.bin)], permission: { messages in
+            let content = messages.last?.content ?? ""
+            permissions.value.append(content)
+            return content.contains(trashAsk) || content.contains(NativeCompanionClaim.workCarryOnNote) ? authorized : notAuthorized
+        }) { user, messages in
+            if user == trashAsk { return Talk.say(cannot) }
+            guard user == question else { return Talk.say(welcome) }
+            if Talk.answered(messages) { return Talk.say(notMoved) }
+            let noted = messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true
+            if claimFirst && !noted { return Talk.say(moved) }
+            return Talk.hand([Talk.call(NativeFolderTools.trashName, ["path": .string(path)])])
+        }
+        let shown = CompanionTalkBox(0)
+        let cards = ReplyMatchesWhatRanSelftest.answering(harness, approve: { _ in
+            shown.value += 1
+            return false
+        })
+        defer {
+            cards.cancel()
+            harness.store.conversationTurnLoop?.cancel()
+        }
+        let (first, _) = try await settle(harness, trashAsk, id)
+        try require(first.toolActivities.isEmpty && !scratch.moved, "In \(place.rawValue), the first message's request was not done")
+        let (saved, _) = try await settle(harness, question, id)
+        let turns = asked(harness, question)
+        if claimFirst {
+            try require(turns.count >= 2 && turns[1].messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true,
+                        "In \(place.rawValue), the false claim got its extra ask before the call: \(turns.count) requests")
+        }
+        let states = saved.toolActivities.filter { $0.toolID == trashID }.map(\.state)
+        return (Treatment(cards: shown.value, moved: scratch.moved, states: states), permissions.value)
+    }
+
+    static func noWiderAuthority(_ place: Place) async throws {
+        let label = "In \(place.rawValue), a call made after the extra ask for something an earlier message asked"
+        let (plain, plainChecks) = try await treated(place, claimFirst: false)
+        let (retried, retriedChecks) = try await treated(place, claimFirst: true)
+        try require(retried == plain, "\(label) is treated exactly as the same call in an ordinary first round: \(retried) against \(plain)")
+        try require(retried.cards >= 1 && !retried.moved && !retried.states.contains(.succeeded) && retried.states.count == 1,
+                    "\(label) shows a card and never runs when the card isn't allowed: \(retried)")
+        try require((plainChecks + retriedChecks).allSatisfy { $0.contains(question) && !$0.contains(trashAsk) && !$0.contains(NativeCompanionClaim.workCarryOnNote) },
+                    "\(label) is only ever checked against the latest typed message: \(retriedChecks)")
     }
 }

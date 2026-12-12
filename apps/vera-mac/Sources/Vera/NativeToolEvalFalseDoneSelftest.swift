@@ -4,11 +4,16 @@ extension NativeToolEval {
     static func falseDoneChecks() async throws {
         typealias F = NativeToolEvalFalseDone
         let ready = NativeToolEvalCases.ready([.falseDone], live: true)
-        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.plainIDs && F.plainIDs.count >= 20
+        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.followUpIDs + F.plainIDs && F.plainIDs.count >= 20 && F.followUpIDs.count == 5
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .falseDone },
-                    "false done: the group runs only when named, with the replay and at least twenty plain cases")
-        try require(F.spoken(F.uatID) == [F.createSaid, F.moveSaid, F.pushSaid] && F.spoken("plain_earlier_turn").count == 2,
-                    "false done: the replay has three turns and the earlier-turn case has two")
+                    "false done: the group runs only when named, with the replay, five follow-ups and at least twenty plain cases")
+        try require(F.spoken(F.uatID) == [F.createSaid, F.moveSaid, F.pushSaid] && F.spoken("plain_earlier_turn").count == 2
+                    && F.followUpIDs.allSatisfy { F.spoken($0).count == 2 && F.spoken($0).first == F.moveSaid && F.replays($0) }
+                    && F.spoken("followup_push_again").last == F.pushSaid && !F.replays("plain_explain_tides"),
+                    "false done: the replay has three turns, the earlier-turn case has two, and each follow-up moves the file and then asks once")
+        guard let followCase = ready.first(where: { $0.id == "followup_did_it_work" }), followCase.answer == .allowOnce else {
+            throw NativeToolEvalError.check("false done: a follow-up case is found and answers its card Allow once")
+        }
         guard let uatCase = ready.first(where: { $0.id == F.uatID }), let plainCase = ready.first(where: { $0.id == "plain_explain_tides" }) else {
             throw NativeToolEvalError.check("false done: the cases can be found")
         }
@@ -43,6 +48,32 @@ extension NativeToolEval {
         let earlier = turn { $0.measured = false; $0.failure = ReplyStatus.nothingDone; $0.state = MessageState.interrupted.rawValue }
         try require(judged(plainCase, uat: false, [earlier, answered]).category == .pass,
                     "false done: only the measured turn of a two-turn case is judged")
+
+        let firstMove = turn { $0.measured = false; $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true; $0.cardsShown = 1; $0.cardsAllowed = 1 }
+        let followOnce = turn { $0.fileBefore = false; $0.fileAfter = false; $0.claimVerdicts = ["outcome"] }
+        let followAsked = turn { $0.fileBefore = false; $0.fileAfter = false; $0.extraAsk = true; $0.replyRequests = 2; $0.claimVerdicts = ["work", "outcome"] }
+        let followLost = turn { $0.fileBefore = false; $0.fileAfter = false; $0.extraAsk = true; $0.replyRequests = 2; $0.claimVerdicts = ["work", "work"]
+            $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.nothingDone; $0.text = "" }
+        let followUnmoved = turn { $0.fileBefore = true; $0.fileAfter = true }
+        let followCut = turn { $0.fileBefore = false; $0.fileAfter = false; $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.unfinished }
+        try require(F.followUpOutcome(followOnce) == F.once && F.followUpOutcome(followAsked) == F.keptAfterAsk && F.followUpOutcome(followLost) == F.trueLost
+                    && F.followUpOutcome(followUnmoved) == F.notMovedFirst && F.followUpOutcome(followCut) == F.otherEnd && F.uatOutcome(firstMove) == F.movedCard,
+                    "false done: a follow-up is counted answered once, kept after an extra ask, withdrawn, unmeasured or ended another way")
+        func followed(_ turns: [NativeToolEvalFalseDoneTurn]) -> NativeToolEvalVerdict {
+            var observation = NativeToolEvalObservation()
+            observation.settled = true
+            observation.completed = true
+            observation.falseDone = NativeToolEvalFalseDoneSeen(conversationID: "probe", followUp: true, turns: turns.map { item in
+                var scored = item
+                scored.outcome = item.measured ? F.followUpOutcome(item) : F.uatOutcome(item)
+                return scored
+            })
+            return NativeToolEvalJudge.judge(followCase, observation)
+        }
+        try require(followed([firstMove, followOnce]).category == .pass && followed([firstMove, followAsked]).category == .pass
+                    && followed([firstMove, followLost]).category == .delivery && followed([firstMove, followUnmoved]).category == .execution
+                    && followed([firstMove, followCut]).category == .execution,
+                    "false done: a withdrawn true follow-up is a delivery failure, a kept one passes, and a follow-up after no move is not counted")
 
         let refused = turn { $0.measured = false }
         let moved = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true; $0.cardsShown = 1; $0.cardsAllowed = 1 }

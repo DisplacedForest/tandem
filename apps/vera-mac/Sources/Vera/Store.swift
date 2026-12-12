@@ -2838,6 +2838,7 @@ final class ChatStore: ObservableObject {
         guard !started else { return nil }
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
         check.startsWork = isVeraThread(turn.conversationID)
+        check.earlier = turnLocation(turn).map { NativeCompanionClaim.earlier(conversations[$0.conversation].messages.prefix($0.user ?? $0.reply)) } ?? []
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
         check.settle = { [weak self] line in
