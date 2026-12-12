@@ -41,8 +41,15 @@ enum NativeCompanionClaim {
     static let earlierCharacters = 200
 
     static func earlier(_ messages: some Sequence<Message>) -> [String] {
-        let ran = messages.filter { $0.role == .assistant }.flatMap(\.toolActivities).filter { $0.state == .succeeded && $0.unconfirmed != true }
+        let ran = messages.filter { $0.role == .assistant }.flatMap(\.toolActivities)
+            .filter { $0.state == .succeeded && $0.unconfirmed != true && !startedNothing($0.result) }
         return ran.suffix(earlierLimit).map(earlierLine)
+    }
+
+    static func startedNothing(_ result: String?) -> Bool {
+        guard let data = result?.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let started = object["started"] as? Bool else { return false }
+        return !started
     }
 
     static func earlierLine(_ activity: NativeToolActivity) -> String {

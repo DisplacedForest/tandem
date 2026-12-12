@@ -313,6 +313,14 @@ enum FalseDoneSelftest {
                                                                                                 state: .succeeded, confirmationRequired: false)])
                     }).map { $0.count <= NativeCompanionClaim.earlierCharacters + 20 && $0.hasPrefix("Step ") } == Array(repeating: true, count: NativeCompanionClaim.earlierLimit),
                     "\(label): the earlier list keeps the most recent twenty actions with each line capped")
+        func step(_ result: String) -> Message {
+            Message(role: .assistant, text: "", toolActivities: [NativeToolActivity(id: "s", toolID: "t", name: "t", title: "Start", round: 1, request: "{}", result: result,
+                                                                                    state: .succeeded, confirmationRequired: false)])
+        }
+        try require(NativeCompanionClaim.earlier([step("{\"message\": \"Nothing was started.\", \"started\": false}")]).isEmpty
+                    && NativeCompanionClaim.earlier([step("{\"message\": \"Saved.\", \"started\": true}")]).count == 1
+                    && NativeCompanionClaim.earlier([step("{\"moved\": true}")]).count == 1,
+                    "\(label): a step whose own result says nothing started is left out of the earlier list, and one that did start is kept")
     }
 
     static func fourRoundsAfterAsk(_ place: Place) async throws {
