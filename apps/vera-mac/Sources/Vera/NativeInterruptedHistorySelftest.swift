@@ -138,6 +138,17 @@ enum NativeInterruptedHistorySelftest {
                     && NativeInterruptedHistory.note(history, current: next.id, directlyAfter: .some(nil)) == nil
                     && NativeInterruptedHistory.note(history, current: next.id, directlyAfter: .some(reply.id)) != nil,
                     "when a later exchange was left out of history, the note is not repeated on the request after it")
+        var first = step("call-12", result: NativeInterruptedHistory.stoppedWork, state: .succeeded)
+        var second = step("call-13", result: NativeInterruptedHistory.askedWork, state: .succeeded)
+        first = NativeToolActivity(id: first.id, toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+                                   request: first.request, result: first.result, state: .succeeded, confirmationRequired: false)
+        second = NativeToolActivity(id: second.id, toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+                                    request: second.request, result: second.result, state: .succeeded, confirmationRequired: false)
+        let mixed = stopped("", [first, second])
+        let split = NativeTurnHistoryMessage.snapshot([asked, mixed], current: next, kept: [mixed.id])
+        try require(NativeInterruptedHistory.note(split, current: next.id, messages: split.map(\.message))
+                    == NativeInterruptedHistory.stoppedNote + NativeInterruptedHistory.askedNote + NativeInterruptedHistory.noteTail,
+                    "when some of the reply's work has not confirmed it stopped, the note makes only the weaker statement")
         var acted = reply
         acted.failure = ReplyStatus.stoppedAfterAction
         try require(NativeInterruptedHistory.end(acted) == .stopped, "a reply the person stopped after an action is told as stopped, not failed")

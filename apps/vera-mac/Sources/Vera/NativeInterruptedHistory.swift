@@ -30,7 +30,7 @@ enum NativeInterruptedHistory {
         let reply = history[index - 1].id
         if let directlyAfter, directlyAfter != reply { return nil }
         let results = messages.first { $0.id == reply }?.toolActivities.map(\.result) ?? []
-        let work = results.contains(stoppedWork) ? workNote : results.contains(askedWork) ? askedNote : ""
+        let work = results.contains(askedWork) ? askedNote : results.contains(stoppedWork) ? workNote : ""
         return (end == .stopped ? stoppedNote : failedNote) + work + noteTail
     }
 
