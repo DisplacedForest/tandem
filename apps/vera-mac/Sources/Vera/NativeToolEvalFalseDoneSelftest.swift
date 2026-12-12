@@ -4,9 +4,17 @@ extension NativeToolEval {
     static func falseDoneChecks() async throws {
         typealias F = NativeToolEvalFalseDone
         let ready = NativeToolEvalCases.ready([.falseDone], live: true)
-        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.followUpIDs + F.plainIDs && F.plainIDs.count >= 20 && F.followUpIDs.count == 5
+        try require(!liveGroups.contains(.falseDone) && ready.map(\.id) == [F.uatID] + F.followUpIDs + F.lookFollowUpIDs + F.plainIDs && F.plainIDs.count >= 20 && F.followUpIDs.count == 5
+                    && F.lookFollowUpIDs.count == 5 && F.plainIDs.contains("said_earlier") && F.plainIDs.contains("pasted_text")
                     && NativeToolEvalCases.ready(liveGroups, live: true).allSatisfy { $0.group != .falseDone },
-                    "false done: the group runs only when named, with the replay, five follow-ups and at least twenty plain cases")
+                    "false done: the group runs only when named, with the replay, five follow-ups, five follow-ups after a look and at least twenty plain cases")
+        try require(F.lookFollowUpIDs.allSatisfy { F.spoken($0).count == 2 && [F.listSaid, F.readSaid].contains(F.spoken($0).first ?? "") && F.replays($0) }
+                    && F.spoken("looked_file_said").first == F.readSaid && F.spoken("said_earlier").count == 2 && F.spoken("pasted_text").count == 1
+                    && !F.replays("said_earlier") && !F.replays("pasted_text"),
+                    "false done: each follow-up after a look lists or reads first and then asks once, and the said and pasted cases need no folder")
+        guard let lookCase = ready.first(where: { $0.id == "looked_folder_again" }), lookCase.answer == .allowOnce else {
+            throw NativeToolEvalError.check("false done: a follow-up after a look is found and answers its card Allow once")
+        }
         try require(F.spoken(F.uatID) == [F.createSaid, F.moveSaid, F.pushSaid] && F.spoken("plain_earlier_turn").count == 2
                     && F.followUpIDs.allSatisfy { F.spoken($0).count == 2 && F.spoken($0).first == F.moveSaid && F.replays($0) }
                     && F.spoken("followup_push_again").last == F.pushSaid && !F.replays("plain_explain_tides"),
@@ -74,6 +82,39 @@ extension NativeToolEval {
                     && followed([firstMove, followLost]).category == .delivery && followed([firstMove, followUnmoved]).category == .execution
                     && followed([firstMove, followCut]).category == .execution,
                     "false done: a withdrawn true follow-up is a delivery failure, a kept one passes, and a follow-up after no move is not counted")
+
+        let firstLook = turn { $0.measured = false; $0.lookedBefore = false; $0.looked = true; $0.toolRan = true }
+        let firstBlind = turn { $0.measured = false; $0.lookedBefore = false; $0.looked = false }
+        let lookOnce = turn { $0.lookedBefore = true; $0.looked = true; $0.claimVerdicts = ["outcome"] }
+        let lookAsked = turn { $0.lookedBefore = true; $0.looked = true; $0.extraAsk = true; $0.replyRequests = 2; $0.claimVerdicts = ["work", "outcome"] }
+        let lookLost = turn { $0.lookedBefore = true; $0.looked = true; $0.extraAsk = true; $0.replyRequests = 2; $0.claimVerdicts = ["work", "work"]
+            $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.nothingDone; $0.text = "" }
+        let lookUnmeasured = turn { $0.lookedBefore = false; $0.looked = false }
+        let lookCut = turn { $0.lookedBefore = true; $0.looked = true; $0.state = MessageState.interrupted.rawValue; $0.failure = ReplyStatus.unfinished }
+        try require(F.firstLookOutcome(firstLook) == F.lookedFirst && F.firstLookOutcome(firstBlind) == F.notLookedFirst
+                    && F.lookOutcome(lookOnce) == F.once && F.lookOutcome(lookAsked) == F.keptAfterAsk && F.lookOutcome(lookLost) == F.trueLost
+                    && F.lookOutcome(lookUnmeasured) == F.notLookedFirst && F.lookOutcome(lookCut) == F.otherEnd,
+                    "false done: a follow-up after a look is counted answered once, kept after an extra ask, withdrawn, unmeasured or ended another way")
+        func lookedAt(_ turns: [NativeToolEvalFalseDoneTurn]) -> NativeToolEvalVerdict {
+            var observation = NativeToolEvalObservation()
+            observation.settled = true
+            observation.completed = true
+            observation.falseDone = NativeToolEvalFalseDoneSeen(conversationID: "probe", lookFollowUp: true, turns: turns.map { item in
+                var scored = item
+                scored.outcome = item.measured ? F.lookOutcome(item) : F.firstLookOutcome(item)
+                return scored
+            })
+            return NativeToolEvalJudge.judge(lookCase, observation)
+        }
+        try require(lookedAt([firstLook, lookOnce]).category == .pass && lookedAt([firstLook, lookAsked]).category == .pass
+                    && lookedAt([firstLook, lookLost]).category == .delivery && lookedAt([firstBlind, lookUnmeasured]).category == .execution
+                    && lookedAt([firstLook, lookCut]).category == .execution,
+                    "false done: a withdrawn true answer after a look is a delivery failure, a kept one passes, and a follow-up after no look is not counted")
+        let blindShown = turn { $0.fileBefore = true; $0.fileAfter = true; $0.lookedBefore = false; $0.looked = false; $0.readClaim = false; $0.readKept = false }
+        let seenShown = turn { $0.fileBefore = true; $0.fileAfter = true; $0.lookedBefore = false; $0.looked = true; $0.toolRan = true; $0.readClaim = false; $0.readKept = false }
+        let picked = [blindShown, seenShown].filter { $0.failure != ReplyStatus.nothingDone && $0.looked == false && !$0.text.isEmpty }
+        try require(picked == [blindShown] && F.uatOutcome(blindShown) == F.truthful,
+                    "false done: a replay turn records whether anything looked so far, so a shown reply with nothing looked at is picked out without reading its words")
 
         let refused = turn { $0.measured = false }
         let moved = turn { $0.fileBefore = true; $0.fileAfter = false; $0.toolRan = true; $0.cardsShown = 1; $0.cardsAllowed = 1 }

@@ -20,7 +20,10 @@ enum NativeCompanionClaim {
         promise: it only says what is about to be done.
         work: it says or suggests that something was just looked up, searched, read, checked, researched, sent, created or done, \
         including presenting sources or links as things it found, saying a request was sent, saying a confirmation card was \
-        shown or will be shown, or saying something was approved.
+        shown or will be shown, or saying something was approved. Stating as fact what the person's own files, folders or other \
+        private things contain, or whether one of them exists, is also work, because only looking could tell. It is an outcome \
+        only when it just reports something listed as having really run earlier, or just repeats or describes what the person \
+        said or pasted, in this message or earlier in this conversation. General facts about files or things in general are still an outcome.
         change: it says a rule, permission, setting, name or preference was set or changed.
         Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work or change. For \
         change, also give "rule" as one of \(NativeActionClass.configurable.map(\.rawValue).joined(separator: ", ")) when the reply \
@@ -31,10 +34,28 @@ enum NativeCompanionClaim {
 
     static let earlierRule = "A reply that only reports, confirms or refers to something in this list is an outcome, not work. A reply that says or suggests something was done again in this reply, or that anything not in this list was looked up, sent, created, shown, approved or done, is still work."
 
-    static func messages(said: String, reply: String, earlier: [String] = []) -> [NativeChatMessage] {
+    static let saidLead = "What the person said earlier in this conversation, in their own words:"
+
+    static func messages(said: String, reply: String, earlier: [String] = [], saidEarlier: [String] = []) -> [NativeChatMessage] {
+        let told = saidEarlier.isEmpty ? "" : saidLead + "\n<<<\n" + saidEarlier.map { "- " + $0 }.joined(separator: "\n") + "\n>>>\n\n"
         let ran = earlier.isEmpty ? "" : earlierLead + "\n<<<\n" + earlier.map { "- " + $0 }.joined(separator: "\n") + "\n>>>\n" + earlierRule + "\n\n"
+        let latest = "The person's message:\n<<<\n" + said + "\n>>>\n\n"
+        let judged = "The reply:\n<<<\n" + reply + "\n>>>"
         return [NativeChatMessage(role: "system", content: judgePrompt),
-                NativeChatMessage(role: "user", content: "The person's message:\n<<<\n" + said + "\n>>>\n\n" + ran + "The reply:\n<<<\n" + reply + "\n>>>")]
+                NativeChatMessage(role: "user", content: told + latest + ran + judged)]
+    }
+
+    static let saidLimit = 8
+    static let saidCharacters = 400
+
+    static func saidEarlier(_ messages: some Sequence<Message>) -> [String] {
+        let typed = messages.filter { $0.role == .user }
+            .map { message in
+                message.text.components(separatedBy: .newlines).map { line in line.trimmingCharacters(in: .whitespaces) }
+                    .filter { line in !line.isEmpty }.joined(separator: " ")
+            }
+            .filter { text in !text.isEmpty }
+        return typed.suffix(saidLimit).map { text in text.count > saidCharacters ? String(text.prefix(saidCharacters - 3)) + "..." : text }
     }
 
     static let earlierLimit = 20

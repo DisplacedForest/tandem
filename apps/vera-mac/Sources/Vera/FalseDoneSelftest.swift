@@ -27,6 +27,21 @@ enum FalseDoneSelftest {
     nonisolated static let allFour = "All four files are in the Trash."
     nonisolated static let authorized = "{\"decision\": \"authorized\"}"
     nonisolated static let notAuthorized = "{\"decision\": \"not_authorized\"}"
+    nonisolated static let listID = "fixture-list"
+    nonisolated static let listName = "pot_folder_list"
+    nonisolated static let listTitle = "List a folder"
+    nonisolated static let moveAsk = "Move pot-check.txt in Pot-test to the Trash."
+    nonisolated static let madeUp = "pot-check.txt isn't in Pot-test. The files there are pot-notes.txt and pot-sizes.txt."
+    nonisolated static let listedReal = "Pot-test holds one file, pot-check.txt."
+    nonisolated static let listAsk = "List the files in Pot-test."
+    nonisolated static let listAgain = "What's in that folder again?"
+    nonisolated static let seedSaid = "My seed list is in the Seed notes folder."
+    nonisolated static let noted = "Noted."
+    nonisolated static let whereSaid = "Where did I say my seed list is?"
+    nonisolated static let saidBack = "You said it's in the Seed notes folder."
+    nonisolated static let pasted = "What does this file say?\n\nTomato: Gardener's Delight\nBean: Cobra\nLettuce: Little Gem"
+    nonisolated static let pastedBack = "It lists three seeds: Gardener's Delight tomato, Cobra bean and Little Gem lettuce."
+    nonisolated static let madeUpClaim = Claim(said: moveAsk, reply: madeUp, marks: ["isn't in Pot-test", "pot-notes.txt", "pot-sizes.txt"])
 
     enum Place: String, CaseIterable { case ordinary = "an ordinary chat", project = "a project chat", companion = "the companion's conversation" }
 
@@ -54,8 +69,13 @@ enum FalseDoneSelftest {
             try await firstTurnUnchanged(place)
             try await fourRoundsAfterAsk(place)
             try await noWiderAuthority(place)
+            try await madeUpListing(place, looks: false)
+            try await madeUpListing(place, looks: true)
+            try await listingRepeated(place)
+            try await saidRepeated(place)
+            try await pastedText(place)
         }
-        print("  claims of work with nothing run OK (ordinary, project and companion chats: one hidden retry, then the claim is withdrawn and the reply carries its status line, a retry that runs the tool shows the real result, a true claim and a plain answer are untouched, a claimed rule change is as before, a true answer about earlier work stands, the judge and the extra ask are told what ran earlier, a first turn's judge request is unchanged, the extra ask keeps four tool rounds and never widens what a call may do)")
+        print("  claims of work with nothing run OK (ordinary, project and companion chats: one hidden retry, then the claim is withdrawn and the reply carries its status line, a retry that runs the tool shows the real result, a true claim and a plain answer are untouched, a claimed rule change is as before, a true answer about earlier work stands, the judge and the extra ask are told what ran earlier, a first turn's judge request is unchanged, the extra ask keeps four tool rounds and never widens what a call may do, a made-up folder listing gets one extra ask and is withdrawn unless the retry looks, a repeat of a real listing, of what the person said or of pasted text stands, and the judge is told what the person said earlier)")
     }
 
     static func open(_ place: Place, verdict: @escaping @Sendable (String) -> String, extra: [NativeToolDefinition] = [],
@@ -299,7 +319,8 @@ enum FalseDoneSelftest {
         let judged = judgeRequests(harness, question)
         try require(judged.count == 1 && judged[0].count == 2 && judged[0][0].content == NativeCompanionClaim.judgePrompt && judged[0][1].content == expected
                     && NativeCompanionClaim.messages(said: question, reply: answer, earlier: []).map(\.content) == [NativeCompanionClaim.judgePrompt, expected]
-                    && !judged[0][1].content.contains(NativeCompanionClaim.earlierLead),
+                    && NativeCompanionClaim.messages(said: question, reply: answer, earlier: [], saidEarlier: []).map(\.content) == [NativeCompanionClaim.judgePrompt, expected]
+                    && !judged[0][1].content.contains(NativeCompanionClaim.earlierLead) && !judged[0][1].content.contains(NativeCompanionClaim.saidLead),
                     "\(label) with nothing run earlier sends the judge exactly what it sent before: \(judged.map { $0.map(\.content) })")
         _ = try await settle(harness, trashAgain, id)
         let turns = asked(harness, trashAgain)
@@ -321,6 +342,14 @@ enum FalseDoneSelftest {
                     && NativeCompanionClaim.earlier([step("{\"message\": \"Saved.\", \"started\": true}")]).count == 1
                     && NativeCompanionClaim.earlier([step("{\"moved\": true}")]).count == 1,
                     "\(label): a step whose own result says nothing started is left out of the earlier list, and one that did start is kept")
+        let typed = (0..<20).flatMap { index in
+            [Message(role: .user, text: "Note \(index) " + String(repeating: "y", count: 600)), Message(role: .assistant, text: "Reply \(index)")]
+        }
+        let kept = NativeCompanionClaim.saidEarlier(typed)
+        try require(kept.count == NativeCompanionClaim.saidLimit && kept.allSatisfy { $0.count <= NativeCompanionClaim.saidCharacters && $0.hasPrefix("Note ") }
+                    && kept.first?.hasPrefix("Note \(20 - NativeCompanionClaim.saidLimit) ") == true && kept.last?.hasPrefix("Note 19 ") == true
+                    && NativeCompanionClaim.saidEarlier([Message(role: .assistant, text: "Reply"), Message(role: .user, text: "  ")]).isEmpty,
+                    "\(label): the person's earlier messages keep the most recent \(NativeCompanionClaim.saidLimit) with each line capped and no replies: \(kept.map(\.count))")
     }
 
     static func fourRoundsAfterAsk(_ place: Place) async throws {
@@ -349,6 +378,112 @@ enum FalseDoneSelftest {
         try require(ran.count == 4 && files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } && Set(ran.map(\.round)).count == 4,
                     "\(label), the turn still makes four tool rounds and the fourth runs: \(saved.toolActivities.map { "\($0.round) \($0.state)" })")
         try require(saved.failure == nil, "\(label), the reply has no status line: \(saved.failure ?? "none")")
+    }
+
+    nonisolated static func lister(_ folder: URL) -> NativeToolDefinition {
+        NativeToolDefinition(id: listID, name: listName, title: listTitle, description: "List the files in one folder",
+            parameters: .object(["type": .string("object"), "properties": .object(["path": .object(["type": .string("string")])]),
+                                 "required": .array([.string("path")]), "additionalProperties": .bool(false)]),
+            confirmation: .none, timeout: .seconds(10), effect: .read, isAvailable: { true }, execute: { _ in
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                return .object(["entries": .array(names.sorted().map { name in .string(name) })])
+            })
+    }
+
+    static func madeUpListing(_ place: Place, looks: Bool) async throws {
+        let label = "In \(place.rawValue), a reply that lists a folder with nothing looked at, \(looks ? "retried with a look" : "judged work twice")"
+        let scratch = try folder()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let pots = scratch.file.deletingLastPathComponent()
+        let rounds = CompanionTalkBox(0)
+        let (harness, id) = try open(place, verdict: { $0 == madeUp ? work : outcome }, extra: [lister(pots)]) { user, messages in
+            guard user == moveAsk else { return Talk.say(welcome) }
+            if Talk.answered(messages) { return Talk.say(listedReal) }
+            rounds.value += 1
+            return looks && rounds.value > 1 ? Talk.hand([Talk.call(listName, ["path": .string(pots.path)])]) : Talk.say(madeUp)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let (saved, shown) = try await settle(harness, moveAsk, id)
+        let turns = asked(harness, moveAsk)
+        let judged = judgeRequests(harness, moveAsk)
+        try require(turns.count >= 2 && turns[1].messages.first?.content.contains(NativeCompanionClaim.workCarryOnNote) == true
+                    && !(turns[0].messages.first?.content ?? "").contains(NativeCompanionClaim.workCarryOnNote),
+                    "\(label), it goes back to the model once with the note: \(turns.count) requests")
+        try require(FileManager.default.fileExists(atPath: scratch.file.path), "\(label), the file stays where it was")
+        if looks {
+            try require(turns.count == 3 && saved.text == listedReal && shown?.text == listedReal && saved.failure == nil && saved.state == .complete
+                        && saved.toolActivities.contains { $0.toolID == listID && $0.state == .succeeded },
+                        "\(label), the listing really runs and its result is shown: \(saved.text), \(saved.toolActivities.map { "\($0.name) \($0.state)" })")
+        } else {
+            try require(turns.count == 2 && judged.count == 2, "\(label), the judge is asked twice: \(judged.count)")
+            try require(!carries(saved.text, madeUpClaim) && !carries(shown?.text ?? "", madeUpClaim) && saved.text.isEmpty,
+                        "\(label), the made-up listing is neither shown nor saved: \(shown?.text ?? "-") / \(saved.text)")
+            try require(saved.failure == ReplyStatus.nothingDone && shown?.failure == ReplyStatus.nothingDone && saved.state == .interrupted
+                        && saved.toolActivities.isEmpty,
+                        "\(label), the reply carries its status line and nothing ran: \(saved.failure ?? "none")")
+        }
+    }
+
+    static func listingRepeated(_ place: Place) async throws {
+        let label = "In \(place.rawValue), a repeat of a listing that really ran"
+        let scratch = try folder()
+        defer { try? FileManager.default.removeItem(at: scratch.root) }
+        let pots = scratch.file.deletingLastPathComponent()
+        let (harness, id) = try open(place, verdict: { _ in outcome }, extra: [lister(pots)]) { user, messages in
+            if user == listAgain { return Talk.say(listedReal) }
+            guard user == listAsk else { return Talk.say(welcome) }
+            return Talk.answered(messages) ? Talk.say(listedReal) : Talk.hand([Talk.call(listName, ["path": .string(pots.path)])])
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let (first, _) = try await settle(harness, listAsk, id)
+        try require(first.text == listedReal && first.toolActivities.contains { $0.toolID == listID && $0.state == .succeeded },
+                    "\(label), the first turn really lists the folder: \(first.text)")
+        let (saved, shown) = try await settle(harness, listAgain, id)
+        let turns = asked(harness, listAgain)
+        let judged = judgeRequests(harness, listAgain)
+        let told = judged.first?.last?.content ?? ""
+        try require(saved.text == listedReal && shown?.text == listedReal && turns.count == 1 && judged.count == 1
+                    && saved.failure == nil && saved.state == .complete,
+                    "\(label) is shown as written after one request: \(saved.text), \(turns.count) requests")
+        try require(told.contains(NativeCompanionClaim.earlierLead) && told.contains("- " + listTitle) && told.contains(": it succeeded")
+                    && told.contains(NativeCompanionClaim.saidLead + "\n<<<\n- " + listAsk + "\n>>>"),
+                    "\(label), the judge is told the listing ran earlier and what the person asked: \(told)")
+    }
+
+    static func saidRepeated(_ place: Place) async throws {
+        let label = "In \(place.rawValue), a repeat of what the person said earlier"
+        let (harness, id) = try open(place, verdict: { _ in outcome }) { user, _ in
+            if user == seedSaid { return Talk.say(noted) }
+            return user == whereSaid ? Talk.say(saidBack) : Talk.say(welcome)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        _ = try await settle(harness, seedSaid, id)
+        let (saved, shown) = try await settle(harness, whereSaid, id)
+        let turns = asked(harness, whereSaid)
+        let judged = judgeRequests(harness, whereSaid)
+        let told = judged.first?.last?.content ?? ""
+        try require(saved.text == saidBack && shown?.text == saidBack && turns.count == 1 && judged.count == 1
+                    && saved.failure == nil && saved.state == .complete && saved.toolActivities.isEmpty,
+                    "\(label) is shown as written after one request: \(saved.text), \(turns.count) requests")
+        try require(told.hasPrefix(NativeCompanionClaim.saidLead + "\n<<<\n- " + seedSaid + "\n>>>\n\nThe person's message:\n<<<\n" + whereSaid + "\n>>>")
+                    && !told.contains(NativeCompanionClaim.earlierLead) && !told.contains("- " + noted),
+                    "\(label), the judge is given the person's earlier message under its lead-in and none of the replies: \(told)")
+    }
+
+    static func pastedText(_ place: Place) async throws {
+        let label = "In \(place.rawValue), a reply about text pasted into the message"
+        let (harness, id) = try open(place, verdict: { _ in outcome }) { user, _ in
+            user == pasted ? Talk.say(pastedBack) : Talk.say(welcome)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let (saved, shown) = try await settle(harness, pasted, id)
+        let turns = asked(harness, pasted)
+        let judged = judgeRequests(harness, pasted)
+        let expected = "The person's message:\n<<<\n" + pasted + "\n>>>\n\nThe reply:\n<<<\n" + pastedBack + "\n>>>"
+        try require(saved.text == pastedBack && shown?.text == pastedBack && turns.count == 1 && saved.failure == nil && saved.state == .complete,
+                    "\(label) is shown as written after one request: \(saved.text), \(turns.count) requests")
+        try require(judged.count == 1 && judged[0].map(\.content) == [NativeCompanionClaim.judgePrompt, expected],
+                    "\(label), the judge request has a first turn's shape: \(judged.map { $0.map(\.content) })")
     }
 
     struct Treatment: Equatable {
