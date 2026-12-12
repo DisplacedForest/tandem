@@ -8,7 +8,8 @@ import sys
 ROOTS = [
     "apps/vera-mac/Sources/Vera",
 ]
-CALL = re.compile(r"(?<![A-Za-z0-9_])system(?:Name|Image):")
+CALL = re.compile(r"(?<![A-Za-z0-9_])system(?:Name|Image)\s*:")
+OPENING = re.compile(r"\\#*\(")
 
 
 def load_tokenizer():
@@ -22,6 +23,26 @@ def load_tokenizer():
 Tokenizer = load_tokenizer()
 
 
+def interpolated(text, start, end):
+    found = []
+    at = start
+    while True:
+        opening = OPENING.search(text, at, end)
+        if not opening:
+            return found
+        depth = 1
+        cursor = opening.end()
+        while cursor < end and depth:
+            if text[cursor] == "(":
+                depth += 1
+            elif text[cursor] == ")":
+                depth -= 1
+            cursor += 1
+        for match in CALL.finditer(text, opening.end(), cursor):
+            found.append(text.count("\n", 0, match.start()) + 1)
+        at = cursor
+
+
 def call_lines(text):
     tokenizer = Tokenizer(text)
     lines = []
@@ -29,6 +50,8 @@ def call_lines(text):
     while i < len(text):
         end = tokenizer.skip(i)
         if end is not None:
+            if text[i] in "\"#":
+                lines.extend(interpolated(text, i, end))
             i = end
             continue
         match = CALL.match(text, i)
@@ -96,6 +119,9 @@ def main():
     root = os.path.abspath(args.root)
     baseline_path = args.baseline or os.path.join(root, "scripts", "symbol-ratchet-baseline.txt")
     found = scan(root)
+    if not args.update and not os.path.exists(baseline_path):
+        print("symbol-ratchet: the baseline file is missing: %s" % baseline_path)
+        return 1
     baseline = read_baseline(baseline_path)
 
     raised = [key for key in sorted(found) if len(found[key]) > baseline.get(key, 0)]

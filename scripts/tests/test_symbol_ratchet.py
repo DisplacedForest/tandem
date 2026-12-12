@@ -83,6 +83,28 @@ class SymbolRatchetTests(unittest.TestCase):
         self.write("A.swift", ['Image(systemName: "a")'])
         result = self.run_script()
         self.assertEqual(result.returncode, 1)
+        self.assertIn("baseline file is missing", result.stdout)
+
+    def test_missing_baseline_file_fails_with_no_call_sites(self):
+        self.write("A.swift", ["let a = 1"])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("baseline file is missing", result.stdout)
+
+    def test_space_before_the_colon_is_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", ['Image(systemName : "a")'])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("A.swift", result.stdout)
+
+    def test_call_inside_an_interpolation_is_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", ['Text("Favorite \\(Image(systemName: "star")) now")'])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
         self.assertIn("A.swift", result.stdout)
 
 

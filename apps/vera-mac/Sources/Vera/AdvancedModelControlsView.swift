@@ -305,6 +305,7 @@ private struct CustomParameterRow: View {
                     InterfaceIconView(icon: .trash, size: InterfaceIconSize.regular)
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+                .accessibilityLabel("Remove")
             }
             if let problem = current.validationError(siblingKeys: siblingKeys) {
                 Label { Text(problem) } icon: { InterfaceIconView(icon: .failed, size: InterfaceIconSize.mark) }

@@ -259,6 +259,7 @@ struct NativeModelEditor: View {
                                 .contentShape(Rectangle()).padding(.vertical, 7)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(profile.selectedModel == model ? .isSelected : [])
                             if model != models.last { Divider() }
                         }
                     }

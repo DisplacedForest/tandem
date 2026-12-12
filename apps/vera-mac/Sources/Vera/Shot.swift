@@ -1086,13 +1086,10 @@ struct OnboardingShotView: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    step("1", "Endpoint", done: true)
-                    Divider().frame(width: 14, height: 1)
-                    step("2", "Model", done: false)
-                    Divider().frame(width: 14, height: 1)
-                    step("3", "Persona", done: false)
-                    Divider().frame(width: 14, height: 1)
-                    step("4", "Tools", done: false)
+                    ForEach(Array(OnboardingSheet.steps.enumerated()), id: \.offset) { index, title in
+                        step(String(index + 1), title, done: index == 0)
+                        if index < OnboardingSheet.steps.count - 1 { Divider().frame(width: 14, height: 1) }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     fieldRow("Saved name", "Home model server")
