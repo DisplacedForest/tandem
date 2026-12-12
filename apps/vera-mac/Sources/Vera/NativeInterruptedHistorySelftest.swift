@@ -1,0 +1,130 @@
+import Foundation
+
+@MainActor
+enum NativeInterruptedHistorySelftest {
+    static func require(_ value: Bool, _ message: String) throws {
+        if !value { throw NativeTaskFixture.Failure.assertion("Interrupted reply kept: " + message) }
+    }
+
+    static func step(_ id: String, request: String = "{\"shelf\":\"north\"}", result: String?, state: NativeToolActivityState,
+                     unconfirmed: Bool? = nil, round: Int = 1) -> NativeToolActivity {
+        var made = NativeToolActivity(id: id, toolID: "shelf", name: "shelf_lookup", title: "Look up a shelf", round: round, request: request,
+                                      result: result, state: state, confirmationRequired: false)
+        made.unconfirmed = unconfirmed
+        return made
+    }
+
+    static func stopped(_ text: String, _ steps: [NativeToolActivity]) -> Message {
+        var reply = Message(role: .assistant, text: text, toolActivities: steps)
+        reply.state = .interrupted
+        reply.failure = ReplyStatus.stopped
+        return reply
+    }
+
+    static func request(_ messages: [Message], current: Message, kept: Set<UUID>, keeps: NativeKeptExchange = .text) -> [NativeChatMessage] {
+        let history = NativeTurnHistoryMessage.snapshot(messages, current: current, kept: kept, keeps: keeps)
+        return NativeChatHistoryBuilder.build(messages: history.map(\.message), systemPrompt: "Rules.")
+    }
+
+    static func paired(_ messages: [NativeChatMessage]) -> Bool {
+        var open: [String] = []
+        for message in messages {
+            if message.role == "assistant", !message.toolCalls.isEmpty {
+                guard open.isEmpty else { return false }
+                open = message.toolCalls.map(\.id)
+            } else if message.role == "tool" {
+                guard let id = message.toolCallID, open.first == id else { return false }
+                open.removeFirst()
+            } else if !open.isEmpty {
+                return false
+            }
+        }
+        return open.isEmpty
+    }
+
+    static func run() throws {
+        try kept()
+        try left()
+        try shapes()
+        try marker()
+    }
+
+    static func kept() throws {
+        let asked = Message(role: .user, text: "How many trays are on the north shelf?")
+        let found = step("call-1", result: "{\"trays\":41}", state: .succeeded)
+        let reply = stopped("The north shelf has", [found])
+        let next = Message(role: .user, text: "What did that lookup return?")
+        let sent = request([asked, reply], current: next, kept: [reply.id])
+        try require(sent.map(\.role) == ["system", "user", "assistant", "tool", "assistant", "user"],
+                    "the next request keeps his message, the call with its result, and the text so far: \(sent.map(\.role))")
+        try require(sent[1].content == asked.text && sent[2].toolCalls.map(\.id) == ["call-1"] && sent[3].content == "{\"trays\":41}"
+                    && sent[3].toolCallID == "call-1" && sent[4].content == "The north shelf has" && sent[5].content == next.text,
+                    "a finished lookup is sent with its real result, and the request ends on his new message")
+        try require(paired(sent), "every call sent has exactly one result")
+        let today = request([asked, reply], current: next, kept: [])
+        try require(today.map(\.role) == ["system", "user"] && today[1].content == next.text, "a reply whose turn isn't marked is left out with its message, as before")
+        let companion = request([asked, reply], current: next, kept: [reply.id], keeps: .calls)
+        try require(companion.map(\.role) == ["system", "user", "assistant", "tool", "user"] && !companion.contains { $0.content.contains("The north shelf has") },
+                    "in the companion conversation the kept exchange has its call and result and no reply text")
+        let long = stopped(String(repeating: "Trays and shelves. ", count: 400), [found])
+        for ceiling in [600, 2_000, 9_000] {
+            let history = NativeTurnHistoryMessage.snapshot([asked, long], current: next, kept: [long.id])
+            let trimmed = NativeChatHistoryBuilder.build(messages: history.map(\.message), systemPrompt: "Rules.", contextCeiling: ceiling)
+            try require(paired(trimmed) && trimmed.last?.content == next.text, "after trimming to \(ceiling), calls are still paired and the request ends on his message")
+        }
+    }
+
+    static func left() throws {
+        let asked = Message(role: .user, text: "Log the delivery and check the shelf.")
+        let next = Message(role: .user, text: "Did that go through?")
+        let handed = step("call-2", request: "{\"item\":\"trays\"}", result: "{\"error\":\"Stopped before a result was confirmed\"}", state: .failed, unconfirmed: true)
+        let notHanded = step("call-3", result: "{\"error\":\"Stopped before a result was confirmed\"}", state: .failed)
+        let half = step("call-4", request: "{\"shelf\":\"nor", result: "{\"error\":\"Stopped before a result was confirmed\"}", state: .failed)
+        let unfinished = step("call-5", result: nil, state: .pending)
+        let reply = stopped("", [handed, notHanded, half, unfinished])
+        let sent = request([asked, reply], current: next, kept: [reply.id])
+        let results = sent.filter { $0.role == "tool" }
+        try require(sent.first { !$0.toolCalls.isEmpty }?.toolCalls.map(\.id) == ["call-2", "call-3"] && results.map(\.toolCallID) == ["call-2", "call-3"],
+                    "a step whose arguments didn't arrive whole and a step with no saved result are not in the request")
+        try require(results[0].content.contains("\"" + NativeInterruptedHistory.mark + "\":true") && results[0].content.contains("Stopped before a result was confirmed")
+                    && !results[1].content.contains(NativeInterruptedHistory.mark),
+                    "a change that was handed over keeps its mark, and one that wasn't is sent as stopped without it")
+        try require(results.allSatisfy { !$0.content.lowercased().contains("succeeded") && !$0.content.lowercased().contains("did not run") },
+                    "neither is sent as having run or as not having run")
+        try require(paired(sent) && sent.last?.content == next.text, "calls stay paired with nothing of the assistant's after them")
+        let nothing = stopped("", [])
+        let withdrawn = request([asked, nothing], current: next, kept: [nothing.id])
+        try require(withdrawn.map(\.role) == ["system", "user"] && withdrawn[1].content == next.text,
+                    "a reply saved interrupted with no text and no steps adds nothing to the request")
+        let onlyHalf = stopped("", [half, unfinished])
+        try require(request([asked, onlyHalf], current: next, kept: [onlyHalf.id]).map(\.role) == ["system", "user"],
+                    "and so does one whose only steps can't be sent")
+    }
+
+    static func shapes() throws {
+        let block = stopped("Here is the first part.\n\n" + NativeToolLoop.unfinishedLead + " I ran out of steps.", [])
+        try require(NativeInterruptedHistory.shaped(block, keeps: .text)?.text == "Here is the first part.", "text the app wrote into a reply is not passed on as the assistant's words")
+        try require(NativeInterruptedHistory.shaped(block, keeps: .calls) == nil, "with calls only and no steps there is nothing to keep")
+        let complete = Message(role: .assistant, text: "Done.")
+        try require(NativeInterruptedHistory.shaped(complete, keeps: .text) == nil && NativeInterruptedHistory.shaped(Message(role: .user, text: "hi"), keeps: .text) == nil,
+                    "only an interrupted reply is reshaped")
+        try require(NativeInterruptedHistory.whole("{}") && NativeInterruptedHistory.whole("{\"a\":[1,2]}") && !NativeInterruptedHistory.whole("{\"a\":")
+                    && !NativeInterruptedHistory.whole("[1]") && !NativeInterruptedHistory.whole(""), "arguments count as whole only when they read as one object")
+        let plain = step("call-6", result: "It may have been logged.", state: .failed, unconfirmed: true)
+        try require(NativeInterruptedHistory.result(plain) == "{\"" + NativeInterruptedHistory.mark + "\":true}", "a saved result that isn't an object still carries the mark")
+        let saidNothing = step("call-7", result: "{\"started\":false}", state: .succeeded)
+        try require(NativeInterruptedHistory.result(saidNothing) == "{\"started\":false}", "a saved result is passed on exactly as saved, with no claim added")
+    }
+
+    static func marker() throws {
+        let turn = NativeConversationTurn(id: UUID(), conversationID: "c", userMessageID: UUID(), assistantMessageID: UUID(), mode: .chat, profile: "default",
+                                          enabledToolIDs: [], persona: "", userScope: "", instructions: "", projectName: nil, grounding: [],
+                                          memorySettings: .fresh, createdAt: Date(), history: [])
+        try require(turn.keptExchange == .text, "a turn created now is marked")
+        var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(turn)) as? [String: Any] ?? [:]
+        object.removeValue(forKey: "keptExchange")
+        let old = try JSONDecoder().decode(NativeConversationTurn.self, from: JSONSerialization.data(withJSONObject: object))
+        try require(old.keptExchange == nil && NativeInterruptedHistory.marked([old, turn]) == [turn.assistantMessageID],
+                    "a turn saved before this has no marker, so its reply stays out")
+    }
+}

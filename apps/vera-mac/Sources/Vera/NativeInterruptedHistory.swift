@@ -1,0 +1,63 @@
+import Foundation
+import GRDB
+
+enum NativeKeptExchange: String, Codable, Sendable {
+    case text
+    case calls
+}
+
+enum NativeInterruptedHistory {
+    static let mark = "may_have_happened"
+
+    static func whole(_ request: String) -> Bool {
+        guard let data = request.data(using: .utf8) else { return false }
+        return (try? JSONSerialization.jsonObject(with: data)) is [String: Any]
+    }
+
+    static func result(_ activity: NativeToolActivity) -> String? {
+        guard let saved = activity.result else { return nil }
+        guard activity.unconfirmed == true else { return saved }
+        guard let data = saved.data(using: .utf8), var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return "{\"" + mark + "\":true}"
+        }
+        object[mark] = true
+        guard let marked = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return saved }
+        return String(decoding: marked, as: UTF8.self)
+    }
+
+    static func steps(_ message: Message) -> [NativeToolActivity] {
+        message.toolActivities.compactMap { activity in
+            guard !NativeCompanionProfileTools.retired(activity), whole(activity.request), let sent = result(activity) else { return nil }
+            var step = activity
+            step.result = sent
+            step.progress = nil
+            return step
+        }
+    }
+
+    static func words(_ message: Message, keeps: NativeKeptExchange) -> String {
+        guard keeps == .text else { return "" }
+        var text = message.text
+        if let appWritten = text.range(of: NativeToolLoop.unfinishedLead) { text = String(text[..<appWritten.lowerBound]) }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func shaped(_ message: Message, keeps: NativeKeptExchange) -> Message? {
+        guard message.role == .assistant, message.state == .interrupted else { return nil }
+        let text = words(message, keeps: keeps)
+        let sent = steps(message)
+        guard !text.isEmpty || !sent.isEmpty else { return nil }
+        return Message(id: message.id, role: .assistant, text: text, createdAt: message.createdAt, toolActivities: sent)
+    }
+
+    static func marked(_ turns: [NativeConversationTurn]) -> Set<UUID> {
+        Set(turns.filter { $0.keptExchange != nil }.map(\.assistantMessageID))
+    }
+}
+
+extension LocalChatRepository {
+    static func keptReplies(conversationID: String, db: Database) throws -> Set<UUID> {
+        let records = try String.fetchAll(db, sql: "SELECT record_json FROM native_conversation_turns WHERE conversation_id=?", arguments: [conversationID])
+        return NativeInterruptedHistory.marked(records.compactMap { try? JSONDecoder().decode(NativeConversationTurn.self, from: Data($0.utf8)) })
+    }
+}

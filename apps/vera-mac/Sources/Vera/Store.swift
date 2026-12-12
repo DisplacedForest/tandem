@@ -2239,6 +2239,7 @@ final class ChatStore: ObservableObject {
             turn.preferenceEligible = true
             if isVeraThread(id) { composerSentTurns[turn.id] = companionTalkCapture() }
         }
+        if isVeraThread(id) { turn.keptExchange = .calls }
         do {
             let answered = answering(pendingReply, conversationID: id)
             if let answered, let local = turnRepository as? LocalChatRepository {

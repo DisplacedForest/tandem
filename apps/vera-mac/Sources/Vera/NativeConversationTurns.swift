@@ -34,9 +34,13 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
                 attachments: attachments, toolActivities: activities, routeNote: routeNote)
     }
 
-    static func snapshot(_ messages: [Message], current: Message, mode: NativeSessionMode = .chat) -> [Self] {
+    static func snapshot(_ messages: [Message], current: Message, mode: NativeSessionMode = .chat,
+                         kept: Set<UUID> = [], keeps: NativeKeptExchange = .text) -> [Self] {
         var history: [Message] = []
-        let messages = messages.filter { $0.contentType != .runOrigin }
+        var messages = messages.filter { $0.contentType != .runOrigin }
+        for index in messages.indices where kept.contains(messages[index].id) {
+            if let shaped = NativeInterruptedHistory.shaped(messages[index], keeps: keeps) { messages[index] = shaped }
+        }
         for (index, message) in messages.enumerated() where message.state == .complete {
             if message.role == .user {
                 guard messages.indices.contains(index + 1),
@@ -83,6 +87,7 @@ struct NativeConversationTurn: Codable, Sendable, Identifiable {
     var companionEvent: NativeCompanionEvent?
     var preferenceEligible: Bool?
     var stoppedByPerson: Bool?
+    var keptExchange: NativeKeptExchange? = .text
 
     static func processBirth(_ pid: Int32) -> String? {
         var info = kinfo_proc()
@@ -348,7 +353,10 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                 let currentRows = try Row.fetchAll(db, sql: "SELECT * FROM messages WHERE id=?",
                                                   arguments: [turn.userMessageID.uuidString])
                 guard let user = Self.decodeMessages(currentRows).first else { throw CancellationError() }
-                turn.history = NativeTurnHistoryMessage.snapshot(Self.decodeMessages(rows), current: user)
+                turn.history = NativeTurnHistoryMessage.snapshot(
+                    Self.decodeMessages(rows), current: user,
+                    kept: turn.keptExchange == nil ? [] : try Self.keptReplies(conversationID: turn.conversationID, db: db),
+                    keeps: turn.keptExchange ?? .text)
             }
             turn.state = .running
             turn.attempt = attempt
