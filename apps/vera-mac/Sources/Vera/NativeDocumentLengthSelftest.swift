@@ -194,7 +194,7 @@ extension SelfTest {
         try require(listed?.title == "Write a checklist", "A list of exactly so many bullets keeps the title it was given")
         guard case .object(let schema) = try lengthTool().0.parameters, case .object(let properties)? = schema["properties"],
               case .object(let rule)? = properties["length"] else { throw NativeTaskFixture.Failure.assertion("The length has a rule in the tool") }
-        try require(rule["minLength"] == nil, "An empty length is allowed through, so it can count as none")
+        try require(rule["minLength"] == .number(0), "An empty length is allowed through, so it can count as none")
         func scheduled(_ title: String) throws -> String? {
             try NativeSchedule(owner: .conversation, workerType: "document", title: title, instruction: "Write a planting guide for the bench garden.",
                                cadence: .daily(minuteOfDay: 420), timeZone: TimeZone(identifier: "UTC")!).taskRequest().title
