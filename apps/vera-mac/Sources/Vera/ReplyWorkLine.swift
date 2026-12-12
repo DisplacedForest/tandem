@@ -135,16 +135,25 @@ struct ReplyWorkLine<Said: View>: View {
 struct ReplyWorkSaid: View {
     let text: String
     var companionThread = false
+    var sources: [PulseSource] = []
+
+    @ViewBuilder private var prose: some View {
+        if sources.isEmpty {
+            ProseMarkdown(text: text)
+        } else {
+            CitedText(text: text, sources: sources, style: .chat, allowRecovery: false, oncePerSite: true)
+        }
+    }
 
     var body: some View {
         if companionThread {
-            ProseMarkdown(text: text)
+            prose
                 .padding(.horizontal, ConversationMetrics.bubblePaddingH)
                 .padding(.vertical, ConversationMetrics.bubblePaddingV)
                 .background(Theme.assistantBubble)
                 .clipShape(RoundedRectangle(cornerRadius: ConversationMetrics.bubbleRadius, style: .continuous))
         } else {
-            ProseMarkdown(text: text)
+            prose
         }
     }
 }

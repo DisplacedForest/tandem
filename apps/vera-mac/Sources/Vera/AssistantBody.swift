@@ -12,6 +12,7 @@ struct AssistantBody: View {
     var nativeActions = true
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
     var onOpenArtifact: ((Artifact) -> Void)? = nil
+    var whole: Message? = nil
 
     var body: some View {
         switch section {
@@ -44,14 +45,17 @@ struct AssistantBody: View {
         let listed: [PulseSource]
     }
 
-    private func replyCitations(_ clean: String) -> ReplyCitations? { Self.replyCitations(clean, of: message) }
+    private func replyCitations(_ clean: String) -> ReplyCitations? { Self.replyCitations(clean, of: message, whole: whole) }
 
-    private static func replyCitations(_ clean: String, of message: Message) -> ReplyCitations? {
+    private static func replyCitations(_ clean: String, of message: Message, whole: Message? = nil) -> ReplyCitations? {
         if message.delivery != nil { return nil }
         if !message.sources.isEmpty {
-            let shown = CitationResolver.shown(clean, sources: message.sources)
+            let arriving = message.state == .streaming
+            let all = whole.map { ToolCallParser.parse(writtenText($0)).clean } ?? clean
+            let shown = CitationResolver.shown(all, sources: message.sources, arriving: arriving)
             guard !shown.listed.isEmpty else { return nil }
-            return ReplyCitations(body: shown.body, sources: message.sources, listed: shown.listed)
+            let body = whole == nil ? shown.body : CitationResolver.withoutWrittenList(clean, sources: message.sources, arriving: arriving)
+            return ReplyCitations(body: body, sources: message.sources, listed: shown.listed)
         }
         let allowRecovery = message.state != .streaming
         guard allowRecovery, let recovered = CitationResolver.recover(clean) else { return nil }
@@ -61,17 +65,16 @@ struct AssistantBody: View {
 
     static func copiedText(_ message: Message) -> String {
         let clean = ToolCallParser.parse(writtenText(message)).clean
-        let cited = replyCitations(clean, of: message)
-        return CitationResolver.exportText(cited?.body ?? clean, sources: cited?.listed ?? [])
+        return CitationResolver.exportText(clean, sources: replyCitations(clean, of: message)?.sources ?? [])
     }
 
     static func listedSources(_ message: Message) -> [PulseSource] {
         replyCitations(ToolCallParser.parse(writtenText(message)).clean, of: message)?.listed ?? []
     }
 
-    static func shownText(_ message: Message) -> String {
+    static func shownText(_ message: Message, whole: Message? = nil) -> String {
         let clean = ToolCallParser.parse(writtenText(message)).clean
-        return replyCitations(clean, of: message)?.body ?? clean
+        return replyCitations(clean, of: message, whole: whole)?.body ?? clean
     }
 
     @ViewBuilder private var bubble: some View {
@@ -103,7 +106,7 @@ struct AssistantBody: View {
             .background(companionThread ? Theme.assistantBubble : .clear)
             .clipShape(RoundedRectangle(cornerRadius: companionThread ? ConversationMetrics.bubbleRadius : 0, style: .continuous))
             .modifier(MessageActionsBubble(message: message, companionThread: companionThread, fill: Theme.assistantBubble,
-                                           trailing: false, selectableText: Self.shownText(message)))
+                                           trailing: false, selectableText: Self.shownText(message, whole: whole)))
         } else if message.state == .streaming && message.toolActivities.isEmpty && message.ask == nil {
             TypingDots()
                 .padding(.horizontal, companionThread ? ConversationMetrics.bubblePaddingH : 0)

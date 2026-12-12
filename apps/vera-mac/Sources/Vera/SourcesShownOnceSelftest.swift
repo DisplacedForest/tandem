@@ -59,9 +59,9 @@ enum SourcesShownOnceSelftest {
             let message = reply(text)
             try require(AssistantBody.shownText(message) == body && AssistantBody.listedSources(message).map(\.n) == [1, 3],
                         "with the row shown, a sources list the model wrote is not shown: \(text.suffix(60))")
-            try require(AssistantBody.copiedText(message).contains("library.example.org/page1")
-                        && AssistantBody.copiedText(message).components(separatedBy: "library.example.org/page1").count == 2,
-                        "copying still gives the text with one sources list")
+            try require(AssistantBody.copiedText(message) == CitationResolver.exportText(text, sources: message.sources)
+                        && AssistantBody.copiedText(message).contains("library.example.org/page1"),
+                        "copying gives what it gave before, with the sources in it")
         }
         let uncited = "Cards are free for residents."
         for tail in ["\n\n## Sources\n1. [Page 1](https://library.example.org/page1)", "\n\nSources: [Page 1](https://library.example.org/page1)"] {
@@ -69,6 +69,25 @@ enum SourcesShownOnceSelftest {
             try require(AssistantBody.listedSources(message).isEmpty && AssistantBody.shownText(message) == uncited + tail,
                         "with no row, the same text is left exactly as written")
         }
+        let asked = reply("Here are good places to start [1].\n\n## Sources\n- The Swift book, for the language itself\n- Hacking with Swift, for small projects\n- The forums, when you get stuck")
+        try require(AssistantBody.shownText(asked) == asked.text && AssistantBody.listedSources(asked).map(\.n) == [1],
+                    "a list he asked for under a Sources heading stays, because it isn't a list of the reply's own sources")
+        let local = reply("You prefer short answers [1].\n\nSources:\n1. A saved note", sources: [PulseSource(n: 1, title: "A saved note", url: "")])
+        try require(AssistantBody.shownText(local) == "You prefer short answers [1]." && AssistantBody.copiedText(local) == local.text,
+                    "a written list naming a saved note is hidden beside the row, and copying keeps it")
+        let arriving = "Cards are free for residents [1].\n\n## Sources\n1. [Page 1](https://library.example.org/page1)\n2"
+        var partial = reply(arriving)
+        partial.state = .streaming
+        try require(AssistantBody.shownText(partial) == "Cards are free for residents [1].", "while a reply is arriving, a half-written entry doesn't bring the list back")
+        partial.text = "Cards are free for residents [1].\n\n## Sources"
+        try require(AssistantBody.shownText(partial) == "Cards are free for residents [1].", "nor does a heading with nothing under it yet")
+        partial.text = "Cards are free for residents [1].\n\nSources: [Pa"
+        try require(AssistantBody.shownText(partial) == "Cards are free for residents [1].", "nor a one-line list that has only just begun")
+        let whole = reply("First I checked the city's page [1].\n\nThe city card is the better pick.\n\nSources: [Page 1](https://library.example.org/page1)")
+        var answer = whole
+        answer.text = "The city card is the better pick.\n\nSources: [Page 1](https://library.example.org/page1)"
+        try require(AssistantBody.shownText(answer, whole: whole) == "The city card is the better pick." && AssistantBody.listedSources(whole).map(\.n) == [1],
+                    "when only the answer part of a reply is drawn, the written list is hidden by what the whole reply cites")
         let sentence = reply("My sources: the library's own page says cards are free [1]. Other sources agree [3].")
         try require(AssistantBody.shownText(sentence) == sentence.text, "a sentence that merely says sources is left alone")
         let middle = reply("Cards are free [1].\n\n## Sources\n1. [Page 1](https://library.example.org/page1)\n\nOne more thing: fines stopped last year [3].")

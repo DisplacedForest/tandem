@@ -35,7 +35,7 @@ enum SourcesOnceShot {
     static func render(view: String, to path: String, appearance: String) {
         let scheme: ColorScheme = appearance == "light" ? .light : .dark
         NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-        let size = CGSize(width: 1180, height: 860)
+        let size = CGSize(width: 1180, height: 760)
         let store = ChatStore()
         store.adoptAssistantName(NativeDotShotFixture.name)
         store.ensureVeraThread()
