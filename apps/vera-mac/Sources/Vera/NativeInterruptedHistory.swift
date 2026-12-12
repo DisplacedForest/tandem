@@ -13,17 +13,30 @@ enum NativeInterruptedEnd: String, Codable, Sendable {
 
 enum NativeInterruptedHistory {
     static let mark = "may_have_happened"
-    static let stoppedNote = "The previous reply in this conversation was stopped before it finished."
-    static let failedNote = "The previous reply in this conversation failed before it finished."
+    static let noteLead = "A note from the app, not from the person: the previous reply in this conversation "
+    static let stoppedNote = noteLead + "was stopped before it finished."
+    static let failedNote = noteLead + "failed before it finished."
+    static let workNote = " It had started work, and that work was stopped before it produced anything. That work is not running and nothing will arrive from it."
+    static let noteTail = " Bring this up only if the person asks about that reply or its work."
 
     static func end(_ message: Message) -> NativeInterruptedEnd {
         ReplyStatus.stoppedByPerson(message.failure) ? .stopped : .failed
     }
 
-    static func note(_ history: [NativeTurnHistoryMessage], current: UUID) -> String? {
+    static func note(_ history: [NativeTurnHistoryMessage], current: UUID, messages: [Message] = []) -> String? {
         guard let index = history.firstIndex(where: { $0.id == current }), index > 0,
               history[index - 1].role == "assistant", let end = history[index - 1].interrupted else { return nil }
-        return end == .stopped ? stoppedNote : failedNote
+        let reply = history[index - 1].id
+        let stoppedItsWork = messages.first { $0.id == reply }?.toolActivities.contains { $0.result == stoppedWork } ?? false
+        return (end == .stopped ? stoppedNote : failedNote) + (stoppedItsWork ? workNote : "") + noteTail
+    }
+
+    static func beside(_ messages: [NativeChatMessage], note: String?) -> [NativeChatMessage] {
+        guard let note, let index = NativePreferenceBeside.latestRequest(messages) else { return messages }
+        var result = messages
+        let said = messages[index].content
+        result[index] = NativePreferenceBeside.replaced(messages[index], content: said.isEmpty ? note : said + "\n\n" + note)
+        return result
     }
 
     static func whole(_ request: String) -> Bool {
@@ -67,7 +80,7 @@ enum NativeInterruptedHistory {
         return Message(id: message.id, role: .assistant, text: text, createdAt: message.createdAt, toolActivities: sent)
     }
 
-    static let stoppedWork = "{\"started\":true,\"stopped_before_finishing\":true}"
+    static let stoppedWork = "{\"detail\":\"This work was started and then stopped before it produced anything. It is not running and nothing will arrive from it.\",\"status\":\"stopped\"}"
 
     static func stopped(_ work: NativeTaskReference) -> Bool {
         work.cancelRequested || work.snapshot?.state == .canceled

@@ -2722,6 +2722,7 @@ final class ChatStore: ObservableObject {
                 turnMessages = NativeInterruptedHistory.settled(turnMessages, history: turn.history) { [nativeTaskReferences] reply in
                     NativeInterruptedHistory.started(by: reply, in: nativeTaskReferences)
                 }
+                let previousReply = NativeInterruptedHistory.note(turn.history, current: turn.userMessageID, messages: turnMessages)
                 let preferenceOutcome = await capturePreference(for: turn, text: text, transport: nativeTransport, model: nativeConfig.model)
                 try await ensureTurnCurrent(turn)
                 var selectedMemories: [NativeMemoryRanked] = []
@@ -2782,10 +2783,8 @@ final class ChatStore: ObservableObject {
                 let companionInstruction = companionProfileInstruction(for: turn)
                 let talkSection = talk?.section
                 let eventInstruction = turn.companionEvent?.instruction
-                let previousReply = NativeInterruptedHistory.note(turn.history, current: turn.userMessageID)
                 let composeSystem: @Sendable (String?, [String]) -> String = { rules, preferences in
                     var input = contextInput
-                    input.previousReply = previousReply
                     input.rules = rules
                     input.preferences = preferences
                     return NativeSystemPrompt.compose(
@@ -2822,7 +2821,8 @@ final class ChatStore: ObservableObject {
                     messages: summarized.messages, systemPrompt: systemPrompt,
                     imageLoader: imageLoader, capabilities: capabilityProfile,
                     contextCeiling: nativeConfig.options.contextCeiling)
-                let history = summarized.summary.map { NativeChatCompactor.inserting($0, into: built) } ?? built
+                let history = NativeInterruptedHistory.beside(
+                    summarized.summary.map { NativeChatCompactor.inserting($0, into: built) } ?? built, note: previousReply)
                 turnMemorySelections[turn.attempt ?? turn.id] = admittedMemories
                 let outputRules = nativePreferenceStore?.outputRules() ?? NativeOutputRules()
                 turnExecutions[turn.id]?.corrects = !outputRules.isEmpty

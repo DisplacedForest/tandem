@@ -123,12 +123,12 @@ enum NativeInterruptedHistorySelftest {
         let reply = stopped("Here is the guide. First,", [])
         let next = Message(role: .user, text: "What did I just ask you?")
         let history = NativeTurnHistoryMessage.snapshot([asked, reply], current: next, kept: [reply.id])
-        try require(NativeInterruptedHistory.note(history, current: next.id) == NativeInterruptedHistory.stoppedNote,
+        try require(NativeInterruptedHistory.note(history, current: next.id) == NativeInterruptedHistory.stoppedNote + NativeInterruptedHistory.noteTail,
                     "the request after a stopped reply is told the previous reply was stopped before it finished")
         var broke = reply
         broke.failure = "The connection was lost."
         let failed = NativeTurnHistoryMessage.snapshot([asked, broke], current: next, kept: [broke.id])
-        try require(NativeInterruptedHistory.note(failed, current: next.id) == NativeInterruptedHistory.failedNote, "and after a failed one, that it failed")
+        try require(NativeInterruptedHistory.note(failed, current: next.id) == NativeInterruptedHistory.failedNote + NativeInterruptedHistory.noteTail, "and after a failed one, that it failed")
         let answered = Message(role: .assistant, text: "You asked for the guide.")
         let later = Message(role: .user, text: "Thanks.")
         let moved = NativeTurnHistoryMessage.snapshot([asked, reply, next, answered], current: later, kept: [reply.id])
@@ -140,14 +140,25 @@ enum NativeInterruptedHistorySelftest {
         let sent = NativeChatHistoryBuilder.build(messages: history.map(\.message), systemPrompt: "Rules.")
         try require(!sent.contains { $0.role != "system" && ($0.content.contains(NativeInterruptedHistory.stoppedNote) || $0.content.contains("stopped before")) },
                     "the note is never part of the assistant's words or the conversation")
-        var input = NativeContextInput(persona: "", timestamp: Date(timeIntervalSince1970: 2_000_000_000), timeZone: TimeZone(secondsFromGMT: 0)!)
-        input.previousReply = NativeInterruptedHistory.stoppedNote
-        let withNote = NativeContextAssembler.assemble(input).sections.map(\.content).joined(separator: "\n\n")
-        input.previousReply = nil
-        let without = NativeContextAssembler.assemble(input).sections.map(\.content).joined(separator: "\n\n")
-        try require(withNote.contains(NativeInterruptedHistory.stoppedNote) && !without.contains("stopped before it finished"),
-                    "the note is in the instructions of that request and of no other")
-        for text in [NativeInterruptedHistory.stoppedNote, NativeInterruptedHistory.failedNote] {
+        let note = NativeInterruptedHistory.stoppedNote + NativeInterruptedHistory.noteTail
+        let carried = NativeInterruptedHistory.beside(sent, note: note)
+        try require(carried.last?.role == "user" && carried.last?.content == "What did I just ask you?\n\n" + note
+                    && carried.dropLast().elementsEqual(sent.dropLast(), by: { $0.role == $1.role && $0.content == $1.content })
+                    && !carried.contains { $0.role == "system" && $0.content.contains("stopped before") },
+                    "the note rides beside the latest message of that request, once, and nowhere else")
+        try require(NativeInterruptedHistory.beside(sent, note: nil).last?.content == "What did I just ask you?", "with no note the request is unchanged")
+        let both = NativePreferenceBeside.attached(carried, preferences: ["Answer in metric units."])
+        try require(NativePreferenceBeside.detached(both, preferences: ["Answer in metric units."]).last?.content == carried.last?.content,
+                    "saved preferences still attach and detach cleanly around the note")
+        var start = step("call-11", result: NativeInterruptedHistory.stoppedWork, state: .succeeded)
+        start = NativeToolActivity(id: start.id, toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+                                   request: start.request, result: start.result, state: .succeeded, confirmationRequired: false)
+        let worked = stopped("", [start])
+        let after = NativeTurnHistoryMessage.snapshot([asked, worked], current: next, kept: [worked.id])
+        try require(NativeInterruptedHistory.note(after, current: next.id, messages: after.map(\.message))
+                    == NativeInterruptedHistory.stoppedNote + NativeInterruptedHistory.workNote + NativeInterruptedHistory.noteTail,
+                    "when the stopped reply had started work that was stopped, the note says so")
+        for text in [NativeInterruptedHistory.stoppedNote, NativeInterruptedHistory.failedNote, NativeInterruptedHistory.workNote, NativeInterruptedHistory.noteTail] {
             try require(!text.contains("\u{2014}") && !text.contains(" I ") && !text.hasPrefix("I ") && !text.localizedCaseInsensitiveContains("vera"), "the note is plain and not in the first person")
         }
         let old = try JSONDecoder().decode(NativeTurnHistoryMessage.self, from: JSONSerialization.data(withJSONObject: [
