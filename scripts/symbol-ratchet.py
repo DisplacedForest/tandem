@@ -25,11 +25,20 @@ Tokenizer = load_tokenizer()
 
 def interpolated(tokenizer, text, start, end):
     found = []
+    pounds = 0
+    while start + pounds < end and text[start + pounds] == "#":
+        pounds += 1
     at = start
     while True:
         opening = OPENING.search(text, at, end)
         if not opening:
             return found
+        slashes = 0
+        while opening.start() - slashes - 1 >= start and text[opening.start() - slashes - 1] == "\\":
+            slashes += 1
+        if opening.end() - opening.start() - 2 != pounds or (pounds == 0 and slashes % 2 == 1):
+            at = opening.end()
+            continue
         depth = 1
         cursor = opening.end()
         while cursor < end and depth:

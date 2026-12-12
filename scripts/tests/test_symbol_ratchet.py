@@ -122,6 +122,25 @@ class SymbolRatchetTests(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 0)
 
+    def test_text_that_only_looks_like_an_interpolation_is_not_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", [
+            'let one = "\\\\(systemName: star)"',
+            'let two = #"\\(systemName: star)"#',
+            'let three = ##"\\#(systemName: star)"##',
+            'let four = Text("\\(String(#"\\(systemName: star)"#))")',
+        ])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0)
+
+    def test_call_inside_a_raw_string_interpolation_is_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", ['let one = #"\\#(Image(systemName: "star"))"#'])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
