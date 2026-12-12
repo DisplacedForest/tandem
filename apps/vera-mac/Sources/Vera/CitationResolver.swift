@@ -668,3 +668,123 @@ enum CitationResolver {
         return String(text[..<end])
     }
 }
+
+extension CitationResolver {
+    static func inlineList(_ line: String) -> String? {
+        var body = Substring(line.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let first = body.first, first == "*" || first == "_" { body = body.dropFirst() }
+        let lowered = body.lowercased()
+        guard let word = ["sources", "references"].first(where: { lowered.hasPrefix($0) }) else { return nil }
+        var rest = body.dropFirst(word.count)
+        while let first = rest.first, first == "*" || first == "_" { rest = rest.dropFirst() }
+        guard rest.first == ":" else { return nil }
+        rest = rest.dropFirst()
+        while let first = rest.first, first == "*" || first == "_" || first == " " || first == "\t" { rest = rest.dropFirst() }
+        return rest.isEmpty ? nil : String(rest)
+    }
+
+    static let defaultOwnShareDivisor = 2
+    static let ownShareDivisorSetting = "VERA_SOURCES_OWN_SHARE_DIVISOR"
+    static let ownShareDivisor = NativeChatBudget.configured(ownShareDivisorSetting, defaultOwnShareDivisor, ProcessInfo.processInfo.environment)
+
+    static func mentions(_ url: String, in text: String) -> Bool {
+        guard !url.isEmpty else { return false }
+        var from = text.startIndex
+        while let found = text.range(of: url, range: from..<text.endIndex) {
+            var after = text[found.upperBound...]
+            if after.first == "/" { after = after.dropFirst() }
+            if after.first == "." || after.first == "," { after = after.dropFirst() }
+            guard let next = after.first else { return true }
+            if !(next.isLetter || next.isNumber || "/-_~%?#=&+".contains(next)) { return true }
+            from = found.upperBound
+        }
+        return false
+    }
+
+    static func names(_ rest: String, _ sources: [PulseSource]) -> Bool {
+        let lowered = rest.lowercased()
+        if sources.contains(where: { mentions(normalized($0.url).lowercased(), in: lowered) }) { return true }
+        guard let written = writtenEntry(rest) else { return false }
+        return sources.contains { entry(written, matches: $0) }
+    }
+
+    static func withoutWrittenList(_ text: String, sources: [PulseSource], arriving: Bool = false) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard let end = lines.lastIndex(where: { !isBlank($0) }) else { return text }
+        if inlineLead(lines[end]) {
+            let rest = inlineList(lines[end]) ?? ""
+            if arriving || numbersOnly(rest, sources) || ((httpCount(rest) > 0 || rest.contains("](")) && names(rest, sources)) {
+                return withoutTrailingRule(Array(lines[..<end]))
+            }
+        }
+        guard let last = headingIndices(lines).last else { return text }
+        var entries = lines[(last + 1)...].filter { !isBlank($0) }
+        if arriving, !entries.isEmpty { entries.removeLast() }
+        guard arriving || !entries.isEmpty, entries.count <= listLimit * 2, entries.allSatisfy({ $0.utf16.count <= entryLimit }),
+              entries.allSatisfy({ entryPrefix($0) != nil || bulletRest($0) != nil }) else { return text }
+        let named = entries.filter { line in names(entryPrefix(line)?.rest ?? bulletRest(line) ?? "", sources) }.count
+        guard arriving || named * ownShareDivisor >= entries.count else { return text }
+        return withoutTrailingRule(Array(lines[..<last]))
+    }
+
+    static func numbersOnly(_ rest: String, _ sources: [PulseSource]) -> Bool {
+        let known = Set(sources.map(\.n))
+        var numbers: [Int] = []
+        var left = ""
+        var inner: String? = nil
+        for character in rest {
+            if character == "[" {
+                guard inner == nil else { return false }
+                inner = ""
+            } else if character == "]", let held = inner {
+                guard let found = markerNumbers(held) else { return false }
+                numbers += found
+                inner = nil
+            } else if inner != nil {
+                inner?.append(character)
+            } else {
+                left.append(character)
+            }
+        }
+        guard inner == nil, !numbers.isEmpty, numbers.allSatisfy(known.contains) else { return false }
+        let words = left.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return words.allSatisfy { $0 == "and" } && left.allSatisfy { $0.isLetter || $0.isWhitespace || ",;.*_&".contains($0) }
+    }
+
+    static func withoutTrailingRule(_ lines: [String]) -> String {
+        var kept = lines
+        while let last = kept.last, isBlank(last) { kept.removeLast() }
+        if let last = kept.last {
+            let mark = last.trimmingCharacters(in: .whitespaces)
+            if mark.count >= 3, let first = mark.first, "-*_".contains(first), mark.allSatisfy({ $0 == first }) { kept.removeLast() }
+        }
+        return trailingTrimmed(kept.joined(separator: "\n"))
+    }
+
+    static func inlineLead(_ line: String) -> Bool {
+        var body = Substring(line.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let first = body.first, first == "*" || first == "_" { body = body.dropFirst() }
+        let lowered = body.lowercased()
+        guard let word = ["sources", "references"].first(where: { lowered.hasPrefix($0) }) else { return false }
+        var rest = body.dropFirst(word.count)
+        while let first = rest.first, first == "*" || first == "_" { rest = rest.dropFirst() }
+        return rest.first == ":"
+    }
+
+    static func cited(_ text: String, sources: [PulseSource]) -> [PulseSource] {
+        let refs = Set(blocks(text: text, sources: sources).flatMap(\.refs))
+        return sources.filter { refs.contains($0.n) }
+    }
+
+    static func shown(_ text: String, sources: [PulseSource], arriving: Bool = false) -> (body: String, listed: [PulseSource]) {
+        let body = withoutWrittenList(text, sources: sources, arriving: arriving)
+        var listed = cited(body, sources: sources)
+        if listed.isEmpty, body != text { listed = cited(text, sources: sources) }
+        return listed.isEmpty ? (text, []) : (body, listed)
+    }
+
+    static func oncePerSite(_ sources: [PulseSource]) -> [PulseSource] {
+        var seen: Set<String> = []
+        return sources.filter { !sourceIsLinked($0.url) || seen.insert(sourceHost($0.url).lowercased()).inserted }
+    }
+}

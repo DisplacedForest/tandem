@@ -21,6 +21,10 @@ enum Shot {
             CompanionNoSettingsShot.render(view: view, to: path, appearance: appearance)
             return
         }
+        if SourcesOnceShot.views.contains(view) {
+            SourcesOnceShot.render(view: view, to: path, appearance: appearance)
+            return
+        }
         if ReplyWorkShot.views.contains(view) {
             ReplyWorkShot.render(view: view, to: path, appearance: appearance)
             return
