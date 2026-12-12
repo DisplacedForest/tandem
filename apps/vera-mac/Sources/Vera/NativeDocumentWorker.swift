@@ -559,6 +559,7 @@ enum NativeDocumentWorker {
             bodies[bodies.count - 1].append(line)
         }
         guard bodies.count == headings.count else { return nil }
+        guard Set(shownHeadings.map { collapsed($0).lowercased() }).count == shownHeadings.count else { return nil }
         let sections = bodies.map { SectionReply.blankLinesTrimmed($0.joined(separator: "\n")) }
         for (heading, body) in zip(shownHeadings, sections) where body.isEmpty || DocumentBody.sectionEmpty(heading: heading, body: body) {
             return nil

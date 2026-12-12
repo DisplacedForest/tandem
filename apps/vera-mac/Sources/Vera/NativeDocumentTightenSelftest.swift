@@ -7,7 +7,7 @@ enum DocumentTightenFixture {
     static let untightened = "# Bench guide\n\n## Layout\n\nRevised revise-0.\n\n## Tools\n\nRevised revise-1.\n"
     static let tightened = "# Bench guide\n\n## Layout\n\nShort.\n\n## Tools\n\nShorter.\n"
     static let reworded = "# Bench guide\n\n## Bench layout\n\nShort.\n\n## Tools\n\nShorter.\n"
-    static let scenarios: [String] = ["usable", "reworded", "unchanged", "empty", "wire-empty", "cut", "dropped", "reordered", "doubled", "longer", "chatty", "failed"]
+    static let scenarios: [String] = ["usable", "reworded", "unchanged", "empty", "wire-empty", "cut", "dropped", "reordered", "doubled", "repeated", "longer", "chatty", "failed"]
 
     static func tightenReply(_ scenario: String, job: NativeTaskGenerationJob) async throws -> NativeTaskGenerationCompletion {
         switch scenario {
@@ -20,6 +20,7 @@ enum DocumentTightenFixture {
         case "dropped": return .text("# Bench guide\n\n## Layout\n\nShort.")
         case "reordered": return .text("## Tools\n\nShorter.\n\n## Layout\n\nShort.")
         case "doubled": return .text("## Layout\n\nShort.\n\n## Layout\n\nShort.\n\n## Tools\n\nShorter.")
+        case "repeated": return .text("## Bench layout\n\nShort.\n\n## Bench layout\n\nShort.")
         case "longer": return .text("## Layout\n\nRevised revise-0, now with a good many more words than it had.\n\n## Tools\n\nRevised revise-1.")
         case "chatty": return .text("Here it is, shorter.\n\n## Layout\n\nShort.\n\n## Tools\n\nShorter.")
         default: throw NativeTaskGenerationFailure(code: "provider_unavailable")
