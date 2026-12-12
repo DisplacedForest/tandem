@@ -190,10 +190,8 @@ private struct StableProseMarkdown: View, Equatable {
         .code { FontFamilyVariant(.monospaced); BackgroundColor(Theme.cardFill) }
         .link { ForegroundColor(Theme.accent) }
         .table { configuration in
-            ScrollView(.horizontal) {
-                configuration.label.fixedSize(horizontal: true, vertical: false)
-            }
-            .markdownMargin(top: 0, bottom: 16)
+            TableScroll(label: configuration.label)
+                .markdownMargin(top: 0, bottom: 16)
         }
 
     var body: some View {
