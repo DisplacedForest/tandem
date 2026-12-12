@@ -275,6 +275,30 @@ enum Shot {
                 .padding(28).frame(width: size.width, height: size.height, alignment: .topLeading)
                 .background(Theme.bg).environmentObject(store)
             )
+        } else if view == "copy-feedback" {
+            let still = CopyFeedback(clipboard: CopyClipboard(writeText: { _ in true }, writeImage: { _ in true }), schedule: { _, _ in }, announce: { _ in })
+            still.copy("copied") { .text("A reply") }
+            still.copy("unread") { .unavailable(CopyOutcome.unreadableFile) }
+            func control(_ id: String, _ icon: InterfaceIcon, _ line: String) -> some View {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(line).font(.system(size: ConversationMetrics.bodySize)).foregroundStyle(Theme.warmTextPrimary)
+                    HStack(spacing: 14) {
+                        InterfaceIconView(icon: icon, size: InterfaceIconSize.regular).foregroundStyle(Theme.warmTextSecondary)
+                            .frame(width: 24, height: 20)
+                            .copyFeedback(still, id: id, placement: .after)
+                        Spacer()
+                    }
+                }
+            }
+            content = AnyView(
+                VStack(alignment: .leading, spacing: 34) {
+                    control("copied", .tick, "The schedule is set for Monday at nine.")
+                    control("unread", .copy, "Spring planting notes")
+                    control("idle", .copy, "A reply nobody has copied yet.")
+                }
+                .padding(28).frame(width: 520, height: 300, alignment: .topLeading)
+                .background(Theme.conversationBackground).environment(\.renderSafe, true).environmentObject(store)
+            )
         } else if view == "tool-activity" {
             let activities = [
                 NativeToolActivity(

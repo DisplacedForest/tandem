@@ -533,6 +533,7 @@ private struct ArtifactDetail: View {
     let onSaveAs: (ArtifactRecord, ArtifactVersion, String) -> Void
     @State private var chosenVersionID: String?
     @State private var revising = false
+    @State private var copies = CopyFeedback()
 
     var body: some View {
         let versions = store.artifactVersions(record.id)
@@ -556,6 +557,10 @@ private struct ArtifactDetail: View {
         .sheet(isPresented: $revising) {
             ArtifactReviseSheet { change in store.reviseArtifact(record, change: change) }
         }
+        .onChange(of: version?.id) { _, shown in
+            if let shown { copies.clear(except: shown) } else { copies.clear() }
+        }
+        .onDisappear { copies.clear() }
     }
 
     private func header(versions: [ArtifactVersion], version: ArtifactVersion?) -> some View {
@@ -655,10 +660,12 @@ private struct ArtifactDetail: View {
                     Button(item.id, action: item.run)
                         .buttonStyle(.borderedProminent).controlSize(.small).font(.system(size: 12))
                         .accessibilityLabel(item.id)
+                        .modifier(ArtifactCopyMark(feedback: copies, id: version.id, shows: item.id == ArtifactLibrarySelection.copyTitle))
                 } else {
                     Button(action: item.run) { Label(item.id, systemImage: item.symbol) }
                         .buttonStyle(.borderless).font(.system(size: 12))
                         .accessibilityLabel(item.id)
+                        .modifier(ArtifactCopyMark(feedback: copies, id: version.id, shows: item.id == ArtifactLibrarySelection.copyTitle))
                 }
             }
         }
@@ -691,20 +698,42 @@ private struct ArtifactDetail: View {
     }
 
     private func copy(_ version: ArtifactVersion) {
-        let pasteboard = NSPasteboard.general
-        switch record.kind {
+        let store = store
+        let kind = record.kind
+        copies.copy(version.id) {
+            ArtifactCopy.source(kind: kind, version: version, data: { store.artifactData($0) }, text: { store.artifactText($0) })
+        }
+    }
+}
+
+enum ArtifactCopy {
+    static func source(kind: ArtifactKind, version: ArtifactVersion,
+                       data: (ArtifactVersion) -> Data?, text: (ArtifactVersion) -> String?) -> CopySource {
+        switch kind {
         case .image:
-            guard let data = store.artifactData(version), let image = NSImage(data: data) else { return }
-            pasteboard.clearContents()
-            pasteboard.writeObjects([image])
+            guard let bytes = data(version) else { return .unavailable(CopyOutcome.unreadableFile) }
+            guard let image = NSImage(data: bytes) else { return .unavailable(CopyOutcome.unreadableImage) }
+            return .image(image)
         case .document, .canvas:
-            guard let text = store.artifactText(version) else { return }
-            pasteboard.clearContents()
-            pasteboard.setString(CitationResolver.exportText(text, sources: version.details.sources), forType: .string)
+            guard let body = text(version) else { return .unavailable(CopyOutcome.unreadableFile) }
+            return .text(CitationResolver.exportText(body, sources: version.details.sources))
         case .fileChange:
-            guard let text = store.artifactText(version) else { return }
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
+            guard let body = text(version) else { return .unavailable(CopyOutcome.unreadableFile) }
+            return .text(body)
+        }
+    }
+}
+
+private struct ArtifactCopyMark: ViewModifier {
+    let feedback: CopyFeedback
+    let id: String
+    let shows: Bool
+
+    func body(content: Content) -> some View {
+        if shows {
+            content.copyFeedback(feedback, id: id, placement: .after)
+        } else {
+            content
         }
     }
 }

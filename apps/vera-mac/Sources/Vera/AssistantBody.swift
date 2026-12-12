@@ -13,6 +13,7 @@ struct AssistantBody: View {
     var onAnswer: ((UUID, [String], String) -> Void)? = nil
     var onOpenArtifact: ((Artifact) -> Void)? = nil
     var whole: Message? = nil
+    @State private var copies = CopyFeedback()
 
     var body: some View {
         switch section {
@@ -143,25 +144,21 @@ struct AssistantBody: View {
         let clean = parsed.clean
         if !clean.isEmpty {
             HStack(spacing: 16) {
-                msgAction(.copy, label: "Copy response") {
-                    copyText(Self.copiedText(message))
+                msgAction(copies.outcome(for: message.id) == .copied ? .tick : .copy, label: "Copy response") {
+                    _ = copies.copy(message.id) { .text(Self.copiedText(message)) }
                 }
                 if nativeActions {
                     msgAction(.good, chosen: .goodChosen, label: "Good response", on: store.messageRatings[message.id] == "up") { rate("up") }
                     msgAction(.bad, chosen: .badChosen, label: "Bad response", on: store.messageRatings[message.id] == "down") { rate("down") }
                 }
             }
+            .copyFeedback(copies, id: message.id, placement: .after)
             .padding(.top, 2)
         }
     }
 
     private func rate(_ sentiment: String) {
         if nativeActions, let convo = store.selected { store.rateMessage(message, in: convo, sentiment) }
-    }
-
-    private func copyText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func msgAction(_ icon: InterfaceIcon, chosen: InterfaceIcon? = nil, label: String, on: Bool = false, _ go: @escaping () -> Void) -> some View {
