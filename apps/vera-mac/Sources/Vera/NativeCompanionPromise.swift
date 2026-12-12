@@ -58,6 +58,7 @@ struct NativeCompanionPromiseCheck: Sendable {
     var startsWork = true
     var settle: @Sendable (String?) async -> Void = { _ in }
     var kept: @Sendable () async -> String? = { nil }
+    var askedFirst: @Sendable (NativeActionClass) async -> Bool = { _ in false }
     var earlier: [String] = []
 
     var workNote: String { NativeCompanionClaim.workCarryOn(earlier) }
@@ -73,6 +74,12 @@ struct NativeCompanionPromiseCheck: Sendable {
     static func holdsDocument(_ reply: String) -> Bool { !Artifact.parse(reply).artifacts.isEmpty }
 
     func verdict(_ reply: String, kept: String? = nil) async throws -> Verdict {
+        let found = try await judged(reply, kept: kept)
+        if case .change(let rule?) = found, await askedFirst(rule) { return .finished }
+        return found
+    }
+
+    func judged(_ reply: String, kept: String?) async throws -> Verdict {
         if let kept {
             return try await asked(NativeCompanionClaim.keptMessages(kept: kept, reply: reply)).map(NativeCompanionClaim.parseKept) ?? .unknown
         }

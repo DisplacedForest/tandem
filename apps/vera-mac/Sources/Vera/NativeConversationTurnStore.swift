@@ -573,18 +573,22 @@ extension ChatStore {
         (turn.attempt ?? turn.id).uuidString.lowercased() + ":" + id
     }
 
-    nonisolated static func cardSubject(for activity: NativeToolActivity, definitions: [NativeToolDefinition]) -> NativeCardSubject? {
+    nonisolated static func cardSubject(for activity: NativeToolActivity, definitions: [NativeToolDefinition],
+                                        spoken: NativeRuleResolver? = nil, asks: Bool = false) -> NativeCardSubject? {
         guard let definition = definitions.first(where: { $0.name == activity.name && $0.id == activity.toolID }),
               let data = activity.request.data(using: .utf8), let arguments = try? NativeJSONValue.piRead(data).piObject,
               let action = definition.actionClass(for: arguments) else { return nil }
         var command: String?
         if case .string(let value)? = arguments["command"], definition.id == NativeCommandTools.toolID { command = value }
-        return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
-                                 targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
-                                 governed: definition.governed,
-                                 fixed: definition.fixedDestination, phrase: definition.wantsPhrase,
-                                 alwaysAsks: definition.alwaysAsks || definition.sharedPlace?(arguments) != nil, service: definition.service,
-                                 place: definition.sharedPlace?(arguments))
+        let subject = NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
+                                        targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
+                                        governed: definition.governed,
+                                        fixed: definition.fixedDestination, phrase: definition.wantsPhrase,
+                                        alwaysAsks: definition.alwaysAsks || definition.sharedPlace?(arguments) != nil, service: definition.service,
+                                        place: definition.sharedPlace?(arguments))
+        if asks { return NativeSpokenAskCard.subject(subject) }
+        guard let spoken, NativeSpokenAsk.standing(for: action, in: spoken.records, context: spoken.context, at: spoken.now) != nil else { return subject }
+        return NativeSpokenAskCard.subject(subject)
     }
 
     func awaitTurnAnswer(_ activity: NativeToolActivity, turn: NativeConversationTurn, subject: NativeCardSubject?, digest: String) async -> NativeCardAnswer {
@@ -612,6 +616,7 @@ extension ChatStore {
                                digest: String? = nil) async -> Bool {
         guard await turnCurrency(turn) == .current, let execution = turnExecutions[turn.id] else { return false }
         if turnDeclineSource.contains(NativeToolRequestKey.canonical(name: activity.name, request: activity.request), turn: turn.id) { return false }
+        let stopsAsking = spokenLoosening(activity)?.action
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard turnOwned(turn), execution.continuation == nil else {
@@ -622,6 +627,7 @@ extension ChatStore {
                 turnConfirmationTokens[turn.assistantMessageID] = UUID()
                 var request = NativeToolConfirmationRequest(activity: activity)
                 request.digest = digest
+                request.stopsAsking = stopsAsking
                 if let subject {
                     request.subject = subject
                     request.choices = NativeCardChoices.offered(subject, place: .chat(conversationID: turn.conversationID))

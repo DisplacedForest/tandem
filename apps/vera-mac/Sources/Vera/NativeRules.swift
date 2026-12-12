@@ -1088,12 +1088,12 @@ struct NativeRuleResolver: Sendable {
     }
 
     func decide(for action: NativeActionClass, honoringLimitedUse: Bool = false) -> (decision: NativeRuleDecision, authorizedBy: [String]) {
-        let resolved = resolve(query(for: action), honoringLimitedUse: honoringLimitedUse)
+        let resolved = decideUnderSpokenAsk(query(for: action), honoringLimitedUse: honoringLimitedUse)
         return (resolved.decision, resolved.authorizedBy)
     }
 
     func decide(forCommand command: String, honoringLimitedUse: Bool = false) -> (decision: NativeRuleDecision, authorizedBy: [String]) {
-        let resolved = resolve(query(for: .commands, command: command), honoringLimitedUse: honoringLimitedUse)
+        let resolved = decideUnderSpokenAsk(query(for: .commands, command: command), honoringLimitedUse: honoringLimitedUse)
         return (resolved.decision, resolved.authorizedBy)
     }
 

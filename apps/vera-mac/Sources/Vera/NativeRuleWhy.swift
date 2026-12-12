@@ -170,20 +170,20 @@ extension NativeRuleResolver {
     func judge(_ action: NativeActionClass, command: String? = nil, honoringLimitedUse: Bool)
         -> (decision: NativeRuleDecision, authorizedBy: [String], why: NativeRuleWhy?) {
         let query = query(for: action, command: command)
-        let resolved = resolve(query, honoringLimitedUse: honoringLimitedUse)
+        let resolved = decideUnderSpokenAsk(query, honoringLimitedUse: honoringLimitedUse)
         return (resolved.decision, resolved.authorizedBy,
                 why(query, decision: resolved.decision, resolution: resolved.resolution, honoringLimitedUse: honoringLimitedUse))
     }
 
     func explain(for action: NativeActionClass, honoringLimitedUse: Bool = false) -> NativeRuleWhy? {
         let query = query(for: action)
-        let resolved = resolve(query, honoringLimitedUse: honoringLimitedUse)
+        let resolved = decideUnderSpokenAsk(query, honoringLimitedUse: honoringLimitedUse)
         return why(query, decision: resolved.decision, resolution: resolved.resolution, honoringLimitedUse: honoringLimitedUse)
     }
 
     func explain(forCommand command: String, honoringLimitedUse: Bool = false) -> NativeRuleWhy? {
         let query = query(for: .commands, command: command)
-        let resolved = resolve(query, honoringLimitedUse: honoringLimitedUse)
+        let resolved = decideUnderSpokenAsk(query, honoringLimitedUse: honoringLimitedUse)
         return why(query, decision: resolved.decision, resolution: resolved.resolution, honoringLimitedUse: honoringLimitedUse)
     }
 }

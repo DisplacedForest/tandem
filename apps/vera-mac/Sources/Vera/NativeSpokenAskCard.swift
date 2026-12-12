@@ -12,13 +12,14 @@ enum NativeSpokenAskCard {
     static let permitted: [NativeCardChoiceKind] = [.decline, .allowOnce]
 
     static func choices() -> [NativeCardChoice] {
-        permitted.compactMap { kind in NativeCardChoices.wireTitle(kind.rawValue).map { NativeCardChoice(kind: kind, title: $0) } }
+        [NativeCardChoice(kind: .decline, title: "Decline"), NativeCardChoice(kind: .allowOnce, title: "Allow")]
     }
 
     static func subject(_ subject: NativeCardSubject) -> NativeCardSubject {
         var spoken = subject
         spoken.alwaysAsks = true
         spoken.scheduleInstructed = false
+        spoken.spokenAsk = true
         return spoken
     }
 

@@ -7,6 +7,15 @@ struct NativeSpokenAskLoosening: Equatable, Sendable {
     var createdAt: Date
 }
 
+final class NativeAskFirstMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    var isSet: Bool { lock.withLock { marked } }
+
+    func set() { lock.withLock { marked = true } }
+}
+
 enum NativeSpokenAskChange: Equatable, Sendable {
     case none
     case tighten([NativeActionClass])

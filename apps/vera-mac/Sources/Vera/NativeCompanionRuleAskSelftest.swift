@@ -254,10 +254,11 @@ enum NativeCompanionRuleAskFixture {
         let reply = try await send(harness, ask)
         let found = activities(reply)
         try require(found.count == 2, "Both identical calls were made: \(found.count)")
-        try require(outcome(found.first) == "Rule updated.", "The first call updates the rule: \(found.first?.result ?? "none")")
-        try require(choice(harness, .fileEdits) == .ask, "File edits now ask first")
+        try require(outcome(found.first) == NativeCompanionProfileTools.askFirstNotSaved(.fileEdits, current: .act),
+                    "With no rule saved from the message, the call reports that nothing was saved: \(found.first?.result ?? "none")")
+        try require(choice(harness, .fileEdits) == nil, "The conversation's file edits choice is unchanged")
         let saved = try savedRules(harness)
-        try require(saved?.choices == [.fileEdits: .ask], "Exactly that one rule is saved: \(String(describing: saved?.choices))")
+        try require(saved?.choices.isEmpty == true, "No conversation rule is saved: \(String(describing: saved?.choices))")
         let carded: Bool = found.contains { $0.confirmationRequired }
         try require(!carded && harness.store.turnConfirmations.isEmpty, "A stricter rule needs no card")
         let expected = NativeRequestAuthorizer.talkMessages(said: ask, action: try expectedAsk(change), earlier: hello)
@@ -409,7 +410,8 @@ enum NativeCompanionRuleAskFixture {
                     "Nothing was saved for the changes that were not asked")
         let ran = try await tool.execute(asked)
         let ranText: String = (try? NativeToolLoop.serializedResult(ran)) ?? ""
-        try require(ranText.contains("Rule updated.") && choice(harness, .fileEdits) == .ask, "The asked change itself still runs: \(ranText)")
+        try require(field(ranText, "result") == NativeCompanionProfileTools.askFirstNotSaved(.fileEdits, current: .act) && choice(harness, .fileEdits) == nil,
+                    "The asked change itself still runs and reports that nothing was saved: \(ranText)")
         await gate.release()
         try await CompanionTalkControlFixture.eventually("The held reply finishes") {
             !harness.store.conversationTurns.contains { $0.state == .pending || $0.state == .running }

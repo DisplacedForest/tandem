@@ -59,6 +59,7 @@ enum NativeInstruction {
 extension NativeRuleResolver {
     func instructed(_ query: NativeRuleQuery, honoringLimitedUse: Bool) -> String? {
         guard asked != nil, !failed, query.action != .serviceChanges, !global.holds(query.action) else { return nil }
+        guard NativeSpokenAsk.standing(for: query.action, in: records, context: context, at: now) == nil else { return nil }
         let targets = query.targets
         guard !targets.isEmpty else { return nil }
         for part in query.parts {

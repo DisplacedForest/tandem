@@ -603,6 +603,9 @@ enum SelfTest {
         do { try await ChatRequestLimitsSelftest.run() } catch { print("SELFTEST ERROR: chat request limits \(error)"); exit(1) }
         do { try await NativeRuleRecordsSelftest.run() } catch { print("SELFTEST ERROR: rule records \(error)"); exit(1) }
         do { try await NativeSpokenAskSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation \(error)"); exit(1) }
+        do { try NativeSpokenAskWiringSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, wiring \(error)"); exit(1) }
+        do { try await NativeSpokenAskReadSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, read with each message \(error)"); exit(1) }
+        do { try await NativeSpokenAskCompanionSelftest.run() } catch { print("SELFTEST ERROR: rules said in conversation, companion \(error)"); exit(1) }
         do { try await runNativeMemoryRetrieval() } catch { print("SELFTEST ERROR: native memory retrieval \(error)"); exit(1) }
         do { try await runSettingsToolsCopy() } catch { print("SELFTEST ERROR: settings tools copy \(error)"); exit(1) }
         do { try await runNativeToolContract() } catch { print("SELFTEST ERROR: native tool contract \(error)"); exit(1) }

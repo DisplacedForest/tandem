@@ -1107,7 +1107,7 @@ enum NativePreferencesSelftest {
                 expected = candidates.isEmpty ? NativePreferenceCaptureOutcome.unclear(candidates: [], saved: active).note
                     : NativePreferenceCaptureOutcome.unchanged(saved: active).note
             case .unchanged: expected = NativePreferenceCaptureOutcome.unchanged(saved: active).note
-            case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .permission:
+            case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .permission, .askFirst:
                 expected = outcome.note
                 try require(outcome.note.map { !$0.contains("\"") } ?? true, "An outcome that passes through names no rule: \(outcome)")
             }
