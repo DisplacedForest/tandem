@@ -47,7 +47,7 @@ struct NativeTaskTransportLimits: Sendable, Equatable {
 
 struct NativeTaskTransportTiming: Codable, Sendable {
     enum Phase: String, Codable, Sendable {
-        case plan, review, synthesize, outline, draft, revise, work, condense, notes
+        case plan, review, synthesize, outline, draft, revise, tighten, work, condense, notes
 
         init?(jobPhase: String) {
             let name = jobPhase.split(separator: "-", maxSplits: 1).first.map(String.init) ?? jobPhase
