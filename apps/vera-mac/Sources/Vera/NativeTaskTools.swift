@@ -19,7 +19,7 @@ enum NativeTaskTools {
     static let missingPlace = "Say where the person asked for the result: reply or document."
     static let writeItHere = "Nothing was started. The person asked for this in your reply, so write it there now, in full, at the length they asked for."
 
-    static let description = "Starts one piece of work that carries on while the conversation continues and posts its result in this conversation when it is ready. When to use: the person wants research across many sources gathered into a cited report, or a written document, such as a report, plan or guide, that the person wants created and saved in their Library. When not to use: a quick question you can answer from what you know or from one web_search call, so just answer it; reading one known page, which fetch_page does; something that should happen later or on a repeat, which schedule_task handles when it is offered; a piece the person asked for in your reply, here or in chat, which you write there at any length. " + whereWritingGoes + " Effects: saves and starts one new piece of work and changes nothing else; the app does not ask first. Inputs: worker_type research investigates a question from web sources and needs web search set up; worker_type document writes from the objective, which is the brief, and the deliverables, which are the facts, notes or requirements to include; asked_for_in says where the person asked for the result, reply or document. Give a short title for the result. Returns message and started. Then reply with one short first-person sentence that says what you'll do in the person's terms, and end your turn. The result arrives by itself, so don't wait for it, don't say it's done, don't say where or how it will arrive, don't repeat its status on unrelated turns, and never show identifiers. If it says nothing was started, say so in one sentence and help as well as you can in the conversation."
+    static let description = "Starts one piece of work that carries on while the conversation continues and posts its result in this conversation when it is ready. When to use: the person wants research across many sources gathered into a cited report, or a written document, such as a report, plan or guide, that the person wants created and saved in their Library. When not to use: a quick question you can answer from what you know or from one web_search call, so just answer it; reading one known page, which fetch_page does; something that should happen later or on a repeat, which schedule_task handles when it is offered; a piece the person asked for in your reply, here or in chat, which you write there at any length. " + whereWritingGoes + " Effects: saves and starts one new piece of work and changes nothing else; the app does not ask first. Inputs: worker_type research investigates a question from web sources and needs web search set up; worker_type document writes from the objective, which is the brief, and the deliverables, which are the facts, notes or requirements to include, and must be given in length how long the person said it should be, whenever they said; asked_for_in says where the person asked for the result, reply or document. Give a short title for the result. Returns message and started. Then reply with one short first-person sentence that says what you'll do in the person's terms, and end your turn. The result arrives by itself, so don't wait for it, don't say it's done, don't say where or how it will arrive, don't repeat its status on unrelated turns, and never show identifiers. If it says nothing was started, say so in one sentence and help as well as you can in the conversation."
 
     static let missingArguments = "Provide the kind of work and an objective."
 
@@ -97,9 +97,11 @@ enum NativeTaskTools {
                 "required": .array([.string("worker_type"), .string("objective"), .string(placeKey)]),
                 "properties": .object([
                     "worker_type": .object(["type": .string("string"), "minLength": .number(1), "enum": .array(kinds),
-                                            "description": .string("The kind of work: research to investigate a question from web sources and deliver a cited report, or document to write a longer piece from the brief and inputs." + (general == nil ? "" : " general for anything else the person wants done that takes more than a reply."))]),
+                                            "description": .string("The kind of work: research to investigate a question from web sources and deliver a cited report, or document to write a piece from the brief and inputs." + (general == nil ? "" : " general for anything else the person wants done that takes more than a reply."))]),
                     "title": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(200),
-                                      "description": .string("A short title for the result, one line of up to 200 characters. Optional.")]),
+                                      "description": .string("An optional short name for the result that says what it is, not the instruction, on one line of up to 200 characters.")]),
+                    "length": .object(["type": .string("string"), "minLength": .number(0), "maxLength": .number(Double(NativeResourcePolicy.headingCharacters)),
+                                       "description": .string("For a document, the length the person asked for, in their own words, such as \"one page\" or \"about 500 words\". Always pass it when the person said how long, including when the length is part of what they called it, such as \"a one-page guide\". Copy their wording. Leave it out only when they didn't say how long.")]),
                     "objective": .object(["type": .string("string"), "minLength": .number(1),
                                           "description": .string("For research, the question to investigate; for a document, the brief saying what to write. Any length that fits the total below.")]),
                     placeKey: .object(["type": .string("string"), "minLength": .number(1), "enum": .array([.string(inReply), .string(asDocument)]),
@@ -122,7 +124,7 @@ enum NativeTaskTools {
                     }
                     if earlier.unconfirmed { throw NativeTaskUnconfirmed() }
                 }
-                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables", placeKey, NativeOnItsOwn.argument]),
+                guard Set(arguments.keys).isSubset(of: ["worker_type", "title", "objective", "deliverables", "length", placeKey, NativeOnItsOwn.argument]),
                       case .string(let workerType) = arguments["worker_type"],
                       NativeResearchTaskRequest.chatWorkerTypes.contains(workerType) || (general != nil && workerType == generalWorkerType),
                       case .string(let objective) = arguments["objective"] else {
@@ -164,7 +166,12 @@ enum NativeTaskTools {
                     var title: String?
                     if let raw = arguments["title"] {
                         guard case .string(let text) = raw else { throw NativeToolError.invalidArguments("The title must be text.") }
-                        title = text
+                        title = workerType == "document" ? NativeResearchTaskRequest.documentTitle(text, objective: objective) : Optional(text)
+                    }
+                    var length: String?
+                    if let raw = arguments["length"] {
+                        guard case .string(let text) = raw else { throw NativeToolError.invalidArguments("The length must be text.") }
+                        length = text
                     }
                     let deliverables = try values.map { value -> String in
                         guard case .string(let text) = value else {
@@ -178,7 +185,8 @@ enum NativeTaskTools {
                     if workerType == "research", !searchAvailable() {
                         throw NativeToolError.failed(searchUnavailable)
                     }
-                    request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables, workerType: workerType, title: title)
+                    request = try NativeResearchTaskRequest(objective: objective, deliverables: deliverables, workerType: workerType, title: title,
+                                                            length: length)
                     if let refusals {
                         let whole = try request.ruling(out: try await refusals())
                         request = ChatStore.fitsStore(whole, profile: profile) ? whole : try request.ruling(out: .unread)
@@ -226,8 +234,10 @@ enum NativeTaskTools {
             }
             var title: String?
             if case .string(let text)? = arguments["title"] { title = text }
+            var length: String?
+            if case .string(let text)? = arguments["length"] { length = text }
             do {
-                _ = try NativeResearchTaskRequest(objective: objective, deliverables: items, workerType: kind, title: title)
+                _ = try NativeResearchTaskRequest(objective: objective, deliverables: items, workerType: kind, title: title, length: length)
                 return nil
             } catch let refusal as NativeTaskError {
                 return refusal.localizedDescription
