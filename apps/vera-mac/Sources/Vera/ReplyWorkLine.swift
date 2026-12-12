@@ -135,16 +135,29 @@ struct ReplyWorkLine<Said: View>: View {
 struct ReplyWorkSaid: View {
     let text: String
     var companionThread = false
+    var sources: [PulseSource] = []
+
+    static func resolved(_ text: String, sources: [PulseSource]) -> ResolvedCitations {
+        ResolvedCitations(blocks: CitationResolver.blocks(text: text, sources: sources), sources: sources, recovered: false)
+    }
+
+    @ViewBuilder private var prose: some View {
+        if sources.isEmpty {
+            ProseMarkdown(text: text)
+        } else {
+            CitedText(resolved: ReplyWorkSaid.resolved(text, sources: sources), style: .chat, oncePerSite: true)
+        }
+    }
 
     var body: some View {
         if companionThread {
-            ProseMarkdown(text: text)
+            prose
                 .padding(.horizontal, ConversationMetrics.bubblePaddingH)
                 .padding(.vertical, ConversationMetrics.bubblePaddingV)
                 .background(Theme.assistantBubble)
                 .clipShape(RoundedRectangle(cornerRadius: ConversationMetrics.bubbleRadius, style: .continuous))
         } else {
-            ProseMarkdown(text: text)
+            prose
         }
     }
 }
