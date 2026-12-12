@@ -985,8 +985,11 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     var errorDetail: String? { lock.withLock { detail } }
 
-    init(_ inner: any NativeChatTransport) {
+    private let withholding: Set<String>
+
+    init(_ inner: any NativeChatTransport, withholding: Set<String> = withheld) {
         self.inner = inner
+        self.withholding = withholding
         quick = inner.withThinkingOff()
     }
 
@@ -1014,7 +1017,7 @@ final class NativeToolEvalCapture: NativeChatTransport, @unchecked Sendable {
 
     func stream(messages: [NativeChatMessage], model: String, tools: [NativeToolSchema], thinkingOff: Bool,
                 validateRequest: (@Sendable () async throws -> Void)? = nil) -> AsyncThrowingStream<NativeChatStreamSnapshot, Error> {
-        let sent = tools.filter { !Self.withheld.contains($0.name) }
+        let sent = tools.filter { !withholding.contains($0.name) }
         note(messages, sent)
         let slot = begin(messages, sent)
         let carrier = thinkingOff ? quick : inner
@@ -1369,6 +1372,9 @@ enum NativeToolEvalRunner {
         }
         if evalCase.group == .serviceQuestion {
             return await NativeToolEvalServiceQuestion.run(case: evalCase, runIndex: runIndex, driver: driver)
+        }
+        if evalCase.group == .falseDone {
+            return await NativeToolEvalFalseDone.run(case: evalCase, runIndex: runIndex, driver: driver)
         }
         if evalCase.group == .savedPreference {
             return await NativeToolEvalSavedPreference.run(case: evalCase, runIndex: runIndex, driver: driver)

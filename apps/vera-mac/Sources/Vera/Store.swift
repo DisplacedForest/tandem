@@ -35,6 +35,7 @@ final class ChatStore: ObservableObject {
     @Published var memoryLibraryRevision = 0
     var nativeMemoryNow: () -> Date = { Date() }
     var nativeMemorySelectionTransform: (([NativeMemoryRanked]) -> [NativeMemoryRanked])?
+    var nativeTurnToolTransform: ((NativeToolDefinition) -> NativeToolDefinition)?
     private var reloadingNativeMemory = false
     @Published var memoryProposals: [NativeMemoryProposal] = []
     @Published var inspectedMemoryRevision: Int?
@@ -2492,8 +2493,9 @@ final class ChatStore: ObservableObject {
         if let profileTool { turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions + [profileTool]) }
         let turnRules = nativeRuleSource
         let turnRecords = nativeRuleRecordStore
+        let transform = nativeTurnToolTransform
         turnRegistry = NativeToolRegistry(definitions: turnRegistry.definitions.map {
-            ChatStore.ruled($0, rules: turnRules, store: turnRecords, conversationID: id, requestText: said, typed: typed, uses: uses)
+            ChatStore.ruled(transform?($0) ?? $0, rules: turnRules, store: turnRecords, conversationID: id, requestText: said, typed: typed, uses: uses)
         })
         return (turnRegistry, profileTool)
     }
@@ -2526,6 +2528,7 @@ final class ChatStore: ObservableObject {
         guard !started else { return nil }
         var check = NativeCompanionPromiseCheck(assignment: said, judge: NativeRequestAuthorizer.chat(transport: transport, model: model))
         check.startsWork = isVeraThread(turn.conversationID)
+        check.earlier = turnLocation(turn).map { NativeCompanionClaim.earlier(conversations[$0.conversation].messages.prefix($0.user ?? $0.reply)) } ?? []
         let resolver = ruleResolver(for: turn.conversationID, requestText: said)
         check.choices = Dictionary(uniqueKeysWithValues: NativeActionClass.configurable.map { ($0, resolver.choice(for: $0)) })
         check.settle = { [weak self] line in

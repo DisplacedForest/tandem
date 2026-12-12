@@ -57,6 +57,7 @@ enum ReplyStatus {
     static let stoppedAfterAction = stopped + afterAction
     static let canceled = "Canceled."
     static let unfinished = "The reply didn't finish."
+    static let nothingDone = "Nothing was done. No tool ran for this reply."
     static let interrupted = "The response was interrupted"
     static let earlier: [String: String] = ["Stopped.": stopped, "Stopped." + afterAction: stoppedAfterAction, NativeToolLoop.unfinishedLead: unfinished]
 
