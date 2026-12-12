@@ -8,7 +8,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $store.settingsTab) {
             ForEach(SettingsTab.allCases) { tab in
-                page(tab).tabItem { Label(tab.title, systemImage: tab.symbol) }.tag(tab)
+                page(tab).tabItem { Label { Text(tab.title) } icon: { InterfaceTabImage.image(tab.icon) } }.tag(tab)
             }
         }
         .frame(width: 860, height: 640)
@@ -46,18 +46,18 @@ extension SettingsTab {
         }
     }
 
-    var symbol: String {
+    var icon: InterfaceIcon {
         switch self {
-        case .connection: "link"
-        case .model: "cpu"
-        case .persona: "text.quote"
-        case .memory: "tray.full"
-        case .nativeTools: "wrench.and.screwdriver"
-        case .rules: "checklist"
-        case .image: "photo"
-        case .search: "magnifyingglass"
-        case .identity: "person"
-        case .about: "info.circle"
+        case .connection: .link
+        case .model: .model
+        case .persona: .companion
+        case .memory: .memory
+        case .nativeTools: .tool
+        case .rules: .rules
+        case .image: .image
+        case .search: .search
+        case .identity: .person
+        case .about: .info
         }
     }
 }
@@ -252,13 +252,14 @@ struct NativeModelEditor: View {
                         ForEach(models, id: \.self) { model in
                             Button { config.selectNativeModel(model) } label: {
                                 HStack {
-                                    Image(systemName: profile.selectedModel == model ? "checkmark.circle.fill" : "circle")
+                                    InterfaceIconView(icon: profile.selectedModel == model ? .radioOn : .radioOff, size: InterfaceIconSize.regular)
                                     Text(model).font(.system(.body, design: .monospaced))
                                     Spacer()
                                 }
                                 .contentShape(Rectangle()).padding(.vertical, 7)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(profile.selectedModel == model ? .isSelected : [])
                             if model != models.last { Divider() }
                         }
                     }
@@ -279,25 +280,25 @@ struct NativeModelEditor: View {
                 HStack { ProgressView().controlSize(.small); Text(verbatim: text) }
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             case .models:
-                Label(text, systemImage: "checkmark.circle.fill")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .done, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.green)
             case .empty:
-                Label(text, systemImage: "tray")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .info, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             case .noUsableModels:
-                Label(text, systemImage: "exclamationmark.triangle")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.orange)
             case .authenticationFailed:
-                Label(text, systemImage: "lock.trianglebadge.exclamationmark")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .locked, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             case .networkFailed:
-                Label(text, systemImage: "network.slash")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .offline, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             case .malformed:
-                Label(text, systemImage: "doc.badge.ellipsis")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .document, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             case .failed:
-                Label(text, systemImage: "xmark.circle.fill")
+                Label { Text(text) } icon: { InterfaceIconView(icon: .failed, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             }
         }
@@ -397,8 +398,11 @@ struct NativeVisionBridgeEditor: View {
                 Text(error).font(.system(size: 12)).foregroundStyle(.orange)
             }
             if config.nativeSettings.visionBridge.isConfigured {
-                Label("The bridge is configured. Unsupported attachments are described here, with disclosure on every bridged turn.",
-                      systemImage: "checkmark.circle.fill")
+                Label {
+                    Text("The bridge is configured. Unsupported attachments are described here, with disclosure on every bridged turn.")
+                } icon: {
+                    InterfaceIconView(icon: .done, size: InterfaceIconSize.small)
+                }
                     .font(.system(size: 12)).foregroundStyle(.green)
             }
         }
@@ -547,7 +551,7 @@ struct NativeToolEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if catalog.isEmpty {
-                Label(SettingsToolsCopy.empty, systemImage: "wrench.and.screwdriver")
+                Label { Text(SettingsToolsCopy.empty) } icon: { InterfaceIconView(icon: .tool, size: InterfaceIconSize.small) }
                     .font(.system(size: 12, weight: .medium))
             }
             ForEach(catalog) { tool in
@@ -747,7 +751,7 @@ struct NativeMemorySettingsTab: View {
         Form {
             Section(MemorySettingsCopy.local) {
                 if let notice = store.memorySettingsNotice {
-                    Label(notice, systemImage: "exclamationmark.triangle")
+                    Label { Text(notice) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.mark) }
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 Toggle(isOn: live(\.enabled)) { tipped(MemorySettingsCopy.useMemory, MemorySettingsCopy.useMemoryTip) }
@@ -769,7 +773,7 @@ struct NativeMemorySettingsTab: View {
                                       models: config.nativeSettings.memoryEndpoint.discoveredModels,
                                       selection: config.memoryStringBinding(\.embeddingsModel), tip: MemorySettingsCopy.embeddingsTip)
                 if let status = store.memoryVectorStatus, !status.model.isEmpty {
-                    Label(status.label, systemImage: status.complete ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+                    Label { Text(status.label) } icon: { InterfaceIconView(icon: status.complete ? .done : .refresh, size: InterfaceIconSize.mark) }
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 DiscoveredModelPicker(title: MemorySettingsCopy.extraction,
@@ -997,7 +1001,7 @@ struct IdentityTab: View {
                     }
                 }
                 if let problem = config.companionShortcutProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle")
+                    Label { Text(problem) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.mark) }
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -1140,7 +1144,7 @@ struct AboutTab: View {
                 LabeledContent(AboutSettingsCopy.server, value: serverVersion ?? AboutSettingsCopy.unavailable)
                 if let server = serverVersion,
                    Semver.minor(server) != Semver.minor(AppVersion.current) {
-                    Label(AboutSettingsCopy.versionsDiffer, systemImage: "exclamationmark.triangle")
+                    Label { Text(AboutSettingsCopy.versionsDiffer) } icon: { InterfaceIconView(icon: .warning, size: InterfaceIconSize.mark) }
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -1236,10 +1240,10 @@ private struct InlineTest: View {
             case .idle: EmptyView()
             case .running: ProgressView().controlSize(.small)
             case .ok(let m):
-                Label(m, systemImage: "checkmark.circle.fill")
+                Label { Text(m) } icon: { InterfaceIconView(icon: .done, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.green)
             case .fail(let m):
-                Label(m, systemImage: "xmark.circle.fill")
+                Label { Text(m) } icon: { InterfaceIconView(icon: .failed, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             }
             Spacer(minLength: 0)
@@ -1300,7 +1304,7 @@ struct NativeToolAccessRow: View {
         Group {
             if let status = access.status(state) {
                 HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                    InterfaceIconView(icon: .warning, size: InterfaceIconSize.regular).foregroundStyle(.orange).accessibilityHidden(true)
                     Text(status.line).font(.system(size: 12))
                     Spacer()
                     Button(status.action) {

@@ -28,7 +28,15 @@ struct OnboardingSheet: View {
             HStack(spacing: 8) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
                     HStack(spacing: 5) {
-                        Image(systemName: index < step ? "checkmark.circle.fill" : "\(index + 1).circle.fill")
+                        if index < step {
+                            InterfaceIconView(icon: .done, size: InterfaceIconSize.mark)
+                        } else {
+                            Text("\(index + 1)")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(Theme.surface)
+                                .frame(width: InterfaceIconSize.mark, height: InterfaceIconSize.mark)
+                                .background(Circle().fill(index <= step ? Theme.accent : Theme.textSecondary))
+                        }
                         Text(title)
                     }
                     .font(.system(size: 11, weight: index == step ? .semibold : .regular))
@@ -57,7 +65,7 @@ struct OnboardingSheet: View {
             }
 
             if let error {
-                Label(error, systemImage: "xmark.circle.fill")
+                Label { Text(error) } icon: { InterfaceIconView(icon: .failed, size: InterfaceIconSize.small) }
                     .font(.system(size: 12)).foregroundStyle(.red)
             }
 

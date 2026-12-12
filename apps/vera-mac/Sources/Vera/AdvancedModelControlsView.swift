@@ -95,8 +95,11 @@ struct NativeAdvancedControlsEditor: View {
             Text("Custom parameters travel in the request's chat template kwargs object, the escape hatch for provider-specific knobs the controls above do not model.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             if let override = config.envOverride("chat_template_kwargs") {
-                Label("\(override) is set and replaces these entries for every request.",
-                      systemImage: "exclamationmark.triangle")
+                Label {
+                    Text("\(override) is set and replaces these entries for every request.")
+                } icon: {
+                    InterfaceIconView(icon: .warning, size: InterfaceIconSize.mark)
+                }
                     .font(.system(size: 11)).foregroundStyle(.orange)
             }
             ForEach(overrides.custom) { entry in
@@ -299,12 +302,13 @@ private struct CustomParameterRow: View {
                         overrides.custom.removeAll { $0.id == entry.id }
                     }
                 } label: {
-                    Image(systemName: "trash")
+                    InterfaceIconView(icon: .trash, size: InterfaceIconSize.regular)
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+                .accessibilityLabel("Remove")
             }
             if let problem = current.validationError(siblingKeys: siblingKeys) {
-                Label(problem, systemImage: "exclamationmark.circle")
+                Label { Text(problem) } icon: { InterfaceIconView(icon: .failed, size: InterfaceIconSize.mark) }
                     .font(.system(size: 11)).foregroundStyle(.orange)
             } else {
                 Text("Sent as chat_template_kwargs.\(current.trimmedKey)")

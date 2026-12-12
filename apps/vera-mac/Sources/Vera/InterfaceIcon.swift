@@ -81,6 +81,11 @@ enum InterfaceIcon: String, CaseIterable, Sendable {
     case radioOff
     case tick
     case pauseMark
+    case locked
+    case offline
+    case person
+    case model
+    case refresh
 
     var resource: String {
         switch self {
@@ -163,6 +168,11 @@ enum InterfaceIcon: String, CaseIterable, Sendable {
         case .radioOff: "interface-radio-off"
         case .pauseMark: "interface-pause-mark"
         case .tick: "interface-tick"
+        case .locked: "interface-locked"
+        case .offline: "interface-offline"
+        case .person: "interface-person"
+        case .model: "interface-model"
+        case .refresh: "interface-refresh"
         }
     }
 
@@ -238,5 +248,20 @@ struct InterfaceIconView: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+enum InterfaceTabImage {
+    static let side: CGFloat = 18
+
+    static func image(_ icon: InterfaceIcon) -> Image {
+        guard let source = InterfaceIconCache.shared.image(icon.resource) else { return Image(nsImage: NSImage()) }
+        let sized = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            source.draw(in: rect)
+            return true
+        }
+        sized.isTemplate = true
+        return Image(nsImage: sized)
     }
 }

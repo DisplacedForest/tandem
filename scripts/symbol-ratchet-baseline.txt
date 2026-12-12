@@ -1,0 +1,14 @@
+10 apps/vera-mac/Sources/Vera/ArtifactsView.swift
+1 apps/vera-mac/Sources/Vera/ChatContextPanel.swift
+5 apps/vera-mac/Sources/Vera/IntegrationsPage.swift
+13 apps/vera-mac/Sources/Vera/IntegrationsView.swift
+18 apps/vera-mac/Sources/Vera/MemoryView.swift
+11 apps/vera-mac/Sources/Vera/ProjectsView.swift
+5 apps/vera-mac/Sources/Vera/PromptLibraryView.swift
+1 apps/vera-mac/Sources/Vera/ReplyWorkLine.swift
+5 apps/vera-mac/Sources/Vera/ScheduleEditor.swift
+1 apps/vera-mac/Sources/Vera/ScheduledEmptyState.swift
+2 apps/vera-mac/Sources/Vera/ScheduledRunPrompt.swift
+4 apps/vera-mac/Sources/Vera/ScheduledSidebar.swift
+5 apps/vera-mac/Sources/Vera/Shot.swift
+2 apps/vera-mac/Sources/Vera/ShotView.swift

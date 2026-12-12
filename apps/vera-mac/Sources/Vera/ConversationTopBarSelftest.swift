@@ -148,6 +148,11 @@ extension SelfTest {
         .radioOff: IconGeometry(bytes: 224, hash: 10803538240702399099),
         .pauseMark: IconGeometry(bytes: 349, hash: 17827940385213216514),
         .tick: IconGeometry(bytes: 137, hash: 13913715157627685232),
+        .locked: IconGeometry(bytes: 254, hash: 11794505556936135906),
+        .offline: IconGeometry(bytes: 1563, hash: 16802455292644474036),
+        .person: IconGeometry(bytes: 534, hash: 1668924166808260186),
+        .model: IconGeometry(bytes: 373, hash: 9455845439843703480),
+        .refresh: IconGeometry(bytes: 699, hash: 7844979627273532328),
     ]
 
     private static func checkIconFile(_ name: String, url: URL?, image: NSImage?, geometry: IconGeometry?) throws {
