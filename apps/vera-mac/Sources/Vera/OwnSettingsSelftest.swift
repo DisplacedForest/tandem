@@ -284,10 +284,6 @@ enum OwnSettingsSelftest {
         let headless = AppLocations.resolve(environment: [:], home: home, applicationSupport: support, headlessRoot: run)
         try require(headless.database == run.appendingPathComponent(AppLocations.databaseName) && headless.configDirectory == run,
                     "Headless with no setting: the database and everything kept beside the settings file are in the scratch root")
-        let engine = EngineLayout(root: headless.configFile.deletingLastPathComponent(), home: home)
-        try require(AppLocations.isInside(engine.engineRoot, run) && AppLocations.isInside(engine.dataDir, run) && AppLocations.isInside(engine.logFile, run)
-                    && AppLocations.isInside(engine.launchAgent, run) && engine.label != EngineManager.label,
-                    "A test run's local server folders, log and launch file are in its scratch root under their own label")
         let namesStandard = AppLocations.resolve(environment: [AppLocations.settingName: home.appendingPathComponent(".vera").path],
                                                  home: home, applicationSupport: support, headlessRoot: run)
         try require(namesStandard.database == run.appendingPathComponent(AppLocations.databaseName),

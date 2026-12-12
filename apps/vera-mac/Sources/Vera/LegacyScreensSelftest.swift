@@ -7,7 +7,9 @@ enum LegacyScreensSelftest {
         try checkLaunchMakesNoServerCheck()
         try checkLegacyConfigLoadsUntouched()
         try checkOnboardingSteps()
-        print("  legacy screens OK (no server check at launch, legacy config untouched, onboarding steps)")
+        try checkSavedPulseMessageStaysReadable()
+        try checkSavedGroundingStillLoads()
+        print("  legacy screens OK (no server check at launch, legacy config untouched, onboarding steps, saved Pulse messages, saved grounding)")
     }
 
     static func checkLaunchMakesNoServerCheck() throws {
@@ -21,15 +23,14 @@ enum LegacyScreensSelftest {
             try require(!text.contains("EngineManager") && !text.contains("reconcileOnLaunch") && !text.contains("installAndStart"),
                         "\(name) neither builds nor checks nor installs the old server at launch")
         }
-        for file in files where file.lastPathComponent != own && file.lastPathComponent != "EngineManager.swift" {
+        for file in files where file.lastPathComponent != own {
             let text = try String(contentsOf: file, encoding: .utf8)
-            try require(!text.contains("reconcileOnLaunch"), "\(file.lastPathComponent) never runs the launch-time server check")
+            try require(!text.contains("reconcileOnLaunch") && !text.contains("EngineManager"),
+                        "\(file.lastPathComponent) has no way to check or install the old server")
         }
         try require(LaunchPlan.mode([], isolatedModes: []) == .app, "A plain start opens the app")
-        for connected in [false, true] {
-            let tabs = SettingsTab.visible(serverConnected: connected)
-            try require(!tabs.contains(.services) && !tabs.contains(.plugins), "Settings offers no server installer and no old Plugins tab")
-        }
+        try require(!SettingsTab.allCases.map(\.rawValue).contains { ["services", "plugins", "knowledge"].contains($0) },
+                    "Settings offers no server installer, no old Plugins tab and no Knowledge tab")
     }
 
     static func checkLegacyConfigLoadsUntouched() throws {
@@ -56,14 +57,13 @@ enum LegacyScreensSelftest {
 
         """
         try Data(text.utf8).write(to: configURL)
-        let layout = EngineLayout(root: scratch, home: scratch.appendingPathComponent("home", isDirectory: true))
         let standIns: [URL: String] = [
-            layout.binary("0.4.0"): "old server program",
-            layout.engineRoot.appendingPathComponent("activation.json"): "{\"candidate\":\"0.4.0\"}",
-            layout.logFile: "old server log",
-            layout.dataDir.appendingPathComponent("pulse.db"): "pulse history",
-            layout.dataDir.appendingPathComponent("veins.d/garden.yaml"): "name: garden",
-            layout.launchAgent: "login item",
+            scratch.appendingPathComponent("server/0.4.0/vera-api/vera-api"): "old server program",
+            scratch.appendingPathComponent("server/activation.json"): "{\"candidate\":\"0.4.0\"}",
+            scratch.appendingPathComponent("server/server.log"): "old server log",
+            scratch.appendingPathComponent("data/pulse.db"): "pulse history",
+            scratch.appendingPathComponent("data/veins.d/garden.yaml"): "name: garden",
+            scratch.appendingPathComponent("login-items/com.example.legacy.plist"): "login item",
         ]
         for (url, body) in standIns {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -81,8 +81,8 @@ enum LegacyScreensSelftest {
                     "The old keys still load")
         try require(config.nativeSettings.onboardingStep == 2, "The saved onboarding step loads")
         try require(LaunchPlan.mode([], isolatedModes: []) == .app, "The launch plan is a plain start")
-        let connected = config.veraAPIBase != nil
-        try require(!SettingsTab.visible(serverConnected: connected).contains(.services), "A saved server address does not bring back the installer")
+        let base = VeraAPIClient.effectiveBase(mode: config["engine_mode"], remote: config["vera_api_base"], port: Int(config["engine_port"]) ?? 8089)
+        try require(base?.absoluteString == "http://127.0.0.1:8090", "The saved server keys still resolve the same address")
         try require(OnboardingSheet.startingStep(saved: config.nativeSettings.onboardingStep) == 2, "The saved step still opens Memory")
 
         try require(writes == 0, "Loading a config with the old keys writes nothing")
@@ -95,6 +95,48 @@ enum LegacyScreensSelftest {
         try require(OnboardingSheet.steps == ["Endpoint", "Model", "Memory"], "Onboarding has Endpoint, Model and Memory")
         let mapped = [-1, 0, 1, 2, 3, 9].map { OnboardingSheet.startingStep(saved: $0) }
         try require(mapped == [0, 0, 1, 2, 2, 2], "Every saved step opens a valid step, and the old Pulse step opens Memory: \(mapped)")
+    }
+
+    static func checkSavedPulseMessageStaysReadable() throws {
+        let require = NativeTaskFixture.require
+        guard let runRoot = AppLocations.headlessRoot else { throw NativeTaskFixture.Failure.assertion("This check runs inside a headless run") }
+        let scratch = runRoot.appendingPathComponent("legacy-pulse-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let repository = try LocalChatRepository(url: scratch.appendingPathComponent("chats.sqlite"))
+        let card = PulseCard(id: "saved-card", title: "River briefing", preview: "The gauge is trending up.", subtitle: "Pulse",
+                             sourceList: [PulseSource(n: 1, title: "Gauge report", url: "https://a.example/one")],
+                             body: "The river rose overnight. [1]")
+        let saved = Message(role: .assistant, text: "River briefing", state: .complete, pulse: card, sources: card.sourceList, contentType: .pulseCard)
+        try repository.saveConversation(Conversation(id: "pulse-chat", title: "River briefing", messages: [], updatedAt: Date()))
+        try repository.saveMessage(saved, conversationID: "pulse-chat", ordinal: 0)
+        guard let loaded = try repository.messages(conversationID: "pulse-chat").first else {
+            throw NativeTaskFixture.Failure.assertion("The saved Pulse message did not load")
+        }
+        try require(loaded.contentType == .pulseCard && loaded.pulse?.title == card.title && loaded.pulse?.body == card.body
+                    && loaded.sources.map(\.url) == ["https://a.example/one"], "A Pulse card saved in a chat still opens as its card")
+    }
+
+    static func checkSavedGroundingStillLoads() throws {
+        let require = NativeTaskFixture.require
+        let selection = ["papers", "garden notes"]
+        let encoded = KnowledgeGrounding.encodeSelection(selection)
+        try require(encoded != nil && KnowledgeGrounding.decodeSelection(encoded) == selection, "A grounding selection round-trips")
+        try require(KnowledgeGrounding.encodeSelection([]) == nil && KnowledgeGrounding.decodeSelection(nil).isEmpty
+                    && KnowledgeGrounding.decodeSelection("not json").isEmpty, "An empty or unreadable selection loads as none")
+        guard let runRoot = AppLocations.headlessRoot else { throw NativeTaskFixture.Failure.assertion("This check runs inside a headless run") }
+        let scratch = runRoot.appendingPathComponent("legacy-grounding-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let repository = try LocalChatRepository(url: scratch.appendingPathComponent("chats.sqlite"))
+        var grounded = Conversation(id: "grounded-chat", title: "Grounded", messages: [], updatedAt: Date())
+        grounded.grounding = selection
+        try repository.saveConversation(grounded)
+        try repository.saveConversation(Conversation(id: "plain-chat", title: "Plain", messages: [], updatedAt: Date()))
+        let loaded = try repository.listConversations()
+        try require(loaded.first(where: { $0.id == "grounded-chat" })?.grounding == selection,
+                    "A conversation saved with a grounding selection loads with it intact")
+        try require(loaded.first(where: { $0.id == "plain-chat" })?.grounding == [], "A conversation without one loads with none")
     }
 
     static func fingerprint(_ root: URL) throws -> [String: String] {

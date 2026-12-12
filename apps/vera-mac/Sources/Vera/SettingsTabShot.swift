@@ -43,8 +43,6 @@ enum SettingsTabShot {
             seed = ["vera_api_base": "http://my-api-host:8089", NativeImageTools.configKey: "http://my-comfyui-host:8188",
                     NativeWebSearch.configKey: "http://my-search-host:8088", "assistant_name": "Ada", "owner_name": "Sam"]
         }
-        if tab == "services-local" { seed["engine_mode"] = "local" }
-        if tab == "services-remote" { seed["engine_mode"] = "remote"; seed["vera_api_base"] = "http://my-api-host:8089" }
         let config = ConfigStore(credentialStore: NativeCredentialFixtureStore(), readConfiguration: { seed }, writeConfiguration: { _ in })
         if filled {
             config.addNativeProfile()
@@ -53,7 +51,6 @@ enum SettingsTabShot {
             config.cacheDiscoveredModels(["qwen3-30b-a3b", "gemma-3-12b", "small-helper"])
             config.selectNativeModel("qwen3-30b-a3b")
         }
-        let engine = EngineManager(configURL: directory.appendingPathComponent("config.json"))
         let updates = UpdateChecker()
         let companion = CompanionCoordinator(store: store, config: config)
         let presence = TandemLogoPresence(store: store)
@@ -66,18 +63,15 @@ enum SettingsTabShot {
         case "model": content = AnyView(ModelTab())
         case "persona": content = AnyView(PersonaTab())
         case "memory": content = AnyView(NativeMemorySettingsTab())
-        case "knowledge": content = AnyView(KnowledgeView())
         case "tools": content = AnyView(NativeToolsTab())
         case "image": content = AnyView(ImageTab())
         case "search": content = AnyView(SearchTab())
-        case "services", "services-local", "services-remote": content = AnyView(ServicesTab())
-        case "plugins": content = AnyView(PluginsView())
         case "identity": content = AnyView(IdentityTab())
         case "about": content = AnyView(AboutTab())
         default: exit(1)
         }
         let root = content
-            .environmentObject(store).environmentObject(config).environmentObject(engine)
+            .environmentObject(store).environmentObject(config)
             .environmentObject(updates).environmentObject(companion).environmentObject(presence)
             .environment(\.colorScheme, scheme)
             .frame(width: size.width, height: size.height, alignment: .topLeading)

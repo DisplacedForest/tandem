@@ -20,6 +20,7 @@ struct CompanionAttentionTuning {
     var hoverCooldown = 5.0
     var blinkRange = 3.2...6.8
     var maximumDelta = 1.0 / 30
+    var integrationStep = 1.0 / 60
 }
 
 struct CompanionAttentionMotion {
@@ -87,12 +88,16 @@ struct CompanionAttentionMotion {
         }
         hovering = near
         perk = state == .ready && now - hoverStarted < 0.6 ? sin(max(0, now - hoverStarted) / 0.6 * .pi) * 1.5 : 0
-        velocity.x += (tuning.eyeStiffness * (target.x - gaze.x) - tuning.eyeDamping * velocity.x) * dt
-        velocity.y += (tuning.eyeStiffness * (target.y - gaze.y) - tuning.eyeDamping * velocity.y) * dt
-        gaze.x = max(-6, min(6, gaze.x + velocity.x * dt))
-        gaze.y = max(-4, min(4, gaze.y + velocity.y * dt))
-        leanVelocity += (tuning.bodyStiffness * (target.x / 2 - lean) - tuning.bodyDamping * leanVelocity) * dt
-        lean = max(-3, min(3, lean + leanVelocity * dt))
+        let steps = max(1, Int((dt / tuning.integrationStep).rounded()))
+        let h = dt / Double(steps)
+        for _ in 0..<steps {
+            velocity.x += (tuning.eyeStiffness * (target.x - gaze.x) - tuning.eyeDamping * velocity.x) * h
+            velocity.y += (tuning.eyeStiffness * (target.y - gaze.y) - tuning.eyeDamping * velocity.y) * h
+            gaze.x = max(-6, min(6, gaze.x + velocity.x * h))
+            gaze.y = max(-4, min(4, gaze.y + velocity.y * h))
+            leanVelocity += (tuning.bodyStiffness * (target.x / 2 - lean) - tuning.bodyDamping * leanVelocity) * h
+            lean = max(-3, min(3, lean + leanVelocity * h))
+        }
         if now >= nextBlink {
             blinkStarted = now
             nextBlink = now + tuning.blinkRange.lowerBound + random() * (tuning.blinkRange.upperBound - tuning.blinkRange.lowerBound)
@@ -229,6 +234,26 @@ final class CompanionAttentionHostView: NSView {
     override func mouseMoved(with event: NSEvent) { source?.pointer(event.locationInWindow) }
     override func mouseEntered(with event: NSEvent) { source?.pointer(event.locationInWindow) }
     override func mouseExited(with event: NSEvent) { source?.pointer(nil) }
+}
+
+@MainActor
+final class CompanionAttentionFrame {
+    weak var view: NSView?
+
+    var frame: CGRect {
+        guard let view, view.window != nil else { return .zero }
+        return view.convert(view.bounds, to: nil)
+    }
+}
+
+struct CompanionAttentionFrameProbe: NSViewRepresentable {
+    let frame: CompanionAttentionFrame
+    func makeNSView(context: Context) -> CompanionAttentionFrameView { CompanionAttentionFrameView() }
+    func updateNSView(_ view: CompanionAttentionFrameView, context: Context) { frame.view = view }
+}
+
+final class CompanionAttentionFrameView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 struct CompanionAttentionGeometry: NSViewRepresentable {
