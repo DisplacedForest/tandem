@@ -101,6 +101,21 @@ extension SelfTest {
         continuity.left()
         try require(continuity.begin(conversationID: "companion", messages: thread) == thread[1],
                     "A reply seen arriving while in the conversation still counts as nothing new on coming back")
+        continuity.finishRestoring(conversationID: "companion")
+        continuity.left()
+        try require(continuity.begin(conversationID: "companion", messages: thread, answered: 1) == nil,
+                    "A reply that filled in its waiting message while away opens the conversation on the newest message")
+        scrolledUp(continuity, in: thread, to: thread[2])
+        let second = CompanionTranscriptContinuity(defaults: whileOpen)
+        _ = second.begin(conversationID: "companion", messages: thread, answered: 1)
+        scrolledUp(second, in: thread, to: thread[0])
+        scrolledUp(continuity, in: thread, to: thread[2])
+        let grown = thread + [UUID()]
+        continuity.seen(newest: grown.last, answered: 1, conversationID: "companion")
+        second.seen(newest: grown.last, answered: 1, conversationID: "companion")
+        continuity.left()
+        try require(continuity.begin(conversationID: "companion", messages: grown, answered: 1) == thread[2],
+                    "A message arriving with the conversation open in two windows leaves the place last read where it was")
         let reopened = CompanionTranscriptContinuity(defaults: MemoryPreferences())
         try require(reopened.begin(conversationID: "companion", messages: thread) == nil, "After quitting and reopening it shows the newest message")
         let earlier = AppLocations.scratchPreferences()

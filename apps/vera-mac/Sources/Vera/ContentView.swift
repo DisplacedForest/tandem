@@ -422,13 +422,14 @@ struct ChatPane: View {
     private func followedTranscript(_ convo: Conversation, _ proxy: ScrollViewProxy) -> some View {
         trackedTranscript(convo, proxy)
         .onChange(of: answeredReplies(convo)) { (_: [UUID], replies: [UUID]) in
+            noteSeen(convo)
             noteReplies(convo.id, replies)
         }
         .onChange(of: convo.messages.last?.text ?? "") {
             if follow(convo.id).following { proxy.scrollTo("bottom", anchor: .bottom) }
         }
         .onChange(of: convo.messages.count) {
-            if store.isVeraThread(convo.id) { transcriptContinuity.seen(newest: convo.messages.last?.id, conversationID: convo.id) }
+            noteSeen(convo)
             followSend(convo.id)
             guard follow(convo.id).following else { return }
             if store.isVeraThread(convo.id) || reduceMotion {
@@ -540,6 +541,11 @@ struct ChatPane: View {
 
     private func answeredReplies(_ convo: Conversation) -> [UUID] {
         convo.messages.filter(NewReplyMarker.counts).map(\.id)
+    }
+
+    private func noteSeen(_ convo: Conversation) {
+        guard store.isVeraThread(convo.id) else { return }
+        transcriptContinuity.seen(newest: convo.messages.last?.id, answered: answeredReplies(convo).count, conversationID: convo.id)
     }
 
     private func noteReplies(_ conversationID: String, _ replies: [UUID]) {
@@ -692,7 +698,7 @@ struct ChatPane: View {
                     .task(id: convo.id) {
                         store.refreshPreferenceMarkers(conversationID: convo.id)
                         let companion = store.isVeraThread(convo.id)
-                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: convo.messages.map(\.id)) : nil
+                        let anchor = companion ? transcriptContinuity.begin(conversationID: convo.id, messages: convo.messages.map(\.id), answered: answeredReplies(convo).count) : nil
                         if !companion { transcriptContinuity.left() }
                         follow(convo.id) {
                             if anchor != nil || store.pendingHighlightMessageID != nil || store.pendingTaskReveal != nil
