@@ -100,7 +100,7 @@ enum NativeTaskTools {
                                             "description": .string("The kind of work: research to investigate a question from web sources and deliver a cited report, or document to write a piece from the brief and inputs." + (general == nil ? "" : " general for anything else the person wants done that takes more than a reply."))]),
                     "title": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(200),
                                       "description": .string("An optional short name for the result that says what it is, not the instruction, on one line of up to 200 characters.")]),
-                    "length": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(Double(NativeResourcePolicy.headingCharacters)),
+                    "length": .object(["type": .string("string"), "maxLength": .number(Double(NativeResourcePolicy.headingCharacters)),
                                        "description": .string("For a document, the length the person asked for, in their own words, such as \"one page\" or \"about 500 words\". Always pass it when the person said how long, including when the length is part of what they called it, such as \"a one-page guide\". Copy their wording. Leave it out only when they didn't say how long.")]),
                     "objective": .object(["type": .string("string"), "minLength": .number(1),
                                           "description": .string("For research, the question to investigate; for a document, the brief saying what to write. Any length that fits the total below.")]),
@@ -166,7 +166,7 @@ enum NativeTaskTools {
                     var title: String?
                     if let raw = arguments["title"] {
                         guard case .string(let text) = raw else { throw NativeToolError.invalidArguments("The title must be text.") }
-                        title = workerType == "document" ? NativeResearchTaskRequest.given(title: text, objective: objective) : Optional(text)
+                        title = workerType == "document" ? NativeResearchTaskRequest.documentTitle(text, objective: objective) : Optional(text)
                     }
                     var length: String?
                     if let raw = arguments["length"] {

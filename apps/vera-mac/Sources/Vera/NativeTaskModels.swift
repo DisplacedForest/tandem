@@ -111,6 +111,10 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         return !named.isEmpty && asked.hasPrefix(named) ? nil : title
     }
 
+    static func documentTitle(_ title: String?, objective: String) -> String? {
+        NativeDocumentWorker.requestedBullets(objective) == nil ? given(title: title, objective: objective) : title
+    }
+
     func ruling(out refusals: NativeCarriedRefusals?) throws -> NativeResearchTaskRequest {
         guard let refusals else { return self }
         guard dot == nil, scheduleID == nil, refusals.valid else { throw NativeTaskError.invalidRequest("What the request ruled out isn't valid.") }

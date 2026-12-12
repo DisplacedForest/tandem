@@ -190,6 +190,17 @@ extension SelfTest {
         try require(named?.title == "Bench saw care", "A real title is kept as given")
         let whole = try await call("Write a short guide to the bench oil.", title: "Write a short guide to the bench oil.")
         try require(whole != nil && whole?.title == nil, "A title equal to the whole brief counts as no title")
+        let listed = try await call("Write a checklist in exactly 3 bullets about the bench.", title: "Write a checklist")
+        try require(listed?.title == "Write a checklist", "A list of exactly so many bullets keeps the title it was given")
+        guard case .object(let schema) = try lengthTool().0.parameters, case .object(let properties)? = schema["properties"],
+              case .object(let rule)? = properties["length"] else { throw NativeTaskFixture.Failure.assertion("The length has a rule in the tool") }
+        try require(rule["minLength"] == nil, "An empty length is allowed through, so it can count as none")
+        func scheduled(_ title: String) throws -> String? {
+            try NativeSchedule(owner: .conversation, workerType: "document", title: title, instruction: "Write a planting guide for the bench garden.",
+                               cadence: .daily(minuteOfDay: 420), timeZone: TimeZone(identifier: "UTC")!).taskRequest().title
+        }
+        try require(try scheduled("Write a planting guide") == nil, "A schedule named with the start of its own instruction leaves the document to be named")
+        try require(try scheduled("Bench garden guide") == "Bench garden guide", "A schedule with a real name gives it to the document")
     }
 
     private static func lengthSavedShape() throws {

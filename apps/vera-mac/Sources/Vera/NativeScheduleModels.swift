@@ -387,7 +387,8 @@ struct NativeSchedule: Identifiable, Equatable, Hashable, Sendable {
         if isCompanionWork {
             return try NativeResearchTaskRequest(dot: NativeCompanionTaskPayload(assignment: instruction, mode: "scheduled", scheduleID: id), title: title)
         }
-        return try NativeResearchTaskRequest(objective: instruction, deliverables: deliverables(), workerType: workerType, title: title,
+        let named = workerType == "document" ? NativeResearchTaskRequest.documentTitle(title, objective: instruction) : title
+        return try NativeResearchTaskRequest(objective: instruction, deliverables: deliverables(), workerType: workerType, title: named,
                                              scheduleID: id)
     }
 }
