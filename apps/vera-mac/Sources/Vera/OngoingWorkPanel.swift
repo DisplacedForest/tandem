@@ -53,8 +53,17 @@ enum OngoingWork {
     static let readyToOpen = "Ready to open"
     static let ongoingTitle = "Ongoing work"
     static let finishedTitle = "Finished or stopped"
+    static let allFinishedTitle = "Finished work"
     static let nothingOngoing = "Nothing running right now."
     static let waitingRetry = "Waiting for you to retry"
+
+    static func allFinished(_ items: [OngoingWorkItem]) -> Bool {
+        !items.isEmpty && !items.contains(where: \.isOngoing)
+    }
+
+    static func panelTitle(_ items: [OngoingWorkItem]) -> String {
+        allFinished(items) ? allFinishedTitle : ongoingTitle
+    }
 
     static func split(_ items: [OngoingWorkItem]) -> (ongoing: [OngoingWorkItem], finished: [OngoingWorkItem]) {
         (items.filter(\.isOngoing), items.filter { !$0.isOngoing })
@@ -298,7 +307,7 @@ struct OngoingWorkPanel: View {
                                       connected: store.connectedNativeTaskIDs)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text(OngoingWork.ongoingTitle)
+                Text(OngoingWork.panelTitle(items))
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.warmTextPrimary)
                     .accessibilityAddTraits(.isHeader)
@@ -343,8 +352,11 @@ struct OngoingWorkPanel: View {
 
     private func sections(_ items: [OngoingWorkItem]) -> some View {
         let parts = OngoingWork.split(items)
+        let allFinished = OngoingWork.allFinished(items)
         return VStack(alignment: .leading, spacing: 0) {
-            if parts.ongoing.isEmpty {
+            if allFinished {
+                EmptyView()
+            } else if parts.ongoing.isEmpty {
                 Text(OngoingWork.nothingOngoing)
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.warmTextSecondary)
@@ -352,7 +364,9 @@ struct OngoingWorkPanel: View {
             } else {
                 list(parts.ongoing)
             }
-            if !parts.finished.isEmpty {
+            if allFinished {
+                list(parts.finished)
+            } else if !parts.finished.isEmpty {
                 Text(OngoingWork.finishedTitle)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.warmTextSecondary)
