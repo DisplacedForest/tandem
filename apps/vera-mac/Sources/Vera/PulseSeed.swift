@@ -187,32 +187,3 @@ struct PulseCardSnapshot: Codable, Equatable {
         return snapshot
     }
 }
-
-enum PulseSeed {
-    static let originType = "pulse"
-
-    static func text(for card: PulseCard) -> String {
-        var lines: [String] = [card.title]
-        let body = card.body.isEmpty ? card.preview : card.body
-        if !body.isEmpty { lines.append(body) }
-        if !card.items.isEmpty {
-            lines.append(card.items.map { item in
-                item.subtitle.isEmpty ? "- \(item.title)" : "- \(item.title): \(item.subtitle)"
-            }.joined(separator: "\n"))
-        }
-        let sources = card.sourceList
-            .filter { URL(string: $0.url)?.scheme == "http" || URL(string: $0.url)?.scheme == "https" }
-        if !sources.isEmpty {
-            lines.append("Sources:\n" + sources.map { "[\($0.n)] \($0.title): \($0.url)" }.joined(separator: "\n"))
-        }
-        return lines.joined(separator: "\n\n")
-    }
-
-    static func message(for card: PulseCard, at date: Date = Date()) -> Message {
-        let snapshot = PulseCardSnapshot(card: card, capturedAt: date)
-        let restored = snapshot.card()
-        return Message(
-            role: .assistant, text: text(for: restored), createdAt: date, state: .complete,
-            pulse: restored, sources: restored.sourceList, contentType: .pulseCard)
-    }
-}

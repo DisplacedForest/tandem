@@ -18,7 +18,7 @@ enum ChatContextShot {
         let tools = [NativeToolSchema(name: "look", description: text(6_000), parameters: .object(["type": .string("object")]))]
         switch view {
         case "context-panel-soon":
-            return (NativeChatBudget.measure(chat(messages: 14_000, results: 5_500), schemas: tools, ruleBytes: 1_200, window: .reported(32_768), outputTokens: nil), nil)
+            return (NativeChatBudget.measure(chat(messages: 20_000, results: 6_500), schemas: tools, ruleBytes: 1_200, window: .reported(32_768), outputTokens: nil), nil)
         case "context-panel-unknown":
             return (NativeChatBudget.measure(chat(messages: 38_000, results: 9_000), schemas: tools, ruleBytes: 1_200, window: nil, outputTokens: nil), nil)
         case "context-panel-chosen":

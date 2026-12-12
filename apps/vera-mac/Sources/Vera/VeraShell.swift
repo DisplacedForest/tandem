@@ -207,7 +207,6 @@ struct VeraSidebar: View {
     @State private var creatingProject = false
     @Binding var collapsed: Bool
     @Binding var search: String
-    @ObservedObject var workflowEditor: WorkflowEditorStore
     let onSelect: (AppSection) -> Void
     @State private var searching = false
     @FocusState private var searchFocused: Bool
@@ -218,8 +217,7 @@ struct VeraSidebar: View {
     static let topInset = WindowStripMetrics.height
     static let railGap: CGFloat = 8
 
-    private var paletteOpen: Bool { store.section == .agentic && store.agenticFlowID != nil }
-    private var wide: Bool { !collapsed || paletteOpen }
+    private var wide: Bool { !collapsed }
     private var showsSearch: Bool { searching || !search.isEmpty }
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -229,9 +227,7 @@ struct VeraSidebar: View {
             if wide {
                 Rectangle().fill(Theme.hairline).frame(width: 1).padding(.top, Self.topInset)
                 VStack(spacing: 0) {
-                    if paletteOpen {
-                        WorkflowPalette(store: workflowEditor, searchText: $search) { store.agenticFlowID = nil }
-                    } else if store.section == .scheduled {
+                    if store.section == .scheduled {
                         ScheduledSidebar()
                     } else {
                         contextColumn
@@ -264,7 +260,7 @@ struct VeraSidebar: View {
         VStack(spacing: 10) {
             ForEach(SidebarDestination.primary) { destination in
                 railButton(destination.title, icon: destination.glyph,
-                           selected: destination.isRailSelected(section: store.section, pane: store.agenticPane)) { go(destination) }
+                           selected: destination.isRailSelected(section: store.section)) { go(destination) }
             }
             if renderSafe { railGlyph(.more, selected: moreSelected) }
             else { moreMenu }
@@ -393,7 +389,7 @@ struct VeraSidebar: View {
     }
 
     private var moreSelected: Bool {
-        SidebarDestination.secondary.filter { $0 != .projects }.contains { $0.isSelected(section: store.section, pane: store.agenticPane) }
+        SidebarDestination.secondary.filter { $0 != .projects }.contains { $0.isSelected(section: store.section) }
     }
 
     private var moreMenu: some View {

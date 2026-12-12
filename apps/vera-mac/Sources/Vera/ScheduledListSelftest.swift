@@ -253,7 +253,7 @@ enum ScheduledListSelftest {
         store.selectedID = thread
         try require(store.selectedScheduleID == nil, "Opening the companion lets go of the schedule")
         let stop = WindowHistory.Stop(section: .scheduled, conversationID: garden.id, scheduleID: fresh.id)
-        try require(stop.scheduleID == fresh.id && WindowHistory.Stop(section: .pulse, conversationID: nil, scheduleID: fresh.id).scheduleID == nil,
+        try require(stop.scheduleID == fresh.id && WindowHistory.Stop(section: .memory, conversationID: nil, scheduleID: fresh.id).scheduleID == nil,
                     "A Scheduled stop remembers its schedule, even one with no chat yet")
         var history = WindowHistory()
         history.visit(WindowHistory.Stop(section: .scheduled, conversationID: nil, scheduleID: own.id))

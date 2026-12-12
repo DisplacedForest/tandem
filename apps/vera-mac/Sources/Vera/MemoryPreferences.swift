@@ -4,6 +4,9 @@ final class MemoryPreferences: UserDefaults, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     private var registered: [String: Any] = [:]
+    private var stores = 0
+
+    var writes: Int { lock.withLock { stores } }
 
     init() {
         super.init(suiteName: nil)!
@@ -15,7 +18,10 @@ final class MemoryPreferences: UserDefaults, @unchecked Sendable {
 
     private func store(_ value: Any?, _ key: String) {
         willChangeValue(forKey: key)
-        lock.withLock { values[key] = value }
+        lock.withLock {
+            values[key] = value
+            stores += 1
+        }
         didChangeValue(forKey: key)
     }
 
