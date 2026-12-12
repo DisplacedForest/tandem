@@ -153,8 +153,8 @@ extension NativePreferenceStore {
 
 extension NativePreferenceBeside {
     static func said(_ content: String) -> String {
-        if content.hasPrefix(NativePreferencePrompt.header) { return "" }
-        guard let block = content.range(of: "\n\n" + NativePreferencePrompt.header) else { return content }
+        if content.hasPrefix(NativePreferenceBeside.header) { return "" }
+        guard let block = content.range(of: "\n\n" + NativePreferenceBeside.header) else { return content }
         return String(content[..<block.lowerBound])
     }
 }
@@ -1346,11 +1346,15 @@ enum NativePreferencesSelftest {
 
     private static func besideShape(_ require: (Bool, String) throws -> Void) throws {
         let statement = "Always answer in exactly one short sentence."
-        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let section = NativePreferenceBeside.block([statement]) ?? ""
         let image = NativeChatMessage(role: "user", content: "What is this plant?", images: ["data:image/png;base64,AAAA"])
         let messages = [NativeChatMessage(role: "system", content: "System."), NativeChatMessage(role: "user", content: "Earlier."),
                         NativeChatMessage(role: "assistant", content: "Reply."), image]
         try require(NativePreferenceBeside.attached(messages, preferences: []) == messages, "With no saved preferences the request is unchanged")
+        try require(section == NativePreferenceBeside.header + "\n- " + statement
+                    && NativePreferenceBeside.header == "The person saved these standing preferences earlier, so follow every one without mentioning or remarking on them:"
+                    && NativePreferencePrompt.section([statement]) != section,
+                    "The block beside the request says the preferences were saved earlier and are followed without remark, apart from the system section")
         let carried = NativePreferenceBeside.attached(messages, preferences: [statement])
         try require(carried[3].content == "What is this plant?\n\n" + section && carried[3].images == image.images && carried[3].role == "user"
                     && Array(carried.prefix(3)) == Array(messages.prefix(3)),
@@ -1373,7 +1377,7 @@ enum NativePreferencesSelftest {
 
     private static func besideLoop(_ require: (Bool, String) throws -> Void) async throws {
         let statement = "Always answer in exactly one short sentence."
-        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let section = NativePreferenceBeside.block([statement]) ?? ""
         let look = NativeRulePromptSelftest.definition("look") {}
         func rounds() -> [[NativeChatStreamSnapshot]] {
             (1...NativeToolLoop.maximumRounds).map { index in
@@ -1395,7 +1399,7 @@ enum NativePreferencesSelftest {
         for (index, request) in carried.enumerated() {
             let latest = NativePreferenceBeside.latestRequest(request).map { request[$0].content }
             try require(latest == "How do I grow basil?\n\n" + section, "Request \(index + 1) carries the preferences beside the person's words")
-            try require(request.map(\.content).joined().components(separatedBy: NativePreferencePrompt.header).count == 2, "Request \(index + 1) carries them once")
+            try require(request.map(\.content).joined().components(separatedBy: NativePreferenceBeside.header).count == 2, "Request \(index + 1) carries them once")
             try require(NativePreferenceBeside.detached(request, preferences: [statement]) == plain[index], "Request \(index + 1) is otherwise what it was")
         }
         try require(carried.dropFirst().allSatisfy { $0.contains { $0.role == "tool" } }, "Rounds after the first carry the preferences after tool results")
@@ -1405,7 +1409,7 @@ enum NativePreferencesSelftest {
 
     private static func besideTurns(_ require: (Bool, String) throws -> Void) async throws {
         let statement = "Always answer in exactly one short sentence."
-        let section = NativePreferencePrompt.section([statement]) ?? ""
+        let section = NativePreferenceBeside.block([statement]) ?? ""
         func turnStore(saved: Bool) throws -> (ChatStore, NativePreferenceBesideTransport, LocalChatRepository) {
             let repository = try tracked()
             if saved { try NativePreferenceStore(database: repository.database).add(statement: statement) }
@@ -1436,12 +1440,12 @@ enum NativePreferencesSelftest {
             throw NativeTaskFixture.Failure.assertion("The turn exists")
         }
         let stored = try repository.messages(conversationID: conversationID)
-        try require(!stored.isEmpty && stored.allSatisfy { !$0.text.contains(NativePreferencePrompt.header) }
-                    && (store.selected?.messages ?? []).allSatisfy { !$0.text.contains(NativePreferencePrompt.header) },
+        try require(!stored.isEmpty && stored.allSatisfy { !$0.text.contains(NativePreferenceBeside.header) }
+                    && (store.selected?.messages ?? []).allSatisfy { !$0.text.contains(NativePreferenceBeside.header) },
                     "The preferences are never saved to or shown in the conversation")
         let typed = store.typedWords(for: turn)
-        try require(typed.current == "Look it up" && !typed.earlier.contains { $0.contains(NativePreferencePrompt.header) }
-                    && turn.history.allSatisfy { !$0.text.contains(NativePreferencePrompt.header) },
+        try require(typed.current == "Look it up" && !typed.earlier.contains { $0.contains(NativePreferenceBeside.header) }
+                    && turn.history.allSatisfy { !$0.text.contains(NativePreferenceBeside.header) },
                     "Typed words are only what the person typed: \(typed.current)")
         try require(transport.classifierBodies.count == 1 && transport.classifierBodies.allSatisfy { !$0.contains(section) },
                     "The preference check never sees the preferences carried beside the request")
@@ -1451,7 +1455,7 @@ enum NativePreferencesSelftest {
         try await settle(bare, bareTransport)
         try require(bareTransport.requests.allSatisfy { request in
             NativePreferenceBeside.latestRequest(request).map { request[$0].content } == "Look it up"
-                && !request.contains { $0.content.contains(NativePreferencePrompt.header) }
+                && !request.contains { $0.content.contains(NativePreferenceBeside.header) || $0.content.contains(NativePreferencePrompt.header) }
         }, "With no saved preferences the request carries only the person's words")
     }
 

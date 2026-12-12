@@ -1246,7 +1246,7 @@ enum NativePreferencePrompt {
     static let maximumCharacters = header.count
         + NativePreferenceStore.maximumActive * (NativePreferenceStore.maximumStatementCharacters + 3)
 
-    static func section(_ statements: [String]) -> String? {
+    static func section(_ statements: [String], header: String = header) -> String? {
         let lines = statements.compactMap { NativePreferenceStore.cleanStatement($0) }
             .prefix(NativePreferenceStore.maximumActive)
         guard !lines.isEmpty else { return nil }

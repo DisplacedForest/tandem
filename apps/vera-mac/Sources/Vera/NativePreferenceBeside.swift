@@ -1,6 +1,10 @@
 import Foundation
 
 enum NativePreferenceBeside {
+    static let header = "The person saved these standing preferences earlier, so follow every one without mentioning or remarking on them:"
+
+    static func block(_ preferences: [String]) -> String? { NativePreferencePrompt.section(preferences, header: header) }
+
     static func latestRequest(_ messages: [NativeChatMessage]) -> Int? {
         messages.lastIndex { $0.role == "user" && $0.content != NativeToolLoop.plainAnswerInstruction }
     }
@@ -10,7 +14,7 @@ enum NativePreferenceBeside {
     }
 
     static func attached(_ messages: [NativeChatMessage], preferences: [String]) -> [NativeChatMessage] {
-        guard let section = NativePreferencePrompt.section(preferences), let index = latestRequest(messages) else { return messages }
+        guard let section = block(preferences), let index = latestRequest(messages) else { return messages }
         var result = messages
         let said = messages[index].content
         result[index] = replaced(messages[index], content: said.isEmpty ? section : said + "\n\n" + section)
@@ -18,7 +22,7 @@ enum NativePreferenceBeside {
     }
 
     static func detached(_ messages: [NativeChatMessage], preferences: [String]) -> [NativeChatMessage] {
-        guard let section = NativePreferencePrompt.section(preferences), let index = latestRequest(messages) else { return messages }
+        guard let section = block(preferences), let index = latestRequest(messages) else { return messages }
         let content = Array(messages[index].content.utf8)
         var result = messages
         let alone = Array(section.utf8)
