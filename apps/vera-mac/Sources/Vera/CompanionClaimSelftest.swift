@@ -327,7 +327,7 @@ enum CompanionClaimSelftest {
         misread.transport.answerRestrictions { asked in
             asked.contains("Don't start anything") ? NativeRequestAuthorizer.refusalsReply(["start any work"]) : NativeRequestAuthorizer.noRestrictions
         }
-        let ruled = try await CompanionAskedWorkFixture.send(misread, holdOff, typed: true)
+        let (ruled, _) = try await FalseDoneSelftest.settle(misread, holdOff, misread.threadID)
         try require((try references(misread)).isEmpty,
                     "Even if the reply is misread as claiming work, the app starts nothing the message ruled out: \(ruled.toolActivities.map { $0.result ?? "" })")
     }

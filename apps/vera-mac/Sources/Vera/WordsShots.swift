@@ -59,6 +59,9 @@ enum WordsShot {
         case "words-stopped-replies":
             size = CGSize(width: 900, height: 1180)
             content = AnyView(stoppedReplies())
+        case "words-nothing-done":
+            size = CGSize(width: 900, height: 360)
+            content = AnyView(nothingDone())
         case "words-ordinary-replies":
             size = CGSize(width: 900, height: 1180)
             content = AnyView(ordinaryReplies())
@@ -355,6 +358,15 @@ enum WordsShot {
             MessageRow(message: asWritten)
             MessageRow(message: Message(role: .user, text: "Save a note that the last frost is April 20."))
             MessageRow(message: mayHaveRun)
+        }
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    static func nothingDone() -> some View {
+        let withdrawn = Message(role: .assistant, text: "", state: .interrupted, failure: ReplyStatus.nothingDone)
+        return VStack(alignment: .leading, spacing: 18) {
+            MessageRow(message: Message(role: .user, text: "No card appeared. Use the file tool to move pot-check.txt in Pot-test to the Trash now."))
+            MessageRow(message: withdrawn)
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

@@ -585,6 +585,10 @@ enum NativeRemindersTools {
     }
 }
 
+struct NativeNothingDone: LocalizedError {
+    var errorDescription: String? { ReplyStatus.nothingDone }
+}
+
 struct NativeToolTurnSnapshot: Equatable, Sendable {
     let content: String
     let activities: [NativeToolActivity]
@@ -905,10 +909,12 @@ struct NativeToolLoop: Sendable {
                     var startedForThem = false
                     var changeRetried = false
                     var claimRetried = false
+                    var workRetried = false
                     var claimedRule: NativeActionClass? = nil
                     let kept = await promise?.kept()
                     var profileChanged = false
                     var quietRounds = 0
+                    var roundLimit = Self.maximumRounds
                     func unsettledChange() -> String? {
                         guard changeRetried, !profileChanged, let promise else { return nil }
                         return promise.unchanged(claimedRule, kept: kept)
@@ -925,7 +931,8 @@ struct NativeToolLoop: Sendable {
                         guard let promise else { return text }
                         return try await promise.match(turnRecord).settled(text)
                     }
-                    for round in 1...Self.maximumRounds {
+                    for round in 1...(Self.maximumRounds + 1) {
+                        guard round <= roundLimit else { break }
                         try await checkAuthorization()
                         let active = registry.active(enabledIDs: enabledToolIDs)
                         let offered = NativeToolAdapter.carried(active, for: .chat).definitions.filter { !startedForThem || $0.id != NativeTaskTools.toolID }
@@ -1036,16 +1043,26 @@ struct NativeToolLoop: Sendable {
                                 content = settled
                             } else if !companion {
                                 if !claimRetried, !empty, !unfinished, round < Self.maximumRounds, let promise,
-                                   let note = try await Self.correction(promise, reply: last.content, content: content, record: turnRecord,
-                                                                        toolsRan: !activities.isEmpty, kept: kept) {
+                                   let correction = try await Self.correction(promise, reply: last.content, content: content, record: turnRecord,
+                                                                              toolsRan: !activities.isEmpty, kept: kept) {
                                     try Task.checkCancellation()
                                     claimRetried = true
+                                    workRetried = correction.work
                                     quietRounds += 1
+                                    if correction.work { roundLimit = Self.maximumRounds + 1 }
                                     history = NativeRequestShape.withOpeningInstruction(
-                                        history + [NativeChatMessage(role: "assistant", content: last.content)], note)
+                                        history + [NativeChatMessage(role: "assistant", content: last.content)], correction.note)
                                     content = earlier
                                     continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
                                     continue
+                                }
+                                if workRetried, !empty, !unfinished, activities.isEmpty, let promise {
+                                    let again = try await promise.verdict(last.content)
+                                    try Task.checkCancellation()
+                                    if again == .work || again == .promise {
+                                        continuation.yield(NativeToolTurnSnapshot(content: earlier, activities: activities))
+                                        throw NativeNothingDone()
+                                    }
                                 }
                                 try Task.checkCancellation()
                             } else if !changeRetried, !empty, !unfinished, activities.isEmpty, let promise {
@@ -1055,7 +1072,7 @@ struct NativeToolLoop: Sendable {
                                     && round < Self.maximumRounds && !startedForThem
                                     && !promise.assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 switch verdict {
-                                case .promise where canStart && !carriedOn:
+                                case .promise where canStart && !carriedOn && !claimRetried:
                                     carriedOn = true
                                     quietRounds += 1
                                     history = NativeRequestShape.withOpeningInstruction(
@@ -1079,6 +1096,20 @@ struct NativeToolLoop: Sendable {
                                         try Task.checkCancellation()
                                     }
                                     startForThem = clear
+                                    if !clear, kept == nil {
+                                        if !carriedOn, !claimRetried, round < Self.maximumRounds {
+                                            claimRetried = true
+                                            quietRounds += 1
+                                            roundLimit = Self.maximumRounds + 1
+                                            history = NativeRequestShape.withOpeningInstruction(
+                                                history + [NativeChatMessage(role: "assistant", content: last.content)], promise.workNote)
+                                            content = earlier
+                                            continuation.yield(NativeToolTurnSnapshot(content: content, activities: activities))
+                                            continue
+                                        }
+                                        continuation.yield(NativeToolTurnSnapshot(content: earlier, activities: activities))
+                                        throw NativeNothingDone()
+                                    }
                                 case .change(let rule) where round < Self.maximumRounds && definitions[NativeCompanionProfileTools.name] != nil:
                                     changeRetried = true
                                     claimedRule = rule
@@ -1378,26 +1409,32 @@ struct NativeToolLoop: Sendable {
                                     let holding = cleared == nil ? nil : ticket?.proposal.idempotencyKey
                                     let expectsHandOff = handsOff
                                     let boundary = NativeEffectBoundary()
+                                    let run: () async throws -> NativeJSONValue = {
+                                        try await Self.execute(
+                                            definition, arguments: arguments, activity: activity,
+                                            timeout: definition.timeout ?? executionTimeout, authorize: authorize, willExecute: willExecute,
+                                            expected: evaluated, repeats: repeats)
+                                    }
+                                    let scoped: () async throws -> NativeJSONValue = {
+                                        try await NativeToolCallContext.$boundary.withValue(boundary) {
+                                            try await NativeToolCallContext.$otherToolRan.withValue(ranOther) {
+                                                try await NativeToolCallContext.$sameToolOrdinal.withValue(ordinal) {
+                                                    try await NativeToolCallContext.$instructionHolder.withValue(holding) {
+                                                        try await NativeToolCallContext.$replyCallOrdinal.withValue(replyOrdinal) {
+                                                            try await run()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     do {
                                         value = try await NativeToolProgressReporter.$report.withValue(report) {
                                             try await NativeToolCallContext.$confirmed.withValue(approved) {
                                                 try await NativeToolCallContext.$reason.withValue(reasonSink) {
                                                     try await NativeRequestAuthorizer.$cleared.withValue(clearing) {
                                                         try await NativeRuleAdmission.$expectsHandOff.withValue(expectsHandOff) {
-                                                            try await NativeToolCallContext.$boundary.withValue(boundary) {
-                                                                try await NativeToolCallContext.$otherToolRan.withValue(ranOther) {
-                                                                    try await NativeToolCallContext.$sameToolOrdinal.withValue(ordinal) {
-                                                                        try await NativeToolCallContext.$instructionHolder.withValue(holding) {
-                                                                            try await NativeToolCallContext.$replyCallOrdinal.withValue(replyOrdinal) {
-                                                                                try await Self.execute(
-                                                                                    definition, arguments: arguments, activity: activity,
-                                                                                    timeout: definition.timeout ?? executionTimeout, authorize: authorize, willExecute: willExecute,
-                                                                                    expected: evaluated, repeats: repeats)
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
+                                                            try await scoped()
                                                         }
                                                     }
                                                 }
@@ -1500,7 +1537,7 @@ struct NativeToolLoop: Sendable {
                             history.append(NativeChatMessage(role: "tool", content: result, toolCallID: call.id))
                             continuation.yield(working(content, activities))
                         }
-                        if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == Self.maximumRounds {
+                        if stopped || repairsSpent || (webSearchCount > 0 && webSearchCount >= maximumWebSearchCalls) || callCount >= Self.maximumCalls || round == roundLimit {
                             if let settled = unsettledChange() {
                                 continuation.yield(NativeToolTurnSnapshot(content: settled, activities: activities))
                                 continuation.finish()
@@ -1767,21 +1804,23 @@ struct NativeToolLoop: Sendable {
     }
 
     static func correction(_ promise: NativeCompanionPromiseCheck, reply: String, content: String, record: NativeToolTurnRecord,
-                           toolsRan: Bool, kept: String?) async throws -> String? {
+                           toolsRan: Bool, kept: String?) async throws -> (note: String, work: Bool)? {
         guard !toolsRan else {
             guard try await promise.match(record).verdict(content) == .claims else { return nil }
-            return NativeReplyMatch.carryOnNote(record.notDone)
+            return (NativeReplyMatch.carryOnNote(record.notDone), false)
         }
         switch try await promise.verdict(reply, kept: kept) {
         case .change(let rule):
-            return NativeCompanionClaim.carryOn(promise.unchangedNote(rule), kept: kept)
+            return (NativeCompanionClaim.carryOn(promise.unchangedNote(rule), kept: kept), false)
         case .denied:
-            return NativeCompanionClaim.carryOn(NativeCompanionClaim.deniedNote, kept: kept)
+            return (NativeCompanionClaim.carryOn(NativeCompanionClaim.deniedNote, kept: kept), false)
         case .unsavedPreference:
-            return NativeCompanionClaim.carryOn(NativeCompanionClaim.preferenceNotSavedNote, kept: kept)
+            return (NativeCompanionClaim.carryOn(NativeCompanionClaim.preferenceNotSavedNote, kept: kept), false)
         case .unremovedPreference:
-            return NativeCompanionClaim.carryOn(NativeCompanionClaim.unremovedNote, kept: kept)
-        case .promise, .work, .unknown, .finished:
+            return (NativeCompanionClaim.carryOn(NativeCompanionClaim.unremovedNote, kept: kept), false)
+        case .promise, .work:
+            return kept == nil ? (promise.workNote, true) : nil
+        case .unknown, .finished:
             return nil
         }
     }
