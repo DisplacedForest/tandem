@@ -383,6 +383,13 @@ enum NativeDocumentRuleSelftest {
             result: nil, state: .pending, confirmationRequired: true))
         let shown = NativeToolConfirmationBar.literal(for: request) ?? ""
         try require(shown == "A short guide to saving seeds", "The card for a start shows what was asked for and no argument names: \(shown)")
+        let full = NativeToolConfirmationRequest(activity: NativeToolActivity(
+            id: "c2", toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName, title: "Start work", round: 1,
+            request: #"{"asked_for_in":"document","deliverables":["Only cover tomatoes","Include my drying notes"],"length":"one page","objective":"A guide to saving seeds","title":"Seed saving","worker_type":"document"}"#,
+            result: nil, state: .pending, confirmationRequired: true))
+        let whole = NativeToolConfirmationBar.literal(for: full) ?? ""
+        try require(whole == "A guide to saving seeds\nLength: one page\nOnly cover tomatoes\nInclude my drying notes",
+                    "The card keeps the length and each requirement he gave, still with no argument names: \(whole)")
     }
 
     static func placeKeptAcrossCarryOn(_ require: Require) async throws {

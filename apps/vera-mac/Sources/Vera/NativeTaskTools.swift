@@ -21,11 +21,14 @@ enum NativeTaskTools {
 
     static let placeKey = "asked_for_in"
 
-    static func objective(inRequest request: String) -> String? {
+    static func asked(inRequest request: String) -> String? {
         guard let data = request.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let objective = object["objective"] as? String else { return nil }
-        let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let clean: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var lines = [clean(objective)]
+        if let length = (object["length"] as? String).map(clean), !length.isEmpty { lines.append("Length: " + length) }
+        if let items = object["deliverables"] as? [String] { lines.append(contentsOf: items.map(clean)) }
+        return clean(objective).isEmpty ? nil : lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
     static let inReply = "reply"
     static let asDocument = "document"

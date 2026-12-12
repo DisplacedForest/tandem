@@ -1537,7 +1537,7 @@ struct NativeToolConfirmationBar: View {
     static func literal(for request: NativeToolConfirmationRequest, companionThread: Bool = false) -> String? {
         if request.toolID == NativeScheduleTools.toolID { return specificLiteral(for: request, companionThread: companionThread) }
         if let specific = specificLiteral(for: request) { return specific }
-        if request.toolID == NativeTaskTools.toolID, let objective = NativeTaskTools.objective(inRequest: request.request) { return objective }
+        if request.toolID == NativeTaskTools.toolID, let asked = NativeTaskTools.asked(inRequest: request.request) { return asked }
         let lines = NativeCompanionWorker.shownDetails(request.title, argumentsJSON: request.request)
         return lines.isEmpty ? nil : lines
     }

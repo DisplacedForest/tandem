@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 enum DocumentAskShot {
     static let views: Set<String> = ["document-rule-settings", "document-ask-spoken", "document-ask-settings",
-                                     "document-ask-settings-menus", "document-rule-saved"]
+                                     "document-ask-settings-menus", "document-rule-saved", "document-ask-spoken-full"]
     static let said = "Ask me before you write documents."
     static let asked = "Write me a short guide to saving seeds."
     static let title = "Seed saving"
@@ -20,7 +20,7 @@ enum DocumentAskShot {
         let threadID = store.veraThreadID ?? "document-thread"
         store.selectedID = threadID
         store.section = .chat
-        if view == "document-ask-spoken" || view == "document-rule-saved", let records = store.nativeRuleRecordStore {
+        if view.hasPrefix("document-ask-spoken") || view == "document-rule-saved", let records = store.nativeRuleRecordStore {
             _ = try? NativeSpokenAsk.save([.documents], conversationID: threadID, messageID: UUID().uuidString.lowercased(), quote: said, store: records)
             store.reloadRuleRecords()
         }
@@ -35,6 +35,8 @@ enum DocumentAskShot {
         switch view {
         case "document-ask-spoken":
             content = AnyView(ShotView(store: store, section: .chat, cardChat: chat(store, threadID: threadID, spoken: true), width: size.width))
+        case "document-ask-spoken-full":
+            content = AnyView(ShotView(store: store, section: .chat, cardChat: chat(store, threadID: threadID, spoken: true, full: true), width: size.width))
         case "document-ask-settings":
             content = AnyView(ShotView(store: store, section: .chat, cardChat: chat(store, threadID: threadID, spoken: false), width: size.width))
         case "document-ask-settings-menus":
@@ -98,18 +100,23 @@ enum DocumentAskShot {
         return [NativeTaskTools.definition(service: service, origin: origin, profile: nil, searchAvailable: { false }, didSave: { _ in })]
     }
 
-    static func chat(_ store: ChatStore, threadID: String, spoken: Bool) -> CardShotChat {
+    static func chat(_ store: ChatStore, threadID: String, spoken: Bool, full: Bool = false) -> CardShotChat {
         let definitions = definitions()
+        let message = full ? "Write me a one page guide to saving seeds. Only cover tomatoes, and include my drying notes." : asked
         let definition = definitions.first { $0.name == NativeTaskTools.toolName }
-        let arguments: [String: String] = ["worker_type": "document", "objective": "A short guide to saving seeds",
-                                           "title": title, NativeTaskTools.placeKey: NativeTaskTools.asDocument]
+        var arguments: [String: Any] = ["worker_type": "document", "objective": "A short guide to saving seeds",
+                                        "title": title, NativeTaskTools.placeKey: NativeTaskTools.asDocument]
+        if full {
+            arguments["length"] = "one page"
+            arguments["deliverables"] = ["Only cover tomatoes", "Include my drying notes"]
+        }
         let body = (try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let activity = NativeToolActivity(id: "document-start", toolID: NativeTaskTools.toolID, name: NativeTaskTools.toolName,
                                           title: definition?.title ?? "", round: 1, request: body, result: nil, state: .pending,
                                           confirmationRequired: true)
         var request = NativeToolConfirmationRequest(activity: activity)
         if let subject = ChatStore.cardSubject(for: activity, definitions: definitions,
-                                               spoken: store.ruleResolver(for: threadID, requestText: asked)) {
+                                               spoken: store.ruleResolver(for: threadID, requestText: message)) {
             request.subject = subject
             request.choices = NativeCardChoices.offered(subject, place: .chat(conversationID: threadID))
             request.covers = NativeCardChoices.covers(subject)
@@ -117,8 +124,8 @@ enum DocumentAskShot {
         let start = Message(role: .assistant, text: "", toolActivities: [activity])
         let messages: [Message] = spoken
             ? [Message(role: .user, text: said), Message(role: .assistant, text: "Got it. I'll ask before writing any document."),
-               Message(role: .user, text: asked), start]
-            : [Message(role: .user, text: asked), start]
+               Message(role: .user, text: message), start]
+            : [Message(role: .user, text: message), start]
         return CardShotChat(messages: messages, confirmation: request, grants: [])
     }
 }
