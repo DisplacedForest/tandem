@@ -101,7 +101,15 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     let title: String?
     let dot: NativeCompanionTaskPayload?
     let scheduleID: String?
+    private(set) var length: String? = nil
     private(set) var refusals: NativeCarriedRefusals? = nil
+
+    static func given(title: String?, objective: String) -> String? {
+        guard let title else { return nil }
+        let named = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let asked = objective.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return !named.isEmpty && asked.hasPrefix(named) ? nil : title
+    }
 
     func ruling(out refusals: NativeCarriedRefusals?) throws -> NativeResearchTaskRequest {
         guard let refusals else { return self }
@@ -112,11 +120,12 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     }
 
     init(objective: String, deliverables: [String], workerType: String = "research", title: String? = nil,
-         scheduleID: String? = nil) throws {
+         scheduleID: String? = nil, length: String? = nil) throws {
         let dot = workerType == "companion"
             ? try NativeCompanionTaskPayload(assignment: objective, mode: scheduleID == nil ? "manual" : "scheduled", scheduleID: scheduleID)
             : nil
-        try self.init(validating: objective, deliverables: deliverables, workerType: workerType, title: title, dot: dot, scheduleID: scheduleID)
+        try self.init(validating: objective, deliverables: deliverables, workerType: workerType, title: title, dot: dot, scheduleID: scheduleID,
+                      length: length)
     }
 
     init(dot: NativeCompanionTaskPayload, title: String? = nil) throws {
@@ -140,7 +149,7 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     }
 
     private init(validating objective: String, deliverables: [String], workerType: String, title: String?,
-                 dot: NativeCompanionTaskPayload?, scheduleID: String?, admitting: Bool = true) throws {
+                 dot: NativeCompanionTaskPayload?, scheduleID: String?, length: String? = nil, admitting: Bool = true) throws {
         let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
         guard NativeRunOrigin.validSchedule(scheduleID), dot.map({ $0.scheduleID == scheduleID }) ?? true else {
             throw NativeTaskError.invalidRequest("The schedule for this work isn't valid.")
@@ -171,6 +180,16 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         } else {
             self.title = nil
         }
+        let cleanLength = length?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanLength, !cleanLength.isEmpty {
+            let oneLine = admitting
+                ? !cleanLength.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) })
+                : !cleanLength.contains("\n") && !cleanLength.contains("\r")
+            guard cleanLength.unicodeScalars.count <= NativeResourcePolicy.headingCharacters, oneLine else {
+                throw NativeTaskError.invalidRequest("The length must be one line of at most \(NativeResourcePolicy.headingCharacters) characters.")
+            }
+            self.length = workerType == "document" ? cleanLength : nil
+        }
         self.objective = trimmed
         self.deliverables = items
         self.workerType = workerType
@@ -198,7 +217,7 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case objective, deliverables, title, dot, refusals
+        case objective, deliverables, title, dot, refusals, length
         case workerType = "worker_type"
         case scheduleID = "schedule_id"
     }
@@ -211,7 +230,8 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
                       workerType: container.decodeIfPresent(String.self, forKey: .workerType) ?? "research",
                       title: container.decodeIfPresent(String.self, forKey: .title),
                       dot: dot,
-                      scheduleID: dot == nil ? container.decodeIfPresent(String.self, forKey: .scheduleID) : dot?.scheduleID, admitting: false)
+                      scheduleID: dot == nil ? container.decodeIfPresent(String.self, forKey: .scheduleID) : dot?.scheduleID,
+                      length: container.decodeIfPresent(String.self, forKey: .length), admitting: false)
         if dot == nil { self = try ruling(out: container.decodeIfPresent(NativeCarriedRefusals.self, forKey: .refusals)) }
     }
 
@@ -224,6 +244,7 @@ struct NativeResearchTaskRequest: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(dot, forKey: .dot)
         if dot == nil { try container.encodeIfPresent(scheduleID, forKey: .scheduleID) }
         try container.encodeIfPresent(refusals, forKey: .refusals)
+        try container.encodeIfPresent(length, forKey: .length)
     }
 }
 
@@ -415,6 +436,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
     let scheduleID: String?
     let refusals: NativeCarriedRefusals?
     var words: String? = nil
+    var length: String? = nil
 
     init(request: NativeResearchTaskRequest, nativeBinding: NativeTaskAdmissionBinding? = nil,
          options: NativeTaskResearchOptions = .standard) {
@@ -434,6 +456,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         query = request.objective
         deliverables = request.deliverables
         title = request.title
+        length = request.length
         useRAG = false
         subquestions = options.subquestions
         pagesPerQuestion = options.pagesPerQuestion
@@ -446,7 +469,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         case useRAG = "use_rag"
         case nativeBinding = "native_binding"
         case scheduleID = "schedule_id"
-        case refusals
+        case refusals, length
     }
 
     init(from decoder: Decoder) throws {
@@ -475,6 +498,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         query = try container.decode(String.self, forKey: .query)
         deliverables = try container.decodeIfPresent([String].self, forKey: .deliverables) ?? []
         title = try container.decodeIfPresent(String.self, forKey: .title)
+        length = try container.decodeIfPresent(String.self, forKey: .length)
         useRAG = try container.decodeIfPresent(Bool.self, forKey: .useRAG) ?? true
         subquestions = try container.decodeIfPresent(Int.self, forKey: .subquestions) ?? 4
         pagesPerQuestion = try container.decodeIfPresent(Int.self, forKey: .pagesPerQuestion) ?? 2
@@ -498,6 +522,7 @@ struct NativeResearchTaskPayload: Codable, Equatable, Hashable, Sendable {
         try container.encodeIfPresent(nativeBinding, forKey: .nativeBinding)
         try container.encodeIfPresent(scheduleID, forKey: .scheduleID)
         try container.encodeIfPresent(refusals, forKey: .refusals)
+        try container.encodeIfPresent(length, forKey: .length)
     }
 }
 
@@ -747,9 +772,13 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     var unrevised: [Int] = []
     var oversize: [Int]? = nil
     var rewrite: [Int]? = nil
+    var name: String? = nil
+    var named: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
         case phase, sources, outline, drafts, revisions, effects, pending, note, unrevised, oversize, splitting, rewrite, steps
+        case name = "document_name"
+        case named = "document_named"
         case shrinkStep = "shrink_step"
         case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
@@ -777,6 +806,8 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         reaskReason = try? container.decodeIfPresent(String.self, forKey: .reaskReason)
         splitting = try? container.decodeIfPresent(Bool.self, forKey: .splitting)
         steps = (try? container.decodeIfPresent([NativeRunStep].self, forKey: .steps)) ?? []
+        name = try? container.decodeIfPresent(String.self, forKey: .name)
+        named = try? container.decodeIfPresent(Bool.self, forKey: .named)
     }
 
     var unconfirmedEffects: [String] {
