@@ -30,6 +30,13 @@ extension SelfTest {
         try require(all.ongoing.first { $0.title == "Needs a choice" }?.state == "Waiting for you to retry",
                     "Ongoing work that only needs a retry says it is waiting for one")
         try require(OngoingWork.ongoingTitle == "Ongoing work" && OngoingWork.finishedTitle == "Finished or stopped", "Each list has a heading that says what it is")
+        try require(OngoingWork.allFinished(all.finished) && OngoingWork.panelTitle(all.finished) == "Finished work",
+                    "A panel holding only finished or stopped work is titled for that")
+        try require(!OngoingWork.allFinished(all.ongoing + all.finished) && OngoingWork.panelTitle(all.ongoing + all.finished) == "Ongoing work",
+                    "A panel with work still going keeps its title")
+        try require(!OngoingWork.allFinished(all.finished + [held]) && OngoingWork.panelTitle(all.finished + [held]) == "Ongoing work",
+                    "Set aside work keeps the panel titled as ongoing")
+        try require(!OngoingWork.allFinished([]) && OngoingWork.panelTitle([]) == "Ongoing work", "An empty panel keeps its title")
     }
 
     private static func plainWordsRuleRows() throws {
