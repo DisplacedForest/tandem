@@ -137,11 +137,15 @@ struct ReplyWorkSaid: View {
     var companionThread = false
     var sources: [PulseSource] = []
 
+    static func resolved(_ text: String, sources: [PulseSource]) -> ResolvedCitations {
+        ResolvedCitations(blocks: CitationResolver.blocks(text: text, sources: sources), sources: sources, recovered: false)
+    }
+
     @ViewBuilder private var prose: some View {
         if sources.isEmpty {
             ProseMarkdown(text: text)
         } else {
-            CitedText(text: text, sources: sources, style: .chat, allowRecovery: false, oncePerSite: true)
+            CitedText(resolved: ReplyWorkSaid.resolved(text, sources: sources), style: .chat, oncePerSite: true)
         }
     }
 

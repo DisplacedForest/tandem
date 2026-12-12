@@ -687,12 +687,23 @@ extension CitationResolver {
     static let ownShareDivisorSetting = "VERA_SOURCES_OWN_SHARE_DIVISOR"
     static let ownShareDivisor = NativeChatBudget.configured(ownShareDivisorSetting, defaultOwnShareDivisor, ProcessInfo.processInfo.environment)
 
+    static func mentions(_ url: String, in text: String) -> Bool {
+        guard !url.isEmpty else { return false }
+        var from = text.startIndex
+        while let found = text.range(of: url, range: from..<text.endIndex) {
+            var after = text[found.upperBound...]
+            if after.first == "/" { after = after.dropFirst() }
+            if after.first == "." || after.first == "," { after = after.dropFirst() }
+            guard let next = after.first else { return true }
+            if !(next.isLetter || next.isNumber || "/-_~%?#=&+".contains(next)) { return true }
+            from = found.upperBound
+        }
+        return false
+    }
+
     static func names(_ rest: String, _ sources: [PulseSource]) -> Bool {
         let lowered = rest.lowercased()
-        if sources.contains(where: { source in
-            let url = normalized(source.url).lowercased()
-            return !url.isEmpty && lowered.contains(url)
-        }) { return true }
+        if sources.contains(where: { mentions(normalized($0.url).lowercased(), in: lowered) }) { return true }
         guard let written = writtenEntry(rest) else { return false }
         return sources.contains { entry(written, matches: $0) }
     }
@@ -702,8 +713,8 @@ extension CitationResolver {
         guard let end = lines.lastIndex(where: { !isBlank($0) }) else { return text }
         if inlineLead(lines[end]) {
             let rest = inlineList(lines[end]) ?? ""
-            if arriving || ((httpCount(rest) > 0 || rest.contains("](")) && names(rest, sources)) {
-                return trailingTrimmed(lines[..<end].joined(separator: "\n"))
+            if arriving || numbersOnly(rest, sources) || ((httpCount(rest) > 0 || rest.contains("](")) && names(rest, sources)) {
+                return withoutTrailingRule(Array(lines[..<end]))
             }
         }
         guard let last = headingIndices(lines).last else { return text }
@@ -713,7 +724,41 @@ extension CitationResolver {
               entries.allSatisfy({ entryPrefix($0) != nil || bulletRest($0) != nil }) else { return text }
         let named = entries.filter { line in names(entryPrefix(line)?.rest ?? bulletRest(line) ?? "", sources) }.count
         guard arriving || named * ownShareDivisor >= entries.count else { return text }
-        return trailingTrimmed(lines[..<last].joined(separator: "\n"))
+        return withoutTrailingRule(Array(lines[..<last]))
+    }
+
+    static func numbersOnly(_ rest: String, _ sources: [PulseSource]) -> Bool {
+        let known = Set(sources.map(\.n))
+        var numbers: [Int] = []
+        var left = ""
+        var digits: String? = nil
+        for character in rest {
+            if character == "[" {
+                digits = ""
+            } else if character == "]", let held = digits {
+                guard let number = Int(held) else { return false }
+                numbers.append(number)
+                digits = nil
+            } else if digits != nil {
+                guard character.isNumber else { return false }
+                digits?.append(character)
+            } else {
+                left.append(character)
+            }
+        }
+        guard digits == nil, !numbers.isEmpty, numbers.allSatisfy(known.contains) else { return false }
+        let words = left.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return words.allSatisfy { $0 == "and" } && left.allSatisfy { $0.isLetter || $0.isWhitespace || ",;.*_&".contains($0) }
+    }
+
+    static func withoutTrailingRule(_ lines: [String]) -> String {
+        var kept = lines
+        while let last = kept.last, isBlank(last) { kept.removeLast() }
+        if let last = kept.last {
+            let mark = last.trimmingCharacters(in: .whitespaces)
+            if mark.count >= 3, let first = mark.first, "-*_".contains(first), mark.allSatisfy({ $0 == first }) { kept.removeLast() }
+        }
+        return trailingTrimmed(kept.joined(separator: "\n"))
     }
 
     static func inlineLead(_ line: String) -> Bool {
@@ -733,7 +778,8 @@ extension CitationResolver {
 
     static func shown(_ text: String, sources: [PulseSource], arriving: Bool = false) -> (body: String, listed: [PulseSource]) {
         let body = withoutWrittenList(text, sources: sources, arriving: arriving)
-        let listed = cited(body, sources: sources)
+        var listed = cited(body, sources: sources)
+        if listed.isEmpty, body != text { listed = cited(text, sources: sources) }
         return listed.isEmpty ? (text, []) : (body, listed)
     }
 

@@ -365,6 +365,11 @@ enum NativeToolEvalReplyStates {
         let slow = evalCase.id == unsureID || moment(evalCase.id) == .duringTool
         let searching = evalCase.id == searchID
         let standIn = searchBase(driver)
+        if searching, driver.live, let standIn {
+            var settings = ConfigFile.read()
+            settings[NativeWebSearch.configKey] = standIn.absoluteString
+            try? ConfigFile.write(settings)
+        }
         let registry: NativeToolRegistry
         var enabled = NativeToolEvalRunner.enabledToolIDs
         if slow {

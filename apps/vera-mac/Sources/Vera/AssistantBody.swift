@@ -94,7 +94,7 @@ struct AssistantBody: View {
                 ForEach(VeraBlocks.segments(display)) { seg in
                     switch seg {
                     case .prose(_, let t):
-                        if let cited { CitedText(text: t, sources: cited.sources, style: .chat, allowRecovery: false, oncePerSite: true) }
+                        if let cited { CitedText(resolved: ReplyWorkSaid.resolved(t, sources: cited.sources), style: .chat, oncePerSite: true) }
                         else { ProseMarkdown(text: t) }
                     case .chart(_, let spec): ChartBlockView(spec: spec)
                     case .stats(_, let cards): StatCardsView(cards: cards)

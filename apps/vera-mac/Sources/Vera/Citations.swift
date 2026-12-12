@@ -208,9 +208,10 @@ struct CitedText: View {
         self.oncePerSite = oncePerSite
     }
 
-    init(resolved: ResolvedCitations, style: CitationStyle) {
+    init(resolved: ResolvedCitations, style: CitationStyle, oncePerSite: Bool = false) {
         self.resolved = resolved
         self.style = style
+        self.oncePerSite = oncePerSite
     }
 
     var body: some View {

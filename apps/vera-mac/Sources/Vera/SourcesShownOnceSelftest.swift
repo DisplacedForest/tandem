@@ -88,6 +88,28 @@ enum SourcesShownOnceSelftest {
         answer.text = "The city card is the better pick.\n\nSources: [Page 1](https://library.example.org/page1)"
         try require(AssistantBody.shownText(answer, whole: whole) == "The city card is the better pick." && AssistantBody.listedSources(whole).map(\.n) == [1],
                     "when only the answer part of a reply is drawn, the written list is hidden by what the whole reply cites")
+        let guide = [PulseSource(n: 1, title: "The guide", url: "https://docs.example.org/guide")]
+        let further = reply("Start with the guide [1].\n\n## Sources\n- [Install](https://docs.example.org/guide/install)\n- [Tutorial](https://docs.example.org/guide/tutorial)\n- [Reference](https://docs.example.org/guide/reference)", sources: guide)
+        try require(AssistantBody.shownText(further) == further.text, "pages that only share the start of a source's address are not that source, so a further-reading list stays")
+        try require(CitationResolver.mentions("https://docs.example.org/guide", in: "see https://docs.example.org/guide.")
+                    && CitationResolver.mentions("https://docs.example.org/guide", in: "[the guide](https://docs.example.org/guide/)")
+                    && !CitationResolver.mentions("https://docs.example.org/guide", in: "https://docs.example.org/guidebook")
+                    && !CitationResolver.mentions("https://docs.example.org/guide", in: "https://docs.example.org/guide/install"),
+                    "an address counts only when it is the whole address")
+        let between = "I found the fee table [1].\n\n## Sources\n1. [Page 1](https://library.example.org/page1)"
+        let drawn = ReplyWorkSaid.resolved(between, sources: found())
+        try require(drawn.blocks.map(\.text).joined(separator: "\n\n").contains("## Sources") && drawn.blocks.contains { $0.refs == [1] },
+                    "text shown between the steps keeps everything the model wrote there, and still gets its chips")
+        let bare = reply(body + "\n\n---\n\n*Sources: [1], [3]*")
+        try require(AssistantBody.shownText(bare) == body && AssistantBody.listedSources(bare).map(\.n) == [1, 3],
+                    "a last line that only lists the reply's own source numbers is hidden, with the divider above it")
+        let only = reply("Cards are free for residents. Fines stopped last year.\n\n---\n\n*Sources: [1], [3]*")
+        try require(AssistantBody.shownText(only) == "Cards are free for residents. Fines stopped last year." && AssistantBody.listedSources(only).map(\.n) == [1, 3],
+                    "a reply whose only citations are its closing line of source numbers still gets its row, and the line is hidden")
+        let unknown = reply(body + "\n\nSources: [1], [42]")
+        try require(AssistantBody.shownText(unknown) == unknown.text, "a line of numbers that aren't all the reply's sources is left alone")
+        let ruled = reply(body + "\n\n---\n\nOne more thing [3].")
+        try require(AssistantBody.shownText(ruled) == ruled.text, "a divider with prose after it is never touched")
         let sentence = reply("My sources: the library's own page says cards are free [1]. Other sources agree [3].")
         try require(AssistantBody.shownText(sentence) == sentence.text, "a sentence that merely says sources is left alone")
         let middle = reply("Cards are free [1].\n\n## Sources\n1. [Page 1](https://library.example.org/page1)\n\nOne more thing: fines stopped last year [3].")
