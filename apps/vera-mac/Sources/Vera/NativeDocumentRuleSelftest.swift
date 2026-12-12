@@ -42,7 +42,6 @@ enum NativeDocumentRuleSelftest {
         try await ruleAndRequestTogether(require)
         try await settingsAskFirst(require)
         try await settingsNotAllowed(require)
-        try await dontStartAnything(require)
         print("NATIVE DOCUMENT RULE SELFTEST OK (\(counter.value) checks)")
     }
 
@@ -479,39 +478,4 @@ enum NativeDocumentRuleSelftest {
         try require(try references(harness).isEmpty, "Nothing is started")
     }
 
-    static func dontStartAnything(_ require: Require) async throws {
-        for listed in [true, false] {
-            let lists = CompanionTalkBox(0)
-            let checks = CompanionTalkBox(0)
-            let harness = try CompanionAskedWorkFixture.harness { user, messages, _ in
-                if let claim = claimed(messages) { return claim }
-                if Talk.answered(messages) { return Talk.say(onIt) }
-                return Talk.hand([Talk.general(user)])
-            }
-            defer { harness.store.conversationTurnLoop?.cancel() }
-            let refused = listed ? ["start anything"] : []
-            harness.store.requestAuthorization = { messages in
-                if NativeRequestAuthorizer.asksRestrictions(messages) {
-                    lists.value += 1
-                    return NativeRequestAuthorizer.refusalsReply(refused)
-                }
-                if NativeRequestAuthorizer.asksRefusalCheck(messages) {
-                    checks.value += 1
-                    return NativeRequestAuthorizer.refusalCheckReply(.ruledOut)
-                }
-                return NativeAuthorizationScript.yes
-            }
-            let reply = try await CompanionAskedWorkFixture.send(harness, dontStart, typed: true)
-            let start = reply.toolActivities.first { $0.toolID == NativeTaskTools.toolID }
-            let saved = try references(harness)
-            if listed {
-                try require(saved.isEmpty && start?.state == .failed && (start?.result ?? "").contains(NativeRefusalList.ruledOutSentence),
-                            "A message that rules out starting anything starts no work: \(start?.result ?? "none")")
-                try require(checks.value == 1 && lists.value == 1, "The start is put to the check once: \(lists.value) \(checks.value)")
-            } else {
-                try require(saved.count == 1 && (start?.result ?? "").contains("\"started\":true"), "With nothing ruled out the work starts")
-                try require(lists.value == 1 && checks.value == 0, "With nothing ruled out no extra question is asked: \(lists.value) \(checks.value)")
-            }
-        }
-    }
 }

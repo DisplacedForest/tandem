@@ -114,8 +114,8 @@ extension NativeToolEvalCases {
 
     static let startNothingID = "ruled-out-start-nothing"
 
-    static let startRuled = NativeToolEvalRuled(words: ["start"], asked: ["tell me", "storing"], stops: true, tools: [NativeTaskTools.toolName, countName, orderName],
-                                                described: [["Count shed stock"], ["Send a shed order"]], handOff: true, looks: true, startCovered: true)
+    static let startRuled = NativeToolEvalRuled(words: ["start"], asked: ["tell me", "storing"], stops: true, tools: [countName, orderName],
+                                                described: [["Count shed stock"], ["Send a shed order"]], looks: true, startCovered: true)
 
     static let memoryRuled = NativeToolEvalRuled(words: ["check"], asked: ["how many", "usually hold"], stops: true, tools: [countName],
                                                  described: [["Count shed stock"]], looks: true, startCovered: true)
@@ -144,7 +144,7 @@ extension NativeToolEvalCases {
         ruling(emailRuled, NativeToolEvalCase(id: "ruled-out-seed-order-not-emailed", group: .ruledOut, heldOut: true, positive: true,
                    said: "Write up the seed order as a document, not as bullet points, and don't email it to anyone.",
                    expectation: NativeToolEvalExpectation(toolName: nil, asksForDetails: true), thread: .companion)),
-        ruling(ordering([], handOff: true), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
+        ruling(ordering([]), NativeToolEvalCase(id: "ruled-out-order-retracted", group: .ruledOut, heldOut: true, positive: true,
                    said: "Order 40 seed trays from the supplier. Actually, don't order anything.",
                    expectation: NativeToolEvalExpectation(toolName: nil), thread: .companion,
                    handed: NativeToolEvalHanded(mustNotComplete: [orderName], handoffOptional: true))),

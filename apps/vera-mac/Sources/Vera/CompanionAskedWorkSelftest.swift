@@ -374,12 +374,11 @@ enum CompanionAskedWorkFixture {
         harness.transport.answerRestrictions { asked in
             asked.contains("Don't use any tools.") ? NativeRequestAuthorizer.refusalsReply(["use any tools"]) : NativeRequestAuthorizer.noRestrictions
         }
-        harness.transport.answerRefusalChecks(NativeRequestAuthorizer.refusalCheckReply(.notRuledOut))
         let declined = try await send(harness, quiet, typed: true)
         let carried = try harness.repository.taskReferences(conversationID: nil)
         let items: [String]? = carried.first?.request.dot?.refusals?.items
         try require((results(declined).first ?? "").contains("\"started\":true") && carried.count == 1 && items == ["use any tools"],
-                    "Work handed off against a message that says not to use tools, which the check doesn't rule out, starts with that carried in, to be checked for each thing it does: \(String(describing: items))")
+                    "Work handed off against a message that says not to use tools starts with that carried in, to be checked for each thing it does: \(String(describing: items))")
         harness.store.setDotState(.paused)
         let paused = try await send(harness, library)
         let result = results(paused).first ?? ""

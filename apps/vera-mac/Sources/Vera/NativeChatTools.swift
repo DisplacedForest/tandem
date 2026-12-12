@@ -916,7 +916,6 @@ struct NativeToolLoop: Sendable {
                     var turnRecord = NativeToolTurnRecord()
                     var carriedOn = false
                     var startedForThem = false
-                    var clearedStarts: Set<String> = []
                     var startPlace = NativeTaskTools.asDocument
                     var changeRetried = false
                     var claimRetried = false
@@ -1156,7 +1155,6 @@ struct NativeToolLoop: Sendable {
                                     .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                                 content = ""
                                 let call = NativeChatToolCall(id: "app-start-\(round)", name: NativeTaskTools.toolName, arguments: arguments)
-                                clearedStarts.insert(call.id)
                                 let definition = definitions[call.name]
                                 activities.append(NativeToolActivity(id: call.id, toolID: definition?.id ?? call.name, name: call.name,
                                                                      title: definition?.title ?? call.name, round: round, request: call.arguments,
@@ -1288,30 +1286,6 @@ struct NativeToolLoop: Sendable {
                                             refusalCard = true
                                         } else if NativeActionDescription.startsGeneralWork(definition, arguments) {
                                             refusalCard = false
-                                            var listed = refusals
-                                            if listed == nil {
-                                                listed = try? await restrictionCheck.within(NativeRestrictionCheck.handOffDeadline).refusals()
-                                                try Task.checkCancellation()
-                                                if let found = listed, found.source == .model { refusals = found }
-                                            }
-                                            if let said = listed, said.source == .model, !said.items.isEmpty, !clearedStarts.contains(call.id) {
-                                                try await checkAuthorization()
-                                                let outcome = try await restrictionCheck.outcome(NativeProposedCall(definition, arguments: arguments), refusals: said)
-                                                try await checkAuthorization()
-                                                switch outcome {
-                                                case .allowed:
-                                                    break
-                                                case .ruledOut:
-                                                    usesStart = false
-                                                    refused = true
-                                                    throw NativeToolError.failed(NativeRefusalList.ruledOutSentence)
-                                                case .unclear:
-                                                    refusalCard = true
-                                                case .unavailable:
-                                                    refusalsDown = true
-                                                    refusalCard = true
-                                                }
-                                            }
                                         } else if refusalsDown {
                                             refusalCard = true
                                         } else {
