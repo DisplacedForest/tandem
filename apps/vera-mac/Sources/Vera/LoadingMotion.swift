@@ -45,8 +45,10 @@ struct LoadingMotionModifier: ViewModifier {
             .background {
                 if enabled && !renderSafe {
                     TandemHostVisibilityProbe { visible in
-                        gate.hostVisible = visible
-                        settle()
+                        DispatchQueue.main.async {
+                            gate.hostVisible = visible
+                            settle()
+                        }
                     }
                 }
             }
