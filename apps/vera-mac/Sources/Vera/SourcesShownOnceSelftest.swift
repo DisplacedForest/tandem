@@ -106,6 +106,10 @@ enum SourcesShownOnceSelftest {
         let only = reply("Cards are free for residents. Fines stopped last year.\n\n---\n\n*Sources: [1], [3]*")
         try require(AssistantBody.shownText(only) == "Cards are free for residents. Fines stopped last year." && AssistantBody.listedSources(only).map(\.n) == [1, 3],
                     "a reply whose only citations are its closing line of source numbers still gets its row, and the line is hidden")
+        for line in ["Sources: [1, 3]", "**Sources:** [1-3]", "Sources: [1], [2\u{2013}3] and [4]"] {
+            let grouped = reply(body + "\n\n---\n\n" + line)
+            try require(AssistantBody.shownText(grouped) == body, "source numbers written as a group or a range are the same closing line: \(line)")
+        }
         let unknown = reply(body + "\n\nSources: [1], [42]")
         try require(AssistantBody.shownText(unknown) == unknown.text, "a line of numbers that aren't all the reply's sources is left alone")
         let ruled = reply(body + "\n\n---\n\nOne more thing [3].")

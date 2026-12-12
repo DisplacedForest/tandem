@@ -731,22 +731,22 @@ extension CitationResolver {
         let known = Set(sources.map(\.n))
         var numbers: [Int] = []
         var left = ""
-        var digits: String? = nil
+        var inner: String? = nil
         for character in rest {
             if character == "[" {
-                digits = ""
-            } else if character == "]", let held = digits {
-                guard let number = Int(held) else { return false }
-                numbers.append(number)
-                digits = nil
-            } else if digits != nil {
-                guard character.isNumber else { return false }
-                digits?.append(character)
+                guard inner == nil else { return false }
+                inner = ""
+            } else if character == "]", let held = inner {
+                guard let found = markerNumbers(held) else { return false }
+                numbers += found
+                inner = nil
+            } else if inner != nil {
+                inner?.append(character)
             } else {
                 left.append(character)
             }
         }
-        guard digits == nil, !numbers.isEmpty, numbers.allSatisfy(known.contains) else { return false }
+        guard inner == nil, !numbers.isEmpty, numbers.allSatisfy(known.contains) else { return false }
         let words = left.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
         return words.allSatisfy { $0 == "and" } && left.allSatisfy { $0.isLetter || $0.isWhitespace || ",;.*_&".contains($0) }
     }
