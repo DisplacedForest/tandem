@@ -343,6 +343,11 @@ enum SelfTest {
             catch { print("TOOL NAMES SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_SCHEDULED_RUN_SEND_SELFTEST"] == "1" {
+            do { try await ScheduledRunSendSelftest.run(); print("SCHEDULED RUN SEND SELFTEST OK") }
+            catch { print("SCHEDULED RUN SEND SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["TANDEM_CHAT_COMPACTION_SELFTEST"] == "1" {
             do { try await NativeChatCompactionSelftest.run(); print("CHAT COMPACTION SELFTEST OK") }
             catch { print("CHAT COMPACTION SELFTEST FAILED: \(error)"); exit(1) }
@@ -501,6 +506,7 @@ enum SelfTest {
         do { try await runScheduleWithoutKinds() } catch { print("SELFTEST ERROR: schedule without kinds \(error)"); exit(1) }
         do { try ScheduledRunTimeSelftest.run() } catch { print("SELFTEST ERROR: scheduled run time \(error)"); exit(1) }
         do { try await ScheduledRunChatSelftest.run() } catch { print("SELFTEST ERROR: scheduled run chat \(error)"); exit(1) }
+        do { try await ScheduledRunSendSelftest.run() } catch { print("SELFTEST ERROR: scheduled run send \(error)"); exit(1) }
         do { try ScheduledListSelftest.run() } catch { print("SELFTEST ERROR: scheduled list \(error)"); exit(1) }
         do { try await ScheduleSheetSelftest.run() } catch { print("SELFTEST ERROR: schedule sheet \(error)"); exit(1) }
         do { try IdleMeasureSelftest.run() } catch { print("SELFTEST ERROR: idle measure \(error)"); exit(1) }
@@ -4335,7 +4341,7 @@ enum SelfTestGroup {
         "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
         "\"TANDEM_REPLY_STOP_SELFTEST\"",
-        "\"TANDEM_CHAT_COMPACTION_SELFTEST\"",
+        "\"TANDEM_CHAT_COMPACTION_SELFTEST\"", "\"TANDEM_SCHEDULED_RUN_SEND_SELFTEST\"",
     ]
 
     static var dispatchSettings: [String] {
