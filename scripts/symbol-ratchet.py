@@ -23,7 +23,7 @@ def load_tokenizer():
 Tokenizer = load_tokenizer()
 
 
-def interpolated(text, start, end):
+def interpolated(tokenizer, text, start, end):
     found = []
     at = start
     while True:
@@ -33,13 +33,22 @@ def interpolated(text, start, end):
         depth = 1
         cursor = opening.end()
         while cursor < end and depth:
+            nested = tokenizer.skip(cursor)
+            if nested is not None and nested > cursor:
+                if text[cursor] in "\"#":
+                    found.extend(interpolated(tokenizer, text, cursor, min(nested, end)))
+                cursor = nested
+                continue
+            match = CALL.match(text, cursor)
+            if match:
+                found.append(text.count("\n", 0, cursor) + 1)
+                cursor = match.end()
+                continue
             if text[cursor] == "(":
                 depth += 1
             elif text[cursor] == ")":
                 depth -= 1
             cursor += 1
-        for match in CALL.finditer(text, opening.end(), cursor):
-            found.append(text.count("\n", 0, match.start()) + 1)
         at = cursor
 
 
@@ -51,7 +60,7 @@ def call_lines(text):
         end = tokenizer.skip(i)
         if end is not None:
             if text[i] in "\"#":
-                lines.extend(interpolated(text, i, end))
+                lines.extend(interpolated(Tokenizer(text), text, i, end))
             i = end
             continue
         match = CALL.match(text, i)
@@ -60,7 +69,7 @@ def call_lines(text):
             i = match.end()
         else:
             i += 1
-    return lines
+    return sorted(lines)
 
 
 def scan(root):

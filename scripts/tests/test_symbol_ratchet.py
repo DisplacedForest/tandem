@@ -107,6 +107,21 @@ class SymbolRatchetTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("A.swift", result.stdout)
 
+    def test_call_after_a_nested_string_in_an_interpolation_is_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", ['Text("\\(Text(")") + Text(Image(systemName: "star")))")'])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("A.swift", result.stdout)
+
+    def test_text_in_a_string_nested_in_an_interpolation_is_not_counted(self):
+        self.write("A.swift", ["let a = 1"])
+        self.assertEqual(self.run_script("--update").returncode, 0)
+        self.write("A.swift", ['Text("Value: \\(String("systemName:"))")'])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
