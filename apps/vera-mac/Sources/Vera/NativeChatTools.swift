@@ -1409,26 +1409,32 @@ struct NativeToolLoop: Sendable {
                                     let holding = cleared == nil ? nil : ticket?.proposal.idempotencyKey
                                     let expectsHandOff = handsOff
                                     let boundary = NativeEffectBoundary()
+                                    let run: () async throws -> NativeJSONValue = {
+                                        try await Self.execute(
+                                            definition, arguments: arguments, activity: activity,
+                                            timeout: definition.timeout ?? executionTimeout, authorize: authorize, willExecute: willExecute,
+                                            expected: evaluated, repeats: repeats)
+                                    }
+                                    let scoped: () async throws -> NativeJSONValue = {
+                                        try await NativeToolCallContext.$boundary.withValue(boundary) {
+                                            try await NativeToolCallContext.$otherToolRan.withValue(ranOther) {
+                                                try await NativeToolCallContext.$sameToolOrdinal.withValue(ordinal) {
+                                                    try await NativeToolCallContext.$instructionHolder.withValue(holding) {
+                                                        try await NativeToolCallContext.$replyCallOrdinal.withValue(replyOrdinal) {
+                                                            try await run()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     do {
                                         value = try await NativeToolProgressReporter.$report.withValue(report) {
                                             try await NativeToolCallContext.$confirmed.withValue(approved) {
                                                 try await NativeToolCallContext.$reason.withValue(reasonSink) {
                                                     try await NativeRequestAuthorizer.$cleared.withValue(clearing) {
                                                         try await NativeRuleAdmission.$expectsHandOff.withValue(expectsHandOff) {
-                                                            try await NativeToolCallContext.$boundary.withValue(boundary) {
-                                                                try await NativeToolCallContext.$otherToolRan.withValue(ranOther) {
-                                                                    try await NativeToolCallContext.$sameToolOrdinal.withValue(ordinal) {
-                                                                        try await NativeToolCallContext.$instructionHolder.withValue(holding) {
-                                                                            try await NativeToolCallContext.$replyCallOrdinal.withValue(replyOrdinal) {
-                                                                                try await Self.execute(
-                                                                                    definition, arguments: arguments, activity: activity,
-                                                                                    timeout: definition.timeout ?? executionTimeout, authorize: authorize, willExecute: willExecute,
-                                                                                    expected: evaluated, repeats: repeats)
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
+                                                            try await scoped()
                                                         }
                                                     }
                                                 }
