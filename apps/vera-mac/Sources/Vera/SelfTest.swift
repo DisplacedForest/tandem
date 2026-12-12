@@ -586,6 +586,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try NativeInterruptedHistorySelftest.run() } catch { print("SELFTEST ERROR: interrupted reply kept \(error)"); exit(1) }
         do { try SidebarSearchSelftest.run() } catch { print("SELFTEST ERROR: sidebar search \(error)"); exit(1) }
         do { try SourcesShownOnceSelftest.run() } catch { print("SELFTEST ERROR: sources shown once \(error)"); exit(1) }
         do { try ReplyWorkSelftest.run() } catch { print("SELFTEST ERROR: reply work line \(error)"); exit(1) }
@@ -3863,9 +3864,10 @@ enum SelfTest {
             await waitForGeneration(store)
             guard transport.histories.last?.first?.content.contains(NativeChatSettings.defaultSystemPrompt) == true,
                   transport.histories.last?.dropFirst().map(\.content) == [
-                    "First", "Native reply", "Second", "Native reply", "After interruption",
-                  ] else {
-                print("SELFTEST ERROR: native interrupted reply reused as prompt history"); exit(1)
+                    "First", "Native reply", "Second", "Native reply", "Fail", "Partial",
+                    "After interruption\n\n" + NativeInterruptedHistory.failedNote + NativeInterruptedHistory.noteTail,
+                  ], store.selected?.messages.contains(where: { $0.text.contains(NativeInterruptedHistory.noteLead) }) == false else {
+                print("SELFTEST ERROR: native interrupted reply kept in prompt history with its request"); exit(1)
             }
             let countBeforeConcurrentSend = store.selected?.messages.count ?? 0
             store.draft = "Concurrent"

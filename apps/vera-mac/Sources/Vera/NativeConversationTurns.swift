@@ -18,6 +18,7 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
     var routeNote: MessageRouteNote?
     let activities: [NativeToolActivity]
     var ask: VeraAsk?
+    var interrupted: NativeInterruptedEnd?
 
     init(_ message: Message) {
         id = message.id
@@ -34,9 +35,16 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
                 attachments: attachments, toolActivities: activities, routeNote: routeNote)
     }
 
-    static func snapshot(_ messages: [Message], current: Message, mode: NativeSessionMode = .chat) -> [Self] {
+    static func snapshot(_ messages: [Message], current: Message, mode: NativeSessionMode = .chat,
+                         kept: Set<UUID> = [], keeps: NativeKeptExchange = .text) -> [Self] {
         var history: [Message] = []
-        let messages = messages.filter { $0.contentType != .runOrigin }
+        var messages = messages.filter { $0.contentType != .runOrigin }
+        var ends: [UUID: NativeInterruptedEnd] = [:]
+        for index in messages.indices where kept.contains(messages[index].id) {
+            guard let shaped = NativeInterruptedHistory.shaped(messages[index], keeps: keeps) else { continue }
+            ends[shaped.id] = NativeInterruptedHistory.end(messages[index])
+            messages[index] = shaped
+        }
         for (index, message) in messages.enumerated() where message.state == .complete {
             if message.role == .user {
                 guard messages.indices.contains(index + 1),
@@ -53,7 +61,11 @@ struct NativeTurnHistoryMessage: Codable, Sendable {
             }
             history.append(message)
         }
-        return (history + [current]).map(Self.init)
+        return (history + [current]).map { message in
+            var entry = Self(message)
+            entry.interrupted = ends[message.id]
+            return entry
+        }
     }
 }
 
@@ -83,6 +95,7 @@ struct NativeConversationTurn: Codable, Sendable, Identifiable {
     var companionEvent: NativeCompanionEvent?
     var preferenceEligible: Bool?
     var stoppedByPerson: Bool?
+    var keptExchange: NativeKeptExchange? = .text
 
     static func processBirth(_ pid: Int32) -> String? {
         var info = kinfo_proc()
@@ -363,7 +376,10 @@ extension LocalChatRepository: NativeConversationTurnRepository {
                                                   arguments: [turn.userMessageID.uuidString])
                 guard let user = Self.decodeMessages(currentRows).first else { throw CancellationError() }
                 let earlierMessages = try Self.withoutOpenRunProgress(Self.decodeMessages(rows), in: turn.conversationID, db: db)
-                turn.history = NativeTurnHistoryMessage.snapshot(earlierMessages, current: user)
+                turn.history = NativeTurnHistoryMessage.snapshot(
+                    earlierMessages, current: user,
+                    kept: turn.keptExchange == nil ? [] : try Self.keptReplies(conversationID: turn.conversationID, db: db),
+                    keeps: turn.keptExchange ?? .text)
             }
             turn.state = .running
             turn.attempt = attempt
