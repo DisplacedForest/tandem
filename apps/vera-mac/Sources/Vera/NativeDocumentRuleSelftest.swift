@@ -36,6 +36,7 @@ enum NativeDocumentRuleSelftest {
         try await generalStartDoesNotAsk(require)
         try placeRead(require)
         try await promisedPlace(require)
+        try await placeKeptAcrossCarryOn(require)
         try await ordinaryChatAsks(require)
         try await ruleAndRequestTogether(require)
         try await settingsAskFirst(require)
@@ -372,6 +373,28 @@ enum NativeDocumentRuleSelftest {
             }
             try require(documentStarts.isEmpty, "No document start is made: \(judged)")
         }
+    }
+
+    static func placeKeptAcrossCarryOn(_ require: Require) async throws {
+        let harness = try CompanionPromiseCarryOnFixture.scripted { _, messages, _ in
+            if CompanionPromiseCarryOnFixture.judged(messages) {
+                if let claim = claimed(messages) { return claim }
+                let said = messages.last?.content ?? ""
+                if said.hasSuffix("The reply:\n<<<\n" + promise + "\n>>>") { return Talk.say(placeReply) }
+                if said.hasSuffix("The reply:\n<<<\n" + again + "\n>>>") { return Talk.say(#"{"kind": "work"}"#) }
+                return Talk.say(CompanionPromiseCarryOnFixture.finishedReply)
+            }
+            if let claim = claimed(messages) { return claim }
+            if Talk.answered(messages) { return Talk.say(onIt) }
+            return Talk.say(CompanionPromiseCarryOnFixture.carried(messages) ? again : promise)
+        }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let reply = try await CompanionAskedWorkFixture.send(harness, asked, typed: true)
+        let starts = reply.toolActivities.filter { $0.toolID == NativeTaskTools.toolID }
+        let saved = try references(harness)
+        try require(starts.count == 1 && starts[0].request == appStart(NativeTaskTools.inReply),
+                    "A place read from the first answer is kept when the next answer gives none: \(starts.map(\.request))")
+        try require(saved.count == 1 && saved[0].request.dot?.inReply == true, "The app's start still writes in the reply and makes no document")
     }
 
     static func ordinaryChatAsks(_ require: Require) async throws {

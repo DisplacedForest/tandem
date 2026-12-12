@@ -917,6 +917,7 @@ struct NativeToolLoop: Sendable {
                     var carriedOn = false
                     var startedForThem = false
                     var clearedStarts: Set<String> = []
+                    var startPlace = NativeTaskTools.asDocument
                     var changeRetried = false
                     var claimRetried = false
                     var workRetried = false
@@ -1043,7 +1044,6 @@ struct NativeToolLoop: Sendable {
                             }
                             if empty, companion { content = Self.join(content, Self.unfinished(activities, turnRecord, reason: .cutOff, kept: kept)) }
                             var startForThem = false
-                            var startPlace = NativeTaskTools.asDocument
                             if NativeCompanionPromiseCheck.holdsDocument(content) {
                                 await release(content)
                                 if companion, !empty, !activities.isEmpty {
