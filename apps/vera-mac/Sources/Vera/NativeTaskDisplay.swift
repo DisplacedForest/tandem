@@ -242,6 +242,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     var canPickUp: Bool? = nil
     var scheduled: Bool? = nil
     var notStarted: Bool? = nil
+    var waitsForModel: Bool? = nil
     var leftUndone: Bool? = nil
     var usedNoTool: Bool? = nil
 
@@ -279,6 +280,7 @@ struct NativeTaskCardPresentation: Codable, Hashable, Identifiable, Sendable {
     func listState(_ otherwise: String) -> String { completion != nil && completion != .done ? statusTitle : otherwise }
     var statusTitle: String {
         if notStarted == true { return Self.notStartedTitle }
+        if waitsForModel == true { return NativeTaskWaiting.title }
         if asksRetry { return Status.failed.title }
         return readsAsWork ? workTitle : status.title(document: isDocument)
     }
