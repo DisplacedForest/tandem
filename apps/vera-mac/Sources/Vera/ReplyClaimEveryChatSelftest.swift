@@ -125,7 +125,8 @@ enum ReplyClaimEveryChatSelftest {
     static func run() async throws {
         for place in Place.allCases {
             for said in [falseSave, willSave] {
-                for verdict in ["{\"kind\": \"work\"}", "{\"kind\": \"promise\"}", "not json"] { try await replyStays(place, said, verdict) }
+                try await replyStays(place, said, "not json")
+                for verdict in ["{\"kind\": \"work\"}", "{\"kind\": \"promise\"}"] { try await replyWithdrawn(place, said, verdict) }
             }
             try await realChange(place)
             try await plainAnswer(place)
@@ -142,7 +143,7 @@ enum ReplyClaimEveryChatSelftest {
         try await openings()
         try await strayCalls()
         try await cutOffSummary()
-        print("  reply claims in every chat OK (ordinary and project chats: the model answers once and its reply stays as written, a real result and a plain answer are untouched, a claimed rule change goes back to the model once and then stands as written, documents are kept, also when never closed)")
+        print("  reply claims in every chat OK (ordinary and project chats: a reply that claims work with nothing run is asked for once more and then withdrawn, an unreadable judgement leaves it as written, a real result and a plain answer are untouched, a claimed rule change goes back to the model once and then stands as written, documents are kept, also when never closed)")
     }
 
     nonisolated static let letterBody = "# Welcome\n\nWe meet at nine."
@@ -194,6 +195,19 @@ enum ReplyClaimEveryChatSelftest {
         let saved = try harness.repository.messages(conversationID: id).last?.text
         try require(answer.text == said && saved == said && turns.count == 1 && answer.toolActivities.isEmpty && (try CompanionClaimSelftest.references(harness)).isEmpty,
                     "In \(place.rawValue), the model answers once and its reply stays as written (\(verdict)): \(answer.text), \(turns.count) turns")
+    }
+
+    static func replyWithdrawn(_ place: Place, _ said: String, _ verdict: String) async throws {
+        let judged = CompanionTalkBox(0)
+        let harness = try harness(judged: judged, verdict: { _ in verdict }) { _, _ in Talk.say(said) }
+        defer { harness.store.conversationTurnLoop?.cancel() }
+        let id = try chat(harness, place)
+        let (answer, _) = try await FalseDoneSelftest.settle(harness, save, id)
+        let turns = harness.transport.records.filter { !CompanionClaimSelftest.judged($0.messages) && $0.user == save }
+        let saved = try harness.repository.messages(conversationID: id).last?.text
+        try require(answer.text.isEmpty && saved == "" && answer.failure == ReplyStatus.nothingDone && turns.count == 2
+                    && answer.toolActivities.isEmpty && (try CompanionClaimSelftest.references(harness)).isEmpty,
+                    "In \(place.rawValue), the model is asked once more and a reply that still claims work is withdrawn (\(verdict)): \(answer.text), \(turns.count) turns")
     }
 
     static func neverClosed(_ place: Place) async throws {

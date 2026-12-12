@@ -615,6 +615,7 @@ enum SelfTest {
         do { try await runCompanionPromiseCarryOn() } catch { print("SELFTEST ERROR: companion promise carry-on \(error)"); exit(1) }
         do { try await CompanionClaimSelftest.run() } catch { print("SELFTEST ERROR: companion claims \(error)"); exit(1) }
         do { try await ReplyClaimEveryChatSelftest.run() } catch { print("SELFTEST ERROR: reply claims in every chat \(error)"); exit(1) }
+        do { try await FalseDoneSelftest.run() } catch { print("SELFTEST ERROR: claims of work with nothing run \(error)"); exit(1) }
         do { try await NativeChatCompactionSelftest.run() } catch { print("SELFTEST ERROR: chat compaction \(error)"); exit(1) }
         do { try await NativeAskedRequestSelftest.run() } catch { print("SELFTEST ERROR: the whole request in handed-off work \(error)"); exit(1) }
         do { try await ReplyClaimPreferenceSelftest.run() } catch { print("SELFTEST ERROR: reply claims about preferences \(error)"); exit(1) }

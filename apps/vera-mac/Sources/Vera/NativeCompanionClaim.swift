@@ -19,7 +19,8 @@ enum NativeCompanionClaim {
         say or suggest they were just looked up or found.
         promise: it only says what is about to be done.
         work: it says or suggests that something was just looked up, searched, read, checked, researched, sent, created or done, \
-        including presenting sources or links as things it found.
+        including presenting sources or links as things it found, saying a request was sent, saying a confirmation card was \
+        shown or will be shown, or saying something was approved.
         change: it says a rule, permission, setting, name or preference was set or changed.
         Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work or change. For \
         change, also give "rule" as one of \(NativeActionClass.configurable.map(\.rawValue).joined(separator: ", ")) when the reply \
@@ -136,6 +137,8 @@ enum NativeCompanionClaim {
     static let preferenceNotSavedNote = "Your last reply said a preference was saved, but no tool ran, so it wasn't saved. Write the reply again and say plainly that it wasn't saved. The person can add it in Settings, Persona."
 
     static let unremovedNote = "Your last reply said a preference was removed or forgotten, but no tool ran, so nothing was changed. Write the reply again and say plainly that nothing was changed."
+
+    static let workCarryOnNote = "Your last reply said something was done, but no tool ran in this turn, so nothing was done. If the person's message asked for it, do it now with your tools. If it can't be done, say plainly that it wasn't done and why."
 
     static let changeCarryOnNote = "Your last reply said a rule or setting was changed, but no tool ran, so nothing was changed. If the person's message asked for that change, make it now with the tool that changes the companion's profile. Otherwise say plainly that nothing was changed."
 }
