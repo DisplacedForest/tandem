@@ -144,6 +144,7 @@ struct NativeToolConfirmationRequest: Equatable, Hashable, Identifiable, Sendabl
     var covers: String? = nil
     var digest: String? = nil
     var notice: String? = nil
+    var stopsAsking: NativeActionClass? = nil
 
     init(activity: NativeToolActivity) {
         id = activity.id
@@ -770,6 +771,14 @@ struct NativeToolLoop: Sendable {
         return loop
     }
 
+    var askFirst: NativeAskFirstMark?
+
+    func askingFirst(_ mark: NativeAskFirstMark) -> NativeToolLoop {
+        var loop = self
+        loop.askFirst = mark
+        return loop
+    }
+
     func compacting(_ compaction: @escaping Compaction) -> NativeToolLoop {
         var loop = self
         loop.compaction = compaction
@@ -1314,6 +1323,10 @@ struct NativeToolLoop: Sendable {
                                     let revisions = recording?.revisions()
                                     var needsConfirmation = definition.confirmationFor?(arguments) ?? (definition.confirmation == .required)
                                     if refusalCard { needsConfirmation = true }
+                                    if askFirst?.isSet == true,
+                                       definition.actionClass(for: arguments) != nil || NativeActionDescription.startsGeneralWork(definition, arguments) {
+                                        needsConfirmation = true
+                                    }
                                     var cleared: NativeAuthorizationDecision?
                                     if !needsConfirmation, let pending = definition.instructionFor?(arguments) {
                                         try await checkAuthorization()

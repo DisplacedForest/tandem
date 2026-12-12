@@ -85,6 +85,45 @@ enum NativeCompanionProfileTools {
         "Set \(RefusalCopy.quoted(category.title)) to \(choice.title)?"
     }
 
+    static func stopAskingPrompt(_ category: NativeActionClass) -> String {
+        "Stop asking before \(RuleRows.doing(category)), everywhere?"
+    }
+
+    static func askFirstSaved(_ category: NativeActionClass) -> String {
+        "Asking first before \(RuleRows.doing(category)) is already saved from the person's own message, as a rule that applies everywhere. Nothing more needed changing. Tell them so in a few words."
+    }
+
+    static func askFirstNotSaved(_ category: NativeActionClass, current: NativeRuleChoice) -> String {
+        "Nothing was saved. \(category.title) is set to \(current.title) here. Asking first before \(RuleRows.doing(category)) is saved only from the person's own message, so tell them plainly that it isn't saved and that they need to say it themselves in a message."
+    }
+
+    static func stoppedAsking(_ category: NativeActionClass) -> String {
+        "Rule updated. The saved rule to ask first before \(RuleRows.doing(category)) everywhere is removed, and \(category.title) is now set to \(NativeRuleChoice.act.title) in this conversation."
+    }
+
+    static func stoppedAskingSettingsDecide(_ category: NativeActionClass, setting: NativeRuleChoice) -> String {
+        "The saved rule to ask first before \(RuleRows.doing(category)) everywhere is removed. Nothing else changed: \(category.title) is set to \(setting.title) in Settings, and that still decides. Tell the person so in a few words."
+    }
+
+    static let stopAskingFailed = "Nothing was changed. The saved rule to ask first couldn't be removed. Tell the person plainly."
+
+    static func asksFirst(_ choice: NativeRuleChoice, current: NativeRuleChoice) -> Bool {
+        choice == .ask && current.strictness <= choice.strictness
+    }
+
+    static func loosening(_ arguments: [String: NativeJSONValue], records: [NativeRuleRecord], at now: Date) -> NativeSpokenAskLoosening? {
+        guard let change = try? change(arguments), change.action == "rule",
+              let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
+              let choice = NativeRuleChoice(rawValue: change.value),
+              case .confirmLoosening(let loosening) = NativeSpokenAsk.change(wanted: choice, action: category, records: records, at: now) else { return nil }
+        return loosening
+    }
+
+    static func loosening(_ arguments: [String: NativeJSONValue], store: NativeRuleRecordStore?) -> NativeSpokenAskLoosening? {
+        guard let store, let records = try? store.all() else { return nil }
+        return loosening(arguments, records: records, at: store.now())
+    }
+
     static func key(_ arguments: [String: NativeJSONValue]) -> String? {
         guard let change = try? change(arguments) else { return nil }
         return [change.action, change.category ?? "", change.value].joined(separator: "\u{0}")
@@ -97,7 +136,7 @@ enum NativeCompanionProfileTools {
               let change = try? change(arguments) else { return nil }
         if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
            let choice = NativeRuleChoice(rawValue: change.value) {
-            return cardPrompt(category, choice)
+            return request.stopsAsking == category ? stopAskingPrompt(category) : cardPrompt(category, choice)
         }
         return nil
     }
@@ -111,6 +150,7 @@ extension ChatStore {
         let global = nativeRules
         let generation = dotResetGeneration
         let asks = NativeCompanionProfileAsks()
+        let ruleStore = nativeRuleRecordStore
         var definition = NativeToolDefinition(id: NativeCompanionProfileTools.toolID, name: NativeCompanionProfileTools.name,
             title: "Update companion profile",
             description: "Changes one thing about the companion in this conversation: its name, a rule for how it handles a kind of action here, a lasting preference, or whether first-time setup is finished. When to use: the person wants the companion renamed, wants a kind of action set to Allowed, Ask first or Not allowed, states a preference to keep, or answers or skips setup. When not to use: a question about the current name or rules, which you answer directly; any other change, which this cannot make; a rule the person's own message did not ask to change, which is refused. Effects: saves that one change; the app asks the person first before making a rule less strict. Inputs by action: name sets the name, up to 80 characters; rule needs category and a value of Allowed, Ask first or Not allowed, and cannot be less strict than the defaults in Settings; note saves value as a memory suggestion for the person to review and needs memory turned on; finish_setup takes an empty value. Returns result, a short sentence; confirm the change in one line. If it says something changed meanwhile, read the current rules and propose the change once more; otherwise tell the person plainly why it could not be done.",
@@ -128,6 +168,7 @@ extension ChatStore {
                 guard let change = try? NativeCompanionProfileTools.change(arguments) else { return true }
                 if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
                    let choice = NativeRuleChoice(rawValue: change.value) {
+                    if NativeCompanionProfileTools.loosening(arguments, store: ruleStore) != nil { return true }
                     return choice.strictness < (rules.choices[category] ?? global.choice(for: category)).strictness
                 }
                 return false
@@ -169,11 +210,19 @@ extension ChatStore {
         definition.argumentValidator = {
             let change = try NativeCompanionProfileTools.change($0)
             if change.action == "rule", let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
-               let choice = NativeRuleChoice(rawValue: change.value), choice.strictness < global.choice(for: category).strictness {
+               let choice = NativeRuleChoice(rawValue: change.value), choice.strictness < global.choice(for: category).strictness,
+               NativeCompanionProfileTools.loosening($0, store: ruleStore) == nil {
                 throw NativeToolError.invalidArguments("The rule cannot exceed the defaults in Settings.")
             }
         }
         return definition
+    }
+
+    func spokenLoosening(_ activity: NativeToolActivity) -> NativeSpokenAskLoosening? {
+        guard activity.toolID == NativeCompanionProfileTools.toolID, activity.name == NativeCompanionProfileTools.name,
+              let data = activity.request.data(using: .utf8), let arguments = try? NativeJSONValue.piRead(data).piObject,
+              let ruleStore = nativeRuleRecordStore else { return nil }
+        return NativeCompanionProfileTools.loosening(arguments, store: ruleStore)
     }
 
     func applyCompanionProfile(_ arguments: [String: NativeJSONValue], turn: NativeConversationTurn) throws -> NativeJSONValue {
@@ -196,20 +245,44 @@ extension ChatStore {
             profile.setupCompleted = true
             profile.needsIntroduction = false
         case "rule":
+            let ruleStore = nativeRuleRecordStore
+            let records = (try? ruleStore?.all()) ?? []
+            let now = ruleStore?.now() ?? Date()
+            let loosened = NativeCompanionProfileTools.loosening(arguments, records: records, at: now)
             guard let category = change.category.flatMap(NativeActionClass.init(rawValue:)),
                   let choice = NativeRuleChoice(rawValue: change.value),
-                  choice.strictness >= nativeRules.choice(for: category).strictness,
+                  loosened != nil || choice.strictness >= nativeRules.choice(for: category).strictness,
                   let index = conversations.firstIndex(where: { $0.id == turn.conversationID }), let repository else {
                 throw NativeToolError.failed("That change exceeds the defaults in Settings. Change those defaults yourself first.")
+            }
+            let current = conversations[index].rules.choices[category] ?? nativeRules.choice(for: category)
+            if NativeCompanionProfileTools.asksFirst(choice, current: current) {
+                if case .tighten = NativeSpokenAsk.change(wanted: choice, action: category, records: records, at: now) {
+                    return .object(["result": .string(NativeCompanionProfileTools.askFirstNotSaved(category, current: current)), "changed": .bool(false)])
+                }
+                settleCompanionChange(nil, turn: turn)
+                return .object(["result": .string(NativeCompanionProfileTools.askFirstSaved(category))])
             }
             var conversation = conversations[index]
             conversation.rules.choices[category] = choice
             NativeToolCallContext.effectStarts()
+            if let loosened {
+                guard let ruleStore, (try? NativeSpokenAsk.settle(loosened, confirmed: true, store: ruleStore)) != nil else {
+                    throw NativeToolError.failed(NativeCompanionProfileTools.stopAskingFailed)
+                }
+                reloadRuleRecords()
+                announceRuleChange()
+                let setting = nativeRules.choice(for: category)
+                guard choice.strictness >= setting.strictness else {
+                    settleCompanionChange(nil, turn: turn)
+                    return .object(["result": .string(NativeCompanionProfileTools.stoppedAskingSettingsDecide(category, setting: setting))])
+                }
+            }
             try repository.saveConversation(conversation)
             conversations[index] = conversation
             syncRuleSource()
             settleCompanionChange(nil, turn: turn)
-            return .object(["result": .string("Rule updated.")])
+            return .object(["result": .string(loosened == nil ? "Rule updated." : NativeCompanionProfileTools.stoppedAsking(category))])
         case "note":
             guard nativeMemorySettings.enabled, let memoryRepository = repository as? any NativeMemoryRepository else {
                 throw NativeToolError.failed("Memory is off. Turn it on before saving a preference.")

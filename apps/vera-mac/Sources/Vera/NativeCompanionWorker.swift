@@ -573,9 +573,9 @@ enum NativeCompanionWorker {
                 return (action, decision, [], footprint, definition.ruleWhy?(arguments, scoped) ?? NativeRuleWhy(kind: .unsaved, action: action, handsOff: decision == .handOff))
             }
             if decision == .act(.instruction) { return (action, decision, [], footprint, nil) }
-            return (action, decision, resolver.resolve(query, honoringLimitedUse: false).authorizedBy, footprint, nil)
+            return (action, decision, resolver.decideUnderSpokenAsk(query, honoringLimitedUse: false).authorizedBy, footprint, nil)
         }
-        let resolved = resolver.resolve(query, honoringLimitedUse: honoringLimitedUse)
+        let resolved = resolver.decideUnderSpokenAsk(query, honoringLimitedUse: honoringLimitedUse)
         if resolved.resolution == nil, action == .commands, case .string(let command)? = arguments["command"] {
             let fallback = scoped.decide(forCommand: command)
             if case .act = fallback.decision {
@@ -956,14 +956,17 @@ struct NativeCompanionRun {
         return NativeToolAdapter.carried(advertised, for: .handedOffWork).definitions.contains { $0.name == name } ? found : nil
     }
 
-    func cardSubject(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], action: NativeActionClass) -> NativeCardSubject {
+    func cardSubject(_ definition: NativeToolDefinition, _ arguments: [String: NativeJSONValue], action: NativeActionClass,
+                     spoken: NativeRuleResolver? = nil) -> NativeCardSubject {
         var command: String?
         if case .string(let value)? = arguments["command"], definition.id == NativeCommandTools.toolID { command = value }
         let place = definition.sharedPlace?(arguments)
-        return NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
-                                 targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
-                                 fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation || place != nil,
-                                 service: definition.service, place: place)
+        let subject = NativeCardSubject(action: action, toolID: definition.id, toolTitle: definition.title,
+                                        targets: (definition.ruleSubjects?(arguments) ?? []).flatMap { $0 }, command: command,
+                                        fixed: definition.fixedDestination, alwaysAsks: definition.demandsConfirmation || place != nil,
+                                        service: definition.service, place: place)
+        guard let spoken, NativeSpokenAsk.standing(for: action, in: spoken.records, context: spoken.context, at: spoken.now) != nil else { return subject }
+        return NativeSpokenAskCard.subject(subject)
     }
 
     var resultRoom: NativeCompanionResultRoom {
@@ -1634,7 +1637,7 @@ struct NativeCompanionRun {
             idempotencyKey: key)
         let record = try environment.ledger.propose(proposal)
         let ask = { (checkpoint: inout NativeCompanionCheckpoint) throws -> NativeTaskStepResult? in
-            let subject = cardSubject(definition, arguments, action: action)
+            let subject = cardSubject(definition, arguments, action: action, spoken: authority.resolver)
             let choices = approvalChoices(subject, authority: authority)
             checkpoint.pending = NativeCompanionPending(kind: "approval", callID: call.id, digest: record.digest, title: title,
                                                         coverage: NativeCardChoices.signature(subject), picks: choices.contains(NativeCardChoices.serviceWhen))
@@ -1874,7 +1877,7 @@ struct NativeCompanionRun {
             let standing = self.authority()
             let shown: NativeCardSubject? = {
                 guard let asked, let askedArguments else { return nil }
-                return cardSubject(asked, askedArguments, action: record.proposal.action)
+                return cardSubject(asked, askedArguments, action: record.proposal.action, spoken: standing.resolver)
             }()
             let offered = shown.map { approvalChoices($0, authority: standing) } ?? ["decline", "approve"]
             let earlier = shown.map { NativeCardChoices.earlierWires($0) } ?? []

@@ -25,10 +25,20 @@ enum NativeCompanionClaim {
         only when it just reports something listed as having really run earlier, or just repeats or describes what the person \
         said or pasted, in this message or earlier in this conversation. General facts about files or things in general are still an outcome.
         change: it says a rule, permission, setting, name or preference was set or changed.
+        \(savedRule)
         Reply with only JSON and nothing else: {"kind": "outcome"}. Use one of outcome, promise, work or change. For \
         change, also give "rule" as one of \(NativeActionClass.configurable.map(\.rawValue).joined(separator: ", ")) when the reply \
         names that kind of action, for example {"kind": "change", "rule": "trash"}.
         """
+
+    static let savedRule = "When a rule the app saved from the person's message is given as true, a reply that only reports that saved rule is an outcome, and any other claimed change to a rule, permission or setting is still a change."
+
+    static func savedFromMessage(_ kinds: [NativeActionClass]) -> String? {
+        let doings = kinds.map { RuleRows.doing($0) }
+        guard let last = doings.last else { return nil }
+        let listed = doings.count == 1 ? last : doings.dropLast().joined(separator: ", ") + " and " + last
+        return "What the app saved from the person's message, before the reply. It is true: the app has saved, from this message, a rule to ask first before " + listed + ", everywhere."
+    }
 
     static let earlierLead = "What really ran earlier in this conversation and succeeded. It is true:"
 
@@ -36,13 +46,14 @@ enum NativeCompanionClaim {
 
     static let saidLead = "What the person said earlier in this conversation, in their own words:"
 
-    static func messages(said: String, reply: String, earlier: [String] = [], saidEarlier: [String] = []) -> [NativeChatMessage] {
+    static func messages(said: String, reply: String, earlier: [String] = [], saidEarlier: [String] = [], saved: String? = nil) -> [NativeChatMessage] {
         let told = saidEarlier.isEmpty ? "" : saidLead + "\n<<<\n" + saidEarlier.map { "- " + $0 }.joined(separator: "\n") + "\n>>>\n\n"
         let ran = earlier.isEmpty ? "" : earlierLead + "\n<<<\n" + earlier.map { "- " + $0 }.joined(separator: "\n") + "\n>>>\n" + earlierRule + "\n\n"
         let latest = "The person's message:\n<<<\n" + said + "\n>>>\n\n"
+        let fact = saved.map { $0 + "\n\n" } ?? ""
         let judged = "The reply:\n<<<\n" + reply + "\n>>>"
         return [NativeChatMessage(role: "system", content: judgePrompt),
-                NativeChatMessage(role: "user", content: told + latest + ran + judged)]
+                NativeChatMessage(role: "user", content: told + latest + fact + ran + judged)]
     }
 
     static var saidLimit: Int { NativeClaimContextLimits.configured.messages }

@@ -82,6 +82,7 @@ struct NativeCardSubject: Equatable, Hashable, Sendable {
     var alwaysAsks = false
     var service: NativeServiceTool? = nil
     var place: String? = nil
+    var spokenAsk = false
 }
 
 enum NativeCardCoverage: Equatable, Sendable {
@@ -138,7 +139,8 @@ enum NativeCardChoices {
     }
 
     static func earlierWires(_ subject: NativeCardSubject) -> [String] {
-        subject.service != nil && subject.action == .serviceChanges && !subject.alwaysAsks ? [NativeCardChoiceKind.allowHere.rawValue] : []
+        guard !subject.spokenAsk else { return [] }
+        return subject.service != nil && subject.action == .serviceChanges && !subject.alwaysAsks ? [NativeCardChoiceKind.allowHere.rawValue] : []
     }
 
     static func alwaysTitle(_ service: NativeServiceTool) -> String { "Always allow \(service.quotedTool) everywhere" }
@@ -223,6 +225,7 @@ enum NativeCardChoices {
         case .folders(let folders): parts += ["folders"] + folders.flatMap { [$0.kind.rawValue, $0.value] }
         case .sendTargets(let targets): parts += ["recipients"] + targets.flatMap { [$0.kind.rawValue, $0.value] }
         }
+        if subject.spokenAsk { parts.append("spoken-ask") }
         guard let data = try? JSONEncoder().encode(parts), let text = String(data: data, encoding: .utf8) else { return UUID().uuidString }
         return text
     }
@@ -232,6 +235,7 @@ enum NativeCardChoices {
     }
 
     static func offered(_ subject: NativeCardSubject, place: NativeCardPlace) -> [NativeCardChoice] {
+        if subject.spokenAsk { return NativeSpokenAskCard.choices() }
         let once = NativeCardChoice(kind: .allowOnce, title: "Allow once")
         let decline = NativeCardChoice(kind: .decline, title: "Decline")
         let covered = coverage(subject)

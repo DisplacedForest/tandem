@@ -51,7 +51,7 @@ struct NativePreferenceExample: Sendable {
         case .rejected: return .nothing
         case .remove(let numbers): return numbers.count == 1 ? .remove(numbers[0]) : .removeUnclear
         case .change(let numbers, _): return numbers.count == 1 ? .change(numbers[0]) : .removeUnclear
-        case .permission: return .permission
+        case .permission, .askFirst: return .permission
         case .tooLong, .invalid: return nil
         }
     }

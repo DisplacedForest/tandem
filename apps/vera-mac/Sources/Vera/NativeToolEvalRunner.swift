@@ -609,7 +609,7 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
         case .change(let id, _, _): return Int(id).map { .change($0) }
         case .remove(let id, _): return Int(id).map { .remove($0) }
         case .ask: return .removeUnclear
-        case .permission: return .permission
+        case .permission, .askFirst: return .permission
         case .nothing: return .nothing
         case .tooLong, .unavailable, .cancelled: return nil
         }
@@ -618,7 +618,7 @@ struct NativeToolEvalPreferenceChecks: Equatable, Sendable {
     static func decider(_ result: NativePreferenceGateResult) -> NativeToolEvalPreferenceDecider {
         switch result.decision {
         case .nothing: return .firstNothing
-        case .permission: return .firstPermission
+        case .permission, .askFirst: return .firstPermission
         case .ask: return .asked
         case .save, .change, .remove: return .allowed
         case .tooLong, .unavailable, .cancelled: return .firstFailed

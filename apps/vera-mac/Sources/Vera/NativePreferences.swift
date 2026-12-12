@@ -784,7 +784,17 @@ enum NativePreferenceClassifier {
         kind: "style" for tone, formatting, wording or characters. "action" for habits in how the assistant answers or works, such as always citing sources. "other" for anything else.
         strength: "hard" when the person insists it must always or never happen, or is repeating a correction. "standing" otherwise.
         check: null, or an object with any of "forbidChars" (a list of single characters never to write), "forbidPhrases" (a list of exact phrases never to write), "forbidEmoji" (true to never write emoji), "maxCharacters" (a whole number length limit for every reply). Only include a check the person clearly asked for.
+        \(askFirstForm)
         """
+
+    static let askFirstKey = "ask_first"
+
+    static var askFirstKinds: String {
+        NativeActionClass.configurable.map { "\"\($0.rawValue)\" (\($0.title). \($0.detail))" }.joined(separator: ", ")
+    }
+
+    static let askFirstForm = "{\"permission\": {\"\(askFirstKey)\": [\"...\"]}} in place of {\"permission\": true} when the message tells the assistant to ask the person first, from now on, before a kind of action. The list holds every kind it covers, chosen from these: "
+        + askFirstKinds + ". Use {\"permission\": true} for an ask-first wish that fits none of them, and for every other permission."
 
     struct Saved: Equatable, Sendable {
         let id: String
@@ -814,8 +824,20 @@ enum NativePreferenceClassifier {
         case remove([Int])
         case change([Int], NativePreferenceProposal)
         case permission
+        case askFirst([NativeActionClass])
         case tooLong
         case invalid
+    }
+
+    static func readAskFirst(_ value: Any) -> Classification {
+        guard let form = value as? [String: Any], form.count == 1, let list = form[askFirstKey] as? [Any] else { return .invalid }
+        var kinds: [NativeActionClass] = []
+        for item in list {
+            guard let raw = item as? String, let kind = NativeActionClass(rawValue: raw), NativeActionClass.configurable.contains(kind),
+                  !kinds.contains(kind) else { return .invalid }
+            kinds.append(kind)
+        }
+        return kinds.isEmpty ? .permission : .askFirst(kinds)
     }
 
     static func numbers(_ value: Any?, savedCount: Int) -> [Int]? {
@@ -846,6 +868,7 @@ enum NativePreferenceClassifier {
             default: return .invalid
             }
         case "permission":
+            if value is [String: Any] { return readAskFirst(value) }
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else { return .invalid }
             return .permission
         case "preference":
@@ -936,6 +959,7 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
     case unclear(candidates: [String], saved: [String])
     case unchanged(saved: [String])
     case permission
+    case askFirst([NativeActionClass])
 
     static func listed(_ statements: [String]) -> String {
         let quoted = statements.map(NativePreferencePrompt.quoted)
@@ -976,7 +1000,7 @@ enum NativePreferenceCaptureOutcome: Equatable, Sendable {
         case .unchanged(let saved):
             let opening = "The person seems to want a saved preference removed or changed, but nothing was changed. Tell them plainly nothing was changed."
             return saved.isEmpty ? opening + " They have no saved preferences now." : opening + " Their saved preferences are now: \(Self.listed(saved))."
-        case .permission:
+        case .permission, .askFirst:
             return "The person asked to change what the assistant is allowed to do. That isn't a preference, and nothing was saved. Tell them plainly it wasn't saved and that what the assistant may do is set in Settings, Rules."
         }
     }
@@ -989,6 +1013,7 @@ enum NativePreferenceDecision: Equatable, Sendable {
     case remove(id: String, statement: String)
     case ask(candidates: [String], saved: [String])
     case permission
+    case askFirst([NativeActionClass])
     case tooLong
     case unavailable
     case cancelled
@@ -1053,6 +1078,8 @@ enum NativePreferenceGate {
             return finished(.nothing)
         case .permission:
             return finished(.permission)
+        case .askFirst(let kinds):
+            return finished(.askFirst(kinds))
         case .tooLong:
             return finished(.tooLong)
         case .invalid:
@@ -1121,6 +1148,9 @@ enum NativePreferenceCapture {
         case .permission:
             try? store.recordNoCapture(key, stillCurrent: stillCurrent)
             return .permission
+        case .askFirst(let kinds):
+            try? store.recordNoCapture(key, stillCurrent: stillCurrent)
+            return .askFirst(kinds)
         case .tooLong:
             return .tooLong
         case .unavailable:
@@ -1222,14 +1252,14 @@ enum NativePreferenceCapture {
             let current = replayed(record, store: store)
             switch current {
             case .saved, .changed, .removed: return current.note
-            case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .unclear, .unchanged, .permission:
+            case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .unclear, .unchanged, .permission, .askFirst:
                 return nil
             }
         case .unclear(let candidates, _):
             return refreshed(candidates: candidates, active: store.activeStatements()).note
         case .unchanged:
             return NativePreferenceCaptureOutcome.unchanged(saved: store.activeStatements()).note
-        case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .permission:
+        case .none, .failed, .full, .tooLong, .unavailable, .removalFailed, .changeFailed, .permission, .askFirst:
             return outcome.note
         }
     }

@@ -294,6 +294,7 @@ final class LocalChatRepository: ChatRepository, NativeMemoryRepository, NativeP
         migrator.registerMigration(NativeScheduleStore.updatedMigration) { db in try NativeScheduleStore.migrateUpdated(db) }
         migrator.registerMigration(NativeChatCheckpointStore.migration) { db in try NativeChatCheckpointStore.migrate(db) }
         migrator.registerMigration(NativeChatCheckpointStore.clearedMigration) { db in try NativeChatCheckpointStore.migrateCleared(db) }
+        migrator.registerMigration(NativeDocumentHoldStore.migration) { db in try NativeDocumentHoldStore.migrate(db) }
         return migrator
     }
 
