@@ -765,6 +765,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
     let drafts: [String]
     let revisions: [String]
     let nativeUnavailable: String?
+    var nativeWait: NativeTaskExecutorUnavailable.Cause? = nil
     let failureReason: String?
     var effects: [NativeCompanionEffectNote] = []
     var pending: NativeCompanionPending? = nil
@@ -786,6 +787,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         case shrinkStep = "shrink_step"
         case reaskReason = "reask_reason"
         case nativeUnavailable = "native_unavailable"
+        case nativeWait = "native_wait"
         case failureReason = "failure_reason"
         case nextQuery = "next_query"
     }
@@ -802,6 +804,7 @@ struct NativeTaskCheckpoint: Codable, Equatable, Hashable, Sendable {
         oversize = try container.decodeIfPresent([Int].self, forKey: .oversize)
         rewrite = try? container.decodeIfPresent([Int].self, forKey: .rewrite)
         nativeUnavailable = try container.decodeIfPresent(String.self, forKey: .nativeUnavailable)
+        nativeWait = try? container.decodeIfPresent(NativeTaskExecutorUnavailable.Cause.self, forKey: .nativeWait)
         failureReason = try container.decodeIfPresent(String.self, forKey: .failureReason)
         effects = (try? container.decodeIfPresent([NativeCompanionEffectNote].self, forKey: .effects)) ?? []
         pending = try? container.decodeIfPresent(NativeCompanionPending.self, forKey: .pending)

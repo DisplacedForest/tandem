@@ -15,7 +15,10 @@ struct NativeTaskCardView: View {
     var onOpen: (() -> Void)? = nil
     var stopFailed = false
 
-    var heading: String { waiting ? NativeTaskCardPresentation.waitingTitle : statusTitle ?? card.statusTitle }
+    var heading: String {
+        if card.waitsForModel == true { return card.statusTitle }
+        return waiting ? NativeTaskCardPresentation.waitingTitle : statusTitle ?? card.statusTitle
+    }
     var headingIcon: InterfaceIcon { waiting ? .scheduled : card.statusIcon }
 
     var body: some View {

@@ -6,7 +6,10 @@ enum NativePreferenceBeside {
     static func block(_ preferences: [String]) -> String? { NativePreferencePrompt.section(preferences, header: header) }
 
     static func latestRequest(_ messages: [NativeChatMessage]) -> Int? {
-        messages.lastIndex { $0.role == "user" && $0.content != NativeToolLoop.plainAnswerInstruction }
+        messages.lastIndex { message in
+            message.role == "user" && message.content != NativeToolLoop.plainAnswerInstruction
+                && !message.content.hasPrefix(NativeCompanionClaim.workCarryOnNote)
+        }
     }
 
     static func replaced(_ message: NativeChatMessage, content: String) -> NativeChatMessage {

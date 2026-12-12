@@ -87,6 +87,7 @@ enum NativeRulePromptSelftest {
         try await chatTooSmall()
         try await chatWaiting()
         try await chatTrimsHistory()
+        try await chatTrimsExtraAsk()
         try await chatStore()
         try await companionChat()
         try await companionWorker()
@@ -285,6 +286,61 @@ enum NativeRulePromptSelftest {
         try require(sent.map(\.role) == ["system", "user"] && sent.last?.content == "What now?" && sent.first?.content.contains(rules) == true,
                     "older history is dropped first so the rules and the current message fit")
         try require(NativeToolResultBudget.size(sent) <= NativeToolResultBudget.promptRoom(1_500, 500), "the whole request that is sent fits")
+    }
+
+    static func chatTrimsExtraAsk() async throws {
+        let rules = block(["Never email my landlord."])
+        let system = NativeChatMessage(role: "system", content: "Base.\n\n" + rules)
+        let claim = "Done, the seed list is in the Trash now."
+        let note = NativeChatMessage(role: "user", content: NativeCompanionClaim.workCarryOnNote)
+        let claimed = NativeChatMessage(role: "assistant", content: claim)
+        func check(_ said: String) -> NativeCompanionPromiseCheck {
+            NativeCompanionPromiseCheck(assignment: said, judge: { messages in
+                (messages.last?.content ?? "").contains("The reply:\n<<<\n" + claim + "\n>>>") ? "{\"kind\": \"work\"}" : "{\"kind\": \"outcome\"}"
+            })
+        }
+        func over(_ messages: [NativeChatMessage], _ tokens: Int) -> Bool {
+            NativeChatBudget.measure(messages, ruleBytes: rules.utf8.count, window: NativeModelWindow.reported(tokens), outputTokens: 500).over
+        }
+        func run(_ opening: [NativeChatMessage], said: String, tokens: Int) async throws -> (ScriptedNativeToolTransport, Error?) {
+            let transport = ScriptedNativeToolTransport(rounds: [[NativeChatStreamSnapshot(content: claim, toolCalls: [], finishReason: "stop")],
+                                                                 [NativeChatStreamSnapshot(content: "It wasn't moved.", toolCalls: [], finishReason: "stop")]])
+            let loop = NativeToolLoop(transport: transport, registry: NativeToolRegistry(definitions: []), window: { NativeModelWindow.reported(tokens) }, outputTokens: 500,
+                                      promise: check(said))
+                .refreshing { ("Base.\n\n" + rules, rules.utf8.count) }
+            do {
+                for try await _ in loop.stream(messages: opening, model: "local-model", enabledToolIDs: []) {}
+                return (transport, nil)
+            } catch {
+                return (transport, error)
+            }
+        }
+
+        let old = String(repeating: "Earlier talk. ", count: 300)
+        let said = "Move the old seed list to the Trash."
+        let person = NativeChatMessage(role: "user", content: said)
+        let opening = [system, NativeChatMessage(role: "user", content: old), NativeChatMessage(role: "assistant", content: old), person]
+        guard let room = stride(from: 200, through: 40_000, by: 10).first(where: { tokens in
+            !over(opening, tokens) && over(opening + [claimed, note], tokens) && !over([system, person, claimed, note], tokens)
+        }) else { throw NativeTaskFixture.Failure.assertion("a room is found where only the extra ask needs trimming") }
+        let (trimmed, failed) = try await run(opening, said: said, tokens: room)
+        let ask = trimmed.histories.count == 2 ? trimmed.histories[1] : []
+        try require(failed == nil && trimmed.histories.first?.count == opening.count
+                    && ask.map(\.role) == ["system", "user", "assistant", "user"] && ask[1].content == said && ask[2].content == claim
+                    && ask.last?.content == NativeCompanionClaim.workCarryOnNote && !ask.contains { $0.content == old },
+                    "an extra ask over its room drops older history and keeps both the person's message and the note: \(ask.map(\.role)) at \(room)")
+
+        let long = String(repeating: "Please sort every seed packet. ", count: 100)
+        let big = NativeChatMessage(role: "user", content: long)
+        guard let tight = stride(from: 200, through: 40_000, by: 10).first(where: { tokens in
+            !over([system, big], tokens) && over([system, big, claimed, note], tokens)
+        }), !over([system, note], tight) else { throw NativeTaskFixture.Failure.assertion("a room is found where the person's message and the note can't both fit") }
+        let (crowded, stopped) = try await run([system, big], said: long, tokens: tight)
+        let noteAlone = crowded.histories.contains { request in
+            request.contains { $0.content == NativeCompanionClaim.workCarryOnNote } && !request.contains { $0.content == long }
+        }
+        try require(!noteAlone && crowded.histories.count == 1 && stopped != nil,
+                    "when the person's message and the note can't both fit, the note is never sent without the person's message: \(crowded.histories.map { $0.map(\.role) })")
     }
 
     @MainActor

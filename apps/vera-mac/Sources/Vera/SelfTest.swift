@@ -318,6 +318,11 @@ enum SelfTest {
             catch { print("LOADING MOTION SELFTEST FAILED: \(error)"); exit(1) }
             exit(0)
         }
+        if ProcessInfo.processInfo.environment["TANDEM_DOCUMENT_TIGHTEN_SELFTEST"] == "1" {
+            do { try await runDocumentTighten(); print("DOCUMENT TIGHTEN SELFTEST OK") }
+            catch { print("DOCUMENT TIGHTEN SELFTEST FAILED: \(error)"); exit(1) }
+            exit(0)
+        }
         if ProcessInfo.processInfo.environment["VERA_DOCUMENT_UNCAPPED_SELFTEST"] == "1" {
             do { try await runDocumentUncapped(); print("DOCUMENT UNCAPPED SELFTEST OK") }
             catch { print("DOCUMENT UNCAPPED SELFTEST FAILED: \(error)"); exit(1) }
@@ -592,6 +597,7 @@ enum SelfTest {
         do { try await NativePreferencesSelftest.run() } catch { print("SELFTEST ERROR: preferences \(error)"); exit(1) }
         do { try await NativeOutputCheckSelftest.run() } catch { print("SELFTEST ERROR: output check \(error)"); exit(1) }
         do { try await NativeRulePromptSelftest.run() } catch { print("SELFTEST ERROR: rules in requests \(error)"); exit(1) }
+        do { try NativeInterruptedHistorySelftest.run() } catch { print("SELFTEST ERROR: interrupted reply kept \(error)"); exit(1) }
         do { try SidebarSearchSelftest.run() } catch { print("SELFTEST ERROR: sidebar search \(error)"); exit(1) }
         do { try SourcesShownOnceSelftest.run() } catch { print("SELFTEST ERROR: sources shown once \(error)"); exit(1) }
         do { try ReplyWorkSelftest.run() } catch { print("SELFTEST ERROR: reply work line \(error)"); exit(1) }
@@ -694,6 +700,8 @@ enum SelfTest {
         catch { print("SELFTEST ERROR: document uncapped \(error)"); exit(1) }
         do { try await runDocumentLength() }
         catch { print("SELFTEST ERROR: document length \(error)"); exit(1) }
+        do { try await runDocumentTighten() }
+        catch { print("SELFTEST ERROR: document tighten \(error)"); exit(1) }
         runNativeMedia()
         do { try AppLocationsSelftest.run() } catch { print("SELFTEST ERROR: data locations \(error)"); exit(1) }
         do { try await OwnSettingsSelftest.run() } catch { print("SELFTEST ERROR: own settings \(error)"); exit(1) }
@@ -3869,9 +3877,10 @@ enum SelfTest {
             await waitForGeneration(store)
             guard transport.histories.last?.first?.content.contains(NativeChatSettings.defaultSystemPrompt) == true,
                   transport.histories.last?.dropFirst().map(\.content) == [
-                    "First", "Native reply", "Second", "Native reply", "After interruption",
-                  ] else {
-                print("SELFTEST ERROR: native interrupted reply reused as prompt history"); exit(1)
+                    "First", "Native reply", "Second", "Native reply", "Fail", "Partial",
+                    "After interruption\n\n" + NativeInterruptedHistory.failedNote + NativeInterruptedHistory.noteTail,
+                  ], store.selected?.messages.contains(where: { $0.text.contains(NativeInterruptedHistory.noteLead) }) == false else {
+                print("SELFTEST ERROR: native interrupted reply kept in prompt history with its request"); exit(1)
             }
             let countBeforeConcurrentSend = store.selected?.messages.count ?? 0
             store.draft = "Concurrent"
@@ -4355,7 +4364,7 @@ enum SelfTestGroup {
         "\"VERA_PROJECT_CONTEXT_SELFTEST\"", "\"VERA_TASK_TRANSPORT_FIXTURE\"", "\"VERA_MEMORY_LIVE_BASE\"",
         "\"VERA_IMAGE_LIVE_BASE\"", "\"VERA_TASK_ENGINE_SELFTEST\"", "\"VERA_SHELL_SELFTEST\"",
         "\"VERA_CREDENTIAL_SELFTEST\"", "\"VERA_SESSION_RESTART_FIXTURE\"", "\"VERA_SESSION_HTTP_FIXTURE\"",
-        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"", "\"TANDEM_DOCUMENT_LENGTH_SELFTEST\"",
+        "\"VERA_SESSION_SELFTEST\"", "\"VERA_TASK_SELFTEST_CONFIG\"", "\"VERA_DOCUMENT_UNCAPPED_SELFTEST\"", "\"TANDEM_DOCUMENT_LENGTH_SELFTEST\"", "\"TANDEM_DOCUMENT_TIGHTEN_SELFTEST\"",
         "\"VERA_PROMISE_SELFTEST\"", "\"VERA_PROMISE_CARRY_ON_SELFTEST\"", "\"VERA_MEMORY_STATES_SELFTEST\"",
         "\"TANDEM_REPLY_STOP_SELFTEST\"",
         "\"TANDEM_CHAT_COMPACTION_SELFTEST\"", "\"TANDEM_SCHEDULED_RUN_SEND_SELFTEST\"",
