@@ -363,7 +363,7 @@ struct VeraSidebar: View {
                     }
                 }
             }
-            if let error = store.projectError {
+            if let error = store.projectError, !nothingMatched {
                 Text(error).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).padding(8)
             }
             ForEach(recentGroups) { group in
