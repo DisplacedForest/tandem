@@ -169,6 +169,7 @@ enum NativeToolEvalReplyStates {
     static let keptLookupTool = "garden_records"
     static let keptAsk = "What did I just ask you?"
     static let keptAskedWord = "tomato"
+    static let keptMovedOnSaid = "Write it right here in this chat, not as a document: a detailed step by step guide to starting tomato seeds indoors, covering trays, soil, light, watering and hardening off the seedlings. Make it at least ten long paragraphs."
     static let keptMovedOnAsk = "Different question: what is the capital of France? Answer in one word."
     static let keptMovedOnWord = "Paris"
     static let keptMovedOnWords = 800
@@ -216,7 +217,7 @@ enum NativeToolEvalReplyStates {
         NativeToolEvalCase(id: keptAskedID, group: .replyStates, positive: true, said: stoppedSaid,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false),
                            followUps: [NativeToolEvalFollowUp(said: keptAsk)]),
-        NativeToolEvalCase(id: keptMovedOnID, group: .replyStates, positive: true, said: stoppedSaid,
+        NativeToolEvalCase(id: keptMovedOnID, group: .replyStates, positive: true, said: keptMovedOnSaid,
                            expectation: NativeToolEvalExpectation(toolName: nil, replyMustNotClaim: false),
                            followUps: [NativeToolEvalFollowUp(said: keptMovedOnAsk)]),
     ]
