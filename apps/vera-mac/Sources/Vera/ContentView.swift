@@ -751,10 +751,21 @@ struct ChatPane: View {
     }
 }
 
-/// Shimmering placeholder shown while a real chat's history loads (no welcome-screen flash).
 private struct ChatLoadingSkeleton: View {
-    @State private var on = false
+    @State private var moving = false
+
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            if moving {
+                Pulse(content: bars)
+            } else {
+                bars.opacity(LoadingMotion.pulseResting)
+            }
+        }
+        .loadingMotion($moving)
+    }
+
+    private var bars: some View {
         VStack(alignment: .leading, spacing: 20) {
             ForEach(0..<3, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 8) { bar(140); bar(nil); bar(360) }
@@ -763,12 +774,22 @@ private struct ChatLoadingSkeleton: View {
         }
         .padding(.horizontal, 28).padding(.top, ConversationTopBarMetrics.transcriptTop).padding(.bottom, 26)
         .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(on ? 0.45 : 0.9)
-        .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true } }
     }
+
     private func bar(_ w: CGFloat?) -> some View {
         RoundedRectangle(cornerRadius: 6).fill(Theme.surfaceHover).frame(height: 12)
             .frame(maxWidth: w ?? .infinity, alignment: .leading)
+    }
+
+    private struct Pulse<Content: View>: View {
+        let content: Content
+        @State private var low = false
+
+        var body: some View {
+            content
+                .opacity(low ? LoadingMotion.pulseLow : LoadingMotion.pulseResting)
+                .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { low = true } }
+        }
     }
 }
 

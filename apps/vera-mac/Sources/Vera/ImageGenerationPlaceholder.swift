@@ -36,7 +36,9 @@ struct ImageGenerationPlaceholder: View {
     var onCancel: (() -> Void)? = nil
     var effectOverride: ImagePlaceholderEffect? = nil
     var frozenTime: Double? = nil
+    @State private var moving = false
 
+    static let restingTime: Double = 1.3
     static let maxWidth: CGFloat = 480
     static let maxHeight: CGFloat = 480
     static let controlsInsideMinimumWidth: CGFloat = 240
@@ -82,6 +84,7 @@ struct ImageGenerationPlaceholder: View {
             .background(Theme.surface.opacity(0.35))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+            .loadingMotion($moving, enabled: frozenTime == nil)
             if !inside && !stacked { controls(spread: false).fixedSize() }
         }
         .accessibilityElement(children: .contain)
@@ -125,18 +128,26 @@ struct ImageGenerationPlaceholder: View {
             .accessibilityLabel(activity.progress?.label ?? "Starting")
     }
 
+    static func fixedTime(frozen: Double?, moving: Bool) -> Double? {
+        if let frozen { return frozen }
+        return moving ? nil : restingTime
+    }
+
     @ViewBuilder private var effectCanvas: some View {
-        if let frozenTime {
-            Canvas { context, size in
-                ImagePlaceholderPainter.draw(effect, in: &context, size: size, time: frozenTime, progress: fraction)
-            }
+        if let time = Self.fixedTime(frozen: frozenTime, moving: moving) {
+            canvas(time: time)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-                Canvas { context, size in
-                    ImagePlaceholderPainter.draw(effect, in: &context, size: size, time: time, progress: fraction)
-                }
+                canvas(time: timeline.date.timeIntervalSinceReferenceDate)
             }
+        }
+    }
+
+    private func canvas(time: Double) -> some View {
+        let effect = self.effect
+        let progress = fraction
+        return Canvas { context, size in
+            ImagePlaceholderPainter.draw(effect, in: &context, size: size, time: time, progress: progress)
         }
     }
 }

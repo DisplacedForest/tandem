@@ -165,23 +165,32 @@ struct SentImageThumb: View {
     }
 }
 
-/// Animated shimmer placeholder used while an attachment is processing/uploading.
 struct Skeleton: View {
-    @State private var phase: CGFloat = -1
+    @State private var moving = false
+
     var body: some View {
         RoundedRectangle(cornerRadius: 6)
             .fill(Theme.surfaceHover)
-            .overlay(
-                GeometryReader { geo in
-                    LinearGradient(colors: [.clear, Theme.textPrimary.opacity(0.12), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: geo.size.width * 0.6)
-                        .offset(x: phase * geo.size.width)
-                }
-            )
+            .overlay {
+                if moving { Shimmer() }
+            }
             .clipped()
+            .loadingMotion($moving)
+    }
+
+    private struct Shimmer: View {
+        @State private var phase: CGFloat = -1
+
+        var body: some View {
+            GeometryReader { geo in
+                LinearGradient(colors: [.clear, Theme.textPrimary.opacity(0.12), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: geo.size.width * 0.6)
+                    .offset(x: phase * geo.size.width)
+            }
             .onAppear {
                 withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { phase = 1.5 }
             }
+        }
     }
 }
